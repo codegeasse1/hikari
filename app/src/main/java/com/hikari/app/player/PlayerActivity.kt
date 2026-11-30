@@ -1777,7 +1777,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** url -> raw subtitle text, cached so a sync offset can re-time existing
      *  subtitles without re-fetching them over the network. */
-    private val subtitleRawCache = HashMap<String, String>()
+    private val subtitleRawCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** A subtitle file the user added by hand from this device — the answer to
      *  "this film's extensions have no subtitles at all". The bytes are kept in
@@ -12152,6 +12152,17 @@ class PlayerActivity : ComponentActivity() {
                 marker = RowMarker.ICON,
             )
         )
+        // Any subtitle the player already has (server, addon, site or file), in
+        // any language, turned into the language the person reads.
+        val translateRow = options.size
+        options.add(
+            GlassOption(
+                I18n.t("Translate subtitle"),
+                I18n.t("Any language to your language, in seconds"),
+                iconRes = R.drawable.ic_subtitles,
+                marker = RowMarker.ICON,
+            )
+        )
         val addSubRow = options.size
         options.add(
             GlassOption(
@@ -12243,6 +12254,7 @@ class PlayerActivity : ComponentActivity() {
                         dialog.dismiss()
                         showSubtitleSearchDialog()
                     }
+                    translateRow -> showSubtitleTranslateDialog()
                     addSubRow -> {
                         // Hand over to the system picker: whatever the user
                         // downloaded or copied onto the device. "*/*" because an
@@ -17756,7 +17768,10 @@ class PlayerActivity : ComponentActivity() {
             // this fetch — get another chance instead of a permanent empty.
             if (definitive) addonSubsFetched = true
             if (isFinishing || isDestroyed) return@launch
-            if (tracks.isEmpty()) return@launch
+            if (tracks.isEmpty()) {
+                autoTranslateSubtitleIfWanted()
+                return@launch
+            }
             addonSubs = tracks
             com.hikari.app.data.Logs.log(
                 "Player",
@@ -17774,6 +17789,7 @@ class PlayerActivity : ComponentActivity() {
             // OpenSubtitles and its subtitles never show up in the player"
             // report.
             if (subsDialog != null) showSubsDialog(waitedForTracks = true)
+            autoTranslateSubtitleIfWanted()
         }
     }
 
@@ -18760,6 +18776,217 @@ class PlayerActivity : ComponentActivity() {
         }
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         reattachSubtitles(label)
+    }
+
+    // ── Translate subtitle ────────────────────────────────────────────────
+    // Takes a subtitle the player already has (from the server, an addon, a
+    // subtitle site or a file) in ANY language, sends its lines to Google
+    // Translate and adds the result as a new subtitle with the same timings
+    // (see com.hikari.app.subtitles.SubtitleTranslate). It joins the list like a
+    // file the person brought, so a sync change, a server switch and Dub audio
+    // all treat it like any other added subtitle.
+
+    /** The translation that is running (null when none is). */
+    private var subtitleTranslateJob: Job? = null
+
+    /** The name every translated subtitle starts with. */
+    private val translatedName = "Translated · "
+
+    /** One subtitle the translator may take its lines from. [load] runs on a background thread. */
+    private class TrCandidate(val title: String, val lang: String, val load: () -> String?)
+
+    private fun translateCandidates(): List<TrCandidate> {
+        val out = ArrayList<TrCandidate>()
+        for (u in userSubs) {
+            // A translation made here is never translated again.
+            if (u.fileName.startsWith(translatedName)) continue
+            val lang = u.lang.ifBlank { langFromFileName(u.fileName).orEmpty() }
+            out.add(TrCandidate(u.fileName, lang) { u.text })
+        }
+        val src = sources.getOrNull(currentIndex)
+        val headers: Map<String, String> = src?.headers ?: emptyMap()
+        val all = (src?.subtitles.orEmpty() + addonSubs).distinctBy { it.url }
+        for (s in all) {
+            val langName = languageOf(s.lang) ?: s.lang.ifBlank { "Subtitle" }
+            val title = if (s.name.isNotBlank()) langName + " · " + s.name else langName
+            out.add(TrCandidate(title, s.lang) { fetchSubtitleText(s, headers) })
+        }
+        return out
+    }
+
+    /** The text of the subtitle that is on screen, when it is a file (not a track inside the video). */
+    private fun shownSubtitleText(): String? {
+        val plan = runCatching { dubPlan() }.getOrNull() ?: return null
+        if (plan.label.contains(translatedName)) return null
+        return plan.raw
+    }
+
+    private fun showSubtitleTranslateDialog() {
+        if (subtitleTranslateJob?.isActive == true) {
+            Toast.makeText(this, I18n.t("A subtitle is already being translated."), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cands = translateCandidates()
+        if (cands.isEmpty()) {
+            Toast.makeText(
+                this,
+                I18n.t("No subtitle file to translate yet. Use \"Load from internet\" or add a file first."),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        com.hikari.app.subtitles.SubtitleTranslateUi.pick(this, cands.map { it.title }) { code, index ->
+            startSubtitleTranslate(code, if (index > 0) cands.getOrNull(index - 1) else null, cands, false)
+        }
+    }
+
+    /**
+     * Translates one subtitle into [code]. [chosen] is the subtitle the person
+     * picked (null = Auto: the one on screen, else the best one found).
+     * [silent] = started by the automatic switch: no progress box.
+     */
+    private fun startSubtitleTranslate(
+        code: String,
+        chosen: TrCandidate?,
+        cands: List<TrCandidate>,
+        silent: Boolean,
+    ) {
+        if (subtitleTranslateJob?.isActive == true) return
+        val langName = com.hikari.app.subtitles.SubtitleTranslate.nameOf(code)
+        val shownRaw = if (chosen == null && !silent) shownSubtitleText() else null
+        val progress = if (silent) {
+            Toast.makeText(
+                this,
+                I18n.t("Translating the subtitle to %s…").replace("%s", I18n.t(langName)),
+                Toast.LENGTH_SHORT,
+            ).show()
+            null
+        } else {
+            com.hikari.app.subtitles.SubtitleTranslateUi.progress(
+                this,
+                I18n.t("Translating subtitle to %s").replace("%s", I18n.t(langName)),
+            ) { subtitleTranslateJob?.cancel() }
+        }
+        subtitleTranslateJob = lifecycleScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) { pickTranslateSource(code, chosen, shownRaw, cands) }
+                if (raw == null) {
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        I18n.t("Couldn't get a subtitle file to translate."),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@launch
+                }
+                val out = withContext(Dispatchers.IO) {
+                    com.hikari.app.subtitles.SubtitleTranslate.translate(raw, code) { done, total ->
+                        progress?.update(done, total)
+                    }
+                }
+                val srt = out.srt
+                if (srt == null) {
+                    val msg = if (out.reason == "format") {
+                        I18n.t("This subtitle can't be read for translation.")
+                    } else {
+                        I18n.t("Couldn't reach the translator. Check the internet and try again.")
+                    }
+                    Toast.makeText(this@PlayerActivity, msg, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                if (isFinishing || isDestroyed) return@launch
+                addTranslatedSubtitle(
+                    srt,
+                    translatedName + langName,
+                    com.hikari.app.subtitles.SubtitleTranslate.trackLang(code),
+                )
+                Toast.makeText(
+                    this@PlayerActivity,
+                    I18n.t("Subtitle translated to %s").replace("%s", I18n.t(langName)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("HikariPlayer", "subtitle translate failed", e)
+                Toast.makeText(
+                    this@PlayerActivity,
+                    I18n.t("Couldn't translate this subtitle."),
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                progress?.close()
+            }
+        }
+    }
+
+    /**
+     * The subtitle text to translate: the one the person picked, else the one
+     * on screen, else the best one found (English first; one already in the
+     * wanted language is skipped). Runs on a background thread.
+     */
+    private fun pickTranslateSource(
+        code: String,
+        chosen: TrCandidate?,
+        shownRaw: String?,
+        cands: List<TrCandidate>,
+    ): String? {
+        if (chosen != null) return chosen.load()
+        if (shownRaw != null) return shownRaw
+        val ordered = cands
+            .filter { !com.hikari.app.subtitles.SubtitleTranslate.sameLanguage(it.lang, code) }
+            .sortedBy { if (com.hikari.app.subtitles.SubtitleTranslate.sameLanguage(it.lang, "en")) 0 else 1 }
+        var tries = 0
+        for (c in ordered) {
+            if (tries >= 4) break
+            tries++
+            val text = c.load()
+            if (text != null) return text
+        }
+        return null
+    }
+
+    /** Adds the translated SRT to the added subtitles and switches it on. */
+    private suspend fun addTranslatedSubtitle(srt: String, name: String, lang: String) {
+        val label = USER_SUB_PREFIX + name
+        val mime = subtitleMimeOf(srt, "translated.srt")
+        val written = withContext(Dispatchers.IO) {
+            writeSubtitleFile(
+                shiftSubtitleText(srt, subtitleOffsetMs, "user:" + label), "user:" + label, mime
+            )
+        }
+        if (written == null) {
+            Toast.makeText(this, I18n.t("Couldn't read that file"), Toast.LENGTH_LONG).show()
+            return
+        }
+        userSubs.removeAll { it.label == label }
+        userSubs.add(UserSubtitle(label, name, srt, mime, lang).also {
+            it.uri = written
+            it.forOffset = subtitleOffsetMs
+        })
+        textOff = false
+        noSubsRetry = false
+        reattachSubtitles(label)
+    }
+
+    /**
+     * "Translate by itself" (the switch in the translate box): once the
+     * subtitles of this title have been looked up, a subtitle in another
+     * language is translated into the saved language and switched on. It stays
+     * out of the way when the person turned captions off, picked a track
+     * themselves, or already has a subtitle in that language.
+     */
+    private fun autoTranslateSubtitleIfWanted() {
+        if (isFinishing || isDestroyed) return
+        if (!com.hikari.app.subtitles.SubtitleTranslatePrefs.auto(this)) return
+        if (textOff || userPickedSubs) return
+        if (subtitleTranslateJob?.isActive == true) return
+        val code = com.hikari.app.subtitles.SubtitleTranslatePrefs.lang(this)
+        val name = translatedName + com.hikari.app.subtitles.SubtitleTranslate.nameOf(code)
+        if (userSubs.any { it.fileName == name }) return
+        val cands = translateCandidates()
+        if (cands.isEmpty()) return
+        if (cands.any { com.hikari.app.subtitles.SubtitleTranslate.sameLanguage(it.lang, code) }) return
+        startSubtitleTranslate(code, null, cands, true)
     }
 
     /** Forgets every subtitle the user added and re-prepares without them. */
