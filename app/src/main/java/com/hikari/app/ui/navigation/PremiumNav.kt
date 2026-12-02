@@ -168,15 +168,20 @@ fun PremiumBottomBar(
         label = "pbar-h",
     )
     val horizontalInset by animateDpAsState(
-        targetValue = if (expanded) 14.dp else 36.dp,
+        targetValue = when {
+            !expanded -> 36.dp
+            tabs.size >= 7 -> 10.dp
+            else -> 14.dp
+        },
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
     val shape = RoundedCornerShape(50)
+    // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
     val selectedWeight = when {
         tabs.size <= 4 -> 2.15f
-        tabs.size <= 6 -> 2.45f
-        else -> 2.85f
+        tabs.size <= 6 -> 2.35f
+        else -> 1.85f
     }
 
     var dragHoverIdx by remember { mutableStateOf<Int?>(null) }

@@ -176,15 +176,15 @@ fun premiumScheme(
         )
         mode == HikariThemeMode.GLASS || base.background.alpha < 0.99f -> base.copy(
             background = Color.Transparent,
-            surface = lerp(Color(0xBA11162B), accent, 0.07f),
-            surfaceVariant = lerp(Color(0xAE19213E), accent, 0.10f),
-            surfaceContainerLowest = Color(0x700B1020),
-            surfaceContainerLow = lerp(Color(0x9810162B), accent, 0.05f),
-            surfaceContainer = lerp(Color(0xBA141B34), accent, 0.07f),
-            surfaceContainerHigh = lerp(Color(0xD21B2342), accent, 0.09f),
-            surfaceContainerHighest = lerp(Color(0xE6222C4F), accent, 0.11f),
-            outlineVariant = Color.White.copy(alpha = 0.18f),
-            primaryContainer = lerp(Color(0xCC1B2444), accent, 0.22f),
+            surface = Color(0xD40D1429),
+            surfaceVariant = Color(0xC8141E3A),
+            surfaceContainerLowest = Color(0xA6080D1C),
+            surfaceContainerLow = Color(0xC20B1124),
+            surfaceContainer = Color(0xD60F1730),
+            surfaceContainerHigh = Color(0xEA131D3A),
+            surfaceContainerHighest = Color(0xF2182446),
+            outlineVariant = Color(0x30CFE0FF),
+            primaryContainer = lerp(Color(0xD815203E), accent, 0.18f),
         )
         else -> base.copy(
             background = Color(0xFF06070C),
@@ -324,9 +324,9 @@ fun PremiumBackdrop(
                         )
                     )
                 }
-                pool(accent, w * (0.15f + 0.55f * a), h * (0.04f + 0.14f * b), r * 0.62f, 0.28f)
-                pool(secondary, w * (0.95f - 0.50f * b), h * (0.38f + 0.18f * c), r * 0.55f, 0.16f)
-                pool(accent, w * (0.20f + 0.40f * c), h * (0.92f - 0.16f * a), r * 0.60f, 0.15f)
+                pool(lerp(Color(0xFF4F7EFF), accent, 0.28f), w * (0.18f + 0.48f * a), h * (0.06f + 0.12f * b), r * 0.58f, 0.18f)
+                pool(secondary, w * (0.90f - 0.46f * b), h * (0.40f + 0.16f * c), r * 0.52f, 0.14f)
+                pool(lerp(Color(0xFF39C4E8), accent, 0.22f), w * (0.22f + 0.36f * c), h * (0.90f - 0.14f * a), r * 0.56f, 0.12f)
             }
     )
 }

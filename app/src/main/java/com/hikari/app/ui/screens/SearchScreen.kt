@@ -957,7 +957,16 @@ fun SearchScreen(
                 }
             }
         if (searching) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (isPremiumUi() && !searchIsTv) {
+                val palBar = rememberPremiumPalette()
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                    color = palBar.accentStart,
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
         }
         // Type-ahead suggestions replace the results area while typing (phones
         // only); a tap on one, or the keyboard's search key, brings the results back.
@@ -1235,8 +1244,28 @@ fun SearchScreen(
                                             )
                                         }
                                     }
-                                    TextButton(onClick = { expandedProvider = pid }) {
-                                        Text(tr("See all") + " (${hits.size})")
+                                    if (isPremiumUi()) {
+                                        val palSee = rememberPremiumPalette()
+                                        Row(
+                                            Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(palSee.pillBg)
+                                                .border(1.dp, palSee.pillBorder, RoundedCornerShape(50))
+                                                .clickable { expandedProvider = pid }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                tr("See all") + " (${hits.size})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palSee.accentStart,
+                                            )
+                                        }
+                                    } else {
+                                        TextButton(onClick = { expandedProvider = pid }) {
+                                            Text(tr("See all") + " (${hits.size})")
+                                        }
                                     }
                                 }
                             }

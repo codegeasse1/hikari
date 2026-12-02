@@ -137,7 +137,7 @@ fun SearchFilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (prem && pal != null) pal.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = if (prem && pal != null) pal.sheetBottom else MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = if (prem) 28.dp else 20.dp, topEnd = if (prem) 28.dp else 20.dp),
     ) {

@@ -109,6 +109,8 @@ class AppStore(private val ctx: Context) {
         val DISCOVERY_ROWS = booleanPreferencesKey("discoveryRows")
         /** Home Explore-genres row (Settings → Customize). ON = shown. */
         val EXPLORE_GENRES = booleanPreferencesKey("exploreGenres")
+        /** Home Streaming services row (Settings → Customize). ON = shown. */
+        val STREAMING_ROW = booleanPreferencesKey("streamingRow")
         /** One-time reset: the 0.12.155 update turns Discovery rows OFF for
          *  everyone who had them ON (they can turn them back on after). */
         val DISCOVERY_ROWS_RESET_155 = booleanPreferencesKey("discoveryRowsReset155")
@@ -3547,6 +3549,14 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setExploreGenres(enabled: Boolean) {
         write("EXPLORE_GENRES") { it[K.EXPLORE_GENRES] = enabled }
+    }
+
+    /** Home Streaming services row (Netflix/Disney+/Apple TV+...). ON by default. */
+    fun streamingRowFlow(): Flow<Boolean> =
+        store.data.map { it[K.STREAMING_ROW] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun setStreamingRow(enabled: Boolean) {
+        write("STREAMING_ROW") { it[K.STREAMING_ROW] = enabled }
     }
 
     suspend fun discoveryRowsReset155(): Boolean =

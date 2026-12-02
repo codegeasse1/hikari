@@ -568,22 +568,65 @@ private fun ReleaseCard(
             modifier = Modifier.size(width = 72.dp, height = 104.dp).clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop,
         )
-        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+        Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(release.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                release.episode?.let { "Episode " + it } ?: "Release",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            release.episodeTitle?.takeIf { it.isNotBlank() }?.let {
-                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val epLabel = release.episode?.let { "Episode $it" } ?: "Release"
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    epLabel,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val countdownLabel = if (delta >= 0) "In $countdown" else countdown
+                if (prem && pal != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (delta >= 0) pal.pillBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .border(
+                                1.dp,
+                                if (delta >= 0) pal.accentRim else pal.pillBorder,
+                                RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            countdownLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (delta >= 0) pal.accentStart else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
-            Text(formatter.format(Instant.ofEpochMilli(release.airAt)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Avoid repeating "Episode N" when episodeTitle mirrors the episode label.
+            release.episodeTitle
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals(epLabel, ignoreCase = true) }
+                ?.let {
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             Text(
-                if (delta >= 0) "In " + countdown else countdown,
-                color = if (delta >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
+                formatter.format(Instant.ofEpochMilli(release.airAt)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!prem || pal == null) {
+                Text(
+                    if (delta >= 0) "In $countdown" else countdown,
+                    color = if (delta >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }

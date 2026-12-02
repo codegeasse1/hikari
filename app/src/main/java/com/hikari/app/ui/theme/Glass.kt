@@ -43,14 +43,14 @@ fun rememberGlassTokens(): GlassTokens {
                 borderStrong = Color.White.copy(alpha = 0.22f),
             )
         } else if (premium && mode == HikariThemeMode.GLASS) {
-            // Dark Glass + Premium: luminous frosted glass panes over the aurora backdrop.
+            // Dark Glass + Premium: crisp midnight-sapphire frosted panes (readable, zero muddy brown).
             GlassTokens(
-                fillTop = Color.White.copy(alpha = 0.13f),
-                fillBottom = Color.White.copy(alpha = 0.045f),
-                border = Color.White.copy(alpha = 0.14f),
+                fillTop = Color(0xBC101830),
+                fillBottom = Color(0xAC090F20),
+                border = Color(0x28CFE0FF),
                 dark = true,
-                highlight = Color.White.copy(alpha = 0.42f),
-                borderStrong = Color.White.copy(alpha = 0.30f),
+                highlight = Color(0x5CE4EEFF),
+                borderStrong = Color(0x4ADCE8FF),
             )
         } else if (premium && dark) {
             // Hikari Dark + Premium: deep elevated ink with subtle top rim.

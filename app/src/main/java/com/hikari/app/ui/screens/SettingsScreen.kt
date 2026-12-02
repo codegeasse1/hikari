@@ -634,6 +634,7 @@ private fun searchSettings(rawQuery: String): List<SettingsSearchEntry> {
         out += SettingsSearchEntry(key, title, path, folder, sub, sectionId, keywords)
     }
     section("sec-poster-cards", "Poster cards", "Customize", "customize", null, null, "poster cards shape portrait landscape size small default large bigger smaller card rows grid tv phone backdrop customize")
+    section("sec-streaming-row", "Streaming services row", "Customize", "customize", null, null, "streaming services row home netflix disney apple hbo hide toggle customize")
     section("sec-player-style", "Player UI style", "Customize", "customize", null, null, "player ui style buttons icons size bigger colour color shape round square circle position move opacity customize")
     section("sec-server-screen-style", "Server screen style", "Customize", "customize", null, "customize.server_screen", "server screen style page list loading streams chips extension hero banner look classic new design customize")
     section("sec-cs3-recommendations", "Recommendations source", "Customize", "customize", null, "customize.cs3_recommendations", "recommendations recommended related similar tmdb plugin provider extension cloudstream cs3 site own source detail page customize")
@@ -1146,6 +1147,7 @@ fun SettingsScreen(nav: NavHostController) {
                     item { SettingsCard { PlayerStyleCard(onOpen = { showPlayerStyle = true }) } }
                     item { SettingsCard { PlayerGesturesCard(onOpen = { showPlayerGestures = true }) } }
                     item { SettingsCard { DiscoveryRowsCard(app) } }
+                    item { SettingsCard { StreamingRowCard(app) } }
                     item { SettingsCard { ExploreGenresCard(app) } }
                 }
                 SettingsFolder.CATALOG -> {
@@ -1427,7 +1429,7 @@ fun SettingsScreen(nav: NavHostController) {
                     GlassSearchField(
                         value = settingsQuery,
                         onValueChange = { settingsQuery = it },
-                        placeholder = tr("Search settings, themes, player, extensions…"),
+                        placeholder = tr("Search settings & themes…"),
                         height = 50.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1477,7 +1479,7 @@ fun SettingsScreen(nav: NavHostController) {
                         ) {
                             PremiumSettingsBentoTile(
                                 icon = Icons.Filled.Extension,
-                                title = tr("Sources & Extensions"),
+                                title = tr("Extensions"),
                                 subtitle = I18n.t("%s installed").replace("%s", installedProviders.size.toString()),
                                 brandKey = "sources",
                                 index = 0,
@@ -2033,15 +2035,13 @@ private fun PremiumSettingsStudioCard(
             }
             Spacer(Modifier.height(12.dp))
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PremiumStudioChip(Icons.Filled.ColorLens, tr("Accent"), onOpenColors)
-                PremiumStudioChip(Icons.Filled.TextFields, tr("Font"), onOpenFont)
-                PremiumStudioChip(Icons.Filled.Wallpaper, tr("Posters"), onOpenPosterStyle)
-                PremiumStudioChip(Icons.Filled.Tune, tr("Taskbar"), onOpenTaskbar)
+                PremiumStudioChip(Icons.Filled.ColorLens, tr("Accent"), onOpenColors, Modifier.weight(1f))
+                PremiumStudioChip(Icons.Filled.TextFields, tr("Font"), onOpenFont, Modifier.weight(1f))
+                PremiumStudioChip(Icons.Filled.Wallpaper, tr("Posters"), onOpenPosterStyle, Modifier.weight(1f))
+                PremiumStudioChip(Icons.Filled.Tune, tr("Taskbar"), onOpenTaskbar, Modifier.weight(1f))
             }
         }
     }
@@ -2052,24 +2052,27 @@ private fun PremiumStudioChip(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val pal = rememberPremiumPalette()
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(50))
             .background(pal.pillBg)
             .border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = pal.accentStart, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(6.dp))
+        Icon(icon, contentDescription = null, tint = pal.accentStart, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2652,6 +2655,42 @@ private fun DiscoveryRowsCard(app: HikariApp) {
                 },
                 modifier = Modifier.tvToggle(on) { v ->
                     scope.launch { runCatching { app.store.setDiscoveryRows(v) } }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamingRowCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val flow = remember { app.store.streamingRowFlow() }
+    val on by flow.collectAsState(initial = true)
+    Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr("Streaming services row"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(4.dp))
+                if (!LocalHideHelp.current) {
+                    Text(
+                        tr("Netflix, Disney+, Apple TV+ and other studio shortcuts on Home. Turn off to hide the row."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = on,
+                onCheckedChange = { v ->
+                    scope.launch { runCatching { app.store.setStreamingRow(v) } }
+                },
+                modifier = Modifier.tvToggle(on) { v ->
+                    scope.launch { runCatching { app.store.setStreamingRow(v) } }
                 },
             )
         }

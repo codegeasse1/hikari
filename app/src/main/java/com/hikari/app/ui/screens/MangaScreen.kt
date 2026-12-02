@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
@@ -53,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -91,6 +93,8 @@ import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
 import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSectionHeader
 import com.hikari.app.ui.premium.PremiumSegmentedBar
 import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.premium.premiumPressScale
@@ -397,6 +401,23 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     }
 
     val visibleResults = rememberVisibleItems(results)
+    var expandedPacks by remember { mutableStateOf(setOf<String>()) }
+    var tabResetTick by remember { mutableIntStateOf(0) }
+    val listedEngines = remember(engines, engineFilter) {
+        if (engineFilter.isBlank()) engines
+        else engines.filter { it.config.name.contains(engineFilter, ignoreCase = true) }
+    }
+    val shownEngines = remember(listedEngines, pinned) {
+        if (pinned.isEmpty()) listedEngines
+        else listedEngines.sortedByDescending { it.config.id in pinned }
+    }
+    val packs = remember(shownEngines) {
+        val order = LinkedHashMap<String, MutableList<ContentProvider>>()
+        for (p in shownEngines) {
+            order.getOrPut(p.config.url.ifBlank { p.config.id }) { ArrayList() } += p
+        }
+        order.values.toList()
+    }
 
     val mangaQueryActive = typed.isNotBlank() || genreTag.isNotBlank()
     val mangaGridKeys = buildList {
@@ -412,16 +433,37 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             }
         }
         if (progress.isNotEmpty()) add("manga-continue")
-        if (library.isNotEmpty()) {
-            add("manga-lib-head")
-            library.forEach { add("lib-" + it.key) }
+        add("manga-browse-head")
+        if (shownEngines.isEmpty()) {
+            add("manga-browse-empty")
+        } else {
+            packs.forEach { g ->
+                if (g.size <= 1) {
+                    add("eng-" + g[0].config.id)
+                } else {
+                    val key = g[0].config.url.ifBlank { g[0].config.id }
+                    add("pack-$key")
+                    if (key in expandedPacks) {
+                        g.forEach { add("eng-${it.config.id}") }
+                    }
+                }
+            }
         }
-        add("manga-browse")
+    }
+
+    val mangaGridState = com.hikari.app.ui.components.keptGridState(
+        "manga:$mangaTab|$typed|$genreTag|$enginePick",
+        itemKeys = mangaGridKeys,
+    )
+    // Switching between Manga and Novel resets cleanly to the top so toggling
+    // tabs never inherits a deep downward scroll offset.
+    LaunchedEffect(tabResetTick) {
+        if (tabResetTick > 0) mangaGridState.scrollToItem(0)
     }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = TvUi.gridMinFor(104)),
-        state = com.hikari.app.ui.components.keptGridState("manga:$typed|$genreTag|$enginePick|$engineKey", itemKeys = mangaGridKeys),
+        state = mangaGridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -434,20 +476,64 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     ) {
         item(key = "manga-header", span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                Text(
-                    if (wantNovel) tr("Novel") else tr("Manga"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    if (engines.isEmpty()) tr("No manga engines installed yet.")
-                    else if (progress.isEmpty() && library.isEmpty())
-                        tr("Follow a title to keep it here, and pick up where you left off.")
-                    else tr("Continue reading, your library, and your engines' own lists."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+                val premHead = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+                if (premHead) {
+                    val palHead = rememberPremiumPalette()
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palHead.pillBg)
+                                .border(1.dp, palHead.accentRim, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = palHead.accentStart,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (wantNovel) tr("Novel") else tr("Manga"),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.4).sp,
+                            )
+                            Text(
+                                if (engines.isEmpty()) tr("No manga engines installed yet.")
+                                else if (progress.isEmpty() && library.isEmpty())
+                                    tr("Follow a title to keep it here, and pick up where you left off.")
+                                else tr("Continue reading, your library, and your engines' own lists."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        if (wantNovel) tr("Novel") else tr("Manga"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (engines.isEmpty()) tr("No manga engines installed yet.")
+                        else if (progress.isEmpty() && library.isEmpty())
+                            tr("Follow a title to keep it here, and pick up where you left off.")
+                        else tr("Continue reading, your library, and your engines' own lists."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     PremiumSegmentedBar(
@@ -456,7 +542,13 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             tr("Novel"),
                         ),
                         selectedIndex = if (wantNovel) 1 else 0,
-                        onSelect = { idx -> mangaTab = if (idx == 1) "novel" else "manga" },
+                        onSelect = { idx ->
+                            val targetTab = if (idx == 1) "novel" else "manga"
+                            if (targetTab != mangaTab) {
+                                mangaTab = targetTab
+                                tabResetTick++
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -468,7 +560,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         EngineChip(
                             if (wantNovel) tr("Manga") else tr("Novel"),
                             false
-                        ) { mangaTab = if (wantNovel) "manga" else "novel" }
+                        ) {
+                            mangaTab = if (wantNovel) "manga" else "novel"
+                            tabResetTick++
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -711,39 +806,72 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
         // already live under My Stuff → Library → Manga; duplicating them
         // above the engines only pushed Browse (and its engine search) down.
 
-        item(key = "manga-browse", span = { GridItemSpan(maxLineSpan) }) {
-            MangaSection(title = tr("Browse"), count = engines.size) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassSearchField(
-                        value = engineFilter,
-                        onValueChange = { engineFilter = it },
-                        placeholder = tr("Search %s installed engines…")
-                            .replace("%s", engines.size.toString()),
-                        height = 44.dp,
+        item(key = "manga-browse-head", span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    PremiumSectionHeader(
+                        title = tr("Browse"),
+                        count = "${engines.size}",
                     )
-                    val listed = if (engineFilter.isBlank()) engines
-                    else engines.filter { it.config.name.contains(engineFilter, ignoreCase = true) }
-                    val shownEngines = if (pinned.isEmpty()) listed
-                    else listed.sortedByDescending { it.config.id in pinned }
-                    if (shownEngines.isEmpty()) {
-                        Text(
-                            tr("No installed engine matches that name."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 8.dp),
+                } else {
+                    MangaSection(title = tr("Browse"), count = engines.size) {}
+                }
+                GlassSearchField(
+                    value = engineFilter,
+                    onValueChange = { engineFilter = it },
+                    placeholder = tr("Search %s installed engines…")
+                        .replace("%s", engines.size.toString()),
+                    height = 44.dp,
+                )
+            }
+        }
+        if (shownEngines.isEmpty()) {
+            item(key = "manga-browse-empty", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    tr("No installed engine matches that name."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+        } else {
+            packs.forEach { g ->
+                if (g.size <= 1) {
+                    val p = g[0]
+                    item(key = "eng-" + p.config.id, span = { GridItemSpan(maxLineSpan) }) {
+                        EngineRow(
+                            engine = p,
+                            nav = nav,
+                            pinned = p.config.id in pinned,
+                            revealPin = pinReveal == p.config.id,
+                            onRevealPin = { pinReveal = if (pinReveal == p.config.id) null else p.config.id },
+                            onTogglePin = {
+                                val next = pinned.toMutableSet().apply {
+                                    if (!add(p.config.id)) remove(p.config.id)
+                                }
+                                pinReveal = null
+                                scope.launch {
+                                    runCatching { app.store.setPinnedMangaEngines(next) }
+                                }
+                            },
                         )
                     }
-                    var expandedPacks by remember { mutableStateOf(setOf<String>()) }
-                    val packs = remember(shownEngines) {
-                        val order = LinkedHashMap<String, MutableList<ContentProvider>>()
-                        for (p in shownEngines) {
-                            order.getOrPut(p.config.url.ifBlank { p.config.id }) { ArrayList() } += p
-                        }
-                        order.values.toList()
+                } else {
+                    val key = g[0].config.url.ifBlank { g[0].config.id }
+                    val open = key in expandedPacks
+                    item(key = "pack-$key", span = { GridItemSpan(maxLineSpan) }) {
+                        EnginePackRow(
+                            name = packDisplayName(g.map { it.config.name }),
+                            count = g.size,
+                            open = open,
+                            onToggle = {
+                                expandedPacks = if (open) expandedPacks - key else expandedPacks + key
+                            },
+                            engine = g[0],
+                        )
                     }
-                    packs.forEach { g ->
-                        if (g.size <= 1) {
-                            val p = g[0]
+                    if (open) {
+                        items(g, key = { "eng-${it.config.id}" }, span = { GridItemSpan(maxLineSpan) }) { p ->
                             EngineRow(
                                 engine = p,
                                 nav = nav,
@@ -760,38 +888,6 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                     }
                                 },
                             )
-                        } else {
-                            val key = g[0].config.url.ifBlank { g[0].config.id }
-                            val open = key in expandedPacks
-                            EnginePackRow(
-                                name = packDisplayName(g.map { it.config.name }),
-                                count = g.size,
-                                open = open,
-                                onToggle = {
-                                    expandedPacks = if (open) expandedPacks - key else expandedPacks + key
-                                },
-                                engine = g[0],
-                            )
-                            if (open) {
-                                g.forEach { p ->
-                                    EngineRow(
-                                        engine = p,
-                                        nav = nav,
-                                        pinned = p.config.id in pinned,
-                                        revealPin = pinReveal == p.config.id,
-                                        onRevealPin = { pinReveal = if (pinReveal == p.config.id) null else p.config.id },
-                                        onTogglePin = {
-                                            val next = pinned.toMutableSet().apply {
-                                                if (!add(p.config.id)) remove(p.config.id)
-                                            }
-                                            pinReveal = null
-                                            scope.launch {
-                                                runCatching { app.store.setPinnedMangaEngines(next) }
-                                            }
-                                        },
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -856,13 +952,25 @@ private fun EngineRow(
     // click lambda, and this label is needed by one.
     val popularLabel = tr("Popular")
     val latestLabel = tr("Latest")
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (prem) 18.dp else 14.dp)
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        // A pinned engine wears the accent so the top of the list explains
-        // itself: a row that floated up has to say why it is there.
-        color = if (pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        shape = cardShape,
+        color = if (prem) Color.Transparent
+        else if (pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (prem && pal != null) {
+                    Modifier
+                        .clip(cardShape)
+                        .background(if (pinned) pal.elevatedBrush else pal.cardBrush)
+                        .border(1.dp, if (pinned) SolidColor(pal.accentRim) else pal.rimBrush, cardShape)
+                        .premiumPressScale()
+                } else Modifier
+            ),
     ) {
         Row(
             Modifier
@@ -884,17 +992,30 @@ private fun EngineRow(
                         nav, providerId, name, "popular", popularLabel, catalogRawType,
                     )
                 })
-                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MangaIcon(engine.config, size = 44.dp)
+            if (prem && pal != null) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MangaIcon(engine.config, size = 36.dp)
+                }
+            } else {
+                MangaIcon(engine.config, size = 44.dp)
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         name,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -905,13 +1026,13 @@ private fun EngineRow(
                     )
                 }
                 Row(
-                    Modifier.padding(top = 6.dp),
+                    Modifier.padding(top = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    EngineAction(popularLabel) {
+                    EngineAction(popularLabel, primaryAccent = true) {
                         openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType)
                     }
-                    EngineAction(latestLabel) {
+                    EngineAction(latestLabel, primaryAccent = false) {
                         openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType)
                     }
                 }
@@ -974,31 +1095,42 @@ private fun EngineRow(
                     onClose = { siteAsk = null },
                 )
             }
-            IconButton(
-                onClick = {
-                    scope.launch {
-                        val site = withContext(Dispatchers.IO) {
-                            runCatching { webUrlChain(engine) }.getOrNull()
-                        }
-                        if (site.isNullOrBlank()) {
-                            android.widget.Toast.makeText(
-                                context,
-                                I18n.t("Couldn't determine this extension's site"),
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            val host = runCatching { java.net.URI(site).host?.lowercase() }.getOrNull()
-                            siteAsk = SiteAsk(site, host, name, providerId)
-                        }
+            val openVerifyClick = {
+                scope.launch {
+                    val site = withContext(Dispatchers.IO) {
+                        runCatching { webUrlChain(engine) }.getOrNull()
+                    }
+                    if (site.isNullOrBlank()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            I18n.t("Couldn't determine this extension's site"),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        val host = runCatching { java.net.URI(site).host?.lowercase() }.getOrNull()
+                        siteAsk = SiteAsk(site, host, name, providerId)
                     }
                 }
-            ) {
-                Icon(
-                    Icons.Filled.Public,
+                Unit
+            }
+            if (prem && pal != null) {
+                Spacer(Modifier.width(6.dp))
+                PremiumIconPill(
+                    icon = Icons.Filled.Public,
                     contentDescription = tr("Open the site to pass its Cloudflare check"),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    onClick = openVerifyClick,
+                    size = 38.dp,
+                    tint = pal.accentStart,
                 )
+            } else {
+                IconButton(onClick = openVerifyClick) {
+                    Icon(
+                        Icons.Filled.Public,
+                        contentDescription = tr("Open the site to pass its Cloudflare check"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -1059,10 +1191,23 @@ private fun EnginePackRow(
     onToggle: () -> Unit,
     engine: ContentProvider,
 ) {
+    val premPack = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val palPack = if (premPack) rememberPremiumPalette() else null
+    val packShape = RoundedCornerShape(if (premPack) 18.dp else 14.dp)
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier.fillMaxWidth(),
+        shape = packShape,
+        color = if (premPack) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (premPack && palPack != null) {
+                    Modifier
+                        .clip(packShape)
+                        .background(if (open) palPack.elevatedBrush else palPack.cardBrush)
+                        .border(1.dp, if (open) SolidColor(palPack.accentRim) else palPack.rimBrush, packShape)
+                        .premiumPressScale()
+                } else Modifier
+            ),
     ) {
         Row(
             Modifier
@@ -1147,23 +1292,37 @@ private fun openCatalog(
 }
 
 @Composable
-private fun EngineAction(label: String, onClick: () -> Unit) {
+private fun EngineAction(label: String, primaryAccent: Boolean = true, onClick: () -> Unit) {
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
-        Box(
+        Row(
             Modifier
                 .clip(RoundedCornerShape(50))
-                .background(pal.pillBg)
-                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                .background(if (primaryAccent) pal.pillBg else pal.elevatedBrush)
+                .border(
+                    1.dp,
+                    if (primaryAccent) pal.accentRim else pal.pillBorder,
+                    RoundedCornerShape(50),
+                )
                 .premiumPressScale()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            if (primaryAccent) {
+                Box(
+                    Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(pal.accentStart)
+                )
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (primaryAccent) pal.accentStart else MaterialTheme.colorScheme.onSurface,
             )
         }
         return

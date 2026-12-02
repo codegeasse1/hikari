@@ -111,6 +111,8 @@ data class PremiumPalette(
     val dockBg: Color,
     val dockBorder: Color,
     val dockHighlight: Color,
+    val sheetTop: Color,
+    val sheetBottom: Color,
     val divider: Color,
     val accentStart: Color,
     val accentEnd: Color,
@@ -124,6 +126,9 @@ data class PremiumPalette(
 
     val elevatedBrush: Brush
         get() = Brush.verticalGradient(listOf(cardElevatedTop, cardElevatedBottom))
+
+    val sheetBrush: Brush
+        get() = Brush.verticalGradient(listOf(sheetTop, sheetBottom))
 
     val rimBrush: Brush
         get() = Brush.verticalGradient(listOf(rimTop, rimBottom))
@@ -158,6 +163,8 @@ fun rememberPremiumPalette(): PremiumPalette {
                 dockBg = Color(0xF507080C),
                 dockBorder = Color.White.copy(alpha = 0.11f),
                 dockHighlight = Color.White.copy(alpha = 0.26f),
+                sheetTop = Color(0xF70C0D14),
+                sheetBottom = Color(0xFA06070B),
                 divider = Color.White.copy(alpha = 0.08f),
                 accentStart = start,
                 accentEnd = end,
@@ -170,19 +177,22 @@ fun rememberPremiumPalette(): PremiumPalette {
                 isGlass = true,
                 isLight = false,
                 canvas = Color.Transparent,
-                cardTop = Color.White.copy(alpha = 0.13f),
-                cardBottom = Color.White.copy(alpha = 0.045f),
-                cardElevatedTop = Color.White.copy(alpha = 0.18f),
-                cardElevatedBottom = Color.White.copy(alpha = 0.075f),
-                rimTop = Color.White.copy(alpha = 0.42f),
-                rimBottom = Color.White.copy(alpha = 0.10f),
-                accentRim = start.copy(alpha = 0.55f),
-                pillBg = Color.White.copy(alpha = 0.11f),
-                pillBorder = Color.White.copy(alpha = 0.20f),
-                dockBg = Color(0xCC131A33),
-                dockBorder = Color.White.copy(alpha = 0.16f),
-                dockHighlight = Color.White.copy(alpha = 0.42f),
-                divider = Color.White.copy(alpha = 0.11f),
+                // Crisp midnight-sapphire frosted glass (eliminates muddy brown wash & invisible sheets)
+                cardTop = Color(0xBC101830),
+                cardBottom = Color(0xAC090F20),
+                cardElevatedTop = Color(0xD815203E),
+                cardElevatedBottom = Color(0xCA0C1327),
+                rimTop = Color(0x52DCE8FF),
+                rimBottom = Color(0x188FA8E0),
+                accentRim = start.copy(alpha = 0.58f),
+                pillBg = Color(0xBA131D3A),
+                pillBorder = Color(0x32CFE0FF),
+                dockBg = Color(0xEA0B1124),
+                dockBorder = Color(0x2ED6E4FF),
+                dockHighlight = Color(0x66E8F0FF),
+                sheetTop = Color(0xF20D1429),
+                sheetBottom = Color(0xF7070B18),
+                divider = Color(0x1ECFE0FF),
                 accentStart = start,
                 accentEnd = end,
                 onAccent = onAcc,
@@ -206,6 +216,8 @@ fun rememberPremiumPalette(): PremiumPalette {
                 dockBg = Color(0xF6FFFFFF),
                 dockBorder = Color.Black.copy(alpha = 0.08f),
                 dockHighlight = Color.White,
+                sheetTop = Color.White,
+                sheetBottom = Color(0xFFF6F5FA),
                 divider = Color.Black.copy(alpha = 0.07f),
                 accentStart = start,
                 accentEnd = end,
@@ -230,6 +242,8 @@ fun rememberPremiumPalette(): PremiumPalette {
                 dockBg = Color(0xEA0E111B),
                 dockBorder = Color.White.copy(alpha = 0.11f),
                 dockHighlight = Color.White.copy(alpha = 0.30f),
+                sheetTop = Color(0xF5151926),
+                sheetBottom = Color(0xFA0B0D14),
                 divider = Color.White.copy(alpha = 0.085f),
                 accentStart = start,
                 accentEnd = end,

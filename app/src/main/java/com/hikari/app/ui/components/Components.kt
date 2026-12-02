@@ -243,7 +243,7 @@ private fun ShelfHeader(
         val pal = rememberPremiumPalette()
         PremiumSectionHeader(
             title = tr(title),
-            subtitle = providerName.takeIf { it.isNotBlank() }?.uppercase(),
+            subtitle = providerName.takeIf { it.isNotBlank() },
             modifier = Modifier.padding(start = 12.dp, end = 14.dp, bottom = 10.dp),
             trailing = if (onShowAll != null && showViewAll) {
                 {
@@ -575,7 +575,12 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
                 state.revealAtMs = android.os.SystemClock.uptimeMillis() + delayMs.coerceAtMost(400)
             }
             state.dir = if ((start + end) / 2f < viewPx / 2f) -1f else 1f
-            val goal = (visible / 0.9f).coerceIn(0f, 1f)
+            // Scroll floor fix: cards never turn invisible near viewport edges.
+            val goal = if (premium) {
+                if (state.seen) 1f else visible.coerceIn(0.82f, 1f)
+            } else {
+                (visible / 0.9f).coerceIn(0f, 1f)
+            }
             val snapped = when {
                 goal > 0.995f -> 1f
                 goal < 0.005f -> 0f
@@ -587,17 +592,32 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
         }
         .graphicsLayer {
             val p = shown.value.coerceIn(0f, 1f)
-            alpha = 0.04f + 0.96f * p
-            val s = if (premium) 0.84f + 0.16f * p else 0.9f + 0.1f * p
-            scaleX = s
-            scaleY = s
-            val d = (1f - p) * shiftPx * state.dir
-            if (axis == RevealAxis.Horizontal) {
-                translationX = d
-                translationY = 0f
+            if (premium) {
+                alpha = 0.82f + 0.18f * p
+                val s = 0.95f + 0.05f * p
+                scaleX = s
+                scaleY = s
+                val d = (1f - p) * (shiftPx * 0.40f) * state.dir
+                if (axis == RevealAxis.Horizontal) {
+                    translationX = d
+                    translationY = 0f
+                } else {
+                    translationY = d
+                    translationX = 0f
+                }
             } else {
-                translationY = d
-                translationX = 0f
+                alpha = 0.04f + 0.96f * p
+                val s = 0.9f + 0.1f * p
+                scaleX = s
+                scaleY = s
+                val d = (1f - p) * shiftPx * state.dir
+                if (axis == RevealAxis.Horizontal) {
+                    translationX = d
+                    translationY = 0f
+                } else {
+                    translationY = d
+                    translationX = 0f
+                }
             }
             // No renderEffect: the retired per-card blur repainted a live
             // gaussian on every scroll frame (see the doc above). The layer
@@ -1695,20 +1715,39 @@ private fun HeroImmersive(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = { onClick(item) },
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 30.dp, vertical = 9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
-                        ),
-                    ) {
-                        Text(
-                            tr("View Details"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
+                    if (isPremiumUi()) {
+                        val palHero = rememberPremiumPalette()
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(palHero.accentBrush)
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                .clickable { onClick(item) }
+                                .padding(horizontal = 30.dp, vertical = 11.dp),
+                        ) {
+                            Text(
+                                tr("View Details"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palHero.onAccent,
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { onClick(item) },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 9.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black,
+                            ),
+                        ) {
+                            Text(
+                                tr("View Details"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -1905,38 +1944,67 @@ private fun HeroImmersive2(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
+                    val premHero2 = isPremiumUi()
+                    val palHero2 = if (premHero2) rememberPremiumPalette() else null
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Button(
-                            onClick = { (onPlay ?: onClick)(item) },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 9.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black,
-                            ),
-                        ) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                tr("Play"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
+                        if (premHero2 && palHero2 != null) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palHero2.accentBrush)
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                    .clickable { (onPlay ?: onClick)(item) }
+                                    .padding(horizontal = 26.dp, vertical = 11.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = palHero2.onAccent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        tr("Play"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palHero2.onAccent,
+                                    )
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = { (onPlay ?: onClick)(item) },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 9.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black,
+                                ),
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    tr("Play"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                         if (onToggleFavorite != null && isFavorite != null) {
                             val fav = isFavorite(item)
                             Surface(
                                 onClick = { onToggleFavorite(item) },
                                 shape = androidx.compose.foundation.shape.CircleShape,
-                                color = Color.White.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                color = if (premHero2) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = if (premHero2) 0.32f else 0.5f)),
                             ) {
                                 Icon(
                                     if (fav) Icons.Filled.Check else Icons.Filled.Add,
@@ -1949,8 +2017,8 @@ private fun HeroImmersive2(
                         Surface(
                             onClick = { onClick(item) },
                             shape = androidx.compose.foundation.shape.CircleShape,
-                            color = Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                            color = if (premHero2) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (premHero2) 0.32f else 0.5f)),
                         ) {
                             Icon(
                                 Icons.Filled.Info,
@@ -3173,7 +3241,7 @@ fun GlassDialog(
                 .background(
                     when {
                         tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
-                        pal != null -> if (pal.isAmoled) Color(0xFF0A0B10) else MaterialTheme.colorScheme.surfaceContainerHigh
+                        pal != null -> Color.Transparent
                         glass.dark -> MaterialTheme.colorScheme.surfaceContainerHigh
                         else -> MaterialTheme.colorScheme.surface
                     }
@@ -3181,7 +3249,7 @@ fun GlassDialog(
                 .then(
                     when {
                         tv -> Modifier
-                        pal != null -> Modifier.background(pal.elevatedBrush)
+                        pal != null -> Modifier.background(pal.sheetBrush)
                         else -> Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
                     }
                 )
@@ -3253,7 +3321,7 @@ fun GlassDialog(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = a }
-                .background(Color.Black.copy(alpha = 0.62f * a))
+                .background(Color.Black.copy(alpha = (if (premium) 0.72f else 0.62f) * a))
                 .then(if (tv) Modifier.focusProperties { canFocus = false } else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

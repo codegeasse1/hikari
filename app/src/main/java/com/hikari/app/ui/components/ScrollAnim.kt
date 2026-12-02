@@ -27,23 +27,13 @@ import com.hikari.app.tv.TvMode
  */
 @Composable
 fun Modifier.hikariWobble(): Modifier {
-    // TV FIX: never apply the rubber-band wobble on a television.
-    // The wobble translates (and clips) the layout it is attached to - on the app's root
-    // that is the WHOLE app including the side rail. With a D-pad, scrolling is driven by
-    // focus (bring-into-view), which reports leftover scroll to onPostScroll but never ends
-    // with a fling, so the spring-back never ran and the app stayed shifted/cropped
-    // (rail cut off, black band, content cut at the edges). A remote has no rubber-band
-    // gesture anyway, so on TV this is a plain no-op.
-    if (TvMode.current()) return this
+    // TV + Premium UI: skip the root rubber-band translation/clip wrapper so
+    // scroll inertia stays 120Hz buttery with zero edge distortion or snap lag.
+    if (TvMode.current() || com.hikari.app.ui.premium.isPremiumUi()) return this
 
-    val premium = com.hikari.app.ui.premium.isPremiumUi()
-    val maxTravel = if (premium) 48f else 36f
-    val factor = if (premium) 0.34f else 0.30f
-    val settleSpec = if (premium) {
-        spring<Float>(dampingRatio = 0.68f, stiffness = 240f)
-    } else {
-        spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
-    }
+    val maxTravel = 36f
+    val factor = 0.30f
+    val settleSpec = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
     var rawY by remember { mutableFloatStateOf(0f) }
     var rawX by remember { mutableFloatStateOf(0f) }
     val settleY = remember { Animatable(0f) }

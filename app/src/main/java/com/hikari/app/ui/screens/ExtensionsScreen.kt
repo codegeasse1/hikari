@@ -7040,7 +7040,7 @@ private fun RepoPluginsView(
                                     RepoKind.ANYMEX -> "extension"
             RepoKind.CS3 -> "plugin"
         }
-        if (isPremiumUi() && !tvRepoPage) {
+        if (premRepoCmd && !tvRepoPage) {
             PremiumSubPageHeader(
                 title = repo.name,
                 subtitle = repo.description.takeIf { it.isNotBlank() },
@@ -7235,7 +7235,7 @@ private fun RepoPluginsView(
                 bottom = LocalTaskbarInset.current + 24.dp,
             )
         ) {
-            if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
+            if (isPremiumUi() && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
                 item(key = "prem-repo-cmdbar") {
                     Row(
                         Modifier

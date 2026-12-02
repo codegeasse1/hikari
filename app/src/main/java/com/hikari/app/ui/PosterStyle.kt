@@ -701,11 +701,12 @@ fun PosterArt(
                 )
             }
             if (badges.isNotEmpty()) {
-                Column(
+                Row(
                     modifier = Modifier
                         .align(badgeAlignment)
                         .padding(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     badges.forEach { label ->
                         PosterTag(text = label)
@@ -761,11 +762,17 @@ fun PosterArt(
 
 @Composable
 fun PosterTag(text: String, modifier: Modifier = Modifier) {
+    val prem = isPremiumUi()
+    val shape = RoundedCornerShape(if (prem) 7.dp else 5.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(Color.Black.copy(alpha = 0.66f))
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .clip(shape)
+            .background(Color.Black.copy(alpha = if (prem) 0.78f else 0.66f))
+            .then(
+                if (prem) Modifier.border(0.6.dp, Color.White.copy(alpha = 0.20f), shape)
+                else Modifier
+            )
+            .padding(horizontal = if (prem) 6.dp else 4.dp, vertical = if (prem) 2.dp else 1.dp),
     ) {
         Text(
             text,

@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -5239,8 +5240,14 @@ fun DetailScreen(
                             )
                         }
                         if (m?.year != null) {
+                            val premMeta = !isTvLayout && isPremiumUi()
+                            val metaLine = if (premMeta && extras?.details?.year != null) {
+                                m.type.name.lowercase().replaceFirstChar { it.uppercase() }
+                            } else {
+                                "${m.year}  ·  ${m.type.name.lowercase()}"
+                            }
                             Text(
-                                "${m.year}  ·  ${m.type.name.lowercase()}",
+                                metaLine,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp)
@@ -6191,7 +6198,52 @@ fun DetailScreen(
     }
     }
 
-    if (headerProgress > 0.6f) {
+    if (!isTvLayout && isPremiumUi()) {
+        if (headerProgress > 0.52f) {
+            val palTop = rememberPremiumPalette()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(palTop.sheetBrush)
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(56.dp)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    PremiumIconPill(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        onClick = { nav.popBackStack() },
+                        size = 38.dp,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                    if (heroLogoEff.isNullOrBlank()) {
+                        Text(
+                            m?.title ?: title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 52.dp),
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(0.75.dp)
+                        .background(palTop.divider)
+                )
+            }
+        }
+    } else if (headerProgress > 0.6f) {
         IconButton(
             onClick = { nav.popBackStack() },
             modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
@@ -6315,7 +6367,7 @@ fun DetailScreen(
         val palSheet = if (premSheet) rememberPremiumPalette() else null
         ModalBottomSheet(
             onDismissRequest = { shelfSheet = null },
-            containerColor = if (premSheet && palSheet != null) palSheet.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = if (premSheet && palSheet != null) palSheet.sheetBottom else MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(topStart = if (premSheet) 28.dp else 20.dp, topEnd = if (premSheet) 28.dp else 20.dp),
         ) {
@@ -6373,7 +6425,7 @@ fun DetailScreen(
                     vm.abandonLiveSearch(sessionId, m, selectedEp)
                 }
             },
-            containerColor = if (premSrv && palSrv != null) palSrv.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = if (premSrv && palSrv != null) palSrv.sheetBottom else MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(topStart = if (premSrv) 28.dp else 20.dp, topEnd = if (premSrv) 28.dp else 20.dp),
         ) {
@@ -7708,12 +7760,35 @@ private fun Hero(
                 )
             }
             }
-            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                    tint = Color.White,
-                )
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(14.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .premiumPressScale()
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = Color.White,
+                    )
+                }
             }
         }
 
@@ -7814,6 +7889,14 @@ private fun ProductionRow(
     companies: List<CompanyRef>,
     onClick: (CompanyRef) -> Unit,
 ) {
+    val keyed = companies
+        .filter {
+            it.name.isNotBlank() &&
+                !it.name.equals("about:blank", ignoreCase = true) &&
+                !it.logoUrl.orEmpty().contains("about:blank", ignoreCase = true)
+        }
+        .distinctBy { (if (it.isNetwork) "n" else "c") + "|" + it.id }
+    if (keyed.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.padding(top = 12.dp)) {
@@ -7827,7 +7910,6 @@ private fun ProductionRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val keyed = companies.distinctBy { (if (it.isNetwork) "n" else "c") + "|" + it.id }
             items(keyed, key = { (if (it.isNetwork) "n" else "c") + "|" + it.id }) { c ->
                 Column(
                     Modifier
@@ -7885,18 +7967,21 @@ private fun CompanyLogoTile(
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val key = logoUrl.orEmpty().ifBlank { "name|" + name }
+    val validLogoUrl = logoUrl?.takeIf {
+        it.isNotBlank() && !it.contains("about:blank", ignoreCase = true)
+    }
+    val key = validLogoUrl.orEmpty().ifBlank { "name|" + name }
     val memory = remember(key) { CompanyLogoCache.get(key) }
     var art by remember(key) { mutableStateOf(memory?.first) }
     var light by remember(key) { mutableStateOf(memory?.second) }
 
     LaunchedEffect(key) {
-        if (art != null || logoUrl.isNullOrBlank()) return@LaunchedEffect
+        if (art != null || validLogoUrl.isNullOrBlank()) return@LaunchedEffect
         val drawable = runCatching {
             withContext(Dispatchers.IO) {
                 coil.Coil.imageLoader(context).execute(
                     coil.request.ImageRequest.Builder(context)
-                        .data(logoUrl)
+                        .data(validLogoUrl)
                         .allowHardware(false)
                         .build()
                 ).drawable
@@ -7928,13 +8013,13 @@ private fun CompanyLogoTile(
         return
     }
 
-    // The plate: off-white behind a dark logo, near-black behind a light one.
-    val plate = if (light == true) Color(0xFF12151C) else Color(0xFFF2F3F7)
+    // Softened cool-mist plate behind dark logos, near-black behind light logos.
+    val plate = if (light == true) Color(0xFF12151C) else Color(0xFFE7ECF5)
     Box(
         modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(plate)
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(8.dp)),
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -8060,7 +8145,27 @@ private fun ShelfRow(
                 modifier = Modifier.weight(1f)
             )
             if (onShowAll != null && shelf.isNotEmpty()) {
-                TextButton(onClick = onShowAll) { Text(tr("Show all")) }
+                if (isPremiumUi()) {
+                    val palShelf = rememberPremiumPalette()
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palShelf.pillBg)
+                            .border(1.dp, palShelf.pillBorder, RoundedCornerShape(50))
+                            .clickable(onClick = onShowAll)
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            tr("Show all"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palShelf.accentStart,
+                        )
+                    }
+                } else {
+                    TextButton(onClick = onShowAll) { Text(tr("Show all")) }
+                }
             }
         }
         LazyRow(

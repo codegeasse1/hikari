@@ -108,10 +108,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import com.hikari.app.ui.components.HeroScope
 import com.hikari.app.ui.components.LocalHeroSharedScope
+import com.hikari.app.ui.components.WithoutPlatformOverscroll
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -1018,6 +1023,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         }
     }
 
+    WithoutPlatformOverscroll {
     Box(Modifier.fillMaxSize().nestedScroll(barScroll).hikariWobble().padding(tvEdge).then(mouseDrive).then(tvRepeatGuard)) {
         // The page backdrop, drawn here rather than by the Scaffold so the
         // translucent cards have something to be glass OVER (the Scaffold below
@@ -1056,9 +1062,9 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        androidx.compose.ui.graphics.lerp(Color(0xFF130E24), accent, 0.32f),
-                                        androidx.compose.ui.graphics.lerp(Color(0xFF131932), accent, 0.14f),
-                                        Color(0xFF090C18),
+                                        androidx.compose.ui.graphics.lerp(Color(0xFF0A1128), Color(0xFF1A3670), 0.28f),
+                                        androidx.compose.ui.graphics.lerp(Color(0xFF0C1530), Color(0xFF142856), 0.18f),
+                                        Color(0xFF050814),
                                     ),
                                     start = Offset.Zero,
                                     end = Offset.Infinite,
@@ -1066,10 +1072,10 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                             )
                     )
                     com.hikari.app.ui.premium.PremiumBackdrop(
-                        accent = accent,
-                        secondary = scheme.tertiary,
+                        accent = Color(0xFF4D7FFF),
+                        secondary = Color(0xFF28C8E8),
                         dark = true,
-                        strengthScale = 1.15f,
+                        strengthScale = 0.72f,
                     )
                 }
                 HikariThemeMode.DARK -> {
@@ -1282,6 +1288,20 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             } }
             composable(
                 route = Routes.MANGA_DETAIL,
+                enterTransition = {
+                    if (premiumUi) {
+                        fadeIn(tween(260, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut)) +
+                            scaleIn(tween(340, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut), initialScale = 0.90f) +
+                            slideInVertically(tween(340, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut)) { it / 10 }
+                    } else null
+                },
+                popExitTransition = {
+                    if (premiumUi) {
+                        fadeOut(tween(240, easing = com.hikari.app.ui.premium.PremiumMotion.EaseInOut)) +
+                            scaleOut(tween(280, easing = com.hikari.app.ui.premium.PremiumMotion.ModalOut), targetScale = 0.88f) +
+                            slideOutVertically(tween(280, easing = com.hikari.app.ui.premium.PremiumMotion.ModalOut)) { it / 8 }
+                    } else null
+                },
                 arguments = listOf(
                     navArgument("providerId") { type = NavType.StringType },
                     navArgument("url") { type = NavType.StringType },
@@ -1419,6 +1439,20 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             } }
             composable(
                 route = Routes.DETAIL,
+                enterTransition = {
+                    if (premiumUi) {
+                        fadeIn(tween(260, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut)) +
+                            scaleIn(tween(340, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut), initialScale = 0.90f) +
+                            slideInVertically(tween(340, easing = com.hikari.app.ui.premium.PremiumMotion.EaseOut)) { it / 10 }
+                    } else null
+                },
+                popExitTransition = {
+                    if (premiumUi) {
+                        fadeOut(tween(240, easing = com.hikari.app.ui.premium.PremiumMotion.EaseInOut)) +
+                            scaleOut(tween(280, easing = com.hikari.app.ui.premium.PremiumMotion.ModalOut), targetScale = 0.88f) +
+                            slideOutVertically(tween(280, easing = com.hikari.app.ui.premium.PremiumMotion.ModalOut)) { it / 8 }
+                    } else null
+                },
                 arguments = listOf(
                     navArgument("providerId") { type = NavType.StringType },
                     navArgument("type") { type = NavType.StringType },
@@ -1512,5 +1546,6 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             com.hikari.app.music.ProviderDrawer()
         }
         TvMouseCursorOverlay()
+    }
     }
 }
