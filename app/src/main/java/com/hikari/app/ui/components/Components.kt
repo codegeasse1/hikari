@@ -1,4 +1,5 @@
 package com.hikari.app.ui.components
+import com.hikari.app.ui.premium.premiumAppear
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -461,7 +462,10 @@ private class RevealState {
 fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
     val ctx = LocalContext.current
     ScrollReveal.ensureLoaded(ctx)
-    if (!ScrollReveal.enabled) return@composed this
+    // Premium UI always plays the scroll reveal (with a bigger, springier
+    // travel) — it is part of the look, not an optional extra.
+    val premium = com.hikari.app.ui.premium.isPremiumUi()
+    if (!ScrollReveal.enabled && !premium) return@composed this
     val animatorOff = remember {
         runCatching {
             android.provider.Settings.Global.getFloat(
@@ -473,7 +477,7 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
     if (animatorOff) return@composed this
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-    val shiftPx = remember(density) { with(density) { 20.dp.toPx() } }
+    val shiftPx = remember(density, premium) { with(density) { (if (premium) 34 else 20).dp.toPx() } }
     val viewPx = remember(density, axis, configuration.screenWidthDp, configuration.screenHeightDp) {
         val dp = if (axis == RevealAxis.Horizontal) {
             configuration.screenWidthDp
@@ -493,7 +497,7 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
             val stiffness = 430f - state.col.coerceIn(0, 4) * 45f
             shown.animateTo(
                 goal,
-                androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = stiffness),
+                androidx.compose.animation.core.spring<Float>(dampingRatio = if (premium) 0.78f else 1f, stiffness = stiffness),
             )
         }
     }
@@ -541,7 +545,7 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
         .graphicsLayer {
             val p = shown.value.coerceIn(0f, 1f)
             alpha = 0.04f + 0.96f * p
-            val s = 0.9f + 0.1f * p
+            val s = if (premium) 0.84f + 0.16f * p else 0.9f + 0.1f * p
             scaleX = s
             scaleY = s
             val d = (1f - p) * shiftPx * state.dir
@@ -2875,10 +2879,18 @@ fun GlassCard(
 ) {
     val glass = rememberGlassTokens()
     val tv = TvMode.current()
+    // Premium UI: rounder cards that rise into place when they appear.
+    val premium = com.hikari.app.ui.premium.isPremiumUi()
+    val shape = if (premium && shape == GlassShape) {
+        RoundedCornerShape(com.hikari.app.ui.premium.PremiumCardRadius)
+    } else {
+        shape
+    }
     val cardShape = if (tv) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge) else shape
     Column(
         modifier
             .fillMaxWidth()
+            .premiumAppear()
             .then(if (glass.dark || tv) Modifier else Modifier.shadow(3.dp, shape, clip = false))
             .clip(cardShape)
             // A whisper of white at the top falling to half of that at the

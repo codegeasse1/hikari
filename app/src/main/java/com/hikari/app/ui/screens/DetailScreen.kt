@@ -6024,6 +6024,7 @@ fun DetailScreen(
                         } else {
                             pageEps.forEachIndexed { index, ep ->
                                 item(key = "ep-$index") {
+                                    com.hikari.app.ui.premium.PremiumItem {
                                     EpisodeRow(
                                         ep,
                                         fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
@@ -6039,6 +6040,7 @@ fun DetailScreen(
                                         watchState = epWatchState(ep),
                                         onMarkEpisode = { w -> writeMark(ep, w) },
                                     )
+                                    }
                                 }
                             }
                         }

@@ -6031,7 +6031,9 @@ private fun SourceLanguageDialog(
                                 SourceLangHeaderRow(group = group, onToggleProvider = onToggleProvider)
                             }
                             items(group.members, key = { "dlgsrc-" + group.code + "-" + it.config.id }) { p ->
+                                com.hikari.app.ui.premium.PremiumItem {
                                 SourceLangSourceRow(p = p, onToggleProvider = onToggleProvider)
+                                }  // PremiumItem
                             }
                         }
                     }
@@ -6228,6 +6230,7 @@ private fun LazyListScope.extensionsSearchItems(
             )
         }
         items(installedRecords, key = { "inst-" + it.key }) { pack ->
+            com.hikari.app.ui.premium.PremiumItem {
             ProviderRecordRow(
                 pack = pack,
                 statusFor = { p -> pluginStatus(p) },
@@ -6240,6 +6243,7 @@ private fun LazyListScope.extensionsSearchItems(
                 },
                 reinstallFor = reinstallFor,
             )
+            }  // PremiumItem
         }
     }
 
@@ -6290,6 +6294,7 @@ private fun LazyListScope.extensionsSearchItems(
         } else {
         item { SectionHeader("Repos · ${pluginMatches.size}") }
         items(pluginMatches, key = { "plug-" + it.first.url + "|" + it.second.url }, contentType = { "plug" }) { match ->
+            com.hikari.app.ui.premium.PremiumItem {
             val repo = match.first
             val p = match.second
             Column(
@@ -6341,6 +6346,7 @@ private fun LazyListScope.extensionsSearchItems(
                     onInstallJs = jsTwin?.let { t -> { onInstallPlugin(t.second, t.first.kind) } },
                 )
             }
+            }  // PremiumItem
         }
         }
     }
@@ -6358,6 +6364,7 @@ private fun LazyListScope.repoStatusItems(
 ) {
     item { SectionHeader("Repos loading · ${repos.size}") }
     items(repos, key = { "pending-" + it.url }) { repo ->
+        com.hikari.app.ui.premium.PremiumItem {
         val state = repoState[repo.url]
         val err = state?.error
         Row(
@@ -6398,6 +6405,7 @@ private fun LazyListScope.repoStatusItems(
                 )
             }
         }
+        }  // PremiumItem
     }
 }
 
@@ -6880,6 +6888,7 @@ private fun RepoPluginsView(
                         }
                     } else {
                         items(distinctEntries, key = { it.key }, contentType = { if (it is RepoListEntry.Head) "head" else "plug" }) { entry ->
+                            com.hikari.app.ui.premium.PremiumItem {
                     when (entry) {
                         is RepoListEntry.Head -> RepoGroupHeader(entry.title, entry.count)
                         is RepoListEntry.Row -> {
@@ -6908,6 +6917,7 @@ private fun RepoPluginsView(
                                 kind = repo.kind,
                                 repoUrl = repo.url,
                             )
+                            }  // PremiumItem
                         }
                     }
                 }
@@ -8614,6 +8624,7 @@ private fun SourceFolderView(
                     onRemoveRepo = onRemoveRepo,
                 )
                 items(scriptProviders, key = { "script-" + it.config.id }) { p ->
+                    com.hikari.app.ui.premium.PremiumItem {
                     ProviderCard(
                         p = p,
                         onVerify = rememberVerifyAction(p),
@@ -8622,6 +8633,7 @@ private fun SourceFolderView(
                         onDelete = { onDeleteProvider(p.config.id) },
                         onSettings = { onOpenSettings(p) }
                     )
+                    }  // PremiumItem
                 }
             } else if (kind != null) {
                 if (folderRepos.isEmpty()) {
@@ -8661,6 +8673,7 @@ private fun SourceFolderView(
                     }
                 }
                 items(iptvProviders.distinctBy { it.config.id }, key = { "iptv-" + it.config.id }) { p ->
+                    com.hikari.app.ui.premium.PremiumItem {
                     ProviderCard(
                         p = p,
                         onVerify = rememberVerifyAction(p),
@@ -8669,6 +8682,7 @@ private fun SourceFolderView(
                         onDelete = { onDeleteProvider(p.config.id) },
                         onSettings = { onOpenSettings(p) }
                     )
+                    }  // PremiumItem
                 }
             } else {
                 if (stremioProviders.isEmpty()) {
@@ -8684,6 +8698,7 @@ private fun SourceFolderView(
         // The same repo can be installed twice, and two identical Lazy keys are a
         // crash in Compose rather than a warning.
         items(stremioProviders.distinctBy { it.config.id }, key = { "addon-" + it.config.id }) { p ->
+            com.hikari.app.ui.premium.PremiumItem {
                     ProviderCard(
                         p = p,
                         onVerify = rememberVerifyAction(p),
@@ -8694,6 +8709,7 @@ private fun SourceFolderView(
                     )
                 }
             }
+            }  // PremiumItem
         }
         AddRepoButton(
             label = when (folder) {
@@ -9026,6 +9042,7 @@ private fun SourcesOverviewView(
             // LazyColumn must never share a key space; the search list has
             // always prefixed its keys this way ("inst-", "plug-", "pending-").
             items(stremioProviders.distinctBy { it.config.id }, key = { "addon-" + it.config.id }) { p ->
+                com.hikari.app.ui.premium.PremiumItem {
                 ProviderCard(
                     p = p,
                     onVerify = rememberVerifyAction(p),
@@ -9034,6 +9051,7 @@ private fun SourcesOverviewView(
                     onDelete = { onDeleteProvider(p.config.id) },
                     onSettings = { onOpenSettings(p) }
                 )
+                }  // PremiumItem
             }
             item {
                 val missingHere = installedPacks.count { rec -> rec.members.any { isMissingFile(it) } }
@@ -9071,6 +9089,7 @@ private fun SourcesOverviewView(
                 }
             }
             items(installedPacks, key = { "inst-" + it.key }) { pack ->
+                com.hikari.app.ui.premium.PremiumItem {
                 ProviderRecordRow(
                     pack = pack,
                     statusFor = { p -> pluginStatus(p) },
@@ -9085,6 +9104,7 @@ private fun SourcesOverviewView(
                     },
                     reinstallFor = reinstallFor,
                 )
+                }  // PremiumItem
             }
         }
     }
@@ -9102,6 +9122,7 @@ private fun LazyListScope.repoPairItems(
 ) {
     if (!tv) {
         items(repos, key = { "repo-" + it.url }) { repo ->
+            com.hikari.app.ui.premium.PremiumItem {
             RepoCard(
                 repo = repo,
                 pluginCount = (pluginsByRepo[repo.url] ?: emptyList()).size,
@@ -9110,6 +9131,7 @@ private fun LazyListScope.repoPairItems(
                 onRefresh = { onRefreshRepo(repo) },
                 onRemoveRepo = { onRemoveRepo(repo.url) }
             )
+            }  // PremiumItem
         }
         return
     }
@@ -9523,6 +9545,7 @@ private fun InstalledExtensionsView(
                 }
             }
             items(packs, key = { "inst-" + it.key }) { pack ->
+                com.hikari.app.ui.premium.PremiumItem {
                 ProviderRecordRow(
                     pack = pack,
                     statusFor = { p -> pluginStatus(p) },
@@ -9537,6 +9560,7 @@ private fun InstalledExtensionsView(
                     onTest = { p -> onTest(p.config.id) },
                     reinstallFor = reinstallFor,
                 )
+                }  // PremiumItem
             }
         }
     }

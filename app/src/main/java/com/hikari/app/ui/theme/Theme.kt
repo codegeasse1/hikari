@@ -1,6 +1,7 @@
 package com.hikari.app.ui.theme
 
 import android.util.DisplayMetrics
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -181,21 +182,45 @@ fun HikariTheme(
     // already works this way), and the real colour is kept in
     // LocalPageScrim for the darkness layer that sits over the picture.
     val hasPicture = com.hikari.app.ui.CustomBackground.image != null
-    val shownScheme = if (hasPicture) {
-        scheme.copy(background = scheme.background.copy(alpha = 0f))
+    // Settings → Appearance & Theme → Premium UI. Re-skins the whole app from
+    // here (colours, shapes, type, press feedback); never on a television,
+    // which has its own layout.
+    com.hikari.app.ui.premium.PremiumUi.ensureLoaded(context)
+    val premium = com.hikari.app.ui.premium.PremiumUi.enabled &&
+        !com.hikari.app.tv.TvMode.current()
+    val baseScheme = if (premium) {
+        com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid)
     } else {
         scheme
     }
+    val shownScheme = if (hasPicture) {
+        baseScheme.copy(background = baseScheme.background.copy(alpha = 0f))
+    } else {
+        baseScheme
+    }
     CompositionLocalProvider(
         LocalDensity provides density,
-        LocalContentColor provides scheme.onBackground,
-        com.hikari.app.ui.LocalPageScrim provides scheme.background,
+        LocalContentColor provides baseScheme.onBackground,
+        com.hikari.app.ui.LocalPageScrim provides baseScheme.background,
+        com.hikari.app.ui.premium.LocalPremiumUi provides premium,
     ) {
         MaterialTheme(
             colorScheme = shownScheme,
-            typography = typographyWith(fontFamily),
-            shapes = HikariShapes,
-            content = content,
-        )
+            typography = typographyWith(fontFamily).let {
+                if (premium) com.hikari.app.ui.premium.premiumTypography(it) else it
+            },
+            shapes = if (premium) com.hikari.app.ui.premium.PremiumShapes else HikariShapes,
+        ) {
+            // Inside MaterialTheme on purpose: Material 3 installs its own ripple
+            // as LocalIndication, and this has to be the one that wins.
+            if (premium) {
+                CompositionLocalProvider(
+                    LocalIndication provides com.hikari.app.ui.premium.PremiumIndication,
+                    content = content,
+                )
+            } else {
+                content()
+            }
+        }
     }
 }

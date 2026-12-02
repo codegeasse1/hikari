@@ -107,6 +107,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -875,6 +876,8 @@ val BottomTabs = listOf(
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
+    // Settings → Appearance & Theme → Premium UI (see ui/premium/PremiumUi.kt).
+    val premiumUi = com.hikari.app.ui.premium.isPremiumUi()
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
@@ -1032,7 +1035,16 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         val scheme = MaterialTheme.colorScheme
         val accent = scheme.primary
         Box(Modifier.fillMaxSize().background(scheme.background))
-        when (HikariThemeMode.fromKey(themeKey)) {
+        if (premiumUi) {
+            // Premium UI: the slow animated aurora replaces the theme's static
+            // backdrop (Glass gradient / Dark top-glow) on every page.
+            com.hikari.app.ui.premium.PremiumBackdrop(
+                accent = accent,
+                secondary = scheme.tertiary,
+                dark = scheme.onBackground.luminance() > 0.5f,
+            )
+        }
+        when (if (premiumUi) null else HikariThemeMode.fromKey(themeKey)) {
             HikariThemeMode.GLASS -> {
                 Box(
                     Modifier
@@ -1119,7 +1131,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                     val navBarBottom = with(LocalDensity.current) {
                         WindowInsets.navigationBars.getBottom(this).toDp()
                     }
-                    BarMetrics.inset(navStyle) + navBarBottom
+                    (if (premiumUi) PremiumBarInset else BarMetrics.inset(navStyle)) + navBarBottom
                 } else 0.dp
             ) {
                 SharedTransitionLayout {
@@ -1130,10 +1142,22 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                 NavHost(
                     navController = nav,
                     startDestination = Routes.HOME,
-                    enterTransition = { fadeIn(tween(280)) + slideInHorizontally(tween(280)) { it / 4 } },
-                    exitTransition = { fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { -it / 4 } },
-                    popEnterTransition = { fadeIn(tween(280)) + slideInHorizontally(tween(280)) { -it / 4 } },
-                    popExitTransition = { fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { it / 4 } },
+                    enterTransition = {
+                        if (premiumUi) premiumEnter()
+                        else fadeIn(tween(280)) + slideInHorizontally(tween(280)) { it / 4 }
+                    },
+                    exitTransition = {
+                        if (premiumUi) premiumExit()
+                        else fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { -it / 4 }
+                    },
+                    popEnterTransition = {
+                        if (premiumUi) premiumPopEnter()
+                        else fadeIn(tween(280)) + slideInHorizontally(tween(280)) { -it / 4 }
+                    },
+                    popExitTransition = {
+                        if (premiumUi) premiumPopExit()
+                        else fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { it / 4 }
+                    },
                     modifier = Modifier
                         .padding(padding)
                         // A page with no bottom bar (a detail page, a grid)
@@ -1385,15 +1409,26 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             com.hikari.app.music.TvMusicRoot(startPad = TvUi.railWidth() + 24.dp)
         }
         if (showBar && !isTv) {
-            AppBottomBar(
-                currentRoute = tabRoute,
-                hidden = visibleTabs,
-                navStyle = navStyle,
-                expanded = barExpanded,
-                showLabels = showTabLabels,
-                onNavigate = { route -> Routes.navigateTab(nav, route) },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            if (premiumUi) {
+                PremiumBottomBar(
+                    currentRoute = tabRoute,
+                    hidden = visibleTabs,
+                    expanded = barExpanded,
+                    showLabels = showTabLabels,
+                    onNavigate = { route -> Routes.navigateTab(nav, route) },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            } else {
+                AppBottomBar(
+                    currentRoute = tabRoute,
+                    hidden = visibleTabs,
+                    navStyle = navStyle,
+                    expanded = barExpanded,
+                    showLabels = showTabLabels,
+                    onNavigate = { route -> Routes.navigateTab(nav, route) },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
         // The rail steps out of the way only while the full-screen music player is open.
         if (isTv && (showBar || tvMusicOn) && !tvMusicPlayerOpen) {

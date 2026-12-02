@@ -240,6 +240,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hikari.app.tv.tvAdjust
 import com.hikari.app.tv.tvToggle
+import androidx.compose.material.icons.filled.AutoAwesome
 import com.hikari.app.tv.tvTextFieldKeys
 import com.hikari.app.tv.tvPress
 
@@ -940,6 +941,9 @@ fun SettingsScreen(nav: NavHostController) {
                 SettingsFolder.APPEARANCE -> {
                     item { SettingsCard(top = 2.dp) { LanguageCard(app, appLanguage) } }
                     item { SettingsCard { TmdbLanguageCard(app, appLanguage) } }
+                    if (!isTv) {
+                        item { SettingsCard { PremiumUiCard() } }
+                    }
                     item {
                         SettingsCard {
                             Box {
@@ -1834,6 +1838,49 @@ private fun ContinueWatchingCard(
                 // see [Modifier.tvToggle].
                 modifier = Modifier.tvToggle(!hideContinue) { show ->
                     scope.launch { app.store.setHideContinue(!show) }
+                },
+            )
+        }
+    }
+}
+
+/** Settings → Appearance & Theme → Premium UI: one switch that re-skins every
+ *  screen (colours, shapes, type, touch feedback, page transitions, taskbar,
+ *  scroll motion). See ui/premium/PremiumUi.kt. Applies instantly. */
+@Composable
+private fun PremiumUiCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    com.hikari.app.ui.premium.PremiumUi.ensureLoaded(context)
+    val on = com.hikari.app.ui.premium.PremiumUi.enabled
+    Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SettingsThemeTile(androidx.compose.material.icons.Icons.Filled.AutoAwesome, "premium-ui", 44.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr("Premium UI"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(4.dp))
+                if (helpShown()) {
+                    Text(
+                        tr(
+                            "A completely new look for the whole app: deeper glass surfaces, " +
+                                "rounder cards, a floating taskbar and smooth animation on every " +
+                                "page change, tap and scroll. All your options stay as they are."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = on,
+                onCheckedChange = { com.hikari.app.ui.premium.PremiumUi.setEnabled(context, it) },
+                modifier = Modifier.tvToggle(on) { v ->
+                    com.hikari.app.ui.premium.PremiumUi.setEnabled(context, v)
                 },
             )
         }

@@ -1,3 +1,15 @@
+## Premium UI (new option)
+
+Settings → Appearance & Theme → **Premium UI** (off by default; phone/tablet only).
+One switch that re-skins every screen at the root, so all existing options keep working:
+
+- Theme layer: deeper canvas, accent-tinted surfaces, rounder shapes, heavier headings (`ui/premium/PremiumUi.kt`, wired in `ui/theme/Theme.kt` and `Glass.kt`).
+- Touch: every click in the app springs down with a soft light wash (`PremiumIndication`).
+- Backdrop: slow animated aurora behind every page (`PremiumBackdrop`, drawn in `AppRoot`).
+- Navigation: depth transitions for push/back, fade-through between tabs (`ui/navigation/PremiumNav.kt`).
+- Taskbar: floating glass capsule whose selected tab morphs into a labelled accent pill (`PremiumBottomBar`).
+- Scroll: poster rows/grids use a bigger springy reveal; glass cards, Extensions lists and episode rows rise into place (`premiumAppear`, `PremiumItem`).
+
 ## 0.12.164
 
  - Added a Translate subtitle button in the player's Subtitles menu  it takes any available subtitle (server  addon internet or file) in any language translates it with Google Translate into the language you choose  and adds it with the same timing and switches it on

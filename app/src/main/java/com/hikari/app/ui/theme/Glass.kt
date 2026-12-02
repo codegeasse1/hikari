@@ -28,8 +28,29 @@ data class GlassTokens(
 @Composable
 fun rememberGlassTokens(): GlassTokens {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return remember(dark) {
-        if (dark) {
+    val premium = com.hikari.app.ui.premium.isPremiumUi()
+    return remember(dark, premium) {
+        if (premium && dark) {
+            // Premium: a touch more light in the glass and a brighter rim, so
+            // every card reads as a lit pane rather than a flat tile.
+            GlassTokens(
+                fillTop = Color.White.copy(alpha = 0.105f),
+                fillBottom = Color.White.copy(alpha = 0.040f),
+                border = Color.White.copy(alpha = 0.10f),
+                dark = true,
+                highlight = Color.White.copy(alpha = 0.34f),
+                borderStrong = Color.White.copy(alpha = 0.24f),
+            )
+        } else if (premium) {
+            GlassTokens(
+                fillTop = Color.White,
+                fillBottom = Color(0xFFFBFAFE),
+                border = Color.Black.copy(alpha = 0.06f),
+                dark = false,
+                highlight = Color.White,
+                borderStrong = Color.Black.copy(alpha = 0.14f),
+            )
+        } else if (dark) {
             GlassTokens(
                 fillTop = Color.White.copy(alpha = 0.080f),
                 fillBottom = Color.White.copy(alpha = 0.038f),
