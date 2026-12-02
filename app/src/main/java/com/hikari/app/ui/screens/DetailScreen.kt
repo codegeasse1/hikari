@@ -8943,7 +8943,7 @@ private fun EpisodePosterCard(
                 )
                 .border(
                     1.dp,
-                    if (premEp && palEp != null && !glass) palEp.rimBrush else tokens.border,
+                    if (premEp && palEp != null && !glass) palEp.rimBrush else SolidColor(tokens.border),
                     shape,
                 )
                 .padding((8f * s).dp)
@@ -9173,7 +9173,7 @@ private fun EpisodeBigCard(
                 )
                 .border(
                     1.dp,
-                    if (premBig && palBig != null && !glass) palBig.rimBrush else tokens.border,
+                    if (premBig && palBig != null && !glass) palBig.rimBrush else SolidColor(tokens.border),
                     shape,
                 )
                 .padding((9f * s).dp)
@@ -9465,7 +9465,7 @@ private fun EpisodeRow(
                 )
                 .border(
                     1.dp,
-                    if (premRow && palRow != null && !glass) palRow.rimBrush else tokens.border,
+                    if (premRow && palRow != null && !glass) palRow.rimBrush else SolidColor(tokens.border),
                     shape,
                 )
         } else {

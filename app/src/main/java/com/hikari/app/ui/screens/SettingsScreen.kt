@@ -881,6 +881,7 @@ fun SettingsScreen(nav: NavHostController) {
     val tvTopFolders = remember(isTv) {
         SettingsFolder.entries.filter { it.parent == null && (!isTv || !it.phoneOnly) }
     }
+    val premSettingsBody = isPremiumUi()
     val settingsListBody: LazyListScope.() -> Unit = {
         val folder = openFolder ?: if (isTv) tvTopFolders.firstOrNull() else null
         val sub = openSub
@@ -1359,7 +1360,7 @@ fun SettingsScreen(nav: NavHostController) {
                     item { SettingsCard(top = 2.dp) { ClearDataCard(onClear = { showClearDataDialog = true }) } }
                 }
             }
-        } else if (!isTv && isPremiumUi()) {
+        } else if (!isTv && premSettingsBody) {
             item(key = "prem-settings-header") {
                 val pal = rememberPremiumPalette()
                 val activeName = profileList.firstOrNull { it.id == profileActive }?.name

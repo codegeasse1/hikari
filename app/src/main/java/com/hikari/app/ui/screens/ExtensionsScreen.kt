@@ -5585,6 +5585,7 @@ private fun RepoBrowserView(
     // Captured once in composable scope for the lazy branches below: a
     // LazyListScope (and the search-items helper) cannot call TvMode itself.
     val tvBrowser = com.hikari.app.tv.TvMode.current()
+    val premExtHub = isPremiumUi()
     val cs3SettingsIds = rememberCs3SettingsIds(providers)
     // Installed-provider match keys, built once per provider-set change and
     // shared with every row below (see [providerKeySets]).
@@ -5941,7 +5942,7 @@ private fun RepoBrowserView(
                 )
             }
         }
-        if (isPremiumUi() && !tvBrowser) {
+        if (premExtHub && !tvBrowser) {
             item(key = "prem-ext-quick-hub") {
                 val enabledCount = providers.count { it.config.enabled }
                 val pal = rememberPremiumPalette()
@@ -7220,6 +7221,7 @@ private fun RepoPluginsView(
         val installedHere = headerCounts[1]
         val testingHere = headerCounts[2]
         val okHere = headerCounts[3]
+        val premRepoCmd = isPremiumUi()
         LazyColumn(
             // Repo browser position held per filter (see ScrollKeeper).
             state = com.hikari.app.ui.components.keptListState("extRepos:$kindFilter"),
@@ -7233,7 +7235,7 @@ private fun RepoPluginsView(
                 bottom = LocalTaskbarInset.current + 24.dp,
             )
         ) {
-            if (isPremiumUi() && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
+            if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
                 item(key = "prem-repo-cmdbar") {
                     Row(
                         Modifier

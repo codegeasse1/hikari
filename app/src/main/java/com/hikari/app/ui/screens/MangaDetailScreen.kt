@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1367,7 +1368,7 @@ private fun ChapterRow(
                         .padding(vertical = 3.dp)
                         .clip(chShape)
                         .background(palChapter.cardBrush)
-                        .border(1.dp, if (isCurrent) palChapter.accentRim else palChapter.rimBrush, chShape)
+                        .border(1.dp, if (isCurrent) SolidColor(palChapter.accentRim) else palChapter.rimBrush, chShape)
                 } else Modifier
             )
     ) {
