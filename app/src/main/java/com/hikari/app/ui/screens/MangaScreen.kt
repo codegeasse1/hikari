@@ -811,7 +811,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     PremiumSectionHeader(
                         title = tr("Browse"),
-                        count = "${engines.size}",
+                        count = engines.size,
                     )
                 } else {
                     MangaSection(title = tr("Browse"), count = engines.size) {}
@@ -1298,7 +1298,7 @@ private fun EngineAction(label: String, primaryAccent: Boolean = true, onClick: 
         Row(
             Modifier
                 .clip(RoundedCornerShape(50))
-                .background(if (primaryAccent) pal.pillBg else pal.elevatedBrush)
+                .background(if (primaryAccent) SolidColor(pal.pillBg) else pal.elevatedBrush)
                 .border(
                     1.dp,
                     if (primaryAccent) pal.accentRim else pal.pillBorder,

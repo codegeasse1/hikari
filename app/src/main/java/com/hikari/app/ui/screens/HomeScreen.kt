@@ -104,6 +104,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -3592,7 +3593,7 @@ private fun HomeHeader(
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (overlay) pillBgOverlay else pal.elevatedBrush)
+                        .background(if (overlay) SolidColor(pillBgOverlay) else pal.elevatedBrush)
                         .border(
                             1.dp,
                             if (overlay) pillBorderOverlay else pal.accentRim,
