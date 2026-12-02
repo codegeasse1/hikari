@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -606,7 +607,7 @@ fun PremiumGlyphTile(
             .size(size)
             .clip(shape)
             .background(
-                if (accent) pal.accentStart.copy(alpha = 0.16f) else pal.cardBrush
+                if (accent) SolidColor(pal.accentStart.copy(alpha = 0.16f)) else pal.cardBrush
             )
             .border(
                 0.9.dp,
