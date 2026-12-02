@@ -5,8 +5,11 @@ import com.hikari.app.i18n.I18n
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hikari.app.net.Updater
 import com.hikari.app.net.Updater.UpdateStatus
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -53,6 +58,91 @@ fun UpdateDialog(
     }
 
     val s = status
+    if (isPremiumUi()) {
+        val startDownload: () -> Unit = {
+            scope.launch {
+                downloading = 0f
+                val result = Updater.download(
+                    context,
+                    onProgress = { done, total ->
+                        scope.launch {
+                            downloading = if (total > 0) done.toFloat() / total else 0f
+                        }
+                    },
+                    url = s?.apkUrl ?: Updater.UPDATE_URL,
+                )
+                downloading = null
+                result.fold(
+                    onSuccess = { file: File ->
+                        when {
+                            !Updater.canInstall(context) -> {
+                                error =
+                                    "Unknown apps are blocked for Hikari. " +
+                                        "Grant \"Install unknown apps\" on the next screen, then tap Download again."
+                                Updater.openInstallSettings(context)
+                            }
+                            Updater.install(context, file) -> installed = true
+                            else -> error =
+                                "The system installer couldn't open. Grab the APK from GitHub instead."
+                        }
+                    },
+                    onFailure = { e -> error = "Download failed: ${e.message}" },
+                )
+            }
+        }
+        GlassDialog(
+            onDismiss = { if (downloading == null && !checking) onDismiss() },
+            title = if (s?.available == true) I18n.t("Update available") else I18n.t("Hikari updates"),
+            showClose = downloading == null && !checking,
+        ) {
+            when {
+                checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        Modifier.padding(end = 12.dp).width(22.dp).height(22.dp),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Text(tr("Checking for updates…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                downloading != null -> {
+                    LinearProgressIndicator(progress = { downloading!! }, Modifier.fillMaxWidth())
+                    Spacer8()
+                    Text(tr("Downloading update…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                installed -> Text(
+                    tr("Update downloaded. The Android installer will now open — " + "confirm install there, or open GitHub for the manual APK.")
+                )
+                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                s == null -> Text(tr("Couldn't reach GitHub. Check your connection and try again."))
+                s.available -> Text(
+                    tr("A new version is available " + "(v${s.latestVersion} — you're on v${s.currentVersion}).\n\n") +
+                        I18n.t("Download and install it right here, or grab the APK from GitHub.")
+                )
+                else -> Text(I18n.t("You're on the latest version (v%s).").replace("%s", s.currentVersion))
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                val dl = downloading
+                if (installed || error != null) {
+                    PremiumActionPill(tr("Close"), onClick = onDismiss, primary = true)
+                } else if (!checking && dl == null) {
+                    PremiumActionPill(
+                        label = if (s?.available == true) I18n.t("Open GitHub") else I18n.t("Close"),
+                        onClick = {
+                            if (s?.available == true) {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.RELEASES_URL)))
+                            }
+                            onDismiss()
+                        },
+                        primary = s?.available != true,
+                    )
+                }
+                if (dl == null && !installed && error == null && s?.available == true) {
+                    PremiumActionPill(tr("Download & install"), onClick = startDownload, primary = true)
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = { if (downloading == null && !checking) onDismiss() },
         title = {

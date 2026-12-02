@@ -26,7 +26,7 @@ fun rememberAnimationsOn(): Boolean {
 }
 
 /**
- * Premium entrance: the element rises ~30dp while fading and settling from a
+ * Premium entrance: the element rises ~28dp while fading and settling from a
  * slightly smaller size. No-op outside Premium UI or with system animations
  * off. Draw-phase only (graphicsLayer), so it never triggers recomposition.
  */
@@ -40,8 +40,29 @@ fun Modifier.premiumAppear(delayMs: Int = 0): Modifier = composed {
     graphicsLayer {
         val v = p.value
         alpha = v
-        translationY = (1f - v) * 30.dp.toPx()
+        translationY = (1f - v) * 28.dp.toPx()
         val s = 0.96f + 0.04f * v
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/** Capped staggered entrance for grid/list items in Premium UI. */
+fun Modifier.premiumStagger(index: Int, stepMs: Int = 32): Modifier =
+    premiumAppear(delayMs = (index.coerceIn(0, 8)) * stepMs)
+
+/** Modal / overlay entrance: crisp vertical glide + slight zoom settle. */
+fun Modifier.premiumSheetEnter(): Modifier = composed {
+    if (!isPremiumUi() || !rememberAnimationsOn()) return@composed this
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        p.animateTo(1f, tween(PremiumMotion.MODAL_IN_MS, easing = PremiumMotion.ModalOut))
+    }
+    graphicsLayer {
+        val v = p.value
+        alpha = v
+        translationY = (1f - v) * 36.dp.toPx()
+        val s = 0.94f + 0.06f * v
         scaleX = s
         scaleY = s
     }

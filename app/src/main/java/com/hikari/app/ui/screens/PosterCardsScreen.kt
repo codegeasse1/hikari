@@ -185,6 +185,15 @@ private fun PosterCardsSegmented(
     selected: String,
     onPick: (String) -> Unit,
 ) {
+    if (com.hikari.app.ui.premium.isPremiumUi() && !TvMode.current()) {
+        val idx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+        com.hikari.app.ui.premium.PremiumSegmentedBar(
+            labels = options.map { it.second },
+            selectedIndex = idx,
+            onSelect = { i -> options.getOrNull(i)?.let { onPick(it.first) } },
+        )
+        return
+    }
     val outline = MaterialTheme.colorScheme.outline
     val barShape = RoundedCornerShape(50)
     Row(

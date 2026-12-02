@@ -40,6 +40,8 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hikari.app.ui.theme.AmoledBg
+import com.hikari.app.ui.theme.HikariThemeMode
 import kotlinx.coroutines.launch
 
 /**
@@ -102,13 +104,19 @@ object PremiumMotion {
     val EaseOut = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
     /** Symmetric, calm — used for fades and cross-fades. */
     val EaseInOut = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
+    /** Editorial decelerate — silky for drawers, modals, and sheets. */
+    val ModalOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     const val ENTER_MS = 460
     const val EXIT_MS = 300
     const val FADE_MS = 240
+    const val MODAL_IN_MS = 320
+    const val MODAL_OUT_MS = 220
 
     fun <T> bounce() = spring<T>(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
     fun <T> snappy() = spring<T>(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+    fun <T> gentle() = spring<T>(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow)
+    fun <T> spatial() = spring<T>(dampingRatio = 0.72f, stiffness = 360f)
 }
 
 // ───────────────────────── Shapes ─────────────────────────
@@ -127,38 +135,68 @@ val PremiumCardRadius = 28.dp
 // ───────────────────────── Colours ─────────────────────────
 
 /**
- * Re-tones the chosen theme's scheme for the premium look. The theme the user
- * picked (Dark / Glass / AMOLED / Light) and the accent stay in charge — this
- * only deepens the canvas and washes a little accent into the surfaces, which
- * is what gives the "lit from within" feel.
+ * Re-tones the chosen theme's scheme for the premium look while strictly
+ * respecting the user's selected theme mode:
+ * - AMOLED keeps true #000000 black pixels off and deep obsidian elevated cards
+ * - GLASS keeps a translucent canvas so the animated aurora shines through
+ * - DARK deepens to midnight ink with subtle accent warmth
+ * - LIGHT refines to crisp alabaster porcelain
  */
-fun premiumScheme(base: ColorScheme, accent: Color): ColorScheme {
-    val light = base.onBackground.luminance() < 0.5f
-    val seeThrough = base.background.alpha < 0.99f // Glass theme / custom picture
-    return if (light) {
-        base.copy(
-            surface = lerp(Color.White, accent, 0.03f),
-            surfaceVariant = lerp(Color(0xFFF1F0F5), accent, 0.07f),
+fun premiumScheme(
+    base: ColorScheme,
+    accent: Color,
+    mode: HikariThemeMode = HikariThemeMode.DARK,
+): ColorScheme {
+    val light = mode == HikariThemeMode.LIGHT || base.onBackground.luminance() < 0.5f
+    return when {
+        light -> base.copy(
+            background = Color(0xFFF6F5FA),
+            surface = lerp(Color.White, accent, 0.025f),
+            surfaceVariant = lerp(Color(0xFFEFEEF5), accent, 0.065f),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = lerp(Color(0xFFFAFAFC), accent, 0.025f),
-            surfaceContainer = lerp(Color(0xFFF4F3F8), accent, 0.04f),
-            surfaceContainerHigh = lerp(Color(0xFFEEEDF4), accent, 0.06f),
-            surfaceContainerHighest = lerp(Color(0xFFE7E6EF), accent, 0.08f),
-            outlineVariant = lerp(Color(0xFFD9D8E2), accent, 0.10f),
+            surfaceContainerLow = lerp(Color(0xFFFAFAFC), accent, 0.02f),
+            surfaceContainer = lerp(Color(0xFFF3F2F8), accent, 0.035f),
+            surfaceContainerHigh = lerp(Color(0xFFECEBF3), accent, 0.055f),
+            surfaceContainerHighest = lerp(Color(0xFFE4E3EE), accent, 0.075f),
+            outlineVariant = lerp(Color(0xFFD8D6E4), accent, 0.12f),
+            primaryContainer = lerp(Color(0xFFEDECF6), accent, 0.14f),
         )
-    } else {
-        val canvas = if (seeThrough) base.background else Color(0xFF05060B)
-        base.copy(
-            background = canvas,
-            surface = if (seeThrough) base.surface else lerp(Color(0xFF0C0E16), accent, 0.04f),
-            surfaceVariant = if (seeThrough) base.surfaceVariant else lerp(Color(0xFF171A25), accent, 0.07f),
-            surfaceContainerLowest = Color(0xFF030409),
-            surfaceContainerLow = lerp(Color(0xFF090B12), accent, 0.025f),
-            surfaceContainer = lerp(Color(0xFF0F1119), accent, 0.04f),
-            surfaceContainerHigh = lerp(Color(0xFF161925), accent, 0.06f),
-            surfaceContainerHighest = lerp(Color(0xFF1E2230), accent, 0.08f),
-            outlineVariant = lerp(Color(0xFF2A2E3F), accent, 0.12f),
-            primaryContainer = lerp(Color(0xFF171A25), accent, 0.16f),
+        mode == HikariThemeMode.AMOLED -> base.copy(
+            background = AmoledBg,
+            surface = Color(0xFF07080C),
+            surfaceVariant = lerp(Color(0xFF11131B), accent, 0.05f),
+            surfaceContainerLowest = AmoledBg,
+            surfaceContainerLow = Color(0xFF050609),
+            surfaceContainer = lerp(Color(0xFF0A0B10), accent, 0.03f),
+            surfaceContainerHigh = lerp(Color(0xFF10121A), accent, 0.05f),
+            surfaceContainerHighest = lerp(Color(0xFF171A24), accent, 0.07f),
+            outlineVariant = lerp(Color(0xFF1D202C), accent, 0.14f),
+            primaryContainer = lerp(Color(0xFF10121A), accent, 0.18f),
+            scrim = Color.Black,
+        )
+        mode == HikariThemeMode.GLASS || base.background.alpha < 0.99f -> base.copy(
+            background = Color.Transparent,
+            surface = lerp(Color(0xBA11162B), accent, 0.07f),
+            surfaceVariant = lerp(Color(0xAE19213E), accent, 0.10f),
+            surfaceContainerLowest = Color(0x700B1020),
+            surfaceContainerLow = lerp(Color(0x9810162B), accent, 0.05f),
+            surfaceContainer = lerp(Color(0xBA141B34), accent, 0.07f),
+            surfaceContainerHigh = lerp(Color(0xD21B2342), accent, 0.09f),
+            surfaceContainerHighest = lerp(Color(0xE6222C4F), accent, 0.11f),
+            outlineVariant = Color.White.copy(alpha = 0.18f),
+            primaryContainer = lerp(Color(0xCC1B2444), accent, 0.22f),
+        )
+        else -> base.copy(
+            background = Color(0xFF06070C),
+            surface = lerp(Color(0xFF0D0F17), accent, 0.04f),
+            surfaceVariant = lerp(Color(0xFF161925), accent, 0.07f),
+            surfaceContainerLowest = Color(0xFF040509),
+            surfaceContainerLow = lerp(Color(0xFF0A0C13), accent, 0.025f),
+            surfaceContainer = lerp(Color(0xFF10131C), accent, 0.045f),
+            surfaceContainerHigh = lerp(Color(0xFF171B27), accent, 0.065f),
+            surfaceContainerHighest = lerp(Color(0xFF1F2433), accent, 0.085f),
+            outlineVariant = lerp(Color(0xFF282D3E), accent, 0.12f),
+            primaryContainer = lerp(Color(0xFF171A26), accent, 0.18f),
         )
     }
 }
@@ -247,7 +285,12 @@ private class PremiumIndicationNode(
  * recomposes the pages above it.
  */
 @Composable
-fun PremiumBackdrop(accent: Color, secondary: Color, dark: Boolean) {
+fun PremiumBackdrop(
+    accent: Color,
+    secondary: Color,
+    dark: Boolean,
+    strengthScale: Float = 1f,
+) {
     val t = rememberInfiniteTransition(label = "premium-aurora")
     val a by t.animateFloat(
         0f, 1f,
@@ -264,7 +307,7 @@ fun PremiumBackdrop(accent: Color, secondary: Color, dark: Boolean) {
         infiniteRepeatable(tween(37000, easing = LinearEasing), RepeatMode.Reverse),
         label = "aurora-c",
     )
-    val strength = if (dark) 1f else 0.55f
+    val strength = (if (dark) 1f else 0.55f) * strengthScale
     Box(
         Modifier
             .fillMaxSize()
@@ -275,15 +318,15 @@ fun PremiumBackdrop(accent: Color, secondary: Color, dark: Boolean) {
                 fun pool(color: Color, cx: Float, cy: Float, radius: Float, alpha: Float) {
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(color.copy(alpha = alpha * strength), Color.Transparent),
+                            colors = listOf(color.copy(alpha = (alpha * strength).coerceIn(0f, 0.65f)), Color.Transparent),
                             center = Offset(cx, cy),
                             radius = radius,
                         )
                     )
                 }
-                pool(accent, w * (0.15f + 0.55f * a), h * (0.04f + 0.14f * b), r * 0.62f, 0.26f)
-                pool(secondary, w * (0.95f - 0.50f * b), h * (0.38f + 0.18f * c), r * 0.55f, 0.15f)
-                pool(accent, w * (0.20f + 0.40f * c), h * (0.92f - 0.16f * a), r * 0.60f, 0.14f)
+                pool(accent, w * (0.15f + 0.55f * a), h * (0.04f + 0.14f * b), r * 0.62f, 0.28f)
+                pool(secondary, w * (0.95f - 0.50f * b), h * (0.38f + 0.18f * c), r * 0.55f, 0.16f)
+                pool(accent, w * (0.20f + 0.40f * c), h * (0.92f - 0.16f * a), r * 0.60f, 0.15f)
             }
     )
 }

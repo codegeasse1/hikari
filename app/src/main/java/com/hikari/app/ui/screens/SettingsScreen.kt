@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -232,6 +231,15 @@ import java.io.File
 import com.hikari.app.ui.theme.HikariAccent
 import com.hikari.app.ui.theme.HikariThemeMode
 import com.hikari.app.ui.theme.inkOn
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumReveal
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumStagger
+import com.hikari.app.ui.premium.rememberPremiumPalette
+import com.hikari.app.ui.components.GlassDialog
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.web.UserscriptManager
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -240,7 +248,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hikari.app.tv.tvAdjust
 import com.hikari.app.tv.tvToggle
-import androidx.compose.material.icons.filled.AutoAwesome
 import com.hikari.app.tv.tvTextFieldKeys
 import com.hikari.app.tv.tvPress
 
@@ -477,6 +484,7 @@ private fun SettingsSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val expanded = openSettingsSections[id] == true
+    val premium = isPremiumUi()
     // The chevron turns over as the card opens rather than snapping.
     val turn by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -490,13 +498,26 @@ private fun SettingsSection(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (premium && expanded) {
+                val pal = rememberPremiumPalette()
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.accentBrush)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             SettingsThemeTile(icon, id)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (premium) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (premium && expanded) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface,
                 )
                 if (!summary.isNullOrBlank() && helpShown()) {
                     Text(
@@ -512,23 +533,42 @@ private fun SettingsSection(
             Icon(
                 Icons.Filled.ExpandMore,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (premium && expanded) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.rotate(turn),
             )
         }
-        AnimatedVisibility(visible = expanded) {
-            Column(Modifier.fillMaxWidth()) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    content = content,
-                )
+        if (premium) {
+            PremiumReveal(visible = expanded) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        content = content,
+                    )
+                }
+            }
+        } else {
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        content = content,
+                    )
+                }
             }
         }
     }
@@ -945,41 +985,53 @@ fun SettingsScreen(nav: NavHostController) {
                         item { SettingsCard { PremiumUiCard() } }
                     }
                     item {
-                        SettingsCard {
-                            Box {
-                                ListItem(
-                                    leadingContent = {
-                                        Icon(
-                                            if (currentTheme == HikariThemeMode.LIGHT) Icons.Filled.LightMode
-                                            else Icons.Filled.DarkMode,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
+                        if (isPremiumUi() && !isTv) {
+                            SettingsCard {
+                                PremiumThemeSwatchesCard(
+                                    currentTheme = currentTheme,
+                                    onPick = { pick ->
+                                        themeKey = pick
+                                        scope.launch { app.store.setTheme(pick) }
                                     },
-                                    headlineContent = { Text(tr("Theme")) },
-                                    supportingContent = { Text(currentTheme.label) },
-                                    trailingContent = {
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    modifier = Modifier.clickable { themeMenuOpen = true }
                                 )
-                                if (themeMenuOpen) {
-                                    ChoiceDialog(
-                                        title = tr("Theme"),
-                                        items = HikariThemeMode.entries.map {
-                                            ChoiceItem(it.key, it.label)
+                            }
+                        } else {
+                            SettingsCard {
+                                Box {
+                                    ListItem(
+                                        leadingContent = {
+                                            Icon(
+                                                if (currentTheme == HikariThemeMode.LIGHT) Icons.Filled.LightMode
+                                                else Icons.Filled.DarkMode,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         },
-                                        selectedKey = themeKey,
-                                        onPick = { pick ->
-                                            themeKey = pick
-                                            scope.launch { app.store.setTheme(pick) }
+                                        headlineContent = { Text(tr("Theme")) },
+                                        supportingContent = { Text(currentTheme.label) },
+                                        trailingContent = {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         },
-                                        onDismiss = { themeMenuOpen = false },
+                                        modifier = Modifier.clickable { themeMenuOpen = true }
                                     )
+                                    if (themeMenuOpen) {
+                                        ChoiceDialog(
+                                            title = tr("Theme"),
+                                            items = HikariThemeMode.entries.map {
+                                                ChoiceItem(it.key, it.label)
+                                            },
+                                            selectedKey = themeKey,
+                                            onPick = { pick ->
+                                                themeKey = pick
+                                                scope.launch { app.store.setTheme(pick) }
+                                            },
+                                            onDismiss = { themeMenuOpen = false },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1307,6 +1359,271 @@ fun SettingsScreen(nav: NavHostController) {
                     item { SettingsCard(top = 2.dp) { ClearDataCard(onClear = { showClearDataDialog = true }) } }
                 }
             }
+        } else if (!isTv && isPremiumUi()) {
+            item(key = "prem-settings-header") {
+                val pal = rememberPremiumPalette()
+                val activeName = profileList.firstOrNull { it.id == profileActive }?.name
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                tr("Control Center"),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(pal.accentBrush)
+                                )
+                                Text(
+                                    "${currentTheme.label} · ${HikariAccent.fromKey(appAccentKey).label}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.pillBg)
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                                .clickable { showProfiles = true }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.SwitchAccount,
+                                contentDescription = tr("Profiles"),
+                                tint = pal.accentStart,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                activeName ?: tr("Profiles"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    GlassSearchField(
+                        value = settingsQuery,
+                        onValueChange = { settingsQuery = it },
+                        placeholder = tr("Search settings, themes, player, extensions…"),
+                        height = 50.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            if (settingsQuery.isBlank()) {
+                // Live Appearance & Theme Studio Card
+                item(key = "prem-studio-card") {
+                    PremiumSettingsStudioCard(
+                        currentTheme = currentTheme,
+                        onPickTheme = { pick ->
+                            themeKey = pick
+                            scope.launch { app.store.setTheme(pick) }
+                        },
+                        onTogglePremium = {
+                            com.hikari.app.ui.premium.PremiumUi.setEnabled(context, it)
+                        },
+                        onOpenColors = {
+                            openFolderPage(SettingsFolder.APPEARANCE)
+                            openSubPage(SettingsFolder.APPEARANCE_COLORS)
+                        },
+                        onOpenFont = {
+                            openFolderPage(SettingsFolder.APPEARANCE)
+                            openSubPage(SettingsFolder.APPEARANCE_FONT)
+                        },
+                        onOpenTaskbar = {
+                            openFolderPage(SettingsFolder.APP_LAYOUT)
+                            openSubPage(SettingsFolder.LAYOUT_NAV)
+                        },
+                        onOpenPosterStyle = {
+                            openFolderPage(SettingsFolder.APP_LAYOUT)
+                            openSubPage(SettingsFolder.LAYOUT_POSTER)
+                        },
+                    )
+                }
+                // 2x2 Highlight Bento Grid
+                item(key = "prem-bento-grid") {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PremiumSettingsBentoTile(
+                                icon = Icons.Filled.Extension,
+                                title = tr("Sources & Extensions"),
+                                subtitle = I18n.t("%s installed").replace("%s", installedProviders.size.toString()),
+                                brandKey = "sources",
+                                index = 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = { openFolderPage(SettingsFolder.SOURCES) },
+                            )
+                            PremiumSettingsBentoTile(
+                                icon = Icons.Filled.BarChart,
+                                title = tr("Stats"),
+                                subtitle = tr("Watch time & streaks"),
+                                brandKey = "Stats",
+                                index = 1,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showStats = true },
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PremiumSettingsBentoTile(
+                                icon = Icons.Filled.Tune,
+                                title = tr("Customize"),
+                                subtitle = tr("Player & poster look"),
+                                brandKey = "customize",
+                                index = 2,
+                                modifier = Modifier.weight(1f),
+                                onClick = { openFolderPage(SettingsFolder.CUSTOMIZE) },
+                            )
+                            PremiumSettingsBentoTile(
+                                icon = Icons.Filled.PlayArrow,
+                                title = tr("Player"),
+                                subtitle = tr("Controls & audio"),
+                                brandKey = "player",
+                                index = 3,
+                                modifier = Modifier.weight(1f),
+                                onClick = { openFolderPage(SettingsFolder.PLAYER) },
+                            )
+                        }
+                    }
+                }
+                // Re-organized Categorized Sections
+                val groups: List<Pair<String, List<SettingsFolder>>> = listOf(
+                    "Studio & Interface" to listOf(
+                        SettingsFolder.APPEARANCE,
+                        SettingsFolder.APP_LAYOUT,
+                        SettingsFolder.CUSTOMIZE,
+                        SettingsFolder.PERFORMANCE,
+                    ),
+                    "Playback & Sources" to listOf(
+                        SettingsFolder.PLAYER,
+                        SettingsFolder.PLAYBACK_SERVERS,
+                        SettingsFolder.SOURCES,
+                        SettingsFolder.CONTENT,
+                    ),
+                    "Library & Discovery" to listOf(
+                        SettingsFolder.TRACKERS,
+                        SettingsFolder.INTEGRATIONS,
+                        SettingsFolder.CATALOG,
+                        SettingsFolder.DOWNLOADS,
+                    ),
+                    "Network, Privacy & Data" to listOf(
+                        SettingsFolder.NETWORK,
+                        SettingsFolder.PRIVACY,
+                        SettingsFolder.BACKUP,
+                        SettingsFolder.LOGS,
+                    ),
+                    "System & Maintenance" to listOf(
+                        SettingsFolder.TV,
+                        SettingsFolder.ABOUT,
+                        SettingsFolder.CLEAR_DATA,
+                    ),
+                )
+                groups.forEachIndexed { gIdx, (groupTitle, folders) ->
+                    item(key = "prem-grp-hdr-$gIdx") {
+                        Spacer(Modifier.height(16.dp))
+                        PremiumSectionHeader(
+                            title = tr(groupTitle),
+                            count = folders.size,
+                        )
+                    }
+                    item(key = "prem-grp-card-$gIdx") {
+                        val pal = rememberPremiumPalette()
+                        PremiumBentoCard(
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .premiumStagger(gIdx, 30),
+                        ) {
+                            folders.forEachIndexed { fIdx, target ->
+                                if (fIdx > 0) {
+                                    HorizontalDivider(
+                                        color = pal.divider,
+                                        modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                                    )
+                                }
+                                PremiumGroupedFolderRow(
+                                    folder = target,
+                                    destructive = target == SettingsFolder.CLEAR_DATA,
+                                    onClick = { openFolderPage(target) },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val hits = searchHits
+                if (hits.isEmpty()) {
+                    item {
+                        Text(
+                            tr("No settings match that search"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                hits.forEach { hit ->
+                    item(key = "search-" + hit.key) {
+                        SettingsCard(top = 8.dp) {
+                            ListItem(
+                                leadingContent = {
+                                    SettingsThemeTile(hit.folder.icon, hit.folder.key, 38.dp)
+                                },
+                                headlineContent = { Text(tr(hit.title), fontWeight = FontWeight.SemiBold) },
+                                supportingContent = { Text(tr(hit.path)) },
+                                trailingContent = {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                modifier = Modifier.clickable {
+                                    if (hit.sub != null) {
+                                        val parent = SettingsFolder.entries.firstOrNull { it.key == hit.sub.parent }
+                                        if (parent != null) openFolderPage(parent)
+                                        openSubPage(hit.sub)
+                                    } else {
+                                        openFolderPage(hit.folder)
+                                    }
+                                    if (hit.sectionId != null) openSettingsSections[hit.sectionId] = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         } else if (!isTv) {
             item {
                 Column(Modifier.fillMaxWidth()) {
@@ -1553,31 +1870,368 @@ fun SettingsScreen(nav: NavHostController) {
     }
 
     if (showClearDataDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDataDialog = false },
-            title = { Text(tr("Clear all data?")) },
-            text = {
+        if (isPremiumUi() && !isTv) {
+            GlassDialog(
+                onDismiss = { showClearDataDialog = false },
+                title = tr("Clear all data?"),
+            ) {
                 Text(
                     tr(
                         "All your data will be deleted: every setting, signed-in " +
                             "account, catalog, favorite, watch-history entry and " +
                             "download record Hikari has stored on this device. " +
                             "This cannot be undone."
-                    )
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearDataDialog = false
-                    scope.launch {
-                        app.store.clearAll()
-                        Toast.makeText(context, I18n.t("All data cleared"), Toast.LENGTH_SHORT).show()
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Cancel"),
+                        onClick = { showClearDataDialog = false },
+                        primary = false,
+                    )
+                    PremiumActionPill(
+                        label = tr("Clear"),
+                        onClick = {
+                            showClearDataDialog = false
+                            scope.launch {
+                                app.store.clearAll()
+                                Toast.makeText(context, I18n.t("All data cleared"), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        primary = true,
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showClearDataDialog = false },
+                title = { Text(tr("Clear all data?")) },
+                text = {
+                    Text(
+                        tr(
+                            "All your data will be deleted: every setting, signed-in " +
+                                "account, catalog, favorite, watch-history entry and " +
+                                "download record Hikari has stored on this device. " +
+                                "This cannot be undone."
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showClearDataDialog = false
+                        scope.launch {
+                            app.store.clearAll()
+                            Toast.makeText(context, I18n.t("All data cleared"), Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text(tr("Clear"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearDataDialog = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PremiumSettingsStudioCard(
+    currentTheme: HikariThemeMode,
+    onPickTheme: (String) -> Unit,
+    onTogglePremium: (Boolean) -> Unit,
+    onOpenColors: () -> Unit,
+    onOpenFont: () -> Unit,
+    onOpenTaskbar: () -> Unit,
+    onOpenPosterStyle: () -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    val context = LocalContext.current
+    com.hikari.app.ui.premium.PremiumUi.ensureLoaded(context)
+    val premiumOn = com.hikari.app.ui.premium.PremiumUi.enabled
+    PremiumBentoCard(highlighted = true) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SettingsThemeTile(Icons.Filled.AutoAwesome, "premium-ui", 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("Appearance Studio"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        tr("Live theme & quick customization"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = premiumOn,
+                    onCheckedChange = onTogglePremium,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HikariThemeMode.entries.forEach { mode ->
+                    val selected = mode == currentTheme
+                    val swatchBg = when (mode) {
+                        HikariThemeMode.AMOLED -> Color.Black
+                        HikariThemeMode.GLASS -> Color(0xFF1A2244)
+                        HikariThemeMode.DARK -> Color(0xFF121520)
+                        HikariThemeMode.LIGHT -> Color(0xFFF6F5FA)
                     }
-                }) { Text(tr("Clear"), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDataDialog = false }) { Text(tr("Cancel")) }
-            },
+                    val chipShape = RoundedCornerShape(14.dp)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(chipShape)
+                            .background(if (selected) pal.accentStart.copy(alpha = 0.16f) else pal.pillBg)
+                            .border(
+                                width = if (selected) 1.4.dp else 0.8.dp,
+                                color = if (selected) pal.accentStart else pal.pillBorder,
+                                shape = chipShape,
+                            )
+                            .clickable { onPickTheme(mode.key) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(swatchBg)
+                                .border(
+                                    1.2.dp,
+                                    if (selected) pal.accentStart else Color.White.copy(alpha = 0.35f),
+                                    CircleShape,
+                                )
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            when (mode) {
+                                HikariThemeMode.AMOLED -> "AMOLED"
+                                HikariThemeMode.GLASS -> "Glass"
+                                HikariThemeMode.DARK -> "Dark"
+                                HikariThemeMode.LIGHT -> "Light"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) pal.accentStart else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PremiumStudioChip(Icons.Filled.ColorLens, tr("Accent"), onOpenColors)
+                PremiumStudioChip(Icons.Filled.TextFields, tr("Font"), onOpenFont)
+                PremiumStudioChip(Icons.Filled.Wallpaper, tr("Posters"), onOpenPosterStyle)
+                PremiumStudioChip(Icons.Filled.Tune, tr("Taskbar"), onOpenTaskbar)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PremiumStudioChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(pal.pillBg)
+            .border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = pal.accentStart, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PremiumThemeSwatchesCard(
+    currentTheme: HikariThemeMode,
+    onPick: (String) -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    Column(Modifier.padding(16.dp)) {
+        Text(
+            tr("Theme"),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            currentTheme.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.accentStart,
+        )
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HikariThemeMode.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { mode ->
+                        val selected = mode == currentTheme
+                        val tileShape = RoundedCornerShape(16.dp)
+                        val swatchBg = when (mode) {
+                            HikariThemeMode.AMOLED -> Color.Black
+                            HikariThemeMode.GLASS -> Color(0xFF182042)
+                            HikariThemeMode.DARK -> Color(0xFF10131C)
+                            HikariThemeMode.LIGHT -> Color(0xFFF6F5FA)
+                        }
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .clip(tileShape)
+                                .background(if (selected) pal.accentStart.copy(alpha = 0.16f) else pal.pillBg)
+                                .border(
+                                    if (selected) 1.5.dp else 0.8.dp,
+                                    if (selected) pal.accentStart else pal.pillBorder,
+                                    tileShape,
+                                )
+                                .clickable { onPick(mode.key) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchBg)
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) pal.accentStart else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PremiumSettingsBentoTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    brandKey: String,
+    index: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    PremiumBentoCard(
+        onClick = onClick,
+        modifier = modifier.premiumStagger(index, 30),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SettingsThemeTile(icon, brandKey, 40.dp)
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PremiumGroupedFolderRow(
+    folder: SettingsFolder,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsThemeTile(folder.icon, folder.key, 44.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                tr(folder.title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (destructive) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (helpShown()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    tr(folder.subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(20.dp),
         )
     }
 }

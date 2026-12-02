@@ -4,6 +4,7 @@ import com.hikari.app.i18n.tr
 import com.hikari.app.i18n.I18n
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,10 +67,18 @@ import com.hikari.app.ui.PosterStyle
 import com.hikari.app.ui.components.CategoryManagerSheet
 import com.hikari.app.ui.components.CategoryPickerSheet
 import com.hikari.app.ui.components.EmptyState
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.components.RevealAxis
 import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.PremiumSubPageHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.rememberPosterScore
 import com.hikari.app.ui.rememberPosterStyle
 import com.hikari.app.ui.shape
@@ -213,12 +222,22 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { managing = true }) {
-                        Icon(
-                            Icons.Filled.Category,
+                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Category,
                             contentDescription = tr("Library categories"),
+                            onClick = { managing = true },
+                            size = 40.dp,
                             tint = MaterialTheme.colorScheme.primary,
                         )
+                    } else {
+                        IconButton(onClick = { managing = true }) {
+                            Icon(
+                                Icons.Filled.Category,
+                                contentDescription = tr("Library categories"),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
@@ -454,6 +473,47 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
 /** One filter pill above the grid. */
 @Composable
 private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        val shape = RoundedCornerShape(50)
+        Box(
+            Modifier
+                .clip(shape)
+                .then(
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, shape)
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (count > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) pal.onAccent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -581,13 +641,24 @@ private fun LibraryCard(
 private fun TrackerLibraryCard(item: MediaItem, onClick: () -> Unit) {
     val style = rememberPosterStyle()
     val tvLib = com.hikari.app.tv.TvMode.current()
-    Column(modifier = Modifier.width(if (tvLib) 280.dp else 112.dp).clickable(onClick = onClick)) {
+    val prem = !tvLib && isPremiumUi()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (tvLib) 8.dp else if (prem) 16.dp else 12.dp)
+    Column(
+        modifier = Modifier
+            .width(if (tvLib) 280.dp else 112.dp)
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clickable(onClick = onClick)
+    ) {
         PosterArt(
             model = if (com.hikari.app.tv.TvMode.current()) Artwork.backdropModel(item) else Artwork.model(item),
             contentDescription = item.title,
             style = style,
-            modifier = Modifier.fillMaxWidth().aspectRatio(if (tvLib) 16f / 9f else 0.67f)
-                .clip(RoundedCornerShape(if (tvLib) 8.dp else 12.dp)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(if (tvLib) 16f / 9f else 0.67f)
+                .clip(cardShape)
+                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, cardShape) else Modifier),
         )
         Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
             color = if (tvLib) com.hikari.app.tv.TvDesktop.TextPrimary else Color.Unspecified,
@@ -696,58 +767,77 @@ fun TrackerShelfScreen(nav: NavHostController, source: String, shelfKey: String,
         loading = false
     }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { nav.popBackStack() }) {
-                Icon(
-                    Icons.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
+        val premShelf = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+        if (premShelf) {
+            PremiumSubPageHeader(
+                title = if (title.isNotBlank()) title else tr("Tracker library"),
+                onBack = { nav.popBackStack() },
+                subtitle = if (items.size == 1) I18n.t("%s title").replace("%s", "1")
+                else I18n.t("%s titles").replace("%s", items.size.toString()),
+            )
+            GlassSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = searchPlaceholder,
+                height = 46.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { nav.popBackStack() }) {
+                    Icon(
+                        Icons.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (title.isNotBlank()) title else tr("Tracker library"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (items.size == 1) I18n.t("%s title").replace("%s", "1")
+                        else I18n.t("%s titles").replace("%s", items.size.toString()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (title.isNotBlank()) title else tr("Tracker library"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (items.size == 1) I18n.t("%s title").replace("%s", "1")
-                    else I18n.t("%s titles").replace("%s", items.size.toString()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                placeholder = {
+                    Text(
+                        searchPlaceholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            placeholder = {
-                Text(
-                    searchPlaceholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        )
         val shown = if (query.isBlank()) items
         else items.filter { it.title.contains(query, ignoreCase = true) }
         when {

@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -102,10 +103,16 @@ import com.hikari.app.ui.Artwork
 import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.RatingBadge
 import com.hikari.app.ui.components.EmptyState
-import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.components.StaggerIn
 import com.hikari.app.ui.components.HeroFlight
 import com.hikari.app.ui.components.flightSource
+import com.hikari.app.ui.theme.pageBackground
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumAppear
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
 import com.hikari.app.ui.rememberPosterScore
@@ -125,7 +132,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class)
 class SearchViewModel(
@@ -616,14 +622,51 @@ fun SearchScreen(
         }
     }
 
+    val premSearch = isPremiumUi() && !TvMode.current()
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (premSearch) pageBackground() else MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
         if (TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(title = tr("Search"), subtitle = if (selected.isEmpty()) tr("All providers") else if (soleName != null) soleName else tr("%s sources").replace("%s", selected.size.toString()))
+        } else if (premSearch) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr("Search"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.weight(1f),
+                )
+                val pal = rememberPremiumPalette()
+                val scopeBadge = when {
+                    selected.isEmpty() -> tr("All providers")
+                    soleName != null -> soleName
+                    else -> tr("%s sources").replace("%s", selected.size.toString())
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        scopeBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pal.accentStart,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     var showProviders by remember { mutableStateOf(false) }
     var providerKind by remember { mutableStateOf<ProviderType?>(null) }
@@ -1466,6 +1509,50 @@ private fun FilterSelectPill(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val prem = isPremiumUi() && !TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (active) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = if (active) pal.onAccent else pal.accentStart,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) pal.onAccent else pal.accentStart,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = contentDescription,
+                    tint = if (active) pal.onAccent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1501,8 +1588,33 @@ private fun FilterSelectPill(
         }
     }
 }
+
 @Composable
-private fun YearChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SearchMiniFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (isPremiumUi() && !TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 11.dp, vertical = 6.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1521,53 +1633,23 @@ private fun YearChip(label: String, selected: Boolean, onClick: () -> Unit) {
         )
     }
 }
+
+@Composable
+private fun YearChip(label: String, selected: Boolean, onClick: () -> Unit) =
+    SearchMiniFilterChip(label, selected, onClick)
 
 /** One genre in the genre strip — the same chip as [YearChip], so the two
  *  strips read as one control (which is how the kind chips and the year strip
  *  already read). */
 @Composable
-private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-        else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
-        else null,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-        )
-    }
-}
+private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) =
+    SearchMiniFilterChip(label, selected, onClick)
 
 /** One engine in the result strip: the same chip as [YearChip], so the strip
  *  reads as part of the same control family as the filters above it. */
 @Composable
-private fun EngineChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-        else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
-        else null,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-        )
-    }
-}
+private fun EngineChip(label: String, selected: Boolean, onClick: () -> Unit) =
+    SearchMiniFilterChip(label, selected, onClick)
 
 @Composable
 private fun HistoryChip(
@@ -1575,11 +1657,17 @@ private fun HistoryChip(
     onPick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
     Surface(
         onClick = onPick,
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        color = if (prem && pal != null) pal.pillBg else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+        border = BorderStroke(
+            1.dp,
+            if (prem && pal != null) pal.pillBorder else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+        ),
+        modifier = if (prem) Modifier.premiumPressScale() else Modifier,
     ) {
         Row(
             Modifier.padding(start = 12.dp, end = 3.dp),
@@ -1625,7 +1713,15 @@ private fun PhoneSearchCell(
     val badge = rememberPosterScore(item, style)
     // Snapshot flight (see HeroFlight): same key shape as PosterCard.
     val flightKey = if (heroNamespace.isBlank()) item.uniqueId else heroNamespace + ":" + item.uniqueId
-    Column(modifier.clickable { HeroFlight.arm(flightKey, Artwork.model(item)); onOpen() }) {
+    val premCell = isPremiumUi() && !TvMode.current()
+    val palCell = if (premCell) rememberPremiumPalette() else null
+    val cellShape = RoundedCornerShape(if (premCell) 14.dp else 10.dp)
+    Column(
+        modifier
+            .then(if (premCell) Modifier.premiumPressScale() else Modifier)
+            .clip(cellShape)
+            .clickable { HeroFlight.arm(flightKey, Artwork.model(item)); onOpen() }
+    ) {
         val phoneCinema = style.isCinema(false)
         val hero = if (phoneCinema) Artwork.heroModel(item) else null
         // Lookahead-crash guard: the aspect sizer stays outer; the shared hero
@@ -1634,7 +1730,8 @@ private fun PhoneSearchCell(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (phoneCinema) 16f / 9f else 2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(cellShape)
+                .then(if (premCell && palCell != null) Modifier.border(1.dp, palCell.rimBrush, cellShape) else Modifier)
         ) {
             Box(
                 Modifier
@@ -1750,15 +1847,24 @@ private fun IdleSearchLanding(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (s in trySearching) {
+                    val prem = isPremiumUi() && !TvMode.current()
+                    val pal = if (prem) rememberPremiumPalette() else null
                     Surface(
                         onClick = { onTrySearch(s) },
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                        color = if (prem && pal != null) pal.pillBg
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (prem && pal != null) pal.pillBorder
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                        ),
+                        modifier = if (prem) Modifier.premiumPressScale() else Modifier,
                     ) {
                         Text(
                             s,
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (prem) FontWeight.Medium else FontWeight.Normal,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1818,6 +1924,13 @@ private fun IdleSearchLanding(
 
 @Composable
 private fun LandingSectionTitle(text: String) {
+    if (isPremiumUi() && !TvMode.current()) {
+        PremiumSectionHeader(
+            title = text,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1851,6 +1964,12 @@ private fun BrowseLoadMoreFooter(loading: Boolean, shown: Int, onLoad: () -> Uni
     ) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
+        } else if (isPremiumUi() && !TvMode.current()) {
+            PremiumActionPill(
+                label = I18n.t("Load more (%s so far)").replace("%s", shown.toString()),
+                primary = false,
+                onClick = onLoad,
+            )
         } else {
             OutlinedButton(onClick = onLoad, shape = RoundedCornerShape(50)) {
                 Text(I18n.t("Load more (%s so far)").replace("%s", shown.toString()))
@@ -1870,13 +1989,22 @@ private fun GenreExploreCard(
     onExplore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.clickable { onExplore() }) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    Column(
+        modifier
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(tileShape)
+            .clickable { onExplore() }
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                .clip(tileShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)
             if (art == null) {

@@ -172,6 +172,16 @@ import com.hikari.app.ui.components.MediaRow
 import com.hikari.app.ui.components.ShimmerRow
 import com.hikari.app.ui.theme.pageBackground
 import com.hikari.app.ui.theme.rememberGlassTokens
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.PremiumSubPageHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumAppear
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.premiumSheetEnter
+import com.hikari.app.ui.premium.premiumStagger
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
 import com.hikari.app.providers.ContentProvider
@@ -1459,37 +1469,81 @@ fun HomeScreen(nav: NavHostController) {
         }
 
         if (!TvMode.current()) {
-        Surface(
-            onClick = { showPicker = true },
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(
-                    start = 16.dp,
-                    top = 14.dp,
-                    end = 16.dp,
-                    bottom = 14.dp + LocalTaskbarInset.current,
-                )
-        ) {
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val prem = isPremiumUi()
+            val pal = if (prem) rememberPremiumPalette() else null
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        start = 16.dp,
+                        top = 14.dp,
+                        end = 16.dp,
+                        bottom = 14.dp + LocalTaskbarInset.current,
+                    )
+                    .then(
+                        if (prem && pal != null) {
+                            Modifier
+                                .shadow(
+                                    elevation = if (pal.isAmoled) 0.dp else 14.dp,
+                                    shape = RoundedCornerShape(50),
+                                    ambientColor = pal.accentStart.copy(alpha = 0.25f),
+                                    spotColor = pal.accentStart.copy(alpha = 0.28f),
+                                )
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.elevatedBrush)
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                                .premiumPressScale()
+                                .clickable { showPicker = true }
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                .clickable { showPicker = true }
+                        }
+                    )
             ) {
-                Icon(
-                    Icons.Filled.List,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    "  " + (selectedName ?: tr("All providers")),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    Modifier.padding(
+                        horizontal = if (prem) 14.dp else 12.dp,
+                        vertical = if (prem) 9.dp else 7.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (prem && pal != null) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(pal.accentBrush)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                    } else {
+                        Icon(
+                            Icons.Filled.List,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        (if (prem) "" else "  ") + (selectedName ?: tr("All providers")),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (prem) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = pal?.accentStart ?: MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
-        }
         }
 
         if (showCrash) {
@@ -1640,30 +1694,68 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             selectedName ?: I18n.t("%s sources").replace("%s", pick.extensionIds.size.toString())
         }
-        AlertDialog(
-            onDismissRequest = { genreScope = null },
-            title = { Text(pick.name) },
-            text = {
+        if (isPremiumUi() && !TvMode.current()) {
+            GlassDialog(
+                onDismiss = { genreScope = null },
+                title = pick.name,
+            ) {
                 Text(
                     tr("Only this extension's titles, or everything out there?") + " " +
-                        I18n.t("Genre: %s.").replace("%s", pick.name)
+                        I18n.t("Genre: %s.").replace("%s", pick.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    overlayIds = pick.extensionIds.toList()
-                    overlayGenre = pick.name
-                    genreScope = null
-                    showHomeSearch = true
-                }) { Text(I18n.t("Only %s").replace("%s", scopeName)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    genreScope = null
-                    openTmdbGenre(pick.name, pick.genresText, pick.keywordsText)
-                }) { Text(tr("Everything")) }
-            },
-        )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Everything"),
+                        primary = false,
+                        onClick = {
+                            genreScope = null
+                            openTmdbGenre(pick.name, pick.genresText, pick.keywordsText)
+                        },
+                    )
+                    PremiumActionPill(
+                        label = I18n.t("Only %s").replace("%s", scopeName),
+                        primary = true,
+                        onClick = {
+                            overlayIds = pick.extensionIds.toList()
+                            overlayGenre = pick.name
+                            genreScope = null
+                            showHomeSearch = true
+                        },
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { genreScope = null },
+                title = { Text(pick.name) },
+                text = {
+                    Text(
+                        tr("Only this extension's titles, or everything out there?") + " " +
+                            I18n.t("Genre: %s.").replace("%s", pick.name)
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        overlayIds = pick.extensionIds.toList()
+                        overlayGenre = pick.name
+                        genreScope = null
+                        showHomeSearch = true
+                    }) { Text(I18n.t("Only %s").replace("%s", scopeName)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        genreScope = null
+                        openTmdbGenre(pick.name, pick.genresText, pick.keywordsText)
+                    }) { Text(tr("Everything")) }
+                },
+            )
+        }
     }
 
     // A streaming-service tap made while extensions are picked: this
@@ -1679,37 +1771,82 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             selectedName ?: I18n.t("%s sources").replace("%s", pick.extensionIds.size.toString())
         }
-        AlertDialog(
-            onDismissRequest = { companyScope = null },
-            title = { Text(pick.name) },
-            text = {
+        if (isPremiumUi() && !TvMode.current()) {
+            GlassDialog(
+                onDismiss = { companyScope = null },
+                title = pick.name,
+            ) {
                 Text(
                     tr("Only this extension's titles, or everything out there?") + " " +
-                        I18n.t("Studio: %s.").replace("%s", pick.name)
+                        I18n.t("Studio: %s.").replace("%s", pick.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (pick.companyId > 0) {
-                        companyOverlay = pick
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Everything"),
+                        primary = false,
+                        onClick = {
+                            companyScope = null
+                            if (pick.providerId > 0) openTmdbProvider(pick.name, pick.providerId)
+                            else openTmdbCompany(pick.name, pick.companyId)
+                        },
+                    )
+                    PremiumActionPill(
+                        label = I18n.t("Only %s").replace("%s", scopeName),
+                        primary = true,
+                        onClick = {
+                            if (pick.companyId > 0) {
+                                companyOverlay = pick
+                                companyScope = null
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    I18n.t("Still matching this studio — try again in a second"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { companyScope = null },
+                title = { Text(pick.name) },
+                text = {
+                    Text(
+                        tr("Only this extension's titles, or everything out there?") + " " +
+                            I18n.t("Studio: %s.").replace("%s", pick.name)
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (pick.companyId > 0) {
+                            companyOverlay = pick
+                            companyScope = null
+                        } else {
+                            Toast.makeText(
+                                context,
+                                I18n.t("Still matching this studio — try again in a second"),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }) { Text(I18n.t("Only %s").replace("%s", scopeName)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
                         companyScope = null
-                    } else {
-                        Toast.makeText(
-                            context,
-                            I18n.t("Still matching this studio — try again in a second"),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }) { Text(I18n.t("Only %s").replace("%s", scopeName)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    companyScope = null
-                    if (pick.providerId > 0) openTmdbProvider(pick.name, pick.providerId)
-                    else openTmdbCompany(pick.name, pick.companyId)
-                }) { Text(tr("Everything")) }
-            },
-        )
+                        if (pick.providerId > 0) openTmdbProvider(pick.name, pick.providerId)
+                        else openTmdbCompany(pick.name, pick.companyId)
+                    }) { Text(tr("Everything")) }
+                },
+            )
+        }
     }
 
     // Extension-scoped studio view (see CompanyExtensionOverlay).
@@ -1770,10 +1907,11 @@ fun HomeScreen(nav: NavHostController) {
         val pid = selId
         val pname = selectedName ?: "this extension"
         val isOn = com.hikari.app.data.Translator.isOn(pid)
-        AlertDialog(
-            onDismissRequest = { showTranslate = false },
-            title = { Text(if (isOn) tr("Turn off translation?") else tr("Translate to English?")) },
-            text = {
+        if (isPremiumUi() && !TvMode.current()) {
+            GlassDialog(
+                onDismiss = { showTranslate = false },
+                title = if (isOn) tr("Turn off translation?") else tr("Translate to English?"),
+            ) {
                 Text(
                     if (isOn) {
                         tr("Translation is ON for %s — its titles and text are shown in English.")
@@ -1782,24 +1920,65 @@ fun HomeScreen(nav: NavHostController) {
                         tr("%s shows content in its original language. Turn it into English? " +
                             "Only this extension is affected — every other extension stays as it is.")
                             .replace("%s", pname)
-                    }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showTranslate = false
-                    scope.launch {
-                        com.hikari.app.data.Translator.enable(pid, !isOn)
-                        vm.refresh()
-                    }
-                }) {
-                    Text(if (isOn) tr("Turn off") else tr("Always translate"))
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Cancel"),
+                        primary = false,
+                        onClick = { showTranslate = false },
+                    )
+                    PremiumActionPill(
+                        label = if (isOn) tr("Turn off") else tr("Always translate"),
+                        primary = true,
+                        onClick = {
+                            showTranslate = false
+                            scope.launch {
+                                com.hikari.app.data.Translator.enable(pid, !isOn)
+                                vm.refresh()
+                            }
+                        },
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTranslate = false }) { Text(tr("Cancel")) }
-            },
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showTranslate = false },
+                title = { Text(if (isOn) tr("Turn off translation?") else tr("Translate to English?")) },
+                text = {
+                    Text(
+                        if (isOn) {
+                            tr("Translation is ON for %s — its titles and text are shown in English.")
+                                .replace("%s", pname)
+                        } else {
+                            tr("%s shows content in its original language. Turn it into English? " +
+                                "Only this extension is affected — every other extension stays as it is.")
+                                .replace("%s", pname)
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showTranslate = false
+                        scope.launch {
+                            com.hikari.app.data.Translator.enable(pid, !isOn)
+                            vm.refresh()
+                        }
+                    }) {
+                        Text(if (isOn) tr("Turn off") else tr("Always translate"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTranslate = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 
     if (showSearchDialog) {
@@ -1809,32 +1988,68 @@ fun HomeScreen(nav: NavHostController) {
         val scopeKey = if (coll != null) Routes.COLLECTION_PROVIDER_PREFIX + coll.id else selected
         val scopeName = if (coll != null) coll.name else selectedName
         if (scopeKey != null && scopeName != null) {
-            AlertDialog(
-                onDismissRequest = { showSearchDialog = false },
-                title = { Text(tr("Search")) },
-                text = {
+            if (isPremiumUi() && !TvMode.current()) {
+                GlassDialog(
+                    onDismiss = { showSearchDialog = false },
+                    title = tr("Search"),
+                ) {
                     Text(
                         tr("Search across every provider, or only inside %s?")
-                            .replace("%s", scopeName)
+                            .replace("%s", scopeName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showSearchDialog = false
-                        openGlobalSearch()
-                    }) {
-                        Text(tr("Global search"))
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    ) {
+                        PremiumActionPill(
+                            label = tr("In %s").replace("%s", scopeName),
+                            primary = false,
+                            onClick = {
+                                showSearchDialog = false
+                                Routes.safeNavigate(nav, Routes.searchInProvider(scopeKey))
+                            },
+                        )
+                        PremiumActionPill(
+                            label = tr("Global search"),
+                            primary = true,
+                            onClick = {
+                                showSearchDialog = false
+                                openGlobalSearch()
+                            },
+                        )
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        showSearchDialog = false
-                        Routes.safeNavigate(nav, Routes.searchInProvider(scopeKey))
-                    }) {
-                        Text(tr("In %s").replace("%s", scopeName))
-                    }
-                },
-            )
+                }
+            } else {
+                AlertDialog(
+                    onDismissRequest = { showSearchDialog = false },
+                    title = { Text(tr("Search")) },
+                    text = {
+                        Text(
+                            tr("Search across every provider, or only inside %s?")
+                                .replace("%s", scopeName)
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showSearchDialog = false
+                            openGlobalSearch()
+                        }) {
+                            Text(tr("Global search"))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showSearchDialog = false
+                            Routes.safeNavigate(nav, Routes.searchInProvider(scopeKey))
+                        }) {
+                            Text(tr("In %s").replace("%s", scopeName))
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -2094,19 +2309,31 @@ internal fun ProviderPickerSheet(
     // trackers stay: the same picker, drawn full-width above the grid.
     // (The Manage-feed mixer box is TV-only — TV opens TvManageFeedDialog
     // from its own header. The phone mixes with hold-to-multi + Done.)
+    val premSheet = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (premSheet) rememberPremiumPalette() else null
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val sheetShape = RoundedCornerShape(if (premSheet) 26.dp else 20.dp)
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = sheetShape,
+            color = if (premSheet) Color.Transparent else MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth(0.97f)
                 .widthIn(max = 800.dp)
                 .fillMaxHeight(0.92f)
-                .heightIn(min = 240.dp, max = 780.dp),
+                .heightIn(min = 240.dp, max = 780.dp)
+                .then(
+                    if (premSheet && pal != null) {
+                        Modifier
+                            .premiumSheetEnter()
+                            .clip(sheetShape)
+                            .background(pal.cardBrush)
+                            .border(1.dp, pal.rimBrush, sheetShape)
+                    } else Modifier
+                ),
         ) {
             Box(Modifier.fillMaxWidth()) {
             Column(
@@ -2123,7 +2350,7 @@ internal fun ProviderPickerSheet(
                     Column(Modifier.weight(1f)) {
                         Text(
                             tr("Select Provider"),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = if (premSheet) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
@@ -2144,46 +2371,65 @@ internal fun ProviderPickerSheet(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = { if (multi) onDone(emptyList()) else onPick(null) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            tr("All Plugins (Global)"),
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (premSheet) {
+                        PremiumActionPill(
+                            label = tr("All Plugins (Global)"),
+                            primary = false,
+                            onClick = { if (multi) onDone(emptyList()) else onPick(null) },
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
                         )
+                    } else {
+                        FilledTonalButton(
+                            onClick = { if (multi) onDone(emptyList()) else onPick(null) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                tr("All Plugins (Global)"),
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    placeholder = {
-                        Text(
-                            tr("Filter providers..."),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .tvTextFieldKeys(query),
-                )
+                if (premSheet) {
+                    GlassSearchField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = tr("Filter providers..."),
+                        height = 46.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        placeholder = {
+                            Text(
+                                tr("Filter providers..."),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .tvTextFieldKeys(query),
+                    )
+                }
                 val shownSites = remember(sites, query) {
                     if (query.isBlank()) sites
                     else sites.filter {
@@ -2657,40 +2903,68 @@ internal fun ProviderPickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (multi && saveable.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = { folderName = ""; showFolderDialog = true },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.shadow(6.dp, RoundedCornerShape(50)),
-                        ) {
-                            Text(tr("Save as folder"))
+                        if (premSheet) {
+                            PremiumActionPill(
+                                label = tr("Save as folder"),
+                                primary = false,
+                                onClick = { folderName = ""; showFolderDialog = true },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                            )
+                        } else {
+                            FilledTonalButton(
+                                onClick = { folderName = ""; showFolderDialog = true },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.shadow(6.dp, RoundedCornerShape(50)),
+                            ) {
+                                Text(tr("Save as folder"))
+                            }
                         }
                     }
                     if (multi) {
                         Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { onDone(working) },
+                        if (premSheet) {
+                            PremiumActionPill(
+                                label = tr("Done"),
+                                icon = Icons.Filled.Check,
+                                primary = true,
+                                onClick = { onDone(working) },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                            )
+                        } else {
+                            Button(
+                                onClick = { onDone(working) },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.shadow(6.dp, RoundedCornerShape(50)),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr("Done"))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (premSheet) {
+                        PremiumActionPill(
+                            label = tr("Close"),
+                            primary = false,
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                        )
+                    } else {
+                        FilledTonalButton(
+                            onClick = onDismiss,
                             shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier.shadow(6.dp, RoundedCornerShape(50)),
                         ) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr("Done"))
+                            Text(tr("Close"))
                         }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.shadow(6.dp, RoundedCornerShape(50)),
-                    ) {
-                        Text(tr("Close"))
                     }
                 }
             } // Box
@@ -2701,8 +2975,35 @@ internal fun ProviderPickerSheet(
 @Composable
 private fun FilterChipLine(label: String, selected: Boolean, onClick: () -> Unit) {
     // Television chips read muted-on-black with a hairline edge (desktop
-    // language); phones keep the outline chip.
+    // language); phones keep the outline chip, or sculpted pill in Premium UI.
     val tvChip = com.hikari.app.tv.TvMode.current()
+    val prem = !tvChip && isPremiumUi()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        Box(
+            modifier = Modifier
+                .padding(vertical = 2.dp)
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -3177,6 +3478,101 @@ private fun HomeHeader(
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val prem = isPremiumUi() && !TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        val fg = if (overlay) Color.White else accent
+        val pillBgOverlay = Color.Black.copy(alpha = 0.42f)
+        val pillBorderOverlay = Color.White.copy(alpha = 0.22f)
+        Row(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PremiumIconPill(
+                icon = Icons.Filled.Menu,
+                contentDescription = "Select provider",
+                onClick = { com.hikari.app.music.MusicMode.drawerOpen = true },
+                size = 40.dp,
+                tint = fg,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr("Hikari"),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp,
+                    color = if (overlay) Color.White else accent,
+                    maxLines = 1,
+                )
+                Text(
+                    tr("Every stream, one place."),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (overlay) Color.White.copy(alpha = 0.80f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PremiumIconPill(
+                icon = Icons.Filled.Search,
+                contentDescription = tr("Search"),
+                onClick = onSearch,
+                size = 40.dp,
+                tint = fg,
+            )
+            selected?.let { pid ->
+                val translateOn = com.hikari.app.data.Translator.isOn(pid)
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (translateOn) Modifier.background(pal.accentBrush)
+                            else if (overlay) Modifier
+                                .background(pillBgOverlay)
+                                .border(1.dp, pillBorderOverlay, CircleShape)
+                            else Modifier
+                                .background(pal.pillBg)
+                                .border(1.dp, pal.pillBorder, CircleShape)
+                        )
+                        .premiumPressScale()
+                        .clickable(onClick = onTranslate),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        tr("A\u3042"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            translateOn -> pal.onAccent
+                            overlay -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+                PremiumIconPill(
+                    icon = Icons.Filled.Public,
+                    contentDescription = tr("Open this extension's site in a web view"),
+                    onClick = onVerify,
+                    size = 40.dp,
+                    tint = fg,
+                )
+            }
+            onSettings?.let { open ->
+                PremiumIconPill(
+                    icon = Icons.Filled.Settings,
+                    contentDescription = tr("Settings"),
+                    onClick = open,
+                    size = 40.dp,
+                    tint = fg,
+                )
+            }
+        }
+        return
+    }
     val iconTint = if (overlay) Color.White else accent
     val subtitleColor =
         if (overlay) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -4189,6 +4585,34 @@ private fun HomeResultCard(
  *  red Show All action on the right. */
 @Composable
 private fun HomeSectionHeader(title: String, onShowAll: (() -> Unit)? = null) {
+    if (isPremiumUi() && !TvMode.current()) {
+        PremiumSectionHeader(
+            title = tr(title),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+            trailing = onShowAll?.let { click ->
+                {
+                    val pal = rememberPremiumPalette()
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pal.pillBg)
+                            .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                            .premiumPressScale()
+                            .clickable(onClick = click)
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            tr("Show All") + " ›",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            },
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -4241,19 +4665,25 @@ private fun HomeStreamingRow(onPickCompany: (String, Int, Int) -> Unit) {
         for ((n, hit) in pairs) m[n] = hit
         companies = m
     }
-    Column(Modifier.fillMaxWidth()) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    Column(Modifier.fillMaxWidth().then(if (prem) Modifier.premiumAppear(40) else Modifier)) {
         HomeSectionHeader("Streaming services")
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (prem) 12.dp else 10.dp),
         ) {
             items(names, key = { it }) { name ->
+                val idx = remember(name) { names.indexOf(name).coerceAtLeast(0) }
                 val brand = StreamingBrands.of(name)
                 val hit = companies[name]
                 Column(
-                    Modifier.width(110.dp),
+                    Modifier
+                        .width(if (prem) 116.dp else 110.dp)
+                        .then(if (prem) Modifier.premiumStagger(idx, 24) else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    val tileShape = RoundedCornerShape(if (prem) 16.dp else 12.dp)
                     Surface(
                         onClick = {
                             val companyId = hit?.id ?: -1
@@ -4263,13 +4693,29 @@ private fun HomeStreamingRow(onPickCompany: (String, Int, Int) -> Unit) {
                                 brand.providerId,
                             )
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = tileShape,
                         // Light plate like the detail screen's company tiles:
                         // TMDB/bundled wordmarks are drawn for light plates
                         // (HBO's black logo is invisible on the old dark tile).
                         color = androidx.compose.ui.graphics.Color(0xFFF2F3F7),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(
+                            1.dp,
+                            if (prem && pal != null) pal.rimTop.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (prem) {
+                                    Modifier
+                                        .shadow(
+                                            elevation = if (pal?.isAmoled == true) 0.dp else 8.dp,
+                                            shape = tileShape,
+                                            ambientColor = Color.Black.copy(alpha = 0.22f),
+                                        )
+                                        .premiumPressScale()
+                                } else Modifier
+                            ),
                     ) {
                         Box(
                             Modifier
@@ -4380,13 +4826,23 @@ private fun HomeExploreGenresRow(
  *  with the same tiles. */
 @Composable
 private fun HomeExploreMoreTile(art: List<MediaItem>?, onMore: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable { onMore() }) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(tileShape)
+            .clickable { onMore() },
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 5f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                .clip(tileShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)
             if (posters.isNotEmpty()) {
@@ -4460,31 +4916,40 @@ private fun HomeAllGenresOverlay(
         if (q.isEmpty()) all
         else all.filter { it.name.lowercase().contains(q) }
     }
+    val prem = isPremiumUi() && !TvMode.current()
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 1f)),
+            .background(if (prem) pageBackground() else MaterialTheme.colorScheme.surface.copy(alpha = 1f)),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
+        if (prem) {
+            PremiumSubPageHeader(
+                title = tr("Explore genres"),
+                onBack = onClose,
+                subtitle = I18n.t("%s genres").replace("%s", shown.size.toString()),
+            )
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                    )
+                }
+                Text(
+                    tr("Explore genres"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Text(
-                tr("Explore genres"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
         }
         GlassSearchField(
             value = query,
@@ -4529,13 +4994,22 @@ private fun HomeExploreGenreTile(
     onExplore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.clickable { onExplore() }) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    Column(
+        modifier
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(tileShape)
+            .clickable { onExplore() },
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                .clip(tileShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)
             if (art == null) {
@@ -4839,17 +5313,22 @@ private fun HomeDiscoveryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (prem) 16.dp else 12.dp)
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(cardShape)
             .clickable(onClick = onClick),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(cardShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, cardShape) else Modifier)
         ) {
             AsyncImage(
                 model = Artwork.model(item),
@@ -4867,14 +5346,38 @@ private fun HomeDiscoveryCard(
                     Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(if (prem) 8.dp else 6.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (prem) 0.72f else 0.65f))
+                        .then(
+                            if (prem) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                            else Modifier
+                        )
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
                         typeLabel,
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (prem) FontWeight.SemiBold else FontWeight.Normal,
                         color = androidx.compose.ui.graphics.Color.White,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+            if (prem && (item.rating ?: 0.0) > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        "★ " + String.format(java.util.Locale.US, "%.1f", item.rating),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFD56B),
                         fontSize = 10.sp,
                     )
                 }
@@ -4883,12 +5386,13 @@ private fun HomeDiscoveryCard(
         Text(
             item.title,
             style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (prem) FontWeight.Medium else FontWeight.Normal,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
-        if ((item.rating ?: 0.0) > 0) {
+        if (!prem && (item.rating ?: 0.0) > 0) {
             Text(
                 "★ " + String.format(java.util.Locale.US, "%.1f", item.rating),
                 style = MaterialTheme.typography.labelSmall,

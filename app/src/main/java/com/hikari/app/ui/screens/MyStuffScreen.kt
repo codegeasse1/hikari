@@ -49,11 +49,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
-import androidx.compose.ui.platform.LocalContext
 import com.hikari.app.HikariApp
 import com.hikari.app.i18n.tr
 import com.hikari.app.lock.AppLock
 import com.hikari.app.tv.tvTextFieldKeys
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumBreathingEmblem
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumAppear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -201,85 +206,143 @@ private fun MyStuffLockGate(onUnlock: () -> Unit) {
     var wrong by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                Icons.Filled.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(44.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                tr("My Stuff is locked"),
-                style = MaterialTheme.typography.titleLarge,
-                color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextPrimary
-                else Color.Unspecified,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                tr("Enter the My Stuff password to see your library, history and downloads."),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextMuted
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = {
-                    password = it
-                    wrong = false
-                },
-                label = { Text(tr("Password")) },
-                singleLine = true,
-                isError = wrong,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth().tvTextFieldKeys(password),
-            )
-            if (wrong) {
+    val premGate = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val unlockAction: () -> Unit = {
+        val attempt = password
+        scope.launch {
+            busy = true
+            val ok = withContext(Dispatchers.Default) {
+                val secret = runCatching { app.store.myStuffLockSecret() }
+                    .getOrDefault("")
+                AppLock.verify(attempt, secret)
+            }
+            busy = false
+            if (ok) {
+                password = ""
+                onUnlock()
+            } else {
+                wrong = true
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().padding(horizontal = if (premGate) 20.dp else 0.dp), contentAlignment = Alignment.Center) {
+        val inner: @Composable () -> Unit = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(if (premGate) 24.dp else 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (premGate) {
+                    PremiumBreathingEmblem(icon = Icons.Filled.Lock, size = 76.dp)
+                } else {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    tr("My Stuff is locked"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = if (premGate) FontWeight.Bold else FontWeight.Normal,
+                    color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextPrimary
+                    else Color.Unspecified,
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr("That is not the My Stuff password"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    tr("Enter the My Stuff password to see your library, history and downloads."),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextMuted
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = {
-                    val attempt = password
-                    scope.launch {
-                        busy = true
-                        val ok = withContext(Dispatchers.Default) {
-                            val secret = runCatching { app.store.myStuffLockSecret() }
-                                .getOrDefault("")
-                            AppLock.verify(attempt, secret)
-                        }
-                        busy = false
-                        if (ok) {
-                            password = ""
-                            onUnlock()
-                        } else {
-                            wrong = true
-                        }
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        wrong = false
+                    },
+                    label = { Text(tr("Password")) },
+                    singleLine = true,
+                    isError = wrong,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(if (premGate) 16.dp else 8.dp),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(password),
+                )
+                if (wrong) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        tr("That is not the My Stuff password"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                if (premGate) {
+                    PremiumActionPill(
+                        label = tr("Unlock"),
+                        icon = Icons.Filled.Lock,
+                        primary = true,
+                        enabled = password.isNotBlank() && !busy,
+                        onClick = unlockAction,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Button(
+                        onClick = unlockAction,
+                        enabled = password.isNotBlank() && !busy,
+                    ) {
+                        Text(tr("Unlock"))
                     }
-                },
-                enabled = password.isNotBlank() && !busy,
-            ) {
-                Text(tr("Unlock"))
+                }
             }
+        }
+        if (premGate) {
+            PremiumBentoCard(
+                modifier = Modifier.fillMaxWidth().premiumAppear(20),
+                highlighted = true,
+            ) {
+                inner()
+            }
+        } else {
+            inner()
         }
     }
 }
 
 @Composable
 private fun MyStuffStrip(sections: List<String>, current: String, onPick: (String) -> Unit) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val labels = sections.map { section ->
+            when (section) {
+                MyStuff.HISTORY -> tr("History")
+                MyStuff.DOWNLOADS -> tr("Downloads")
+                else -> tr("Library")
+            }
+        }
+        val icons = sections.map { section ->
+            when (section) {
+                MyStuff.HISTORY -> Icons.Filled.History
+                MyStuff.DOWNLOADS -> Icons.Filled.Download
+                else -> Icons.Filled.Favorite
+            }
+        }
+        val selectedIndex = sections.indexOf(current).coerceAtLeast(0)
+        PremiumSegmentedBar(
+            labels = labels,
+            selectedIndex = selectedIndex,
+            onSelect = { idx -> sections.getOrNull(idx)?.let(onPick) },
+            icons = icons,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()

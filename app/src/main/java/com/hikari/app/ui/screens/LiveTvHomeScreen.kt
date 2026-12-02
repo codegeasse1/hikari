@@ -78,8 +78,11 @@ import com.hikari.app.iptv.LiveTvEngine
 import com.hikari.app.iptv.LiveTvImport
 import com.hikari.app.iptv.LiveTvPlayback
 import com.hikari.app.ui.components.GlassCard
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.isPremiumUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -273,11 +276,20 @@ fun LiveTvHomeScreen(nav: NavHostController) {
                 Text(
                     tr("Live TV"),
                     style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = if (isPremiumUi()) FontWeight.Black else FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = tr("More"))
+                if (isPremiumUi()) {
+                    PremiumIconPill(
+                        icon = Icons.Filled.MoreVert,
+                        contentDescription = tr("More"),
+                        onClick = { menuOpen = true },
+                        size = 40.dp,
+                    )
+                } else {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = tr("More"))
+                    }
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
@@ -320,13 +332,23 @@ fun LiveTvHomeScreen(nav: NavHostController) {
 
         if (searchOpen) {
             item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text(tr("Search channels")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
+                if (isPremiumUi()) {
+                    GlassSearchField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = tr("Search channels"),
+                        height = 46.dp,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text(tr("Search channels")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
             }
             if (searching) {
                 item {
@@ -604,20 +626,43 @@ private fun LiveTvActionRow(
             Triple(settingsLabel, Icons.Filled.Settings, onSettings),
         )
         items(actions) { (label, icon, fn) ->
-            Column(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = fn)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (isPremiumUi()) {
+                Column(
+                    Modifier
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PremiumIconPill(
+                        icon = icon,
+                        contentDescription = label,
+                        onClick = fn,
+                        size = 46.dp,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Column(
+                    Modifier.clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = fn)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

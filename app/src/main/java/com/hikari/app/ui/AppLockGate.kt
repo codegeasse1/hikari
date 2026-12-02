@@ -65,6 +65,11 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.hikari.app.HikariApp
 import com.hikari.app.i18n.tr
 import com.hikari.app.lock.AppLock
+import com.hikari.app.ui.components.GlassDialog
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBreathingEmblem
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumAppear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -341,19 +346,25 @@ private fun AppLockScreen(
     }
 
     Surface(Modifier.fillMaxSize(), color = pageBackground()) {
+        val premLock = isPremiumUi()
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(horizontal = 24.dp, vertical = 18.dp)
+                .then(if (premLock) Modifier.premiumAppear(20) else Modifier),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                Icons.Filled.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(34.dp),
-            )
+            if (premLock) {
+                PremiumBreathingEmblem(icon = Icons.Filled.Lock, size = 72.dp)
+            } else {
+                Icon(
+                    Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
             Spacer(Modifier.height(12.dp))
             Text(
                 tr("Unlock to use Hikari"),
@@ -495,29 +506,55 @@ private fun AppLockScreen(
     }
 
     if (resetAsk) {
-        AlertDialog(
-            onDismissRequest = { resetAsk = false },
-            title = { Text(tr("Turn the app lock off?")) },
-            text = {
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { resetAsk = false },
+                title = tr("Turn the app lock off?"),
+            ) {
                 Text(
                     tr(
                         "The password cannot be read back or recovered — it is not stored, " +
                             "only a derivation of it. Turning the lock off turns it off: " +
                             "anyone holding the phone can then open Hikari, and you can set a " +
                             "new password in Settings afterwards."
-                    )
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    resetAsk = false
-                    turnLockOff()
-                }) { Text(tr("Turn it off")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { resetAsk = false }) { Text(tr("Cancel")) }
-            },
-        )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { resetAsk = false })
+                    PremiumActionPill(label = tr("Turn it off"), primary = true, onClick = { resetAsk = false; turnLockOff() })
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { resetAsk = false },
+                title = { Text(tr("Turn the app lock off?")) },
+                text = {
+                    Text(
+                        tr(
+                            "The password cannot be read back or recovered — it is not stored, " +
+                                "only a derivation of it. Turning the lock off turns it off: " +
+                                "anyone holding the phone can then open Hikari, and you can set a " +
+                                "new password in Settings afterwards."
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        resetAsk = false
+                        turnLockOff()
+                    }) { Text(tr("Turn it off")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { resetAsk = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 }
 

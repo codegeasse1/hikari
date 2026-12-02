@@ -1,0 +1,777 @@
+package com.hikari.app.ui.premium
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hikari.app.ui.theme.HikariAccent
+import com.hikari.app.ui.theme.HikariThemeMode
+import com.hikari.app.ui.theme.LocalAccent
+import com.hikari.app.ui.theme.LocalThemeMode
+import com.hikari.app.ui.theme.inkOn
+import kotlin.math.roundToInt
+
+/**
+ * Shared design tokens for Premium UI that automatically adapt to the user's
+ * selected theme (AMOLED true black vs Glass frosted vs Dark obsidian vs Light porcelain).
+ */
+@Immutable
+data class PremiumPalette(
+    val mode: HikariThemeMode,
+    val accent: HikariAccent,
+    val isAmoled: Boolean,
+    val isGlass: Boolean,
+    val isLight: Boolean,
+    val canvas: Color,
+    val cardTop: Color,
+    val cardBottom: Color,
+    val cardElevatedTop: Color,
+    val cardElevatedBottom: Color,
+    val rimTop: Color,
+    val rimBottom: Color,
+    val accentRim: Color,
+    val pillBg: Color,
+    val pillBorder: Color,
+    val dockBg: Color,
+    val dockBorder: Color,
+    val dockHighlight: Color,
+    val divider: Color,
+    val accentStart: Color,
+    val accentEnd: Color,
+    val onAccent: Color,
+) {
+    val accentBrush: Brush
+        get() = Brush.horizontalGradient(listOf(accentStart, accentEnd))
+
+    val cardBrush: Brush
+        get() = Brush.verticalGradient(listOf(cardTop, cardBottom))
+
+    val elevatedBrush: Brush
+        get() = Brush.verticalGradient(listOf(cardElevatedTop, cardElevatedBottom))
+
+    val rimBrush: Brush
+        get() = Brush.verticalGradient(listOf(rimTop, rimBottom))
+}
+
+@Composable
+fun rememberPremiumPalette(): PremiumPalette {
+    val mode = LocalThemeMode.current
+    val accent = LocalAccent.current
+    val cs = MaterialTheme.colorScheme
+    return remember(mode, accent, cs.primary, cs.background) {
+        val start = if (mode == HikariThemeMode.LIGHT) accent.light else accent.start
+        val end = if (mode == HikariThemeMode.LIGHT) lerp(accent.light, accent.end, 0.35f) else accent.end
+        val onAcc = if (mode == HikariThemeMode.LIGHT) Color.White else inkOn(start)
+        when (mode) {
+            HikariThemeMode.AMOLED -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = true,
+                isGlass = false,
+                isLight = false,
+                canvas = Color.Black,
+                cardTop = Color(0xFF0C0D12),
+                cardBottom = Color(0xFF06070A),
+                cardElevatedTop = Color(0xFF13151E),
+                cardElevatedBottom = Color(0xFF0A0B10),
+                rimTop = Color.White.copy(alpha = 0.22f),
+                rimBottom = Color.White.copy(alpha = 0.06f),
+                accentRim = start.copy(alpha = 0.42f),
+                pillBg = Color(0xFF10121A),
+                pillBorder = Color.White.copy(alpha = 0.12f),
+                dockBg = Color(0xF507080C),
+                dockBorder = Color.White.copy(alpha = 0.11f),
+                dockHighlight = Color.White.copy(alpha = 0.26f),
+                divider = Color.White.copy(alpha = 0.08f),
+                accentStart = start,
+                accentEnd = end,
+                onAccent = onAcc,
+            )
+            HikariThemeMode.GLASS -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = false,
+                isGlass = true,
+                isLight = false,
+                canvas = Color.Transparent,
+                cardTop = Color.White.copy(alpha = 0.13f),
+                cardBottom = Color.White.copy(alpha = 0.045f),
+                cardElevatedTop = Color.White.copy(alpha = 0.18f),
+                cardElevatedBottom = Color.White.copy(alpha = 0.075f),
+                rimTop = Color.White.copy(alpha = 0.42f),
+                rimBottom = Color.White.copy(alpha = 0.10f),
+                accentRim = start.copy(alpha = 0.55f),
+                pillBg = Color.White.copy(alpha = 0.11f),
+                pillBorder = Color.White.copy(alpha = 0.20f),
+                dockBg = Color(0xCC131A33),
+                dockBorder = Color.White.copy(alpha = 0.16f),
+                dockHighlight = Color.White.copy(alpha = 0.42f),
+                divider = Color.White.copy(alpha = 0.11f),
+                accentStart = start,
+                accentEnd = end,
+                onAccent = onAcc,
+            )
+            HikariThemeMode.LIGHT -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = false,
+                isGlass = false,
+                isLight = true,
+                canvas = cs.background,
+                cardTop = Color.White,
+                cardBottom = Color(0xFFFAF9FD),
+                cardElevatedTop = Color.White,
+                cardElevatedBottom = Color(0xFFF4F3FA),
+                rimTop = Color.White,
+                rimBottom = Color.Black.copy(alpha = 0.07f),
+                accentRim = start.copy(alpha = 0.36f),
+                pillBg = Color.Black.copy(alpha = 0.05f),
+                pillBorder = Color.Black.copy(alpha = 0.09f),
+                dockBg = Color(0xF6FFFFFF),
+                dockBorder = Color.Black.copy(alpha = 0.08f),
+                dockHighlight = Color.White,
+                divider = Color.Black.copy(alpha = 0.07f),
+                accentStart = start,
+                accentEnd = end,
+                onAccent = onAcc,
+            )
+            HikariThemeMode.DARK -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = false,
+                isGlass = false,
+                isLight = false,
+                canvas = cs.background,
+                cardTop = Color(0xFF131621),
+                cardBottom = Color(0xFF0C0E16),
+                cardElevatedTop = Color(0xFF1A1E2C),
+                cardElevatedBottom = Color(0xFF121520),
+                rimTop = Color.White.copy(alpha = 0.28f),
+                rimBottom = Color.White.copy(alpha = 0.07f),
+                accentRim = start.copy(alpha = 0.45f),
+                pillBg = Color.White.copy(alpha = 0.07f),
+                pillBorder = Color.White.copy(alpha = 0.11f),
+                dockBg = Color(0xEA0E111B),
+                dockBorder = Color.White.copy(alpha = 0.11f),
+                dockHighlight = Color.White.copy(alpha = 0.30f),
+                divider = Color.White.copy(alpha = 0.085f),
+                accentStart = start,
+                accentEnd = end,
+                onAccent = onAcc,
+            )
+        }
+    }
+}
+
+/** Tactile spring press scale that observes touch press/release without intercepting clicks. */
+@Composable
+fun Modifier.premiumPressScale(pressedScale: Float = 0.965f): Modifier {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "p-scale",
+    )
+    return this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    when {
+                        event.type == PointerEventType.Press -> pressed = true
+                        event.type == PointerEventType.Release ||
+                            event.type == PointerEventType.Exit ||
+                            event.changes.none { it.pressed } -> pressed = false
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+}
+
+/**
+ * Flagship Bento Card: sculpted theme-aware card with specular top rim,
+ * optional accent wash/highlight, and smooth entrance animation.
+ */
+@Composable
+fun PremiumBentoCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(24.dp),
+    highlighted: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.972f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+        label = "bento-press",
+    )
+    val borderBrush = if (highlighted) {
+        Brush.verticalGradient(listOf(pal.accentStart.copy(alpha = 0.65f), pal.rimBottom))
+    } else {
+        pal.rimBrush
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (pal.isLight) Modifier.shadow(6.dp, shape, clip = false)
+                else if (highlighted) Modifier.shadow(
+                    elevation = 16.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = pal.accentStart.copy(alpha = 0.22f),
+                    spotColor = pal.accentStart.copy(alpha = 0.35f),
+                ) else Modifier
+            )
+            .clip(shape)
+            .background(if (highlighted) pal.elevatedBrush else pal.cardBrush, shape)
+            .then(
+                if (highlighted) {
+                    Modifier.background(
+                        Brush.horizontalGradient(
+                            listOf(pal.accentStart.copy(alpha = 0.13f), Color.Transparent)
+                        )
+                    )
+                } else Modifier
+            )
+            .border(1.dp, borderBrush, shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onClick,
+                    )
+                } else Modifier
+            ),
+        content = content,
+    )
+}
+
+/**
+ * Editorial section header with a glowing vertical accent bar, title,
+ * optional item count pill, and optional trailing action.
+ */
+@Composable
+fun PremiumSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    count: Int? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val pal = rememberPremiumPalette()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(if (subtitle.isNullOrBlank()) 18.dp else 28.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Brush.verticalGradient(listOf(pal.accentStart, pal.accentEnd)))
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (count != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pal.accentStart.copy(alpha = 0.14f))
+                            .border(0.8.dp, pal.accentStart.copy(alpha = 0.28f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.accentStart,
+                        )
+                    }
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+/**
+ * Animated sliding-pill segmented tab bar — replaces static flat pill rows
+ * with a liquid spring-driven capsule indicator.
+ */
+@Composable
+fun PremiumSegmentedBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    icons: List<ImageVector?> = emptyList(),
+) {
+    if (labels.isEmpty()) return
+    val pal = rememberPremiumPalette()
+    val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    val slideIdx by animateFloatAsState(
+        targetValue = safeIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "seg-slide",
+    )
+    val barShape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(barShape)
+            .background(pal.cardBrush)
+            .border(1.dp, pal.rimBrush, barShape)
+            .padding(4.dp),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val slotW = maxWidth / labels.size
+            val pillShape = RoundedCornerShape(50)
+            Box(
+                Modifier
+                    .offset {
+                        IntOffset((slotW.toPx() * slideIdx).roundToInt(), 0)
+                    }
+                    .width(slotW)
+                    .fillMaxHeight()
+                    .clip(pillShape)
+                    .background(pal.accentBrush)
+                    .border(
+                        0.8.dp,
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.40f), Color.Transparent)
+                        ),
+                        pillShape,
+                    )
+            )
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                labels.forEachIndexed { idx, label ->
+                    val selected = idx == safeIndex
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(200),
+                        label = "seg-fg",
+                    )
+                    val icon = icons.getOrNull(idx)
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(pillShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelect(idx) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (icon != null) {
+                            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Tactile gradient/frosted action pill button. */
+@Composable
+fun PremiumActionPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    primary: Boolean = true,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+) {
+    val pal = rememberPremiumPalette()
+    val shape = RoundedCornerShape(50)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "pill-press",
+    )
+    val alpha = if (enabled) 1f else 0.45f
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+            .clip(shape)
+            .then(
+                if (primary) Modifier.background(pal.accentBrush)
+                else Modifier.background(pal.pillBg)
+            )
+            .border(
+                width = 1.dp,
+                brush = if (primary) {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.36f), Color.Transparent))
+                } else {
+                    Brush.verticalGradient(listOf(pal.rimTop, pal.rimBottom))
+                },
+                shape = shape,
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (primary) pal.onAccent else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (primary) pal.onAccent else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Sculpted circular/squircle icon pill button. */
+@Composable
+fun PremiumIconPill(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    highlighted: Boolean = false,
+    tint: Color? = null,
+) {
+    val pal = rememberPremiumPalette()
+    val shape = CircleShape
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "icon-pill-press",
+    )
+    val iconColor = tint ?: if (highlighted) pal.accentStart else MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                if (highlighted) pal.accentStart.copy(alpha = 0.16f)
+                else pal.pillBg
+            )
+            .border(
+                1.dp,
+                if (highlighted) pal.accentRim else pal.pillBorder,
+                shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = iconColor,
+            modifier = Modifier.size(size * 0.48f),
+        )
+    }
+}
+
+/** Sculpted top sub-page header with floating back pill, title, subtitle, and trailing slot. */
+@Composable
+fun PremiumSubPageHeader(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    badge: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val pal = rememberPremiumPalette()
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PremiumIconPill(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack,
+                size = 42.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.accentStart.copy(alpha = 0.15f))
+                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.accentStart,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    content = trailing,
+                )
+            }
+        }
+    }
+}
+
+/** Breathing halo emblem for empty states or hero cards. */
+@Composable
+fun PremiumBreathingEmblem(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    size: Dp = 84.dp,
+) {
+    val pal = rememberPremiumPalette()
+    val pulse = rememberInfiniteTransition(label = "emblem-pulse")
+    val halo by pulse.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "emblem-halo",
+    )
+    val tile = RoundedCornerShape(size * 0.32f)
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = halo
+                    scaleY = halo
+                }
+                .background(
+                    Brush.radialGradient(
+                        listOf(pal.accentStart.copy(alpha = 0.24f), Color.Transparent)
+                    ),
+                    CircleShape,
+                )
+        )
+        Box(
+            Modifier
+                .size(size * 0.80f)
+                .clip(tile)
+                .background(pal.elevatedBrush)
+                .border(1.dp, Brush.verticalGradient(listOf(pal.accentRim, pal.rimBottom)), tile),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = pal.accentStart,
+                modifier = Modifier.size(size * 0.38f),
+            )
+        }
+    }
+}
+
+/** Smooth spring-eased AnimatedVisibility for expandable cards, sections, and banners. */
+@Composable
+fun PremiumReveal(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition = fadeIn(tween(260, easing = PremiumMotion.EaseOut)) +
+        expandVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)),
+    exit: ExitTransition = fadeOut(tween(180, easing = PremiumMotion.EaseInOut)) +
+        shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)),
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = enter,
+        exit = exit,
+    ) {
+        content()
+    }
+}

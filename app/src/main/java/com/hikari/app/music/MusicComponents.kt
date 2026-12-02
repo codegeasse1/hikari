@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,8 +58,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.RevealAxis
 import com.hikari.app.ui.components.scrollReveal
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 
 /** Square artwork with a quiet placeholder. */
 @Composable
@@ -89,19 +95,33 @@ fun MusicCover(
 @Composable
 fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val prem = isPremiumUi()
+    val pal = if (prem) rememberPremiumPalette() else null
     Box(
         modifier
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
             .clip(RoundedCornerShape(50))
-            .background(if (selected) cs.primary else cs.surfaceVariant)
+            .then(
+                if (prem && pal != null) {
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier.background(pal.pillBg).border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                } else {
+                    Modifier.background(if (selected) cs.primary else cs.surfaceVariant)
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
-            color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+            color = if (prem && pal != null) {
+                if (selected) pal.onAccent else cs.onSurfaceVariant
+            } else {
+                if (selected) cs.onPrimary else cs.onSurfaceVariant
+            },
             fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (prem && selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -117,19 +137,31 @@ fun MusicActionPill(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val prem = isPremiumUi()
+    val pal = if (prem) rememberPremiumPalette() else null
     val shape = RoundedCornerShape(50)
     Row(
         modifier
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
-            .then(if (filled) Modifier.background(cs.primary) else Modifier.border(1.dp, cs.outline, shape))
+            .then(
+                if (prem && pal != null) {
+                    if (filled) Modifier.background(pal.accentBrush)
+                    else Modifier.background(pal.pillBg).border(1.dp, pal.pillBorder, shape)
+                } else {
+                    if (filled) Modifier.background(cs.primary) else Modifier.border(1.dp, cs.outline, shape)
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = if (filled) cs.onPrimary else cs.onSurface, modifier = Modifier.size(20.dp))
+        val fg = if (prem && pal != null) (if (filled) pal.onAccent else cs.onSurface)
+        else (if (filled) cs.onPrimary else cs.onSurface)
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
-        Text(text, color = if (filled) cs.onPrimary else cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -387,6 +419,50 @@ fun MusicPlaylistPicker(song: MSong, onDismiss: () -> Unit) {
     val playlists by MusicStore.playlists.collectAsState()
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
+    if (isPremiumUi()) {
+        GlassDialog(onDismiss = onDismiss, title = "Add to playlist") {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (creating) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        label = { Text("Playlist name") },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        "+ New playlist",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().clickable { creating = true }.padding(vertical = 12.dp),
+                    )
+                    playlists.forEach { pl ->
+                        Text(
+                            pl.name + "  (" + pl.songs.size + ")",
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                MusicStore.addToPlaylist(pl.id, song)
+                                onDismiss()
+                            }.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                PremiumActionPill(label = "Close", primary = false, onClick = onDismiss)
+                if (creating) {
+                    PremiumActionPill(label = "Create", primary = true, onClick = {
+                        val id = MusicStore.createPlaylist(name)
+                        MusicStore.addToPlaylist(id, song)
+                        onDismiss()
+                    })
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add to playlist") },
@@ -435,6 +511,24 @@ fun MusicPlaylistPicker(song: MSong, onDismiss: () -> Unit) {
 @Composable
 fun MusicNameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
+    if (isPremiumUi()) {
+        GlassDialog(onDismiss = onDismiss, title = title) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text("Playlist name") },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                PremiumActionPill(label = "Cancel", primary = false, onClick = onDismiss)
+                PremiumActionPill(label = confirm, primary = true, onClick = { onDone(name); onDismiss() })
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

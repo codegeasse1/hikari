@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -133,11 +134,17 @@ private fun amoledColors(accent: HikariAccent) = darkColorScheme(
     scrim = Color.Black,
 )
 
+val LocalThemeMode = compositionLocalOf { HikariThemeMode.DEFAULT }
+val LocalAccent = compositionLocalOf { HikariAccent.DEFAULT_APP }
+
 @Composable
 fun pageBackground(): Color {
     val bg = MaterialTheme.colorScheme.background
+    val mode = LocalThemeMode.current
     return when {
         bg.alpha >= 0.99f -> bg
+        mode == HikariThemeMode.AMOLED -> AmoledBg
+        mode == HikariThemeMode.GLASS -> Color(0xFF0B0E1A)
         // See-through page colour over a light theme (custom background picture).
         bg.luminance() > 0.5f -> HikariLightBg
         else -> HikariBg
@@ -189,7 +196,7 @@ fun HikariTheme(
     val premium = com.hikari.app.ui.premium.PremiumUi.enabled &&
         !com.hikari.app.tv.TvMode.current()
     val baseScheme = if (premium) {
-        com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid)
+        com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid, mode)
     } else {
         scheme
     }
@@ -203,6 +210,8 @@ fun HikariTheme(
         LocalContentColor provides baseScheme.onBackground,
         com.hikari.app.ui.LocalPageScrim provides baseScheme.background,
         com.hikari.app.ui.premium.LocalPremiumUi provides premium,
+        LocalThemeMode provides mode,
+        LocalAccent provides accent,
     ) {
         MaterialTheme(
             colorScheme = shownScheme,

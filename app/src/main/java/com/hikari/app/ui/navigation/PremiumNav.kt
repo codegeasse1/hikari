@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,15 +18,18 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,21 +37,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,21 +69,14 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavBackStackEntry
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.premium.PremiumMotion
-import com.hikari.app.ui.theme.rememberGlassTokens
+import com.hikari.app.ui.premium.rememberPremiumPalette
+import kotlin.math.roundToInt
 
 // ───────────────────────── Page transitions ─────────────────────────
-//
-// Pushing a page: the new page rises from the right, growing from 94% to full
-// size while it fades in; the page underneath sinks back (scales down, dims,
-// drifts left) so the stack reads as depth, not as two sheets sliding.
-// Going back is the same motion played in reverse.
-// Switching between taskbar tabs is a fade-through: the old tab fades out
-// first, then the new one blooms in from slightly smaller, drifting in the
-// direction of the tab you tapped.
 
-private const val PUSH_MS = 380
-private const val POP_MS = 320
-private const val TAB_IN_MS = 380
+private const val PUSH_MS = 400
+private const val POP_MS = 340
+private const val TAB_IN_MS = 360
 private const val TAB_OUT_MS = 150
 
 private fun tabIndexOf(entry: NavBackStackEntry): Int {
@@ -92,11 +97,11 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumEnter(): EnterTrans
     if (isTabSwitch()) {
         val dir = tabDir()
         fadeIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) +
-            scaleIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut), initialScale = 0.94f) +
-            slideInHorizontally(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) { dir * it / 14 }
+            scaleIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut), initialScale = 0.945f) +
+            slideInHorizontally(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) { dir * it / 12 }
     } else {
-        fadeIn(tween(260, easing = PremiumMotion.EaseOut)) +
-            slideInHorizontally(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { it / 5 } +
+        fadeIn(tween(280, easing = PremiumMotion.EaseOut)) +
+            slideInHorizontally(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { it / 4 } +
             scaleIn(tween(PUSH_MS, easing = PremiumMotion.EaseOut), initialScale = 0.94f)
     }
 
@@ -104,8 +109,8 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumExit(): ExitTransit
     if (isTabSwitch()) {
         val dir = tabDir()
         fadeOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) +
-            scaleOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut), targetScale = 0.97f) +
-            slideOutHorizontally(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) { -dir * it / 22 }
+            scaleOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut), targetScale = 0.965f) +
+            slideOutHorizontally(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) { -dir * it / 20 }
     } else {
         fadeOut(tween(PUSH_MS, easing = PremiumMotion.EaseInOut)) +
             scaleOut(tween(PUSH_MS, easing = PremiumMotion.EaseOut), targetScale = 0.94f) +
@@ -130,16 +135,18 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopExit(): ExitTran
             slideOutHorizontally(tween(POP_MS, easing = PremiumMotion.EaseOut)) { it / 4 }
     }
 
-// ───────────────────────── Floating taskbar ─────────────────────────
+// ───────────────────────── Floating Spatial Dock ─────────────────────────
 
-/** Space pages keep clear at their bottom for the premium bar (pill + margins). */
-val PremiumBarInset: Dp = 88.dp
+/** Space pages keep clear at their bottom for the premium dock (capsule + margins). */
+val PremiumBarInset: Dp = 92.dp
 
 /**
- * The premium taskbar: a floating glass capsule with a coloured glow. The
- * selected tab swells into an accent pill that shows its name; the others stay
- * icon-only. Every width change is a spring, so tapping a tab morphs the pill
- * across the bar instead of jumping. Scrolling down collapses the bar to icons.
+ * Premium Spatial Dock:
+ * - Adapts completely to the active theme: pure obsidian #07080C with sharp rim on AMOLED,
+ *   frosted translucent glass with luminous rim on Glass, deep graphite on Dark, porcelain on Light.
+ * - Selected tab blooms into a gradient capsule with its label + tiny glowing dot indicator;
+ *   scrolling down contracts the dock into a sleek minimal floating pill, scrolling up expands it.
+ * - Supports horizontal drag-scrubbing across tabs with haptic feedback.
  */
 @Composable
 fun PremiumBottomBar(
@@ -151,72 +158,137 @@ fun PremiumBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val tabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
-    val accent = MaterialTheme.colorScheme.primary
-    val glass = rememberGlassTokens()
+    val pal = rememberPremiumPalette()
     val haptic = LocalHapticFeedback.current
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
 
     val barHeight by animateDpAsState(
-        if (expanded) 66.dp else 56.dp,
-        spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (expanded) 66.dp else 52.dp,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-h",
+    )
+    val horizontalInset by animateDpAsState(
+        targetValue = if (expanded) 14.dp else 36.dp,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+        label = "pbar-pad",
     )
     val shape = RoundedCornerShape(50)
     val selectedWeight = when {
-        tabs.size <= 5 -> 2.2f
-        tabs.size <= 7 -> 2.7f
-        else -> 3.2f
+        tabs.size <= 4 -> 2.15f
+        tabs.size <= 6 -> 2.45f
+        else -> 2.85f
     }
+
+    var dragHoverIdx by remember { mutableStateOf<Int?>(null) }
+    val tabsNow by rememberUpdatedState(tabs)
+    val selectedNow by rememberUpdatedState(selectedIndex)
+    val navigateNow by rememberUpdatedState(onNavigate)
+    val activeIdx = dragHoverIdx ?: selectedIndex
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = horizontalInset, vertical = 12.dp)
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(barHeight)
                 .shadow(
-                    elevation = 22.dp,
+                    elevation = if (pal.isAmoled) 16.dp else 24.dp,
                     shape = shape,
                     clip = false,
-                    ambientColor = accent.copy(alpha = 0.30f),
-                    spotColor = accent.copy(alpha = 0.55f),
+                    ambientColor = pal.accentStart.copy(alpha = if (pal.isAmoled) 0.18f else 0.28f),
+                    spotColor = pal.accentStart.copy(alpha = if (pal.isAmoled) 0.30f else 0.50f),
                 )
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (glass.dark) 0.90f else 0.94f))
-                .background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
-                .border(1.dp, Brush.verticalGradient(listOf(glass.highlight, glass.border)), shape)
+                .background(pal.dockBg)
+                .then(
+                    if (pal.isGlass) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.03f))
+                            )
+                        )
+                    } else if (pal.isAmoled) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF0E1017), Color(0xFF050609))
+                            )
+                        )
+                    } else Modifier
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(pal.dockHighlight, pal.dockBorder)),
+                    shape = shape,
+                )
+                .pointerInput(tabs.size) {
+                    val slop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial,
+                        )
+                        val count = tabsNow.size.coerceAtLeast(1)
+                        val slotPx = (size.width / count.toFloat()).coerceAtLeast(1f)
+                        var dragged = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            if (!dragged && (change.position - down.position).getDistance() > slop) {
+                                dragged = true
+                            }
+                            if (dragged) {
+                                val nextIdx = (change.position.x / slotPx).toInt().coerceIn(0, count - 1)
+                                if (dragHoverIdx != nextIdx) {
+                                    dragHoverIdx = nextIdx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        }
+                        val target = dragHoverIdx
+                        dragHoverIdx = null
+                        if (dragged && target != null && target != selectedNow) {
+                            navigateNow(tabsNow[target].route)
+                        }
+                    }
+                }
                 .padding(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { index, tab ->
-                val selected = index == selectedIndex
+                val selected = index == activeIdx
                 val weight by animateFloatAsState(
-                    if (selected && expanded) selectedWeight else 1f,
-                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (selected && expanded) selectedWeight else 1f,
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
                     label = "pbar-w",
                 )
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val press by animateFloatAsState(
-                    if (pressed) 0.90f else 1f,
-                    spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+                    targetValue = if (pressed) 0.88f else 1f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
                     label = "pbar-press",
                 )
                 val pop by animateFloatAsState(
-                    if (selected) 1.10f else 1f,
-                    spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (selected) 1.12f else 1f,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMediumLow),
                     label = "pbar-pop",
                 )
                 val tint by animateColorAsState(
-                    if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    tween(220),
+                    targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(220),
                     label = "pbar-tint",
                 )
-                val pillAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(260), label = "pbar-pill")
+                val pillAlpha by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = tween(240),
+                    label = "pbar-pill",
+                )
+
                 Box(
                     Modifier
                         .weight(weight.coerceAtLeast(0.01f))
@@ -228,27 +300,48 @@ fun PremiumBottomBar(
                         .clip(shape)
                         .background(
                             Brush.horizontalGradient(
-                                listOf(accent.copy(alpha = pillAlpha), accent.copy(alpha = 0.82f * pillAlpha))
+                                listOf(
+                                    pal.accentStart.copy(alpha = pillAlpha),
+                                    pal.accentEnd.copy(alpha = pillAlpha),
+                                )
                             )
+                        )
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    width = 0.8.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.40f * pillAlpha),
+                                            Color.Transparent,
+                                        )
+                                    ),
+                                    shape = shape,
+                                )
+                            } else Modifier
                         )
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
                         ) {
-                            if (!selected) {
+                            if (index != selectedIndex) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNavigate(tab.route)
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
                         Icon(
                             tab.icon,
                             contentDescription = tr(tab.label),
                             tint = tint,
                             modifier = Modifier
-                                .size(23.dp)
+                                .size(if (expanded) 22.dp else 20.dp)
                                 .graphicsLayer {
                                     scaleX = pop
                                     scaleY = pop
@@ -256,20 +349,32 @@ fun PremiumBottomBar(
                         )
                         AnimatedVisibility(
                             visible = selected && expanded && showLabels,
-                            enter = fadeIn(tween(220, delayMillis = 80)) + expandHorizontally(tween(260)),
-                            exit = fadeOut(tween(90)) + shrinkHorizontally(tween(200)),
+                            enter = fadeIn(tween(200, delayMillis = 60)) +
+                                expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),
+                            exit = fadeOut(tween(90)) + shrinkHorizontally(tween(180)),
                         ) {
-                            Text(
-                                tr(tab.label),
-                                color = tint,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
+                            Column(Modifier.padding(start = 6.dp)) {
+                                Text(
+                                    tr(tab.label),
+                                    color = tint,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            }
                         }
+                    }
+                    if (selected && (!expanded || !showLabels)) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 3.dp)
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(tint.copy(alpha = 0.85f))
+                        )
                     }
                 }
             }

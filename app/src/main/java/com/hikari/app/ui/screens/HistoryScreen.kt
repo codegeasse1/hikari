@@ -48,6 +48,9 @@ import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.components.EmptyState
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.tv.tvToggle
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -146,11 +149,22 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
             }
         } else {
             item {
-                TextButton(
-                    onClick = { scope.launch { app.store.clearHistory() } },
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
-                    Text(tr("Clear history"), color = MaterialTheme.colorScheme.error)
+                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
+                        PremiumActionPill(
+                            label = tr("Clear history"),
+                            icon = Icons.Filled.Delete,
+                            primary = false,
+                            onClick = { scope.launch { app.store.clearHistory() } },
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = { scope.launch { app.store.clearHistory() } },
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        Text(tr("Clear history"), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
             items(shownEntries, key = { it.uniqueKey }) { h ->
@@ -182,80 +196,96 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
 
 @Composable
 private fun HistoryRow(h: HistoryEntry, onClick: () -> Unit, onDelete: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val poster = PosterLoader.model(h.posterUrl)
-        if (poster != null) {
-            AsyncImage(
-                model = poster,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.History,
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val inner: @Composable () -> Unit = {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(if (!prem) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = if (prem) 12.dp else 0.dp, vertical = if (prem) 10.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val poster = PosterLoader.model(h.posterUrl)
+            if (poster != null) {
+                AsyncImage(
+                    model = poster,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(if (prem) 12.dp else 8.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(if (prem) 12.dp else 8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    h.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = buildString {
+                    if (h.episodeName.isNotBlank() || h.episodeId.isNotBlank()) {
+                        append(h.episodeName.ifBlank { "Episode" })
+                        append("  ·  ")
+                    }
+                    append(progressLine(h))
+                }
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    relativeTime(h.watchedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                h.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val subtitle = buildString {
-                if (h.episodeName.isNotBlank() || h.episodeId.isNotBlank()) {
-                    append(h.episodeName.ifBlank { "Episode" })
-                    append("  ·  ")
-                }
-                append(progressLine(h))
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = tr("Delete from history"),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp)
+                )
             }
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                relativeTime(h.watchedAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        IconButton(onClick = onDelete) {
             Icon(
-                Icons.Filled.Delete,
-                contentDescription = tr("Delete from history"),
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
             )
         }
-        Icon(
-            Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary
-        )
+    }
+    if (prem) {
+        PremiumBentoCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            shape = RoundedCornerShape(18.dp),
+            onClick = onClick,
+        ) {
+            inner()
+        }
+    } else {
+        inner()
     }
 }
 

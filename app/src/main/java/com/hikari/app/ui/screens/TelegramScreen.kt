@@ -81,8 +81,11 @@ import com.hikari.app.telegram.TelegramLinks
 import com.hikari.app.telegram.TelegramVideo
 import com.hikari.app.telegram.TelegramWeb
 import com.hikari.app.ui.components.EmptyState
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.PosterImage
 import com.hikari.app.ui.PosterLoader
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -263,141 +266,275 @@ fun TelegramScreen(nav: NavHostController) {
     }
 
     if (addPicker) {
-        AlertDialog(
-            onDismissRequest = { addPicker = false },
-            title = { Text(tr("Add to Telegram")) },
-            text = {
-                Column {
-                    AddOptionRow(
-                        icon = Icons.Filled.Send,
-                        title = tr("Public channel"),
-                        subtitle = tr("Paste a @name or a t.me link and its videos appear here."),
-                    ) {
-                        addPicker = false
-                        typed = ""
-                        addError = ""
-                        addOpen = true
-                    }
-                    AddOptionRow(
-                        icon = Icons.Filled.PlayArrow,
-                        title = tr("Video link"),
-                        subtitle = tr("Paste a link to one video post — like t.me/channel/123."),
-                    ) {
-                        addPicker = false
-                        linkTyped = ""
-                        linkError = ""
-                        linkOpen = true
-                    }
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { addPicker = false },
+                title = tr("Add to Telegram"),
+            ) {
+                AddOptionRow(
+                    icon = Icons.Filled.Send,
+                    title = tr("Public channel"),
+                    subtitle = tr("Paste a @name or a t.me link and its videos appear here."),
+                ) {
+                    addPicker = false
+                    typed = ""
+                    addError = ""
+                    addOpen = true
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { addPicker = false }) { Text(tr("Cancel")) }
-            },
-        )
+                AddOptionRow(
+                    icon = Icons.Filled.PlayArrow,
+                    title = tr("Video link"),
+                    subtitle = tr("Paste a link to one video post — like t.me/channel/123."),
+                ) {
+                    addPicker = false
+                    linkTyped = ""
+                    linkError = ""
+                    linkOpen = true
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { addPicker = false })
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { addPicker = false },
+                title = { Text(tr("Add to Telegram")) },
+                text = {
+                    Column {
+                        AddOptionRow(
+                            icon = Icons.Filled.Send,
+                            title = tr("Public channel"),
+                            subtitle = tr("Paste a @name or a t.me link and its videos appear here."),
+                        ) {
+                            addPicker = false
+                            typed = ""
+                            addError = ""
+                            addOpen = true
+                        }
+                        AddOptionRow(
+                            icon = Icons.Filled.PlayArrow,
+                            title = tr("Video link"),
+                            subtitle = tr("Paste a link to one video post — like t.me/channel/123."),
+                        ) {
+                            addPicker = false
+                            linkTyped = ""
+                            linkError = ""
+                            linkOpen = true
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { addPicker = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 
     if (addOpen) {
-        AlertDialog(
-            onDismissRequest = { if (!adding) addOpen = false },
-            title = { Text(tr("Add a public channel")) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = typed,
-                        onValueChange = {
-                            typed = it
-                            addError = ""
-                        },
-                        label = { Text(tr("@channel or t.me link")) },
-                        singleLine = true,
-                        isError = addError.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().tvTextFieldKeys(typed),
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { if (!adding) addOpen = false },
+                title = tr("Add a public channel"),
+            ) {
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = {
+                        typed = it
+                        addError = ""
+                    },
+                    label = { Text(tr("@channel or t.me link")) },
+                    singleLine = true,
+                    isError = addError.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(typed),
+                )
+                if (addError.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        addError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    if (addError.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            addError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (!LocalHideHelp.current) {
+                }
+                Spacer(Modifier.height(8.dp))
+                if (!LocalHideHelp.current) {
                     Text(
                         tr("Only public channels can be read without signing in to Telegram."),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    }
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = !adding && typed.isNotBlank(), onClick = { addChannel() }) {
-                    if (adding) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(tr("Add"))
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !adding, onClick = { addOpen = false }) { Text(tr("Cancel")) }
-            },
-        )
-    }
-
-    if (linkOpen) {
-        AlertDialog(
-            onDismissRequest = { if (!linking) linkOpen = false },
-            title = { Text(tr("Add a video link")) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = linkTyped,
-                        onValueChange = {
-                            linkTyped = it
-                            linkError = ""
-                        },
-                        label = { Text(tr("t.me link to a video post")) },
-                        singleLine = true,
-                        isError = linkError.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().tvTextFieldKeys(linkTyped),
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, enabled = !adding, onClick = { addOpen = false })
+                    PremiumActionPill(
+                        label = if (adding) tr("Adding…") else tr("Add"),
+                        primary = true,
+                        enabled = !adding && typed.isNotBlank(),
+                        onClick = { addChannel() },
                     )
-                    if (linkError.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            linkError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!adding) addOpen = false },
+                title = { Text(tr("Add a public channel")) },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = {
+                                typed = it
+                                addError = ""
+                            },
+                            label = { Text(tr("@channel or t.me link")) },
+                            singleLine = true,
+                            isError = addError.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().tvTextFieldKeys(typed),
                         )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (!LocalHideHelp.current) {
+                        if (addError.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                addError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (!LocalHideHelp.current) {
                         Text(
-                            tr(
-                                "Paste the link Telegram gives a post (t.me/channel/123). " +
-                                    "It plays with your account, or from Telegram's public " +
-                                    "page when the file is published to browsers."
-                            ),
+                            tr("Only public channels can be read without signing in to Telegram."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !linking && linkTyped.isNotBlank(), onClick = { addLink() }) {
-                    if (linking) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(tr("Add"))
+                },
+                confirmButton = {
+                    TextButton(enabled = !adding && typed.isNotBlank(), onClick = { addChannel() }) {
+                        if (adding) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(tr("Add"))
+                        }
                     }
+                },
+                dismissButton = {
+                    TextButton(enabled = !adding, onClick = { addOpen = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
+    }
+
+    if (linkOpen) {
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { if (!linking) linkOpen = false },
+                title = tr("Add a video link"),
+            ) {
+                OutlinedTextField(
+                    value = linkTyped,
+                    onValueChange = {
+                        linkTyped = it
+                        linkError = ""
+                    },
+                    label = { Text(tr("t.me link to a video post")) },
+                    singleLine = true,
+                    isError = linkError.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(linkTyped),
+                )
+                if (linkError.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        linkError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(enabled = !linking, onClick = { linkOpen = false }) { Text(tr("Cancel")) }
-            },
-        )
+                Spacer(Modifier.height(8.dp))
+                if (!LocalHideHelp.current) {
+                    Text(
+                        tr(
+                            "Paste the link Telegram gives a post (t.me/channel/123). " +
+                                "It plays with your account, or from Telegram's public " +
+                                "page when the file is published to browsers."
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, enabled = !linking, onClick = { linkOpen = false })
+                    PremiumActionPill(
+                        label = if (linking) tr("Adding…") else tr("Add"),
+                        primary = true,
+                        enabled = !linking && linkTyped.isNotBlank(),
+                        onClick = { addLink() },
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!linking) linkOpen = false },
+                title = { Text(tr("Add a video link")) },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = linkTyped,
+                            onValueChange = {
+                                linkTyped = it
+                                linkError = ""
+                            },
+                            label = { Text(tr("t.me link to a video post")) },
+                            singleLine = true,
+                            isError = linkError.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().tvTextFieldKeys(linkTyped),
+                        )
+                        if (linkError.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                linkError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (!LocalHideHelp.current) {
+                            Text(
+                                tr(
+                                    "Paste the link Telegram gives a post (t.me/channel/123). " +
+                                        "It plays with your account, or from Telegram's public " +
+                                        "page when the file is published to browsers."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !linking && linkTyped.isNotBlank(), onClick = { addLink() }) {
+                        if (linking) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(tr("Add"))
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !linking, onClick = { linkOpen = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 }
 

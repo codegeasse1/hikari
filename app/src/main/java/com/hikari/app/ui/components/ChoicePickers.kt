@@ -44,6 +44,9 @@ import com.hikari.app.i18n.tr
 import com.hikari.app.tv.TvMode
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.theme.rememberGlassTokens
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumStagger
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.tv.tvTextFieldKeys
 
 data class ChoiceItem(
@@ -71,6 +74,8 @@ fun ChoiceDialog(
     // Television rows read white/muted (the desktop dialog language); the
     // phone keeps its own row colors.
     val tvChoice = TvMode.current()
+    val premium = isPremiumUi() && !tvChoice
+    val pal = if (premium) rememberPremiumPalette() else null
     GlassDialog(onDismiss = onDismiss, title = title, initialFocus = firstRow) {
         LazyColumn(
             Modifier.heightIn(max = maxHeight),
@@ -79,20 +84,30 @@ fun ChoiceDialog(
             items(options.size) { index ->
                 val item = options[index]
                 val isOn = item.key == selectedKey
+                val rowShape = if (premium) androidx.compose.foundation.shape.RoundedCornerShape(18.dp) else GlassShape
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(GlassShape)
+                        .then(if (premium) Modifier.padding(vertical = 2.dp).premiumStagger(index, 22) else Modifier)
+                        .clip(rowShape)
                         .background(
-                            if (isOn) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            else Color.Transparent
+                            when {
+                                isOn && pal != null -> pal.accentStart.copy(alpha = 0.16f)
+                                isOn -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                else -> Color.Transparent
+                            }
+                        )
+                        .then(
+                            if (isOn && pal != null) {
+                                Modifier.border(1.dp, pal.accentRim, rowShape)
+                            } else Modifier
                         )
                         .then(if (index == 0) Modifier.focusRequester(firstRow) else Modifier)
                         .clickable {
                             onDismiss()
                             onPick(item.key)
                         }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!item.leading.isNullOrBlank()) {
@@ -188,34 +203,44 @@ fun MultiChoiceDialog(
             Spacer(Modifier.height(8.dp))
         }
         if (searchable) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(tr(searchPlaceholder)) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = if (tvChoice) com.hikari.app.tv.TvDesktop.TextMuted
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotBlank()) {
-                        IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = null,
-                                tint = if (tvChoice) com.hikari.app.tv.TvDesktop.TextMuted
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            if (isPremiumUi() && !tvChoice) {
+                GlassSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = tr(searchPlaceholder),
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(tr(searchPlaceholder)) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = if (tvChoice) com.hikari.app.tv.TvDesktop.TextMuted
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = null,
+                                    tint = if (tvChoice) com.hikari.app.tv.TvDesktop.TextMuted
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                shape = GlassShape,
-                modifier = Modifier.fillMaxWidth().tvTextFieldKeys(query),
-            )
+                    },
+                    singleLine = true,
+                    shape = GlassShape,
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(query),
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
         if (shown.isEmpty()) {
@@ -318,16 +343,23 @@ fun ChoiceRow(
     modifier: Modifier = Modifier,
 ) {
     val glass = rememberGlassTokens()
-    val shape = GlassShape
-    val hasLeading = leadingIcon != null || !leadingText.isNullOrBlank()
-    // Television rows read white/muted (see [ChoiceDialog]).
     val tvChoice = TvMode.current()
+    val premium = isPremiumUi() && !tvChoice
+    val pal = if (premium) rememberPremiumPalette() else null
+    val shape = if (premium) androidx.compose.foundation.shape.RoundedCornerShape(20.dp) else GlassShape
+    val hasLeading = leadingIcon != null || !leadingText.isNullOrBlank()
     Row(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
-            .border(1.dp, glass.border, shape)
+            .background(
+                pal?.cardBrush ?: Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
+            )
+            .border(
+                width = 1.dp,
+                brush = pal?.rimBrush ?: Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                shape = shape,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -64,7 +64,15 @@ import com.hikari.app.data.Site
 import com.hikari.app.i18n.I18n
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.components.GlassCard
+import com.hikari.app.ui.components.GlassDialog
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBreathingEmblem
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSubPageHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.web.WebViewActivity
 import kotlinx.coroutines.launch
 
@@ -128,52 +136,80 @@ fun WebSitesScreen(nav: NavHostController) {
         }
     }
 
+    val premWeb = isPremiumUi()
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { nav.popBackStack() }) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                )
+        val countSubtitle = if (sites.isEmpty()) tr("No sites yet")
+        else I18n.t(if (sites.size == 1) "%s site" else "%s sites")
+            .replace("%s", sites.size.toString())
+        if (premWeb) {
+            PremiumSubPageHeader(
+                title = tr("Websites"),
+                onBack = { nav.popBackStack() },
+                subtitle = countSubtitle,
+                trailing = {
+                    PremiumIconPill(
+                        icon = Icons.Filled.Add,
+                        contentDescription = tr("Add website"),
+                        onClick = { showAdd = true },
+                        size = 40.dp,
+                        highlighted = true,
+                    )
+                },
+            )
+            GlassSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = tr("Search websites…"),
+                height = 46.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 16.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { nav.popBackStack() }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("Websites"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        countSubtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { showAdd = true }) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = tr("Add website"),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    tr("Websites"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (sites.isEmpty()) tr("No sites yet")
-                    else I18n.t(if (sites.size == 1) "%s site" else "%s sites")
-                        .replace("%s", sites.size.toString()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { showAdd = true }) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = tr("Add website"),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(tr("Search websites…")) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(tr("Search websites…")) },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
         if (sites.isEmpty()) {
             Column(
                 Modifier
@@ -245,94 +281,171 @@ fun WebSitesScreen(nav: NavHostController) {
     }
 
     if (showAdd) {
-        AlertDialog(
-            onDismissRequest = { if (!adding) showAdd = false },
-            title = { Text(tr("Add website")) },
-            text = {
-                Column {
-                    Text(
-                        tr("Opens in the ad-free web view."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = siteName,
-                        onValueChange = { siteName = it },
-                        placeholder = { Text(tr("Name (optional)")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = siteUrl,
-                        onValueChange = { siteUrl = it },
-                        placeholder = { Text(tr("https://example.com")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (adding) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                tr("Adding…"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+        val submitSite: () -> Unit = {
+            val clean = siteUrl.trim()
+            val withScheme = if (clean.startsWith("http://") || clean.startsWith("https://")) clean
+            else "https://$clean"
+            if (withScheme.isBlank() || withScheme == "https://") {
+                Toast.makeText(context, I18n.t("Enter a valid URL"), Toast.LENGTH_SHORT).show()
+            } else {
+                adding = true
+                scope.launch {
+                    runCatching { vm.addSite(siteName.trim(), withScheme) }
+                    adding = false
+                    showAdd = false
+                    siteUrl = ""
+                    siteName = ""
+                }
+            }
+        }
+        if (premWeb) {
+            GlassDialog(
+                onDismiss = { if (!adding) showAdd = false },
+                title = tr("Add website"),
+            ) {
+                Text(
+                    tr("Opens in the ad-free web view."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = siteName,
+                    onValueChange = { siteName = it },
+                    placeholder = { Text(tr("Name (optional)")) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = siteUrl,
+                    onValueChange = { siteUrl = it },
+                    placeholder = { Text(tr("https://example.com")) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (adding) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            tr("Adding…"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !adding && (siteUrl.isNotBlank() || siteName.isNotBlank()),
-                    onClick = {
-                        val clean = siteUrl.trim()
-                        val withScheme = if (clean.startsWith("http://") || clean.startsWith("https://")) clean
-                        else "https://$clean"
-                        if (withScheme.isBlank() || withScheme == "https://") {
-                            Toast.makeText(context, I18n.t("Enter a valid URL"), Toast.LENGTH_SHORT).show()
-                        } else {
-                            adding = true
-                            scope.launch {
-                                runCatching { vm.addSite(siteName.trim(), withScheme) }
-                                adding = false
-                                showAdd = false
-                                siteUrl = ""
-                                siteName = ""
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { if (!adding) showAdd = false })
+                    PremiumActionPill(
+                        label = tr("Add"),
+                        primary = true,
+                        enabled = !adding && (siteUrl.isNotBlank() || siteName.isNotBlank()),
+                        onClick = submitSite,
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!adding) showAdd = false },
+                title = { Text(tr("Add website")) },
+                text = {
+                    Column {
+                        Text(
+                            tr("Opens in the ad-free web view."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = siteName,
+                            onValueChange = { siteName = it },
+                            placeholder = { Text(tr("Name (optional)")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = siteUrl,
+                            onValueChange = { siteUrl = it },
+                            placeholder = { Text(tr("https://example.com")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (adding) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    tr("Adding…"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                    },
-                ) { Text(tr("Add")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { if (!adding) showAdd = false }) { Text(tr("Cancel")) }
-            },
-        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !adding && (siteUrl.isNotBlank() || siteName.isNotBlank()),
+                        onClick = submitSite,
+                    ) { Text(tr("Add")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { if (!adding) showAdd = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 
     removeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { removeTarget = null },
-            title = { Text(I18n.t("Remove %s?").replace("%s", target.name)) },
-            text = { Text(tr("It will no longer open from here."), style = MaterialTheme.typography.bodySmall) },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        runCatching { vm.removeSite(target.url) }
-                        runCatching { SitePreview.fileFor(context, target.url).delete() }
-                    }
-                    removeTarget = null
-                }) {
-                    Text(tr("Remove"), color = MaterialTheme.colorScheme.error)
+        if (premWeb) {
+            GlassDialog(
+                onDismiss = { removeTarget = null },
+                title = I18n.t("Remove %s?").replace("%s", target.name),
+            ) {
+                Text(tr("It will no longer open from here."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { removeTarget = null })
+                    PremiumActionPill(label = tr("Remove"), primary = true, onClick = {
+                        scope.launch {
+                            runCatching { vm.removeSite(target.url) }
+                            runCatching { SitePreview.fileFor(context, target.url).delete() }
+                        }
+                        removeTarget = null
+                    })
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { removeTarget = null }) { Text(tr("Cancel")) }
-            },
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { removeTarget = null },
+                title = { Text(I18n.t("Remove %s?").replace("%s", target.name)) },
+                text = { Text(tr("It will no longer open from here."), style = MaterialTheme.typography.bodySmall) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching { vm.removeSite(target.url) }
+                            runCatching { SitePreview.fileFor(context, target.url).delete() }
+                        }
+                        removeTarget = null
+                    }) {
+                        Text(tr("Remove"), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { removeTarget = null }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 }
 

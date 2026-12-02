@@ -156,8 +156,19 @@ import com.hikari.app.ui.ProviderPacks
 import com.hikari.app.ui.SourceLangs
 import com.hikari.app.ui.components.EmptyState
 import com.hikari.app.ui.components.GlassCard
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.components.SettingsThemeTile
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumReveal
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.PremiumSubPageHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumStagger
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.components.AniyomiSettingsDialog
 import com.hikari.app.ui.components.AnymexSettingsDialog
 import com.hikari.app.ui.components.IptvInfoDialog
@@ -4362,6 +4373,156 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
         val isSora = repoDialogKind == RepoKind.SORA
         val isAnymex = repoDialogKind == RepoKind.ANYMEX
         val isKotatsu = repoDialogKind == RepoKind.KOTATSU
+        val dialogTitle = when (repoDialogKind) {
+            RepoKind.HIKARI -> "Add Hikari repo"
+            RepoKind.NUVIO -> "Add Nuvio repo"
+            RepoKind.SKYSTREAM -> "Add SkyStream repo"
+            RepoKind.ANIYOMI -> "Add Aniyomi repo"
+            RepoKind.VEGA -> "Add Vega repo"
+            RepoKind.ZANGETSU -> "Add Zangetsu repo"
+            RepoKind.LNREADER -> "Add LNReader repo"
+            RepoKind.SORA -> "Add Sora repo"
+            RepoKind.ANYMEX -> "Add Anymex repo"
+            RepoKind.KOTATSU -> "Add Kotatsu repo"
+            RepoKind.CS3 -> "Add CloudStream repo"
+        }
+        val kindDisplay = when (repoDialogKind) {
+            RepoKind.HIKARI -> "Hikari"
+            RepoKind.NUVIO -> "Nuvio"
+            RepoKind.SKYSTREAM -> "SkyStream"
+            RepoKind.ANIYOMI -> "Aniyomi"
+            RepoKind.VEGA -> "Vega"
+            RepoKind.ZANGETSU -> "Zangetsu"
+            RepoKind.LNREADER -> "LNReader"
+            RepoKind.SORA -> "Sora"
+            RepoKind.ANYMEX -> "Anymex"
+            RepoKind.KOTATSU -> "Kotatsu"
+            RepoKind.CS3 -> "CloudStream"
+        }
+        val placeholderUrl = when {
+            isHikari -> "https://raw.githubusercontent.com/codegeasse1/hikari-extensions/builds/repo.json"
+            isNuvio -> "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json"
+            isSky -> "https://raw.githubusercontent.com/akashdh11/skystream-plugins/main/repo.json"
+            isAniyomi -> "https://raw.githubusercontent.com/aniyomiorg/aniyomi-extensions/repo/index.min.json"
+            isVega -> "https://raw.githubusercontent.com/Zenda-Cross/vega-providers/main/manifest.json"
+            isZangetsu -> "https://raw.githubusercontent.com/Spyou/zangetsu-providers/main/index.json"
+            isLnReader -> "https://github.com/lnreader/lnreader-plugins"
+            isSora -> "https://raw.githubusercontent.com/justbbcr/streamex/main/streamex.json"
+            isAnymex -> "https://MiraiEnoki.github.io/anymex_extensions/anime_index.json"
+            isKotatsu -> "kotatsu"
+            else -> "https://raw.githubusercontent.com/codegeasse1/codegeasse-cloudstream-repos/builds/repo.json"
+        }
+        val submitAddRepo: () -> Unit = {
+            showRepoDialog = false
+            vm.runTask(
+                "Fetching repo…",
+                {
+                    when (repoDialogKind) {
+                        RepoKind.HIKARI -> vm.addHikiRepo(repoUrl)
+                        RepoKind.NUVIO -> vm.addNuvioRepo(repoUrl)
+                        RepoKind.SKYSTREAM -> vm.addSkyStreamRepo(repoUrl)
+                        RepoKind.ANIYOMI -> vm.addAniyomiRepo(repoUrl)
+                        RepoKind.VEGA -> vm.addVegaRepo(repoUrl)
+                        RepoKind.ZANGETSU -> vm.addZangetsuRepo(repoUrl)
+                        RepoKind.LNREADER -> vm.addLnReaderRepo(repoUrl)
+                        RepoKind.SORA -> vm.addSoraRepo(repoUrl)
+                        RepoKind.ANYMEX -> vm.addAnymexRepo(repoUrl)
+                        RepoKind.KOTATSU -> vm.addKotatsuRepo(repoUrl)
+                        RepoKind.CS3 -> vm.addCs3Repo(repoUrl)
+                    }
+                },
+                onSuccess = { repo ->
+                    showRepoDialog = false
+                    repoUrl = ""
+                    vm.setSuccess(
+                        if (vm.duplicateRepoAdd) "Repo already added: ${repo.name}"
+                        else "Added repo: ${repo.name}"
+                    )
+                    vm.refreshRepo(repo)
+                },
+            )
+        }
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            GlassDialog(
+                onDismiss = { showRepoDialog = false },
+                title = tr(dialogTitle),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsThemeTile(
+                        icon = when {
+                            isNuvio || isVega || isZangetsu || isSky || isSora -> Icons.Filled.Movie
+                            isKotatsu || isLnReader || isAniyomi || isAnymex -> Icons.Filled.MenuBook
+                            else -> Icons.Filled.Extension
+                        },
+                        key = kindDisplay,
+                        size = 44.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            kindDisplay,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            tr("Repository manifest or short code"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!LocalHideHelp.current) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        tr("Paste a repo URL or short name (e.g. megarepo, phisher, nuvio, skystream, aniyomiext, vega, zangetsu, lnreader, kotatsu)."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = repoUrl,
+                    onValueChange = { repoUrl = it },
+                    placeholder = {
+                        Text(if (LocalHideHelp.current) "https://…" else tr(placeholderUrl))
+                    },
+                    singleLine = false,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(repoUrl),
+                )
+                errorMsg?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Cancel"),
+                        onClick = { showRepoDialog = false },
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    )
+                    PremiumActionPill(
+                        label = tr("Add Repository"),
+                        icon = Icons.Filled.Add,
+                        enabled = repoUrl.isNotBlank(),
+                        onClick = submitAddRepo,
+                        primary = true,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    )
+                }
+            }
+        } else {
         AlertDialog(
             onDismissRequest = { showRepoDialog = false },
             title = {
@@ -4644,54 +4805,99 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             },
             dismissButton = {}
         )
+        }
     }
 
     if (showStremio) {
-        AlertDialog(
-            onDismissRequest = { showStremio = false },
-            title = { Text(tr("Add Stremio addon")) },
-            text = {
-                Column {
-                    Text(tr("Paste the addon URL — it must serve a manifest.json."))
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = stremioUrl,
-                        onValueChange = { stremioUrl = it },
-                        placeholder = { Text(tr("https://addon.example.com")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().tvTextFieldKeys(stremioUrl)
+        val addStremioAction: () -> Unit = {
+            showStremio = false
+            vm.runTask(
+                "Fetching addon manifest…",
+                { vm.addStremio(stremioUrl) },
+                onSuccess = {
+                    showStremio = false
+                    stremioUrl = ""
+                },
+                successMsg = I18n.t("Added Stremio addon"),
+            )
+        }
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { showStremio = false },
+                title = tr("Add Stremio addon"),
+            ) {
+                Text(
+                    tr("Paste the addon URL — it must serve a manifest.json."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = stremioUrl,
+                    onValueChange = { stremioUrl = it },
+                    placeholder = { Text(tr("https://addon.example.com")) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(stremioUrl),
+                )
+                errorMsg?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
-                    errorMsg?.let {
-                        Text(
-                            it,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = stremioUrl.isNotBlank(),
-                    onClick = {
-                        showStremio = false
-                        vm.runTask(
-                            "Fetching addon manifest…",
-                            { vm.addStremio(stremioUrl) },
-                            onSuccess = {
-                                showStremio = false
-                                stremioUrl = ""
-                            },
-                            successMsg = I18n.t("Added Stremio addon"),
-                        )
-                    }
-                ) { Text(tr("Add")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStremio = false }) { Text(tr("Cancel")) }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { showStremio = false })
+                    PremiumActionPill(
+                        label = tr("Add"),
+                        primary = true,
+                        enabled = stremioUrl.isNotBlank(),
+                        onClick = addStremioAction,
+                    )
+                }
             }
-        )
+        } else {
+            AlertDialog(
+                onDismissRequest = { showStremio = false },
+                title = { Text(tr("Add Stremio addon")) },
+                text = {
+                    Column {
+                        Text(tr("Paste the addon URL — it must serve a manifest.json."))
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = stremioUrl,
+                            onValueChange = { stremioUrl = it },
+                            placeholder = { Text(tr("https://addon.example.com")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().tvTextFieldKeys(stremioUrl)
+                        )
+                        errorMsg?.let {
+                            Text(
+                                it,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = stremioUrl.isNotBlank(),
+                        onClick = addStremioAction
+                    ) { Text(tr("Add")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showStremio = false }) { Text(tr("Cancel")) }
+                }
+            )
+        }
     }
 
     if (showIptv) {
@@ -5168,6 +5374,13 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
 
 @Composable
 private fun SectionHeader(title: String) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        PremiumSectionHeader(
+            title = title,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 6.dp),
+        )
+        return
+    }
     Text(
         if (com.hikari.app.tv.TvMode.current()) title else title.uppercase(),
         style = if (com.hikari.app.tv.TvMode.current()) MaterialTheme.typography.titleLarge
@@ -5185,6 +5398,24 @@ private fun RepairSectionHeader(
     missingCount: Int,
     onRepairAll: (() -> Unit)?,
 ) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        PremiumSectionHeader(
+            title = title,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
+            trailing = if (onRepairAll != null && missingCount > 0) {
+                {
+                    PremiumActionPill(
+                        label = tr("Repair all"),
+                        icon = Icons.Filled.Download,
+                        onClick = onRepairAll,
+                        primary = false,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            } else null,
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -5367,98 +5598,122 @@ private fun RepoBrowserView(
     var picked by remember { mutableStateOf(emptySet<String>()) }
     if (showUpdatePicker) {
         val allPicked = updatable.isNotEmpty() && updatable.all { it.second.url in picked }
-        AlertDialog(
-            onDismissRequest = { showUpdatePicker = false },
-            title = { Text(tr("Extension updates available")) },
-            text = {
-                Column {
-                    Text(
-                        I18n.t(
-                            if (updatable.size == 1) "%s installed extension can be updated"
-                            else "%s installed extensions can be updated"
-                        ).replace("%s", updatable.size.toString()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                picked = if (allPicked) emptySet()
-                                else updatable.map { it.second.url }.toSet()
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // A real Checkbox on a clickable row: on a television the
-                        // row is the D-pad target and the box is only the state.
-                        Checkbox(checked = allPicked, onCheckedChange = null)
-                        Text(tr("Select all"), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        for ((kind, plugin) in updatable) {
-                            val url = plugin.url
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { picked = if (url in picked) picked - url else picked + url }
-                                    .padding(vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(checked = url in picked, onCheckedChange = null)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        plugin.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        tr(
-                                            when (kind) {
-                                                RepoKind.CS3 -> "CloudStream extension"
-                                                RepoKind.HIKARI -> "Hikari extension"
-                                                RepoKind.NUVIO -> "Nuvio provider"
-                                                RepoKind.SKYSTREAM -> "SkyStream extension"
-                                                RepoKind.ANIYOMI -> "Aniyomi extension"
-                                                RepoKind.VEGA -> "Vega provider"
-                                                RepoKind.ZANGETSU -> "Zangetsu source"
-                                                RepoKind.LNREADER -> "LNReader source"
-                                                RepoKind.SORA -> "Sora source"
-                                                RepoKind.KOTATSU -> "Kotatsu source"
-                                                 RepoKind.ANYMEX -> "Anymex extension"
-                                            }
-                                        ) + " · v" + plugin.version,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+        val pickerBody: @Composable () -> Unit = {
+            Column {
+                Text(
+                    I18n.t(
+                        if (updatable.size == 1) "%s installed extension can be updated"
+                        else "%s installed extensions can be updated"
+                    ).replace("%s", updatable.size.toString()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            picked = if (allPicked) emptySet()
+                            else updatable.map { it.second.url }.toSet()
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = allPicked, onCheckedChange = null)
+                    Text(tr("Select all"), style = MaterialTheme.typography.bodyMedium)
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    for ((kind, plugin) in updatable) {
+                        val url = plugin.url
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { picked = if (url in picked) picked - url else picked + url }
+                                .padding(vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = url in picked, onCheckedChange = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    plugin.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    tr(
+                                        when (kind) {
+                                            RepoKind.CS3 -> "CloudStream extension"
+                                            RepoKind.HIKARI -> "Hikari extension"
+                                            RepoKind.NUVIO -> "Nuvio provider"
+                                            RepoKind.SKYSTREAM -> "SkyStream extension"
+                                            RepoKind.ANIYOMI -> "Aniyomi extension"
+                                            RepoKind.VEGA -> "Vega provider"
+                                            RepoKind.ZANGETSU -> "Zangetsu source"
+                                            RepoKind.LNREADER -> "LNReader source"
+                                            RepoKind.SORA -> "Sora source"
+                                            RepoKind.KOTATSU -> "Kotatsu source"
+                                             RepoKind.ANYMEX -> "Anymex extension"
+                                        }
+                                    ) + " · v" + plugin.version,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                val chosen = updatable.filter { it.second.url in picked }
-                Button(
-                    enabled = chosen.isNotEmpty() && !busy,
-                    onClick = {
-                        showUpdatePicker = false
-                        onUpdateSelected(chosen.map { (kind, p) -> p to kind })
-                    }
-                ) { Text(tr("Update selected")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUpdatePicker = false }) { Text(tr("Cancel")) }
             }
-        )
+        }
+        val chosen = updatable.filter { it.second.url in picked }
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { showUpdatePicker = false },
+                title = tr("Extension updates available"),
+            ) {
+                pickerBody()
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { showUpdatePicker = false })
+                    PremiumActionPill(
+                        label = tr("Update selected"),
+                        primary = true,
+                        enabled = chosen.isNotEmpty() && !busy,
+                        onClick = {
+                            showUpdatePicker = false
+                            onUpdateSelected(chosen.map { (kind, p) -> p to kind })
+                        },
+                    )
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showUpdatePicker = false },
+                title = { Text(tr("Extension updates available")) },
+                text = pickerBody,
+                confirmButton = {
+                    Button(
+                        enabled = chosen.isNotEmpty() && !busy,
+                        onClick = {
+                            showUpdatePicker = false
+                            onUpdateSelected(chosen.map { (kind, p) -> p to kind })
+                        }
+                    ) { Text(tr("Update selected")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showUpdatePicker = false }) { Text(tr("Cancel")) }
+                }
+            )
+        }
     }
 
     LazyColumn(
@@ -5471,17 +5726,67 @@ private fun RepoBrowserView(
         )
     ) {
         item {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
-                Text(
-                    tr("Extensions"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    tr("Sources, repos & providers"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (isPremiumUi() && !tvBrowser) {
+                val pal = rememberPremiumPalette()
+                val enabledCount = providers.count { it.config.enabled }
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                tr("Extensions"),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PremiumExtStatChip("${providers.size} " + tr("installed"), pal.accentStart)
+                                PremiumExtStatChip("$enabledCount " + tr("active"), pal.accentEnd)
+                                PremiumExtStatChip("${repos.size} " + tr("repos"), MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.pillBg)
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                                .clickable { showSourceLang = true }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.Language,
+                                contentDescription = sourceLangTitle,
+                                tint = pal.accentStart,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${langGroups.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
+                    Text(
+                        tr("Extensions"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        tr("Sources, repos & providers"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
         item {
@@ -5636,6 +5941,165 @@ private fun RepoBrowserView(
                 )
             }
         }
+        if (isPremiumUi() && !tvBrowser) {
+            item(key = "prem-ext-quick-hub") {
+                val enabledCount = providers.count { it.config.enabled }
+                val pal = rememberPremiumPalette()
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Hero hub card -> All sources overview
+                    PremiumBentoCard(
+                        highlighted = true,
+                        onClick = onOpenSources,
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsThemeTile(Icons.Filled.Extension, "Installed", 48.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr("All sources & management"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    I18n.t(if (providers.size == 1) "%s extension installed" else "%s extensions installed").replace("%s", providers.size.toString()) +
+                                        " · " + I18n.t("%s enabled").replace("%s", enabledCount.toString()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pal.accentStart,
+                                )
+                            }
+                            Icon(
+                                Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = pal.accentStart,
+                            )
+                        }
+                    }
+                    // 3 Quick Bento Action Tiles: All Repos / Installed / Clone Site
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PremiumExtQuickTile(
+                            icon = Icons.Filled.Folder,
+                            title = tr("Repos"),
+                            badge = "${repos.size}",
+                            brandKey = "repos",
+                            index = 0,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenAllRepos,
+                        )
+                        PremiumExtQuickTile(
+                            icon = Icons.Filled.Extension,
+                            title = tr("Installed"),
+                            badge = "${providers.size}",
+                            brandKey = "installed",
+                            index = 1,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenInstalled,
+                        )
+                        PremiumExtQuickTile(
+                            icon = Icons.Filled.ContentCopy,
+                            title = tr("Clone"),
+                            badge = tr("Site"),
+                            brandKey = "clone",
+                            index = 2,
+                            modifier = Modifier.weight(1f),
+                            onClick = onCloneSite,
+                        )
+                    }
+                }
+            }
+            item { SectionHeader(tr("Video & Anime Engines")) }
+            item(key = "prem-ext-video-grid") {
+                fun repoCount(kind: RepoKind) = repos.count { it.kind == kind }
+                val stremioCount = providers.count { it.config.type == ProviderType.STREMIO }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(Icons.Filled.Cloud, tr("CloudStream"), "${repoCount(RepoKind.CS3)} " + tr("repos"), "cs3", 0, Modifier.weight(1f)) { onOpenFolder(SourceFolder.CLOUDSTREAM) }
+                        PremiumExtEngineTile(HikariTorii, tr("Hikari"), "${repoCount(RepoKind.HIKARI)} " + tr("repos"), "hikari", 1, Modifier.weight(1f)) { onOpenFolder(SourceFolder.HIKARI) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(NuvioTriangle, tr("Nuvio"), "${repoCount(RepoKind.NUVIO)} " + tr("repos"), "nuvio", 2, Modifier.weight(1f)) { onOpenFolder(SourceFolder.NUVIO) }
+                        PremiumExtEngineTile(Icons.Filled.CloudQueue, tr("SkyStream"), "${repoCount(RepoKind.SKYSTREAM)} " + tr("repos"), "skystream", 3, Modifier.weight(1f)) { onOpenFolder(SourceFolder.SKYSTREAM) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(Icons.Filled.Spa, tr("Aniyomi"), "${repoCount(RepoKind.ANIYOMI)} " + tr("repos"), "aniyomi", 4, Modifier.weight(1f)) { onOpenFolder(SourceFolder.ANIYOMI) }
+                        PremiumExtEngineTile(Icons.Filled.Tv, tr("Vega"), "${repoCount(RepoKind.VEGA)} " + tr("repos"), "vega", 5, Modifier.weight(1f)) { onOpenFolder(SourceFolder.VEGA) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(Icons.Filled.Movie, tr("Zangetsu"), "${repoCount(RepoKind.ZANGETSU)} " + tr("repos"), "zangetsu", 6, Modifier.weight(1f)) { onOpenFolder(SourceFolder.ZANGETSU) }
+                        PremiumExtEngineTile(StremioDiamond, tr("Stremio"), "$stremioCount " + tr("addons"), "stremio", 7, Modifier.weight(1f)) { onOpenFolder(SourceFolder.STREMIO) }
+                    }
+                }
+            }
+            item { SectionHeader(tr("Manga & Novels")) }
+            item(key = "prem-ext-manga-grid") {
+                val anymexCount = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
+                val kotatsuCount = repos.count { it.kind == RepoKind.KOTATSU }
+                val lnCount = repos.count { it.kind == RepoKind.LNREADER }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(AnymexA, tr("Anymex / Sora"), "$anymexCount " + tr("repos"), "anymex", 0, Modifier.weight(1f)) { onOpenFolder(SourceFolder.ANYMEX_HOME) }
+                        PremiumExtEngineTile(Icons.Filled.MenuBook, tr("Kotatsu"), "$kotatsuCount " + tr("repos"), "kotatsu", 1, Modifier.weight(1f)) { onOpenFolder(SourceFolder.KOTATSU) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PremiumExtEngineTile(Icons.Filled.MenuBook, tr("LNReader"), "$lnCount " + tr("repos"), "lnreader", 2, Modifier.weight(1f)) { onOpenFolder(SourceFolder.LNREADER) }
+                        PremiumExtEngineTile(Icons.Filled.Language, tr("Source language"), sourceLangSubtitle, "language", 3, Modifier.weight(1f)) { showSourceLang = true }
+                    }
+                }
+            }
+            item { SectionHeader(tr("Live TV, Scrapers & Web")) }
+            item(key = "prem-ext-tools-card") {
+                val iptvCount = providers.count { it.config.type == ProviderType.IPTV }
+                val pal = rememberPremiumPalette()
+                PremiumBentoCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    SourceActionRow(
+                        icon = Icons.Filled.LiveTv,
+                        title = tr("IPTV playlists"),
+                        subtitle = "$iptvCount · " + tr("M3U / M3U8 links and files"),
+                        onClick = { onOpenFolder(SourceFolder.IPTV) },
+                    )
+                    HorizontalDivider(color = pal.divider, modifier = Modifier.padding(start = 62.dp, end = 14.dp))
+                    SourceActionRow(
+                        icon = Icons.Filled.Build,
+                        title = tr("Add universal scraper"),
+                        subtitle = tr("JSON config · scriptable scraper"),
+                        onClick = onAddScraper,
+                    )
+                    HorizontalDivider(color = pal.divider, modifier = Modifier.padding(start = 62.dp, end = 14.dp))
+                    SourceActionRow(
+                        icon = Icons.Filled.Public,
+                        title = tr("Add website"),
+                        subtitle = tr("Opens in the ad-free web view"),
+                        onClick = onAddSite,
+                    )
+                }
+            }
+        } else {
         item {
             val enabledCount = providers.count { it.config.enabled }
             GlassCard(
@@ -5905,6 +6369,7 @@ private fun RepoBrowserView(
         }
 
         item { SectionHeader("Webview sites") }
+        }
         item {
             SitesFolder(
                 sites = sites,
@@ -6574,52 +7039,69 @@ private fun RepoPluginsView(
                                     RepoKind.ANYMEX -> "extension"
             RepoKind.CS3 -> "plugin"
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus).tvPress(previewPass = true, onClick = onBack)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    repo.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (repo.description.isNotBlank()) {
+        if (isPremiumUi() && !tvRepoPage) {
+            PremiumSubPageHeader(
+                title = repo.name,
+                subtitle = repo.description.takeIf { it.isNotBlank() },
+                badge = "${plugins.size} ${unit}${if (plugins.size == 1) "" else "s"}",
+                onBack = onBack,
+                trailing = {
+                    PremiumIconPill(
+                        icon = Icons.Filled.Refresh,
+                        contentDescription = tr("Refresh repo"),
+                        onClick = onRefresh,
+                        size = 38.dp,
+                    )
+                },
+            )
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus).tvPress(previewPass = true, onClick = onBack)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+                }
+                Column(Modifier.weight(1f)) {
                     Text(
-                        repo.description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        repo.name,
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (repo.description.isNotBlank()) {
+                        Text(
+                            repo.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Text(
+                    "${plugins.size} ${unit}${if (plugins.size == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .focusRequester(headerRefreshFocus)
+                        .focusProperties { if (state.error != null) down = retryFocus }
+                        .tvPress(previewPass = true, onClick = onRefresh)
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = tr("Refresh repo"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            Text(
-                "${plugins.size} ${unit}${if (plugins.size == 1) "" else "s"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier
-                    .focusRequester(headerRefreshFocus)
-                    .focusProperties { if (state.error != null) down = retryFocus }
-                    .tvPress(previewPass = true, onClick = onRefresh)
-            ) {
-                Icon(
-                    Icons.Filled.Refresh,
-                    contentDescription = tr("Refresh repo"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            HorizontalDivider()
         }
-        HorizontalDivider()
         if (state.loading || busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             if (busy) {
@@ -6669,25 +7151,47 @@ private fun RepoPluginsView(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
         )
         if (mixed) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RepoKindChip(
-                    label = I18n.t("All (%s)").replace("%s", plugins.size.toString()),
-                    selected = kindFilter.isBlank(),
-                ) { kindFilter = "" }
-                RepoKindChip(
-                    label = I18n.t("Manga (%s)").replace("%s", mangaCount.toString()),
-                    selected = kindFilter == "manga",
-                ) { kindFilter = if (kindFilter == "manga") "" else "manga" }
-                RepoKindChip(
-                    label = I18n.t("Anime (%s)").replace("%s", animeCount.toString()),
-                    selected = kindFilter == "anime",
-                ) { kindFilter = if (kindFilter == "anime") "" else "anime" }
+            if (isPremiumUi() && !tvRepoPage) {
+                val allLbl = I18n.t("All (%s)").replace("%s", plugins.size.toString())
+                val mangaLbl = I18n.t("Manga (%s)").replace("%s", mangaCount.toString())
+                val animeLbl = I18n.t("Anime (%s)").replace("%s", animeCount.toString())
+                PremiumSegmentedBar(
+                    labels = listOf(allLbl, mangaLbl, animeLbl),
+                    selectedIndex = when (kindFilter) {
+                        "manga" -> 1
+                        "anime" -> 2
+                        else -> 0
+                    },
+                    onSelect = { idx ->
+                        kindFilter = when (idx) {
+                            1 -> "manga"
+                            2 -> "anime"
+                            else -> ""
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RepoKindChip(
+                        label = I18n.t("All (%s)").replace("%s", plugins.size.toString()),
+                        selected = kindFilter.isBlank(),
+                    ) { kindFilter = "" }
+                    RepoKindChip(
+                        label = I18n.t("Manga (%s)").replace("%s", mangaCount.toString()),
+                        selected = kindFilter == "manga",
+                    ) { kindFilter = if (kindFilter == "manga") "" else "manga" }
+                    RepoKindChip(
+                        label = I18n.t("Anime (%s)").replace("%s", animeCount.toString()),
+                        selected = kindFilter == "anime",
+                    ) { kindFilter = if (kindFilter == "anime") "" else "anime" }
+                }
             }
         }
         val distinctEntries: List<RepoListEntry> = remember(entries) { entries.distinctBy { it.key } }
@@ -6729,6 +7233,42 @@ private fun RepoPluginsView(
                 bottom = LocalTaskbarInset.current + 24.dp,
             )
         ) {
+            if (isPremiumUi() && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
+                item(key = "prem-repo-cmdbar") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val testLbl = when {
+                            testingHere > 0 -> tr("Testing…") + " " + testingHere
+                            okHere > 0 -> tr("Test all") + " (" + okHere + "/" + installedHere + ")"
+                            else -> tr("Test all") + " (" + installedHere + ")"
+                        }
+                        PremiumActionPill(
+                            label = testLbl,
+                            icon = Icons.Filled.PlayArrow,
+                            enabled = testingHere == 0,
+                            onClick = onTestAll,
+                            primary = uninstalled == 0,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        )
+                        if (uninstalled > 0) {
+                            PremiumActionPill(
+                                label = tr("Install all (%s)").replace("%s", uninstalled.toString()),
+                                icon = Icons.Filled.Download,
+                                enabled = !busy,
+                                onClick = onInstallAll,
+                                primary = true,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
             if (plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
                 item {
                     OutlinedButton(
@@ -6772,6 +7312,7 @@ private fun RepoPluginsView(
                         )
                     }
                 }
+            }
             }
             when {
                 state.loading && plugins.isEmpty() -> item {
@@ -7290,6 +7831,68 @@ private fun ProviderCard(
             }
             // Actions on their own line — update, probe, verify, settings,
             // remove — so they can never steal the names' width again.
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (updateAvailable && onUpdate != null) {
+                        PremiumActionPill(
+                            label = tr("Update"),
+                            icon = Icons.Filled.Refresh,
+                            onClick = onUpdate,
+                            primary = true,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (onReinstall != null) {
+                        PremiumActionPill(
+                            label = tr("Repair"),
+                            icon = Icons.Filled.Download,
+                            onClick = onReinstall,
+                            primary = true,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (onTest != null) {
+                        PremiumActionPill(
+                            label = if (testing) tr("Testing…") else tr("Test"),
+                            icon = Icons.Filled.PlayArrow,
+                            enabled = !testing,
+                            onClick = onTest,
+                            primary = false,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (onVerify != null) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Public,
+                            contentDescription = tr("Open the site to pass its Cloudflare check"),
+                            onClick = onVerify,
+                            highlighted = true,
+                            size = 36.dp,
+                        )
+                    }
+                    if (onSettings != null) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Settings,
+                            contentDescription = tr("Provider settings"),
+                            onClick = onSettings,
+                            size = 36.dp,
+                        )
+                    }
+                    PremiumIconPill(
+                        icon = Icons.Filled.Delete,
+                        contentDescription = tr("Remove"),
+                        onClick = onDelete,
+                        tint = MaterialTheme.colorScheme.error,
+                        size = 36.dp,
+                    )
+                }
+            } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
             if (updateAvailable && onUpdate != null) {
                 IconButton(onClick = onUpdate, modifier = Modifier.tvPress(previewPass = true, onClick = onUpdate)) {
@@ -7343,6 +7946,7 @@ private fun ProviderCard(
                     contentDescription = tr("Remove"),
                     tint = MaterialTheme.colorScheme.error
                 )
+            }
             }
             }
         }
@@ -7402,24 +8006,50 @@ private fun ProviderRecordRow(
         },
     )
     if (pack.isPack && open) {
-        pack.members.forEachIndexed { i, member ->
-            ProviderCard(
-                p = member,
-                status = statusFor(member),
-                onTest = if (onTest == null) null else ({ onTest(member) }),
-                testing = testFor?.invoke(member)?.testing == true,
-                testText = testFor?.invoke(member)?.text,
-                testOk = testFor?.invoke(member)?.ok == true,
-                onToggle = { on -> onToggleProvider(member.config.id, on) },
-                onDelete = { onDeleteProvider(member.config.id) },
-                onSettings = settingsFor?.invoke(member),
-                onVerify = rememberVerifyAction(member),
-                labelOverride = pack.memberLabel(i),
-                indent = true,
-                updateAvailable = offersUpdate && updateFlagOf(member),
-                onUpdate = if (onUpdateProvider == null) null else ({ updateOf(member) }),
-                onReinstall = if (reinstallFor != null && isMissingFile(member)) ({ reinstallFor(member) }) else null,
-            )
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            PremiumReveal(visible = true) {
+                Column {
+                    pack.members.forEachIndexed { i, member ->
+                        ProviderCard(
+                            p = member,
+                            status = statusFor(member),
+                            onTest = if (onTest == null) null else ({ onTest(member) }),
+                            testing = testFor?.invoke(member)?.testing == true,
+                            testText = testFor?.invoke(member)?.text,
+                            testOk = testFor?.invoke(member)?.ok == true,
+                            onToggle = { on -> onToggleProvider(member.config.id, on) },
+                            onDelete = { onDeleteProvider(member.config.id) },
+                            onSettings = settingsFor?.invoke(member),
+                            onVerify = rememberVerifyAction(member),
+                            labelOverride = pack.memberLabel(i),
+                            indent = true,
+                            updateAvailable = offersUpdate && updateFlagOf(member),
+                            onUpdate = if (onUpdateProvider == null) null else ({ updateOf(member) }),
+                            onReinstall = if (reinstallFor != null && isMissingFile(member)) ({ reinstallFor(member) }) else null,
+                        )
+                    }
+                }
+            }
+        } else {
+            pack.members.forEachIndexed { i, member ->
+                ProviderCard(
+                    p = member,
+                    status = statusFor(member),
+                    onTest = if (onTest == null) null else ({ onTest(member) }),
+                    testing = testFor?.invoke(member)?.testing == true,
+                    testText = testFor?.invoke(member)?.text,
+                    testOk = testFor?.invoke(member)?.ok == true,
+                    onToggle = { on -> onToggleProvider(member.config.id, on) },
+                    onDelete = { onDeleteProvider(member.config.id) },
+                    onSettings = settingsFor?.invoke(member),
+                    onVerify = rememberVerifyAction(member),
+                    labelOverride = pack.memberLabel(i),
+                    indent = true,
+                    updateAvailable = offersUpdate && updateFlagOf(member),
+                    onUpdate = if (onUpdateProvider == null) null else ({ updateOf(member) }),
+                    onReinstall = if (reinstallFor != null && isMissingFile(member)) ({ reinstallFor(member) }) else null,
+                )
+            }
         }
     }
 }
@@ -7585,6 +8215,45 @@ private fun RepoCard(
             }
             Spacer(Modifier.height(4.dp))
             // Copy / Refresh / Remove below the name, like the extension rows.
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                val pal = rememberPremiumPalette()
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Open"),
+                        onClick = onClick,
+                        primary = true,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    PremiumIconPill(
+                        icon = Icons.Filled.ContentCopy,
+                        contentDescription = tr("Copy repo link"),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(repo.url))
+                            Toast.makeText(context, I18n.t("Repo link copied"), Toast.LENGTH_SHORT).show()
+                        },
+                        size = 36.dp,
+                    )
+                    PremiumIconPill(
+                        icon = Icons.Filled.Refresh,
+                        contentDescription = tr("Refresh repo"),
+                        onClick = onRefresh,
+                        size = 36.dp,
+                    )
+                    PremiumIconPill(
+                        icon = Icons.Filled.Delete,
+                        contentDescription = tr("Remove repo"),
+                        onClick = onRemoveRepo,
+                        tint = MaterialTheme.colorScheme.error,
+                        size = 36.dp,
+                    )
+                }
+            } else {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -7649,6 +8318,7 @@ private fun RepoCard(
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(if (com.hikari.app.tv.TvMode.current()) 28.dp else 22.dp),
                 )
+            }
             }
             }
         }
@@ -7893,6 +8563,74 @@ private fun PluginRow(
         }
         // Actions below the name — Test, Uninstall, Update, Install — with the
         // full width to themselves, so the name above can never collapse.
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onTest != null) {
+                    PremiumActionPill(
+                        label = if (testing) tr("Testing…") else tr("Test"),
+                        icon = Icons.Filled.PlayArrow,
+                        enabled = !testing,
+                        onClick = onTest,
+                        primary = false,
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (installed) {
+                    if (updateAvailable && onUpdate != null) {
+                        PremiumActionPill(
+                            label = tr("Uninstall"),
+                            onClick = onUninstall,
+                            primary = false,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                        PremiumActionPill(
+                            label = tr("Update"),
+                            icon = Icons.Filled.Refresh,
+                            onClick = onUpdate,
+                            primary = true,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    } else {
+                        PremiumActionPill(
+                            label = tr("Uninstall"),
+                            onClick = onUninstall,
+                            primary = false,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                } else if (dartOnly) {
+                    if (onInstallJs != null) {
+                        PremiumActionPill(
+                            label = tr("JS version"),
+                            icon = Icons.Filled.Download,
+                            onClick = onInstallJs,
+                            primary = true,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    } else {
+                        Text(
+                            tr("Dart-only"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    PremiumActionPill(
+                        label = tr("Install"),
+                        icon = Icons.Filled.Download,
+                        onClick = onInstall,
+                        primary = true,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        } else {
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -8003,6 +8741,7 @@ private fun PluginRow(
             }
         }
             } // actions row
+        }
         } // card column
     } // glass card
 }
@@ -8386,6 +9125,29 @@ private fun SourceFolderView(
     }
 
     Column(Modifier.fillMaxSize()) {
+    if (isPremiumUi() && !tvFolder) {
+        val countBadge = when (folder) {
+            SourceFolder.STREMIO ->
+                I18n.t(if (stremioProviders.size == 1) "%s addon" else "%s addons")
+                    .replace("%s", stremioProviders.size.toString())
+            SourceFolder.IPTV ->
+                I18n.t(if (iptvProviders.size == 1) "%s playlist" else "%s playlists")
+                    .replace("%s", iptvProviders.size.toString())
+            SourceFolder.ANYMEX_HOME -> {
+                val n = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
+                I18n.t(if (n == 1) "%s repo" else "%s repos").replace("%s", n.toString())
+            }
+            else ->
+                I18n.t(if (folderRepos.size == 1) "%s repo" else "%s repos")
+                    .replace("%s", folderRepos.size.toString())
+        }
+        PremiumSubPageHeader(
+            title = tr(title),
+            subtitle = tr(subtitle),
+            badge = countBadge,
+            onBack = onBack,
+        )
+    } else {
         if (com.hikari.app.tv.TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(title = tr(title), subtitle = tr(subtitle))
         }
@@ -8458,6 +9220,7 @@ private fun SourceFolderView(
             )
         }
         HorizontalDivider()
+    }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -8803,6 +9566,14 @@ private fun SourcesOverviewView(
     val soraGroupTitle = tr("Sora")
     val anymexGroupTitle = tr("Anymex")
     Column(Modifier.fillMaxSize()) {
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            PremiumSubPageHeader(
+                title = tr("All sources"),
+                subtitle = I18n.t("%s extensions").replace("%s", providers.size.toString()) + " · " +
+                    I18n.t("%s repos").replace("%s", repos.size.toString()),
+                onBack = onBack,
+            )
+        } else {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -8822,6 +9593,7 @@ private fun SourcesOverviewView(
             }
         }
         HorizontalDivider()
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -9220,6 +9992,24 @@ private fun LazyListScope.repoGroup(
 
 @Composable
 private fun AddRepoButton(label: String, onClick: () -> Unit) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        PremiumActionPill(
+            label = label,
+            icon = Icons.Filled.Add,
+            onClick = onClick,
+            primary = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 10.dp,
+                    bottom = 12.dp + LocalTaskbarInset.current,
+                ),
+            contentPadding = PaddingValues(vertical = 14.dp),
+        )
+        return
+    }
     Button(
         onClick = onClick,
         modifier = Modifier
@@ -9267,6 +10057,14 @@ private fun AllReposView(
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            PremiumSubPageHeader(
+                title = tr("All installed repos"),
+                subtitle = I18n.t(if (repos.size == 1) "%s repo added" else "%s repos added").replace("%s", repos.size.toString()),
+                badge = "${repos.size}",
+                onBack = onBack,
+            )
+        } else {
         if (com.hikari.app.tv.TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(
                 title = tr("All sources"),
@@ -9308,6 +10106,7 @@ private fun AllReposView(
             }
         }
         HorizontalDivider()
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -9429,6 +10228,31 @@ private fun InstalledExtensionsView(
         )
     }
     Column(Modifier.fillMaxSize()) {
+        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            val missingHere = providers.count { isMissingFile(it) }
+            PremiumSubPageHeader(
+                title = tr("Installed extensions"),
+                subtitle = I18n.t(if (providers.size == 1) "%s extension installed" else "%s extensions installed").replace("%s", providers.size.toString()),
+                onBack = onBack,
+                trailing = {
+                    if (onRepairAllMissing != null && missingHere > 0) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Download,
+                            contentDescription = tr("Repair all"),
+                            onClick = onRepairAllMissing,
+                            highlighted = true,
+                            size = 38.dp,
+                        )
+                    }
+                    PremiumIconPill(
+                        icon = Icons.Filled.ContentCopy,
+                        contentDescription = tr("Clone site"),
+                        onClick = onCloneSite,
+                        size = 38.dp,
+                    )
+                },
+            )
+        } else {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -9469,6 +10293,7 @@ private fun InstalledExtensionsView(
             }
         }
         HorizontalDivider()
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -9561,6 +10386,122 @@ private fun InstalledExtensionsView(
                     reinstallFor = reinstallFor,
                 )
                 }  // PremiumItem
+            }
+        }
+    }
+}
+
+@Composable
+private fun PremiumExtStatChip(label: String, color: Color) {
+    val pal = rememberPremiumPalette()
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(pal.pillBg)
+            .border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PremiumExtQuickTile(
+    icon: ImageVector,
+    title: String,
+    badge: String,
+    brandKey: String,
+    index: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    PremiumBentoCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.premiumStagger(index, 28),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SettingsThemeTile(icon, brandKey, 34.dp)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.accentStart.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = pal.accentStart,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PremiumExtEngineTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    brandKey: String,
+    index: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    PremiumBentoCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.premiumStagger(index, 24),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsThemeTile(icon, brandKey, 38.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

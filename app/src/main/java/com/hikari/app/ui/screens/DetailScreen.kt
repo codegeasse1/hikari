@@ -183,6 +183,13 @@ import com.hikari.app.providers.IptvProvider
 import com.hikari.app.ui.Artwork
 import com.hikari.app.ui.components.flightTarget
 import com.hikari.app.ui.LoadingStyles
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.premiumStagger
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.PosterArt
 import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.openUrl
@@ -5333,6 +5340,8 @@ fun DetailScreen(
                             // not attached yet — the user can still walk to it
                         }
                     }
+                    val premDetail = !isTvLayout && isPremiumUi()
+                    val palDetail = if (premDetail) rememberPremiumPalette() else null
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -5340,69 +5349,114 @@ fun DetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = { tryPlay(btnEp) },
-                            modifier = Modifier
-                                .weight(1f)
-                                // The remote lands here when the page opens (see
-                                // playFocus above); a no-op on a phone.
-                                .focusRequester(playFocus),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                actionLabel,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.sp * (11f / actionLabel.length.toFloat()).coerceIn(0.45f, 1f)
-                                ),
-                            )
-                        }
-                        // The MARK state is deliberately NOT a button in this row
-                        // any more. It was one (a check beside Play, mirroring the
-                        // reference client) and it cost the Play button a quarter
-                        // of its width: the row is `Play (weight 1f)` plus three
-                        // fixed buttons, so Play's label — "Resume S1 E5" — wrapped
-                        // onto a second line and the button came out as a tall
-                        // pill. What the check was FOR is the strip under this row,
-                        // which shows the state itself instead of hiding it behind
-                        // a tap (see the mark strip item below).
-                        // Download without watching first: opens the player on
-                        // this episode and puts its download chooser up as soon
-                        // as a server is ready (see launchPlayer's
-                        // `openDownload`). The episode rows below offer the same
-                        // per episode; this one also covers a movie, whose only
-                        // affordance is this row.
-                        FilledTonalButton(onClick = { openDlChoice() }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_download),
-                                contentDescription = tr("Download"),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (isSaved) {
-                            FilledTonalButton(onClick = openLibrary) {
-                                Icon(
-                                    Icons.Filled.Favorite,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("Saved"))
+                        if (premDetail && palDetail != null) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palDetail.accentBrush)
+                                    .border(1.dp, Color.White.copy(alpha = if (palDetail.isAmoled) 0.16f else 0.22f), RoundedCornerShape(50))
+                                    .focusRequester(playFocus)
+                                    .premiumPressScale()
+                                    .clickable { tryPlay(btnEp) }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = palDetail.onAccent, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        actionLabel,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = palDetail.onAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 13.sp * (11f / actionLabel.length.toFloat()).coerceIn(0.55f, 1f)
+                                        ),
+                                    )
+                                }
                             }
-                        } else {
-                            OutlinedButton(onClick = openLibrary) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(palDetail.pillBg)
+                                    .border(1.dp, palDetail.pillBorder, CircleShape)
+                                    .premiumPressScale()
+                                    .clickable { openDlChoice() },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
-                                    Icons.Filled.FavoriteBorder,
-                                    contentDescription = null,
+                                    painter = painterResource(R.drawable.ic_download),
+                                    contentDescription = tr("Download"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            PremiumActionPill(
+                                label = if (isSaved) tr("Saved") else tr("Library"),
+                                icon = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                primary = false,
+                                onClick = openLibrary,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                            )
+                        } else {
+                            Button(
+                                onClick = { tryPlay(btnEp) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    // The remote lands here when the page opens (see
+                                    // playFocus above); a no-op on a phone.
+                                    .focusRequester(playFocus),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    actionLabel,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = 13.sp * (11f / actionLabel.length.toFloat()).coerceIn(0.45f, 1f)
+                                    ),
+                                )
+                            }
+                            FilledTonalButton(onClick = { openDlChoice() }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_download),
+                                    contentDescription = tr("Download"),
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("Library"))
+                            }
+                            if (isSaved) {
+                                FilledTonalButton(onClick = openLibrary) {
+                                    Icon(
+                                        Icons.Filled.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("Saved"))
+                                }
+                            } else {
+                                OutlinedButton(onClick = openLibrary) {
+                                    Icon(
+                                        Icons.Filled.FavoriteBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("Library"))
+                                }
                             }
                         }
                     }
@@ -6257,7 +6311,14 @@ fun DetailScreen(
     // just every item instead of the first screenful. Tapping a poster opens
     // it exactly like tapping it in the row, then the sheet goes away.
     shelfSheet?.let { (sheetTitleKey, sheetItems) ->
-        ModalBottomSheet(onDismissRequest = { shelfSheet = null }) {
+        val premSheet = !isTvLayout && isPremiumUi()
+        val palSheet = if (premSheet) rememberPremiumPalette() else null
+        ModalBottomSheet(
+            onDismissRequest = { shelfSheet = null },
+            containerColor = if (premSheet && palSheet != null) palSheet.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = if (premSheet) 28.dp else 20.dp, topEnd = if (premSheet) 28.dp else 20.dp),
+        ) {
             Text(
                 tr(sheetTitleKey),
                 style = MaterialTheme.typography.titleMedium,
@@ -6298,17 +6359,24 @@ fun DetailScreen(
     }
 
     if (showSheet) {
-        ModalBottomSheet(onDismissRequest = {
-            showSheet = false
-            // Backed out of the server page without playing: the whole
-            // search stops here — pass, sweep and pending work. A launched
-            // player hides the sheet on its own way up (never through this
-            // path), so a playing title keeps its background search for
-            // picking other servers.
-            if (!playerLaunched && sessionId.isNotBlank()) {
-                vm.abandonLiveSearch(sessionId, m, selectedEp)
-            }
-        }) {
+        val premSrv = !isTvLayout && isPremiumUi()
+        val palSrv = if (premSrv) rememberPremiumPalette() else null
+        ModalBottomSheet(
+            onDismissRequest = {
+                showSheet = false
+                // Backed out of the server page without playing: the whole
+                // search stops here — pass, sweep and pending work. A launched
+                // player hides the sheet on its own way up (never through this
+                // path), so a playing title keeps its background search for
+                // picking other servers.
+                if (!playerLaunched && sessionId.isNotBlank()) {
+                    vm.abandonLiveSearch(sessionId, m, selectedEp)
+                }
+            },
+            containerColor = if (premSrv && palSrv != null) palSrv.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = if (premSrv) 28.dp else 20.dp, topEnd = if (premSrv) 28.dp else 20.dp),
+        ) {
             Text(
                 selectedEp?.let { if (it.season > 1) "S${it.season} E${it.number}" else "Episode ${it.number}" }
                     ?: tr("Playback sources"),
@@ -6466,7 +6534,8 @@ fun DetailScreen(
                     }
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 400.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (premSrv) 8.dp else 0.dp),
                     ) {
                         itemsIndexed(streams) { index, s ->
                         val enabled = when {
@@ -6475,62 +6544,108 @@ fun DetailScreen(
                             s.isTorrent -> true
                             else -> s.url.isNotBlank()
                         }
-                        ListItem(
-                            headlineContent = { Text(s.name) },
-                            supportingContent = {
-                                Text(
-                                    when {
-                                        s.isTorrent -> tr("Torrent — streams from peers")
-                                        s.ytId != null -> "YouTube"
-                                        s.externalUrl -> tr("Opens in web view")
-                                        s.url.contains(".m3u8", true) -> "HLS"
-                                        else -> "Direct"
+                        val onPickServer: () -> Unit = {
+                            when {
+                                s.ytId != null -> {
+                                    showSheet = false
+                                    context.startActivity(
+                                        Intent(context, WebViewActivity::class.java).apply {
+                                            putExtra("url", "https://www.youtube.com/watch?v=${s.ytId}")
+                                            putExtra("title", (m?.title ?: title) + " — YouTube")
+                                        }
+                                    )
+                                }
+                                s.externalUrl -> {
+                                    showSheet = false
+                                    context.startActivity(
+                                        Intent(context, WebViewActivity::class.java).apply {
+                                            putExtra("url", s.url)
+                                            putExtra("title", m?.title ?: title)
+                                        }
+                                    )
+                                }
+                                else -> {
+                                    showSheet = false
+                                    val key = s.infoHash ?: s.url
+                                    val others = streams.filter { o ->
+                                        (o.infoHash ?: o.url) != key &&
+                                            o.ytId == null && !o.externalUrl &&
+                                            (o.url.isNotBlank() || o.isTorrent)
                                     }
-                                )
-                            },
-                            leadingContent = {
-                                Icon(
-                                    if (s.isTorrent) Icons.Filled.Warning else Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    tint = if (enabled) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = enabled) {
-                                    when {
-                                        s.ytId != null -> {
-                                            showSheet = false
-                                            context.startActivity(
-                                                Intent(context, WebViewActivity::class.java).apply {
-                                                    putExtra("url", "https://www.youtube.com/watch?v=${s.ytId}")
-                                                    putExtra("title", (m?.title ?: title) + " — YouTube")
-                                                }
-                                            )
-                                        }
-                                        s.externalUrl -> {
-                                            showSheet = false
-                                            context.startActivity(
-                                                Intent(context, WebViewActivity::class.java).apply {
-                                                    putExtra("url", s.url)
-                                                    putExtra("title", m?.title ?: title)
-                                                }
-                                            )
-                                        }
-                                        else -> {
-                                            showSheet = false
-                                            val key = s.infoHash ?: s.url
-                                            val others = streams.filter { o ->
-                                                (o.infoHash ?: o.url) != key &&
-                                                    o.ytId == null && !o.externalUrl &&
-                                                    (o.url.isNotBlank() || o.isTorrent)
-                                            }
-                                            launchPlayer(listOf(s) + others, selectedEp, sessionId, pendingStartPos, false)
-                                        }
+                                    launchPlayer(listOf(s) + others, selectedEp, sessionId, pendingStartPos, false)
+                                }
+                            }
+                        }
+                        val serverType = when {
+                            s.isTorrent -> tr("Torrent — streams from peers")
+                            s.ytId != null -> "YouTube"
+                            s.externalUrl -> tr("Opens in web view")
+                            s.url.contains(".m3u8", true) -> "HLS"
+                            else -> "Direct"
+                        }
+                        if (premSrv && palSrv != null) {
+                            PremiumBentoCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .premiumStagger(index, 26),
+                                shape = RoundedCornerShape(16.dp),
+                                onClick = if (enabled) onPickServer else null,
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(palSrv.pillBg)
+                                            .border(1.dp, palSrv.accentRim, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (s.isTorrent) Icons.Filled.Warning else Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            tint = if (enabled) palSrv.accentStart else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            s.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            serverType,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palSrv.accentStart,
+                                        )
                                     }
                                 }
-                        )
+                            }
+                        } else {
+                            ListItem(
+                                headlineContent = { Text(s.name) },
+                                supportingContent = { Text(serverType) },
+                                leadingContent = {
+                                    Icon(
+                                        if (s.isTorrent) Icons.Filled.Warning else Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = if (enabled) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = enabled, onClick = onPickServer)
+                            )
+                        }
                     }
                     }
                     val nuvioReport = nuvioReportLines(providers)
@@ -7412,12 +7527,22 @@ private fun Hero(
     }
     when (DetailHeroStyles.normalize(adaptive)) {
         DetailHeroStyles.PLAIN -> Box(Modifier.fillMaxWidth()) {
-            IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                PremiumIconPill(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = tr("Back"),
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    onClick = onBack,
+                    modifier = Modifier.padding(12.dp),
+                    size = 40.dp,
                 )
+            } else {
+                IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
 
@@ -7448,12 +7573,28 @@ private fun Hero(
                         )
                     )
             )
-            IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                    tint = Color.White,
-                )
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Box(
+                    Modifier
+                        .padding(14.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .premiumPressScale()
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"), tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = Color.White,
+                    )
+                }
             }
         }
 
@@ -7492,12 +7633,29 @@ private fun Hero(
                 )
             }
             }
-            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                    tint = Color.White,
-                )
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .premiumPressScale()
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"), tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = Color.White,
+                    )
+                }
             }
         }
 
@@ -7587,12 +7745,28 @@ private fun Hero(
                         )
                     )
             )
-            IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("Back"),
-                    tint = Color.White
-                )
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Box(
+                    Modifier
+                        .padding(14.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .premiumPressScale()
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"), tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = Color.White
+                    )
+                }
             }
         }
     }
@@ -8751,16 +8925,27 @@ private fun EpisodePosterCard(
     // Television wears the desktop card language (8dp corners,
     // elevated-black thumb, hairline edge, white/muted text).
     val tvEp = com.hikari.app.tv.TvMode.current()
+    val premEp = !tvEp && isPremiumUi()
+    val palEp = if (premEp) rememberPremiumPalette() else null
     val epCard = if (tvEp) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerCard)
-    else RoundedCornerShape(10.dp)
+    else RoundedCornerShape(if (premEp) 14.dp else 10.dp)
     var markOpen by remember { mutableStateOf(false) }
     var markHl by remember { mutableStateOf(-1) }
     Box(
-        (if (glass) {
+        (if (glass || premEp) {
+            val shape = RoundedCornerShape(16.dp)
             modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
-                .border(1.dp, tokens.border, RoundedCornerShape(16.dp))
+                .then(if (premEp) Modifier.premiumPressScale() else Modifier)
+                .clip(shape)
+                .background(
+                    if (premEp && palEp != null && !glass) palEp.cardBrush
+                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
+                )
+                .border(
+                    1.dp,
+                    if (premEp && palEp != null && !glass) palEp.rimBrush else tokens.border,
+                    shape,
+                )
                 .padding((8f * s).dp)
         } else {
             modifier
@@ -8972,15 +9157,26 @@ private fun EpisodeBigCard(
     val s = (sizeScale * com.hikari.app.tv.TvUi.textScale()).coerceIn(0.5f, 2.4f)
     val unaired = isEpisodeUnaired(ep.released)
     val tokens = rememberGlassTokens()
+    val premBig = !com.hikari.app.tv.TvMode.current() && isPremiumUi()
+    val palBig = if (premBig) rememberPremiumPalette() else null
     var markOpen by remember { mutableStateOf(false) }
     var markHl by remember { mutableStateOf(-1) }
     Box(
-        (if (glass) {
+        (if (glass || premBig) {
+            val shape = RoundedCornerShape(18.dp)
             modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
-                .border(1.dp, tokens.border, RoundedCornerShape(16.dp))
-                .padding((8f * s).dp)
+                .then(if (premBig) Modifier.premiumPressScale() else Modifier)
+                .clip(shape)
+                .background(
+                    if (premBig && palBig != null && !glass) palBig.cardBrush
+                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
+                )
+                .border(
+                    1.dp,
+                    if (premBig && palBig != null && !glass) palBig.rimBrush else tokens.border,
+                    shape,
+                )
+                .padding((9f * s).dp)
         } else {
             modifier
                 .clip(RoundedCornerShape(12.dp))
@@ -9251,16 +9447,27 @@ private fun EpisodeRow(
     // Television rows sit flat on the black page (desktop language) with
     // white/muted text; phones keep the near-page fill.
     val tvRow = com.hikari.app.tv.TvMode.current()
+    val premRow = !tvRow && isPremiumUi()
+    val palRow = if (premRow) rememberPremiumPalette() else null
     var markOpen by remember { mutableStateOf(false) }
     var markHl by remember { mutableStateOf(-1) }
     Box(
-        (if (glass) {
+        (if (glass || premRow) {
+            val shape = RoundedCornerShape(18.dp)
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
-                .border(1.dp, tokens.border, RoundedCornerShape(16.dp))
+                .then(if (premRow) Modifier.premiumPressScale() else Modifier)
+                .clip(shape)
+                .background(
+                    if (premRow && palRow != null && !glass) palRow.cardBrush
+                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
+                )
+                .border(
+                    1.dp,
+                    if (premRow && palRow != null && !glass) palRow.rimBrush else tokens.border,
+                    shape,
+                )
         } else {
             Modifier
                 .fillMaxWidth()
@@ -9652,6 +9859,42 @@ private fun MarkChip(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (active) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                )
+                .premiumPressScale()
+                .clickable { onClick() }
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (active) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = pal.onAccent,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) pal.onAccent else scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        return
+    }
     Row(
         Modifier
             .clip(RoundedCornerShape(50))

@@ -57,6 +57,9 @@ import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.components.EmptyState
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.isPremiumUi
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -107,12 +110,16 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
         } else {
             if (active.isNotEmpty()) {
                 item {
-                    Text(
-                        tr("In progress"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
+                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        PremiumSectionHeader(tr("In progress"), modifier = Modifier.padding(bottom = 4.dp))
+                    } else {
+                        Text(
+                            tr("In progress"),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
                 }
                 val activeGroups = active.distinctBy { it.id }
                     .groupBy { it.title.ifBlank { blankTitle } }
@@ -132,15 +139,25 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
             }
             if (done.isNotEmpty()) {
                 item {
-                    Text(
-                        tr("Completed"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(
-                            top = if (active.isEmpty()) 0.dp else 16.dp,
-                            bottom = 4.dp
+                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        PremiumSectionHeader(
+                            tr("Completed"),
+                            modifier = Modifier.padding(
+                                top = if (active.isEmpty()) 0.dp else 16.dp,
+                                bottom = 4.dp,
+                            ),
                         )
-                    )
+                    } else {
+                        Text(
+                            tr("Completed"),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(
+                                top = if (active.isEmpty()) 0.dp else 16.dp,
+                                bottom = 4.dp
+                            )
+                        )
+                    }
                 }
                 val doneGroups = done.distinctBy { it.id }
                     .groupBy { it.title.ifBlank { blankTitle } }
@@ -168,157 +185,172 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
     val context = LocalContext.current
     // Television rows read white/muted on the black page (desktop language).
     val tvDl = com.hikari.app.tv.TvMode.current()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val poster = PosterLoader.model(t.poster)
-        if (poster != null) {
-            AsyncImage(
-                model = poster,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (tvDl) com.hikari.app.tv.TvDesktop.SurfaceElevated
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.Download,
+    val premDl = !tvDl && isPremiumUi()
+    val content: @Composable () -> Unit = {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (premDl) 12.dp else 0.dp, vertical = if (premDl) 10.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val poster = PosterLoader.model(t.poster)
+            if (poster != null) {
+                AsyncImage(
+                    model = poster,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(if (premDl) 12.dp else 8.dp)),
+                    contentScale = ContentScale.Crop
                 )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                t.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (tvDl) com.hikari.app.tv.TvDesktop.TextPrimary else Color.Unspecified,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val subtitle = buildString {
-                if (t.episodeLabel.isNotBlank()) append(t.episodeLabel).append("  ·  ")
-                append(t.sourceName.ifBlank { "Server" })
-            }
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (tvDl) com.hikari.app.tv.TvDesktop.TextMuted
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                statusLine(t),
-                style = MaterialTheme.typography.labelSmall,
-                color = when (t.status) {
-                    DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
-                    DownloadStatus.DONE -> MaterialTheme.colorScheme.primary
-                    else -> if (tvDl) com.hikari.app.tv.TvDesktop.TextMuted
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (t.status == DownloadStatus.RUNNING ||
-                t.status == DownloadStatus.CONVERTING ||
-                t.status == DownloadStatus.QUEUED ||
-                t.status == DownloadStatus.PAUSED
-            ) {
-                Spacer(Modifier.height(6.dp))
-                if (t.status == DownloadStatus.CONVERTING) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else if (t.progress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { t.progress },
-                        modifier = Modifier.fillMaxWidth()
+            } else {
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(if (premDl) 12.dp else 8.dp))
+                        .background(
+                            if (tvDl) com.hikari.app.tv.TvDesktop.SurfaceElevated
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
                     )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when (t.status) {
-                DownloadStatus.RUNNING, DownloadStatus.QUEUED -> {
-                    IconButton(onClick = { DownloadsRepository.pause(context, t.id) }) {
-                        Icon(Icons.Filled.Pause, contentDescription = tr("Pause"))
-                    }
-                }
-                DownloadStatus.CONVERTING -> {
-                    Box(
-                        Modifier.size(40.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-                DownloadStatus.PAUSED -> {
-                    IconButton(onClick = { DownloadsRepository.resume(context, t.id) }) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = tr("Resume"))
-                    }
-                }
-                DownloadStatus.FAILED -> {
-                    IconButton(onClick = { DownloadsRepository.resume(context, t.id) }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = tr("Retry"))
-                    }
-                }
-                DownloadStatus.DONE -> {
-                    if (t.playableOffline) {
-                        IconButton(onClick = { playOffline(context, t) }) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = tr("Play offline"),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else if (t.playableSaved) {
-                        IconButton(onClick = { playSaved(context, t) }) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = tr("Play"),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Icon(
-                            Icons.Filled.DownloadDone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
-                }
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = tr("Delete"),
-                    tint = MaterialTheme.colorScheme.error
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    t.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (tvDl) com.hikari.app.tv.TvDesktop.TextPrimary else Color.Unspecified,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                val subtitle = buildString {
+                    if (t.episodeLabel.isNotBlank()) append(t.episodeLabel).append("  ·  ")
+                    append(t.sourceName.ifBlank { "Server" })
+                }
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (tvDl) com.hikari.app.tv.TvDesktop.TextMuted
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    statusLine(t),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (t.status) {
+                        DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+                        DownloadStatus.DONE -> MaterialTheme.colorScheme.primary
+                        else -> if (tvDl) com.hikari.app.tv.TvDesktop.TextMuted
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (t.status == DownloadStatus.RUNNING ||
+                    t.status == DownloadStatus.CONVERTING ||
+                    t.status == DownloadStatus.QUEUED ||
+                    t.status == DownloadStatus.PAUSED
+                ) {
+                    Spacer(Modifier.height(6.dp))
+                    if (t.status == DownloadStatus.CONVERTING) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (t.progress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { t.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when (t.status) {
+                    DownloadStatus.RUNNING, DownloadStatus.QUEUED -> {
+                        IconButton(onClick = { DownloadsRepository.pause(context, t.id) }) {
+                            Icon(Icons.Filled.Pause, contentDescription = tr("Pause"))
+                        }
+                    }
+                    DownloadStatus.CONVERTING -> {
+                        Box(
+                            Modifier.size(40.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    }
+                    DownloadStatus.PAUSED -> {
+                        IconButton(onClick = { DownloadsRepository.resume(context, t.id) }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = tr("Resume"))
+                        }
+                    }
+                    DownloadStatus.FAILED -> {
+                        IconButton(onClick = { DownloadsRepository.resume(context, t.id) }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = tr("Retry"))
+                        }
+                    }
+                    DownloadStatus.DONE -> {
+                        if (t.playableOffline) {
+                            IconButton(onClick = { playOffline(context, t) }) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = tr("Play offline"),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        } else if (t.playableSaved) {
+                            IconButton(onClick = { playSaved(context, t) }) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = tr("Play"),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        } else {
+                            Icon(
+                                Icons.Filled.DownloadDone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = tr("Delete"),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
+    }
+    if (premDl) {
+        PremiumBentoCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            content()
+        }
+    } else {
+        content()
     }
 }
 

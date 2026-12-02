@@ -29,26 +29,47 @@ data class GlassTokens(
 fun rememberGlassTokens(): GlassTokens {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val premium = com.hikari.app.ui.premium.isPremiumUi()
-    return remember(dark, premium) {
-        if (premium && dark) {
-            // Premium: a touch more light in the glass and a brighter rim, so
-            // every card reads as a lit pane rather than a flat tile.
+    val mode = LocalThemeMode.current
+    return remember(dark, premium, mode) {
+        if (premium && mode == HikariThemeMode.AMOLED) {
+            // AMOLED + Premium: true black OLED obsidian cards (never milky white glass),
+            // with a razor-sharp specular top hairline so cards separate cleanly on #000000.
             GlassTokens(
-                fillTop = Color.White.copy(alpha = 0.105f),
-                fillBottom = Color.White.copy(alpha = 0.040f),
-                border = Color.White.copy(alpha = 0.10f),
+                fillTop = Color(0xFF0C0D12),
+                fillBottom = Color(0xFF06070A),
+                border = Color.White.copy(alpha = 0.085f),
                 dark = true,
-                highlight = Color.White.copy(alpha = 0.34f),
+                highlight = Color.White.copy(alpha = 0.24f),
+                borderStrong = Color.White.copy(alpha = 0.22f),
+            )
+        } else if (premium && mode == HikariThemeMode.GLASS) {
+            // Dark Glass + Premium: luminous frosted glass panes over the aurora backdrop.
+            GlassTokens(
+                fillTop = Color.White.copy(alpha = 0.13f),
+                fillBottom = Color.White.copy(alpha = 0.045f),
+                border = Color.White.copy(alpha = 0.14f),
+                dark = true,
+                highlight = Color.White.copy(alpha = 0.42f),
+                borderStrong = Color.White.copy(alpha = 0.30f),
+            )
+        } else if (premium && dark) {
+            // Hikari Dark + Premium: deep elevated ink with subtle top rim.
+            GlassTokens(
+                fillTop = Color.White.copy(alpha = 0.085f),
+                fillBottom = Color.White.copy(alpha = 0.032f),
+                border = Color.White.copy(alpha = 0.095f),
+                dark = true,
+                highlight = Color.White.copy(alpha = 0.30f),
                 borderStrong = Color.White.copy(alpha = 0.24f),
             )
         } else if (premium) {
             GlassTokens(
                 fillTop = Color.White,
-                fillBottom = Color(0xFFFBFAFE),
-                border = Color.Black.copy(alpha = 0.06f),
+                fillBottom = Color(0xFFFAF9FD),
+                border = Color.Black.copy(alpha = 0.065f),
                 dark = false,
                 highlight = Color.White,
-                borderStrong = Color.Black.copy(alpha = 0.14f),
+                borderStrong = Color.Black.copy(alpha = 0.15f),
             )
         } else if (dark) {
             GlassTokens(

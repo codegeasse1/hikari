@@ -3,6 +3,7 @@ package com.hikari.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Public
@@ -86,9 +86,15 @@ import com.hikari.app.tv.tvPress
 import com.hikari.app.ui.ExtensionIcons
 import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.components.EmptyState
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.rememberVisibleItems
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -442,16 +448,28 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EngineChip(
-                        (if (wantNovel) tr("Novel") else tr("Manga")) + " (" + engines.size + ")",
-                        true
-                    ) { }
-                    EngineChip(
-                        if (wantNovel) tr("Manga") else tr("Novel"),
-                        false
-                    ) { mangaTab = if (wantNovel) "manga" else "novel" }
+                Spacer(Modifier.height(10.dp))
+                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    PremiumSegmentedBar(
+                        labels = listOf(
+                            tr("Manga") + " (" + engines.size + ")",
+                            tr("Novel"),
+                        ),
+                        selectedIndex = if (wantNovel) 1 else 0,
+                        onSelect = { idx -> mangaTab = if (idx == 1) "novel" else "manga" },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EngineChip(
+                            (if (wantNovel) tr("Novel") else tr("Manga")) + " (" + engines.size + ")",
+                            true
+                        ) { }
+                        EngineChip(
+                            if (wantNovel) tr("Manga") else tr("Novel"),
+                            false
+                        ) { mangaTab = if (wantNovel) "manga" else "novel" }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 GlassSearchField(
@@ -782,27 +800,41 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     }
 
     if (confirmClearReading) {
-        AlertDialog(
-            onDismissRequest = { confirmClearReading = false },
-            title = { Text(tr("Clear reading history?")) },
-            text = {
-                Text(
-                    I18n.t(
-                        "The reading position of %s title is forgotten. The titles you " +
-                            "follow and their chapter lists are kept."
-                    ).replace("%s", progress.size.toString())
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClearReading = false
-                    progress.forEach { MangaStore.clearProgress(it.mangaKey) }
-                }) { Text(tr("Clear"), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearReading = false }) { Text(tr("Cancel")) }
-            },
-        )
+        val clearMsg = I18n.t(
+            "The reading position of %s title is forgotten. The titles you " +
+                "follow and their chapter lists are kept."
+        ).replace("%s", progress.size.toString())
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { confirmClearReading = false },
+                title = tr("Clear reading history?"),
+            ) {
+                Text(clearMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { confirmClearReading = false })
+                    PremiumActionPill(label = tr("Clear"), primary = true, onClick = {
+                        confirmClearReading = false
+                        progress.forEach { MangaStore.clearProgress(it.mangaKey) }
+                    })
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { confirmClearReading = false },
+                title = { Text(tr("Clear reading history?")) },
+                text = { Text(clearMsg) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClearReading = false
+                        progress.forEach { MangaStore.clearProgress(it.mangaKey) }
+                    }) { Text(tr("Clear"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearReading = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 }
 
@@ -992,6 +1024,20 @@ internal fun SiteOpenDialog(
     onBrowser: (SiteAsk) -> Unit,
     onClose: () -> Unit,
 ) {
+    if (isPremiumUi()) {
+        GlassDialog(
+            onDismiss = onClose,
+            title = tr("Open site in…"),
+        ) {
+            Text(ask.site, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                PremiumActionPill(label = tr("WebView"), primary = false, onClick = { onWebView(ask); onClose() })
+                PremiumActionPill(label = tr("Browser"), primary = true, onClick = { onBrowser(ask); onClose() })
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("Open site in…")) },
@@ -1102,6 +1148,26 @@ private fun openCatalog(
 
 @Composable
 private fun EngineAction(label: String, onClick: () -> Unit) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(pal.pillBg)
+                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1136,6 +1202,31 @@ private fun EngineChips(
 
 @Composable
 private fun EngineChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        val shape = RoundedCornerShape(50)
+        Box(
+            Modifier
+                .clip(shape)
+                .then(
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, shape)
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1311,13 +1402,22 @@ private fun MangaPosterCard(
     providerId: String? = null,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.clickable(onClick = onClick)) {
+    val premCard = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val palCard = if (premCard) rememberPremiumPalette() else null
+    val posterShape = RoundedCornerShape(if (premCard) 16.dp else 12.dp)
+    Column(
+        Modifier
+            .then(if (premCard) Modifier.premiumPressScale() else Modifier)
+            .clip(posterShape)
+            .clickable(onClick = onClick)
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .clip(posterShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(if (premCard && palCard != null) Modifier.border(1.dp, palCard.rimBrush, posterShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             MangaFallback(modifier = Modifier.size(28.dp))
@@ -1500,17 +1600,25 @@ fun MangaContinueShelf(nav: NavHostController) {
 /** The one confirmation in this file: forgetting EVERY reading position. */
 @Composable
 private fun ClearReadingHistory(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val msg = I18n.t(
+        "The reading position of %s title is forgotten. The titles you " +
+            "follow and their chapter lists are kept."
+    ).replace("%s", count.toString())
+    if (isPremiumUi()) {
+        GlassDialog(onDismiss = onDismiss, title = tr("Clear reading history?")) {
+            Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                PremiumActionPill(label = tr("Cancel"), primary = false, onClick = onDismiss)
+                PremiumActionPill(label = tr("Clear"), primary = true, onClick = onConfirm)
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Clear reading history?")) },
-        text = {
-            Text(
-                I18n.t(
-                    "The reading position of %s title is forgotten. The titles you " +
-                        "follow and their chapter lists are kept."
-                ).replace("%s", count.toString())
-            )
-        },
+        text = { Text(msg) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(tr("Clear"), color = MaterialTheme.colorScheme.error)

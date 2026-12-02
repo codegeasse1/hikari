@@ -4,10 +4,16 @@ import com.hikari.app.i18n.I18n
 
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
@@ -16,6 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +53,59 @@ fun TelegramDialog(
     LaunchedEffect(Unit) {
         delay(250L)
         runCatching { closeFocus.requestFocus() }
+    }
+
+    if (isPremiumUi()) {
+        GlassDialog(onDismiss = { if (dontShow) onDontShowAgain() else onDismiss() }, title = tr("Join the Hikari community")) {
+            Text(
+                tr("For any query, support, bug reports, title requests or feature " + "ideas — or just to keep up with new releases — join us: ") +
+                    I18n.t("Telegram for the fastest reply, Reddit and Discord too."),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 12.dp).clickable { dontShow = !dontShow },
+            ) {
+                Checkbox(checked = dontShow, onCheckedChange = { dontShow = it })
+                Text(tr("Don't show this again"), style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PremiumActionPill(
+                    label = tr("Join Telegram"),
+                    icon = Icons.Filled.Send,
+                    onClick = {
+                        openTelegram(context, TELEGRAM_CHANNEL_URL)
+                        if (dontShow) onDontShowAgain() else onDismiss()
+                    },
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 11.dp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PremiumActionPill(
+                        label = tr("Join Reddit"),
+                        onClick = {
+                            openCommunity(context, REDDIT_COMMUNITY_URL)
+                            if (dontShow) onDontShowAgain() else onDismiss()
+                        },
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PremiumActionPill(
+                        label = tr("Join Discord"),
+                        onClick = {
+                            openCommunity(context, DISCORD_INVITE_URL)
+                            if (dontShow) onDontShowAgain() else onDismiss()
+                        },
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
     }
 
     AlertDialog(

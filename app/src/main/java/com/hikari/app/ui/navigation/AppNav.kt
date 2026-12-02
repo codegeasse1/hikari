@@ -19,7 +19,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -1034,15 +1033,62 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         //  * Light — nothing; the flat paper background is the design.
         val scheme = MaterialTheme.colorScheme
         val accent = scheme.primary
-        Box(Modifier.fillMaxSize().background(scheme.background))
-        if (premiumUi) {
-            // Premium UI: the slow animated aurora replaces the theme's static
-            // backdrop (Glass gradient / Dark top-glow) on every page.
-            com.hikari.app.ui.premium.PremiumBackdrop(
-                accent = accent,
-                secondary = scheme.tertiary,
-                dark = scheme.onBackground.luminance() > 0.5f,
+        val activeMode = com.hikari.app.ui.theme.LocalThemeMode.current
+        Box(
+            Modifier.fillMaxSize().background(
+                when {
+                    activeMode == HikariThemeMode.AMOLED && scheme.background.alpha >= 0.99f -> Color.Black
+                    activeMode == HikariThemeMode.GLASS && scheme.background.alpha < 0.01f -> Color(0xFF0A0D1A)
+                    else -> scheme.background
+                }
             )
+        )
+        if (premiumUi) {
+            when (activeMode) {
+                HikariThemeMode.AMOLED -> {
+                    // Pure AMOLED Black: keep pixels truly off (#000000), never wash
+                    // the canvas with a Glass aurora glow.
+                }
+                HikariThemeMode.GLASS -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        androidx.compose.ui.graphics.lerp(Color(0xFF130E24), accent, 0.32f),
+                                        androidx.compose.ui.graphics.lerp(Color(0xFF131932), accent, 0.14f),
+                                        Color(0xFF090C18),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset.Infinite,
+                                )
+                            )
+                    )
+                    com.hikari.app.ui.premium.PremiumBackdrop(
+                        accent = accent,
+                        secondary = scheme.tertiary,
+                        dark = true,
+                        strengthScale = 1.15f,
+                    )
+                }
+                HikariThemeMode.DARK -> {
+                    com.hikari.app.ui.premium.PremiumBackdrop(
+                        accent = accent,
+                        secondary = scheme.tertiary,
+                        dark = true,
+                        strengthScale = 0.55f,
+                    )
+                }
+                HikariThemeMode.LIGHT -> {
+                    com.hikari.app.ui.premium.PremiumBackdrop(
+                        accent = accent,
+                        secondary = scheme.tertiary,
+                        dark = false,
+                        strengthScale = 0.40f,
+                    )
+                }
+            }
         }
         when (if (premiumUi) null else HikariThemeMode.fromKey(themeKey)) {
             HikariThemeMode.GLASS -> {

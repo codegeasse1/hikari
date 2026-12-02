@@ -131,6 +131,14 @@ import com.hikari.app.tv.Cs3ShelfHeader
 import com.hikari.app.tv.TvMode
 import com.hikari.app.tv.TvUi
 import com.hikari.app.ui.theme.rememberGlassTokens
+import com.hikari.app.ui.theme.pageBackground
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBreathingEmblem
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumMotion
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.shape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -231,6 +239,41 @@ private fun ShelfHeader(
     onShowAll: (() -> Unit)?,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    if (isPremiumUi()) {
+        val pal = rememberPremiumPalette()
+        PremiumSectionHeader(
+            title = tr(title),
+            subtitle = providerName.takeIf { it.isNotBlank() }?.uppercase(),
+            modifier = Modifier.padding(start = 12.dp, end = 14.dp, bottom = 10.dp),
+            trailing = if (onShowAll != null && showViewAll) {
+                {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pal.pillBg)
+                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                            .clickable(onClick = onShowAll)
+                            .padding(start = 12.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            tr("Show All"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.accentStart,
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = pal.accentStart,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            } else null,
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1129,18 +1172,19 @@ fun PosterCard(
 fun ShimmerRow() {
     val transition = rememberInfiniteTransition(label = I18n.t("shimmer"))
     val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        initialValue = 0.28f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(950, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse),
         label = tr("alpha")
     )
+    val premium = isPremiumUi()
     val tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
     Column(Modifier.padding(top = 20.dp)) {
         Box(
             Modifier
-                .padding(horizontal = 16.dp)
-                .size(width = 120.dp, height = 16.dp)
-                .background(tint, RoundedCornerShape(4.dp))
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .size(width = if (premium) 140.dp else 120.dp, height = 16.dp)
+                .background(tint, RoundedCornerShape(if (premium) 8.dp else 4.dp))
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1151,7 +1195,7 @@ fun ShimmerRow() {
                     Modifier
                         .width(120.dp)
                         .aspectRatio(2f / 3f)
-                        .background(tint, RoundedCornerShape(12.dp))
+                        .background(tint, RoundedCornerShape(if (premium) 18.dp else 12.dp))
                 )
             }
         }
@@ -1174,6 +1218,66 @@ fun EmptyState(
      *  catalog diagnosable instead of mysterious (see CatalogViewModel). */
     detail: String? = null,
 ) {
+    val tv = TvMode.current()
+    val premium = isPremiumUi() && !tv
+    if (premium) {
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PremiumBreathingEmblem(icon = Icons.Filled.Movie, size = 84.dp)
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    tr(title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    tr(subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (!detail.isNullOrBlank()) {
+                    Text(
+                        tr(detail),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                if (actionLabel != null && action != null) {
+                    Spacer(Modifier.height(18.dp))
+                    PremiumActionPill(
+                        label = tr(actionLabel),
+                        onClick = action,
+                        primary = true,
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 11.dp),
+                    )
+                }
+                if (action2Label != null && action2 != null) {
+                    Spacer(Modifier.height(10.dp))
+                    PremiumActionPill(
+                        label = tr(action2Label),
+                        onClick = action2,
+                        primary = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1181,7 +1285,6 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Television empty states read white/muted on the black page.
-        val tv = TvMode.current()
         if (tv) {
             Icon(
                 Icons.Filled.Movie,
@@ -1270,21 +1373,51 @@ fun GlassSearchField(
     // Television search field: flat elevated-black pill with a hairline edge
     // (the reference search bar); phones keep the glass pill.
     val tv = TvMode.current()
+    val premium = isPremiumUi() && !tv
     val fieldShape = RoundedCornerShape(50)
     var fieldFocused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
+    val pal = if (premium) rememberPremiumPalette() else null
+    val focusProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (fieldFocused) 1f else 0f,
+        animationSpec = tween(200, easing = PremiumMotion.EaseOut),
+        label = "search-focus",
+    )
     Surface(
         shape = fieldShape,
-        color = if (tv) com.hikari.app.tv.TvDesktop.SurfaceElevated
-        else if (glass.dark) glass.fillTop else MaterialTheme.colorScheme.surface,
-        shadowElevation = if (glass.dark || tv) 0.dp else 4.dp,
-        modifier = modifier.border(
-            if (fieldFocused && !tv) 1.5.dp else 1.dp,
-            if (tv) com.hikari.app.tv.TvDesktop.GlassEdge
-            else if (fieldFocused) accent.copy(alpha = 0.70f)
-            else glass.border,
-            fieldShape,
-        )
+        color = when {
+            tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
+            pal != null -> pal.cardTop
+            glass.dark -> glass.fillTop
+            else -> MaterialTheme.colorScheme.surface
+        },
+        shadowElevation = when {
+            tv -> 0.dp
+            pal != null && fieldFocused -> 12.dp
+            glass.dark -> 0.dp
+            else -> 4.dp
+        },
+        modifier = modifier
+            .then(
+                if (pal != null) {
+                    Modifier.background(pal.cardBrush, fieldShape)
+                } else Modifier
+            )
+            .border(
+                width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
+                brush = when {
+                    tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
+                    fieldFocused -> Brush.horizontalGradient(
+                        listOf(
+                            accent.copy(alpha = 0.78f * focusProgress + 0.22f),
+                            (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
+                        )
+                    )
+                    pal != null -> pal.rimBrush
+                    else -> SolidColor(glass.border)
+                },
+                shape = fieldShape,
+            )
     ) {
         Row(
             Modifier
@@ -1443,7 +1576,7 @@ private fun HeroImmersive(
     val s = config.scale.coerceIn(0.5f, 1.5f)
     val verticalFactor = s * com.hikari.app.ui.HeaderPrefs.heightFactorFor(s)
     val heroHeight = (screenW * 1.1f * verticalFactor).coerceIn(180f, screenH * 0.75f).dp
-    val bg = MaterialTheme.colorScheme.background
+    val bg = pageBackground()
     Box(modifier.fillMaxWidth().height(heroHeight)) {
         HorizontalPager(
             state = pagerState,
@@ -1642,7 +1775,7 @@ private fun HeroImmersive2(
     // Reference proportion: the hero owns the top of the screen (about
     // seven tenths of it), so the art reads full-bleed like the reference app.
     val heroHeight = (screenH * 0.72f * verticalFactor).coerceIn(220f, screenH * 0.92f).dp
-    val bg = MaterialTheme.colorScheme.background
+    val bg = pageBackground()
     Box(modifier.fillMaxWidth().height(heroHeight)) {
         HorizontalPager(
             state = pagerState,
@@ -2693,14 +2826,22 @@ fun ContinueWatchingRow(
         return
     }
     Column(Modifier.padding(top = 16.dp)) {
-        Text(
-            tr("Continue Watching"),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (TvMode.current()) com.hikari.app.tv.TvDesktop.TextPrimary
-            else Color.Unspecified,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        if (isPremiumUi()) {
+            PremiumSectionHeader(
+                title = tr("Continue Watching"),
+                subtitle = tr("Resume where you left off"),
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        } else {
+            Text(
+                tr("Continue Watching"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (TvMode.current()) com.hikari.app.tv.TvDesktop.TextPrimary
+                else Color.Unspecified,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
         Spacer(Modifier.height(8.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -2879,8 +3020,9 @@ fun GlassCard(
 ) {
     val glass = rememberGlassTokens()
     val tv = TvMode.current()
-    // Premium UI: rounder cards that rise into place when they appear.
-    val premium = com.hikari.app.ui.premium.isPremiumUi()
+    // Premium UI: rounder theme-aware cards that rise into place when they appear.
+    val premium = isPremiumUi() && !tv
+    val pal = if (premium) rememberPremiumPalette() else null
     val shape = if (premium && shape == GlassShape) {
         RoundedCornerShape(com.hikari.app.ui.premium.PremiumCardRadius)
     } else {
@@ -2891,23 +3033,25 @@ fun GlassCard(
         modifier
             .fillMaxWidth()
             .premiumAppear()
-            .then(if (glass.dark || tv) Modifier else Modifier.shadow(3.dp, shape, clip = false))
+            .then(if (glass.dark || tv) Modifier else Modifier.shadow(4.dp, cardShape, clip = false))
             .clip(cardShape)
-            // A whisper of white at the top falling to half of that at the
-            // bottom — the falloff is what reads as glass (see GlassTokens).
             .then(
-                if (tv) Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
-                else Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)), shape)
+                when {
+                    tv -> Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
+                    pal != null -> Modifier.background(pal.cardBrush, cardShape)
+                    else -> Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)), cardShape)
+                }
             )
-            // Rim light: brightest on the top edge, fading to the plain hairline
-            // — the card reads as catching light from above.
             .then(
-                if (tv) Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, cardShape)
-                else Modifier.border(
-                    1.dp,
-                    Brush.verticalGradient(listOf(glass.highlight, glass.border)),
-                    cardShape,
-                )
+                when {
+                    tv -> Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, cardShape)
+                    pal != null -> Modifier.border(1.dp, pal.rimBrush, cardShape)
+                    else -> Modifier.border(
+                        1.dp,
+                        Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                        cardShape,
+                    )
+                }
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         content = content,
@@ -2925,7 +3069,13 @@ fun GlassDialog(
 ) {
     val glass = rememberGlassTokens()
     val tv = TvMode.current()
-    val shape = if (tv) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge) else GlassShape
+    val premium = isPremiumUi() && !tv
+    val pal = if (premium) rememberPremiumPalette() else null
+    val shape = when {
+        tv -> RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge)
+        premium -> RoundedCornerShape(28.dp)
+        else -> GlassShape
+    }
 
     // ---- Television SAFE FRAME --------------------------------------------
     // The reported bug: on a television every picker (Type / Year / Genre,
@@ -2968,7 +3118,13 @@ fun GlassDialog(
 
     // A short fade + scale so the panel appears rather than blinks.
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { appear.animateTo(1f, tween(durationMillis = 170)) }
+    LaunchedEffect(Unit) {
+        appear.animateTo(
+            1f,
+            if (premium) tween(durationMillis = PremiumMotion.MODAL_IN_MS, easing = PremiumMotion.ModalOut)
+            else tween(durationMillis = 170),
+        )
+    }
     val a = appear.value
 
     LaunchedEffect(tv, initialFocus) {
@@ -2994,8 +3150,13 @@ fun GlassDialog(
                     else Modifier.fillMaxWidth(0.92f)
                 )
                 .graphicsLayer {
-                    scaleX = 0.94f + 0.06f * a
-                    scaleY = 0.94f + 0.06f * a
+                    val s = (if (premium) 0.90f else 0.94f) + (if (premium) 0.10f else 0.06f) * a
+                    scaleX = s
+                    scaleY = s
+                    if (premium) {
+                        translationY = (1f - a) * 28.dp.toPx()
+                        alpha = a
+                    }
                 }
                 // Swallow taps: reaching for a row must not close the dialog.
                 // …and for the same reason as the scrim, it must not be a
@@ -3010,21 +3171,30 @@ fun GlassDialog(
                 .then(if (glass.dark && !tv) Modifier else Modifier.shadow(6.dp, shape, clip = false))
                 .clip(shape)
                 .background(
-                    if (tv) com.hikari.app.tv.TvDesktop.SurfaceElevated
-                    else if (glass.dark) MaterialTheme.colorScheme.surfaceContainerHigh
-                    else MaterialTheme.colorScheme.surface
+                    when {
+                        tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
+                        pal != null -> if (pal.isAmoled) Color(0xFF0A0B10) else MaterialTheme.colorScheme.surfaceContainerHigh
+                        glass.dark -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        else -> MaterialTheme.colorScheme.surface
+                    }
                 )
                 .then(
-                    if (tv) Modifier
-                    else Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
+                    when {
+                        tv -> Modifier
+                        pal != null -> Modifier.background(pal.elevatedBrush)
+                        else -> Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
+                    }
                 )
                 .then(
-                    if (tv) Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, shape)
-                    else Modifier.border(
-                        1.dp,
-                        Brush.verticalGradient(listOf(glass.highlight, glass.border)),
-                        shape,
-                    )
+                    when {
+                        tv -> Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, shape)
+                        pal != null -> Modifier.border(1.dp, pal.rimBrush, shape)
+                        else -> Modifier.border(
+                            1.dp,
+                            Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                            shape,
+                        )
+                    }
                 )
                 .padding(if (tv) 16.dp else 22.dp),
             content = {
@@ -3035,7 +3205,7 @@ fun GlassDialog(
                                 tr(title),
                                 style = if (tv) MaterialTheme.typography.titleMedium
                                 else MaterialTheme.typography.titleLarge,
-                                fontWeight = if (tv) FontWeight.SemiBold else FontWeight.Bold,
+                                fontWeight = if (tv) FontWeight.SemiBold else FontWeight.ExtraBold,
                                 color = if (tv) com.hikari.app.tv.TvDesktop.TextPrimary
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
@@ -3044,17 +3214,26 @@ fun GlassDialog(
                             Spacer(Modifier.weight(1f))
                         }
                         if (showClose) {
-                            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = null,
-                                    tint = if (tv) com.hikari.app.tv.TvDesktop.TextMuted
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (premium) {
+                                PremiumIconPill(
+                                    icon = Icons.Filled.Close,
+                                    contentDescription = tr("Close"),
+                                    onClick = onDismiss,
+                                    size = 34.dp,
                                 )
+                            } else {
+                                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = null,
+                                        tint = if (tv) com.hikari.app.tv.TvDesktop.TextMuted
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
-                    Spacer(Modifier.height(if (tv) 4.dp else 8.dp))
+                    Spacer(Modifier.height(if (tv) 4.dp else 10.dp))
                 }
                 content()
             },

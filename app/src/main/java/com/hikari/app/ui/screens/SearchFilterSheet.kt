@@ -2,6 +2,8 @@ package com.hikari.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.hikari.app.i18n.tr
+import com.hikari.app.tv.TvMode
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 
 private val DECADE_CHIPS: List<Pair<String, IntRange>> = listOf(
     "This year" to IntRange.EMPTY,
@@ -125,7 +132,15 @@ fun SearchFilterSheet(
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (prem && pal != null) pal.cardBottom else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(topStart = if (prem) 28.dp else 20.dp, topEnd = if (prem) 28.dp else 20.dp),
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -133,24 +148,57 @@ fun SearchFilterSheet(
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
+                    if (prem && pal != null) {
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pal.pillBg)
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, tint = pal.accentStart, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    } else {
+                        Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
                         tr("Filters"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onClearAll) { Text(tr("Clear all")) }
+                    if (prem) {
+                        PremiumActionPill(
+                            label = tr("Clear all"),
+                            primary = false,
+                            onClick = onClearAll,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    } else {
+                        TextButton(onClick = onClearAll) { Text(tr("Clear all")) }
+                    }
                 }
             }
             item {
                 FilterSectionTitle(tr("Sources"))
+                val boxShape = RoundedCornerShape(if (prem) 16.dp else 12.dp)
                 Surface(
                     onClick = onOpenProviders,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    shape = boxShape,
+                    color = if (prem) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (prem && pal != null) pal.rimTop else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    ),
+                    modifier = if (prem && pal != null) {
+                        Modifier
+                            .clip(boxShape)
+                            .background(pal.elevatedBrush)
+                            .premiumPressScale()
+                    } else Modifier,
                 ) {
                     Row(
                         Modifier
@@ -380,17 +428,28 @@ fun SearchFilterSheet(
                 )
             }
             item {
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Text(
-                        if (resultCount != null) tr("Show %s titles").replace("%s", resultCount.toString())
-                        else tr("Show results"),
-                        modifier = Modifier.padding(vertical = 6.dp),
+                Spacer(Modifier.height(10.dp))
+                val ctaLabel = if (resultCount != null) tr("Show %s titles").replace("%s", resultCount.toString())
+                else tr("Show results")
+                if (prem) {
+                    PremiumActionPill(
+                        label = ctaLabel,
+                        primary = true,
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                     )
+                } else {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(
+                            ctaLabel,
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -399,6 +458,30 @@ fun SearchFilterSheet(
 
 @Composable
 private fun FilterSectionTitle(text: String) {
+    val prem = isPremiumUi() && !TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        Row(
+            Modifier.padding(top = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(pal.accentBrush)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
@@ -410,6 +493,31 @@ private fun FilterSectionTitle(text: String) {
 
 @Composable
 private fun SheetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (isPremiumUi() && !TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        val shape = RoundedCornerShape(50)
+        Box(
+            Modifier
+                .clip(shape)
+                .then(
+                    if (selected) Modifier.background(pal.accentBrush)
+                    else Modifier
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, shape)
+                )
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
@@ -500,11 +608,18 @@ private fun YearFromToRow(
 
 @Composable
 private fun YearBox(label: String, onClick: () -> Unit) {
+    val prem = isPremiumUi() && !TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val shape = RoundedCornerShape(if (prem) 14.dp else 12.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        shape = shape,
+        color = if (prem) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+        border = BorderStroke(
+            1.dp,
+            if (prem && pal != null) pal.rimTop else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        ),
+        modifier = if (prem && pal != null) Modifier.clip(shape).background(pal.elevatedBrush).premiumPressScale() else Modifier,
     ) {
         Row(
             Modifier

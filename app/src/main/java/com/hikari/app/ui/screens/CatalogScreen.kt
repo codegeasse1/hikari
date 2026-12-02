@@ -102,6 +102,9 @@ import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.components.ProviderSettingsDialog
 import com.hikari.app.ui.components.VerificationNudge
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.rememberVisibleItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -526,15 +529,25 @@ fun CatalogScreen(
         }
     }
 
+    val premCatalog = isPremiumUi() && !isTvCatalog
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = if (premCatalog) 12.dp else 4.dp, vertical = if (premCatalog) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { nav.popBackStack() }) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = tr("Back"))
+            if (premCatalog) {
+                PremiumIconPill(
+                    icon = Icons.Filled.ArrowBack,
+                    contentDescription = tr("Back"),
+                    onClick = { nav.popBackStack() },
+                    size = 38.dp,
+                )
+            } else {
+                IconButton(onClick = { nav.popBackStack() }) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = tr("Back"))
+                }
             }
             Spacer(Modifier.weight(1f))
             val settingsProvider = remember(providerId) { hikari.providers.byId(providerId) }
@@ -602,15 +615,27 @@ fun CatalogScreen(
                 )
             }
             if (mangaPair) {
-                Row(
-                    Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CatalogTab(popularLabel, selectedCatalog == MangaProvider.CATALOG_POPULAR) {
-                        vm.switchCatalog(MangaProvider.CATALOG_POPULAR)
-                    }
-                    CatalogTab(latestLabel, selectedCatalog == MangaProvider.CATALOG_LATEST) {
-                        vm.switchCatalog(MangaProvider.CATALOG_LATEST)
+                if (premCatalog) {
+                    Spacer(Modifier.height(10.dp))
+                    PremiumSegmentedBar(
+                        labels = listOf(popularLabel, latestLabel),
+                        selectedIndex = if (selectedCatalog == MangaProvider.CATALOG_LATEST) 1 else 0,
+                        onSelect = { idx ->
+                            vm.switchCatalog(if (idx == 1) MangaProvider.CATALOG_LATEST else MangaProvider.CATALOG_POPULAR)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CatalogTab(popularLabel, selectedCatalog == MangaProvider.CATALOG_POPULAR) {
+                            vm.switchCatalog(MangaProvider.CATALOG_POPULAR)
+                        }
+                        CatalogTab(latestLabel, selectedCatalog == MangaProvider.CATALOG_LATEST) {
+                            vm.switchCatalog(MangaProvider.CATALOG_LATEST)
+                        }
                     }
                 }
             }

@@ -36,25 +36,33 @@ fun Modifier.hikariWobble(): Modifier {
     // gesture anyway, so on TV this is a plain no-op.
     if (TvMode.current()) return this
 
+    val premium = com.hikari.app.ui.premium.isPremiumUi()
+    val maxTravel = if (premium) 48f else 36f
+    val factor = if (premium) 0.34f else 0.30f
+    val settleSpec = if (premium) {
+        spring<Float>(dampingRatio = 0.68f, stiffness = 240f)
+    } else {
+        spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+    }
     var rawY by remember { mutableFloatStateOf(0f) }
     var rawX by remember { mutableFloatStateOf(0f) }
     val settleY = remember { Animatable(0f) }
     val settleX = remember { Animatable(0f) }
-    val connection = remember {
+    val connection = remember(maxTravel, factor) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y != 0f) rawY = (rawY + available.y * 0.30f).coerceIn(-36f, 36f)
-                if (available.x != 0f) rawX = (rawX + available.x * 0.30f).coerceIn(-36f, 36f)
+                if (available.y != 0f) rawY = (rawY + available.y * factor).coerceIn(-maxTravel, maxTravel)
+                if (available.x != 0f) rawX = (rawX + available.x * factor).coerceIn(-maxTravel, maxTravel)
                 return Offset.Zero
             }
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (rawY != 0f) {
                     settleY.snapTo(rawY); rawY = 0f
-                    settleY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
+                    settleY.animateTo(0f, settleSpec)
                 }
                 if (rawX != 0f) {
                     settleX.snapTo(rawX); rawX = 0f
-                    settleX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
+                    settleX.animateTo(0f, settleSpec)
                 }
                 return Velocity.Zero
             }

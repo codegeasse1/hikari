@@ -187,8 +187,11 @@ import com.hikari.app.ui.components.GlassCornerRadius
 import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.components.MediaRow
 import com.hikari.app.ui.components.GlassShape
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.PosterImage
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.rememberPosterScore
 import com.hikari.app.ui.rememberPosterStyle
 import com.hikari.app.ui.shape
@@ -492,35 +495,44 @@ fun CollectionsScreen(nav: NavHostController, onBack: () -> Unit) {
 
     val toDelete = confirmDelete
     if (toDelete != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text(tr("Delete collection?")) },
-            text = {
-                Text(
-                    tr("Delete") + " \"" + toDelete.name + "\"? " +
-                        tr("Only the collection is removed — your extensions and their catalogs stay.")
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = null
-                    scope.launch {
-                        // The cover copies this app made for the collection are
-                        // not the user's files — drop them with it.
-                        CollectionCovers.deleteCopy(context, toDelete.coverValue)
-                        toDelete.folders.forEach {
-                            CollectionCovers.deleteCopy(context, it.coverValue)
-                        }
-                        app.store.removeCollection(toDelete.id)
-                    }
-                }) {
-                    Text(tr("Delete"))
+        val deleteMsg = tr("Delete") + " \"" + toDelete.name + "\"? " +
+            tr("Only the collection is removed — your extensions and their catalogs stay.")
+        val doDelete: () -> Unit = {
+            confirmDelete = null
+            scope.launch {
+                // The cover copies this app made for the collection are
+                // not the user's files — drop them with it.
+                CollectionCovers.deleteCopy(context, toDelete.coverValue)
+                toDelete.folders.forEach {
+                    CollectionCovers.deleteCopy(context, it.coverValue)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = null }) { Text(tr("Cancel")) }
-            },
-        )
+                app.store.removeCollection(toDelete.id)
+            }
+        }
+        if (isPremiumUi()) {
+            GlassDialog(onDismiss = { confirmDelete = null }, title = tr("Delete collection?")) {
+                Text(deleteMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { confirmDelete = null })
+                    PremiumActionPill(label = tr("Delete"), primary = true, onClick = doDelete)
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = null },
+                title = { Text(tr("Delete collection?")) },
+                text = { Text(deleteMsg) },
+                confirmButton = {
+                    TextButton(onClick = doDelete) {
+                        Text(tr("Delete"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = null }) { Text(tr("Cancel")) }
+                },
+            )
+        }
     }
 }
 
@@ -3648,6 +3660,44 @@ private fun NameCoverDialog(
     var value by remember { mutableStateOf(initialValue) }
     var shape by remember { mutableStateOf(initialShape) }
 
+    if (isPremiumUi()) {
+        GlassDialog(onDismiss = onDismiss, title = title) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OutlinedTextField(
+                    shape = GlassShape,
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    label = { Text(nameLabel) },
+                    modifier = Modifier.fillMaxWidth().tvTextFieldKeys(text),
+                )
+                CoverSection(
+                    kind = kind,
+                    value = value,
+                    shape = shape,
+                    onKind = { kind = it },
+                    onValue = { value = it },
+                    onShape = { shape = it },
+                    name = text,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                PremiumActionPill(label = tr("Cancel"), primary = false, onClick = onDismiss)
+                PremiumActionPill(
+                    label = tr("Create"),
+                    primary = true,
+                    enabled = text.isNotBlank(),
+                    onClick = { onConfirm(text.trim(), kind, value, shape) },
+                )
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

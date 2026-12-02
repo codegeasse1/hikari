@@ -58,6 +58,9 @@ import com.hikari.app.data.WatchStats
 import com.hikari.app.ui.components.GlassCard
 import com.hikari.app.ui.components.SettingsPageHeader
 import com.hikari.app.ui.navigation.LocalTaskbarInset
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumAppear
 import kotlinx.coroutines.launch
 
 /** Which drill-down the headline figures have open (null = none). */
@@ -118,9 +121,18 @@ fun StatsScreen(
         item {
             val resetTrailing: (@Composable () -> Unit)? = if (snapshot.daysActive > 0) {
                 {
-                    TextButton(onClick = {
-                        scope.launch { runCatching { app.store.clearWatchStats() } }
-                    }) { Text(tr("Reset")) }
+                    if (isPremiumUi()) {
+                        PremiumActionPill(
+                            label = tr("Reset"),
+                            primary = false,
+                            onClick = { scope.launch { runCatching { app.store.clearWatchStats() } } },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    } else {
+                        TextButton(onClick = {
+                            scope.launch { runCatching { app.store.clearWatchStats() } }
+                        }) { Text(tr("Reset")) }
+                    }
                 }
             } else null
             if (onBack != null) {
@@ -132,11 +144,11 @@ fun StatsScreen(
                     trailing = resetTrailing,
                 )
             } else {
-                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                     Text(
                         tr("Stats"),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = if (isPremiumUi()) FontWeight.Black else FontWeight.Bold,
                     )
                     Text(
                         tr("What you watched and read, and for how long"),
@@ -150,7 +162,9 @@ fun StatsScreen(
 
         item {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (isPremiumUi()) Modifier.premiumAppear(20) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 StatTile(

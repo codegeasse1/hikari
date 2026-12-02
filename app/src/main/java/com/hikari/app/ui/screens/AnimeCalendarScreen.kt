@@ -1,6 +1,7 @@
 package com.hikari.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,16 @@ import com.hikari.app.data.AnimeReleaseCalendarRepository
 import com.hikari.app.data.MediaType
 import com.hikari.app.tv.tvPress
 import com.hikari.app.data.ReleaseCalendarRepository
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
+import com.hikari.app.ui.theme.pageBackground
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -78,7 +88,8 @@ fun AnimeCalendarScreen(nav: NavHostController) {
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != tab) tab = pager.settledPage
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val premCal = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    Column(Modifier.fillMaxSize().background(if (premCal) pageBackground() else MaterialTheme.colorScheme.background)) {
         if (com.hikari.app.tv.TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(
                 title = "Release Calendar",
@@ -89,25 +100,40 @@ fun AnimeCalendarScreen(nav: NavHostController) {
                 },
             )
         }
-        Row(
-            Modifier.fillMaxWidth().padding(
-                start = if (com.hikari.app.tv.TvMode.current()) 20.dp else 20.dp,
-                end = 20.dp,
-                top = if (com.hikari.app.tv.TvMode.current()) 4.dp else 24.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CalTab("Anime", Icons.Filled.CalendarMonth, tab == TAB_ANIME, Modifier.weight(1f)) {
-                tab = TAB_ANIME
-                scope.launch { runCatching { pager.animateScrollToPage(TAB_ANIME) } }
-            }
-            CalTab("Movies", Icons.Filled.Movie, tab == TAB_MOVIES, Modifier.weight(1f)) {
-                tab = TAB_MOVIES
-                scope.launch { runCatching { pager.animateScrollToPage(TAB_MOVIES) } }
-            }
-            CalTab("Series", Icons.Filled.Tv, tab == TAB_SERIES, Modifier.weight(1f)) {
-                tab = TAB_SERIES
-                scope.launch { runCatching { pager.animateScrollToPage(TAB_SERIES) } }
+        if (premCal) {
+            PremiumSegmentedBar(
+                labels = listOf("Anime", "Movies", "Series"),
+                selectedIndex = tab,
+                onSelect = { target ->
+                    tab = target
+                    scope.launch { runCatching { pager.animateScrollToPage(target) } }
+                },
+                icons = listOf(Icons.Filled.CalendarMonth, Icons.Filled.Movie, Icons.Filled.Tv),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(
+                    start = if (com.hikari.app.tv.TvMode.current()) 20.dp else 20.dp,
+                    end = 20.dp,
+                    top = if (com.hikari.app.tv.TvMode.current()) 4.dp else 24.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CalTab("Anime", Icons.Filled.CalendarMonth, tab == TAB_ANIME, Modifier.weight(1f)) {
+                    tab = TAB_ANIME
+                    scope.launch { runCatching { pager.animateScrollToPage(TAB_ANIME) } }
+                }
+                CalTab("Movies", Icons.Filled.Movie, tab == TAB_MOVIES, Modifier.weight(1f)) {
+                    tab = TAB_MOVIES
+                    scope.launch { runCatching { pager.animateScrollToPage(TAB_MOVIES) } }
+                }
+                CalTab("Series", Icons.Filled.Tv, tab == TAB_SERIES, Modifier.weight(1f)) {
+                    tab = TAB_SERIES
+                    scope.launch { runCatching { pager.animateScrollToPage(TAB_SERIES) } }
+                }
             }
         }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -182,6 +208,7 @@ private fun AnimePage(nav: NavHostController) {
     val recent = releases.filter { it.airAt < now }.filter { q.isBlank() || it.title.lowercase().contains(q) }.sortedByDescending { it.airAt }.take(40)
     val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM · hh:mm a").withZone(ZoneId.systemDefault())
 
+    val premAnime = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     LazyColumn(
         // Calendar position held per query (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("animeCal:$q"),
@@ -192,48 +219,91 @@ private fun AnimePage(nav: NavHostController) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Anime Calendar", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Anime Calendar",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = if (premAnime) FontWeight.Black else FontWeight.Bold,
+                    )
                     Text("Upcoming episodes and recently aired", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { refresh++ }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                if (premAnime) {
+                    PremiumIconPill(
+                        icon = Icons.Filled.Refresh,
+                        contentDescription = "Refresh",
+                        onClick = { refresh++ },
+                        size = 40.dp,
+                    )
+                } else {
+                    IconButton(onClick = { refresh++ }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
                 }
             }
         }
         item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Search anime") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (premAnime) {
+                GlassSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search anime",
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Search anime") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         if (loading) {
             item { Text("Loading release schedule…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else if (releases.isEmpty()) {
             item {
-                Surface(shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
-                    Column(Modifier.padding(24.dp)) {
-                        Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text("No release schedule available", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Connect a Simkl app in Trackers to load the current public anime calendar.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (premAnime) {
+                    PremiumBentoCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(24.dp)) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(10.dp))
+                            Text("No release schedule available", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Connect a Simkl app in Trackers to load the current public anime calendar.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
+                        Column(Modifier.padding(24.dp)) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text("No release schedule available", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Connect a Simkl app in Trackers to load the current public anime calendar.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
         } else {
-            item { Text("Upcoming", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            item {
+                if (premAnime) PremiumSectionHeader("Upcoming")
+                else Text("Upcoming", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
             items(upcoming, key = { it.simklId.toString() + ":" + it.airAt + ":" + it.episode }) { release ->
                 ReleaseCard(release, formatter) {
                     nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
                 }
             }
-            item { Text("Recently aired", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            item {
+                if (premAnime) PremiumSectionHeader("Recently aired")
+                else Text("Recently aired", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
             items(recent, key = { "recent:" + it.simklId + ":" + it.airAt + ":" + it.episode }) { release ->
                 ReleaseCard(release, formatter) {
                     nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
@@ -318,34 +388,62 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
             }
         }
         item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text(if (kind == ReleaseCalendarRepository.Kind.MOVIE) "Search movies" else "Search series") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                GlassSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = if (kind == ReleaseCalendarRepository.Kind.MOVIE) "Search movies" else "Search series",
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(if (kind == ReleaseCalendarRepository.Kind.MOVIE) "Search movies" else "Search series") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (loading) {
             item { Text("Loading release schedule…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else if (shown.isEmpty()) {
             item {
-                Surface(shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
-                    Column(Modifier.padding(24.dp)) {
-                        Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text("Nothing scheduled", fontWeight = FontWeight.Bold)
-                        Text(
-                            "No upcoming releases found for " + ReleaseCalendarRepository.countryName(region) + ".",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    PremiumBentoCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(24.dp)) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(10.dp))
+                            Text("Nothing scheduled", fontWeight = FontWeight.Bold)
+                            Text(
+                                "No upcoming releases found for " + ReleaseCalendarRepository.countryName(region) + ".",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
+                        Column(Modifier.padding(24.dp)) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text("Nothing scheduled", fontWeight = FontWeight.Bold)
+                            Text(
+                                "No upcoming releases found for " + ReleaseCalendarRepository.countryName(region) + ".",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
         } else {
             shown.forEach { group ->
                 item(key = "day:" + kindKey + ":" + group.sortKey) {
-                    Text(group.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        PremiumSectionHeader(group.label)
+                    } else {
+                        Text(group.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
                 }
                 items(group.entries, key = { "e:" + kindKey + ":" + it.tmdbId }) { entry ->
                     TmdbReleaseRow(entry) {
@@ -368,13 +466,25 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
 
 @Composable
 private fun TmdbReleaseRow(entry: ReleaseCalendarRepository.Entry, onOpen: () -> Unit) {
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(shape)
+            .then(
+                if (prem && pal != null) {
+                    Modifier
+                        .background(pal.cardBrush)
+                        .border(1.dp, pal.rimBrush, shape)
+                } else {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                }
+            )
             .clickable(onClick = onOpen)
             .tvPress(previewPass = true, onClick = onOpen)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -431,12 +541,24 @@ private fun ReleaseCard(
         if (days > 0) days.toString() + "d ago" else (mins / 60).toString() + "h ago"
     }
 
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(22.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .clip(cardShape)
+            .then(
+                if (prem && pal != null) {
+                    Modifier
+                        .background(pal.cardBrush)
+                        .border(1.dp, pal.rimBrush, cardShape)
+                } else {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                }
+            )
             .clickable(onClick = onClick)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

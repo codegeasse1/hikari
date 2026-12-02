@@ -51,7 +51,14 @@ import com.hikari.app.data.ProviderConfig
 import com.hikari.app.data.ProviderType
 import com.hikari.app.i18n.tr
 import com.hikari.app.providers.ContentProvider
+import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.PremiumSubPageHeader
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumStagger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,59 +91,89 @@ fun ClonePickScreen(
                 it.config.id.contains(query, ignoreCase = true)
         }
     }
+    val prem = isPremiumUi()
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+        if (prem) {
+            PremiumSubPageHeader(
+                title = tr("Clone site"),
+                onBack = onBack,
+                subtitle = if (tab == 0) tr("Your clones — tap to delete one")
+                else tr("Pick the extension whose domain moved"),
+            )
+            PremiumSegmentedBar(
+                labels = listOf(
+                    tr("Cloned sites") + if (clones.isNotEmpty()) " (${clones.size})" else "",
+                    tr("All extensions"),
+                ),
+                selectedIndex = tab,
+                onSelect = { tab = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            GlassSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = if (tab == 0) tr("Search your clones…") else tr("Search installed extensions…"),
+                height = 46.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Clone site"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (tab == 0) tr("Your clones — tap to delete one")
+                        else tr("Pick the extension whose domain moved"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(tr("Clone site"), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (tab == 0) tr("Your clones — tap to delete one")
-                    else tr("Pick the extension whose domain moved"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            HorizontalDivider()
+            TabRow(selectedTabIndex = tab) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    text = {
+                        Text(
+                            tr("Cloned sites") + if (clones.isNotEmpty()) " (${clones.size})" else "",
+                            maxLines = 1,
+                        )
+                    },
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text(tr("All extensions"), maxLines = 1) },
                 )
             }
-        }
-        HorizontalDivider()
-        TabRow(selectedTabIndex = tab) {
-            Tab(
-                selected = tab == 0,
-                onClick = { tab = 0 },
-                text = {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = {
                     Text(
-                        tr("Cloned sites") + if (clones.isNotEmpty()) " (${clones.size})" else "",
-                        maxLines = 1,
+                        if (tab == 0) tr("Search your clones…")
+                        else tr("Search installed extensions…")
                     )
                 },
-            )
-            Tab(
-                selected = tab == 1,
-                onClick = { tab = 1 },
-                text = { Text(tr("All extensions"), maxLines = 1) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            placeholder = {
-                Text(
-                    if (tab == 0) tr("Search your clones…")
-                    else tr("Search installed extensions…")
-                )
-            },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
         if (rows.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -157,15 +194,7 @@ fun ClonePickScreen(
             ),
         ) {
             items(rows, key = { it.config.id }) { p ->
-                Surface(
-                    onClick = { if (tab == 1) onPick(p.config) },
-                    enabled = tab == 1,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
+                val rowInner: @Composable () -> Unit = {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -203,6 +232,29 @@ fun ClonePickScreen(
                         }
                     }
                 }
+                if (prem) {
+                    PremiumBentoCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        onClick = if (tab == 1) { { onPick(p.config) } } else null,
+                    ) {
+                        rowInner()
+                    }
+                } else {
+                    Surface(
+                        onClick = { if (tab == 1) onPick(p.config) },
+                        enabled = tab == 1,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        rowInner()
+                    }
+                }
             }
         }
     }
@@ -234,27 +286,36 @@ fun CloneEditScreen(
     val canSave = name.isNotBlank() && !saving && !loading &&
         !newHost.isNullOrBlank() && !oldHost.isNullOrBlank() && newHost != oldHost
 
+    val premEdit = isPremiumUi()
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+        if (premEdit) {
+            PremiumSubPageHeader(
+                title = tr("Clone site"),
+                onBack = onBack,
+                subtitle = orig.name.ifBlank { orig.id },
+            )
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Clone site"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        orig.name.ifBlank { orig.id },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(tr("Clone site"), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    orig.name.ifBlank { orig.id },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
+            HorizontalDivider()
         }
-        HorizontalDivider()
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -326,6 +387,19 @@ fun CloneEditScreen(
         }
         // Action row sits above the floating taskbar + system nav so Save is
         // always visible and tappable (was hidden behind the bar).
+        val saveCloneAction: () -> Unit = {
+            if (canSave) {
+                scope.launch {
+                    saving = true
+                    try {
+                        saveClone(orig, name.trim(), mainOld, newDomain)
+                        onSaved()
+                    } finally {
+                        saving = false
+                    }
+                }
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -338,26 +412,31 @@ fun CloneEditScreen(
                 ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) {
-                Text(tr("Cancel"))
-            }
-            Button(
-                onClick = {
-                    if (!canSave) return@Button
-                    scope.launch {
-                        saving = true
-                        try {
-                            saveClone(orig, name.trim(), mainOld, newDomain)
-                            onSaved()
-                        } finally {
-                            saving = false
-                        }
-                    }
-                },
-                enabled = canSave,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (saving) tr("Saving…") else tr("Save clone"))
+            if (premEdit) {
+                PremiumActionPill(
+                    label = tr("Cancel"),
+                    primary = false,
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f),
+                )
+                PremiumActionPill(
+                    label = if (saving) tr("Saving…") else tr("Save clone"),
+                    primary = true,
+                    enabled = canSave,
+                    onClick = saveCloneAction,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) {
+                    Text(tr("Cancel"))
+                }
+                Button(
+                    onClick = saveCloneAction,
+                    enabled = canSave,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (saving) tr("Saving…") else tr("Save clone"))
+                }
             }
         }
     }

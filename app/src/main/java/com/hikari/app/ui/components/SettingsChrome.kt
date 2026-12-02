@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.sp
 import com.hikari.app.tv.tvPress
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.theme.rememberGlassTokens
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.rememberPremiumPalette
 
 // Part of this file's own package: the app-wide "hide the explanations" switch
 // (see LocalHideHelp), which every caption here answers to.
@@ -222,6 +225,15 @@ fun brandSpecFor(key: String): BrandSpec {
 
 @Composable
 private fun SettingsBackButton(onBack: () -> Unit) {
+    if (isPremiumUi()) {
+        PremiumIconPill(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = tr("Back to settings"),
+            onClick = onBack,
+            size = 42.dp,
+        )
+        return
+    }
     val glass = rememberGlassTokens()
     Box(
         Modifier
@@ -251,38 +263,60 @@ fun SettingsPageHeader(
     breadcrumb: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val premium = isPremiumUi()
+    val pal = if (premium) rememberPremiumPalette() else null
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 6.dp)
+            .padding(bottom = if (premium) 12.dp else 6.dp)
     ) {
         if (breadcrumb != null) {
-            Text(
-                breadcrumb.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (pal != null) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.accentStart.copy(alpha = 0.14f))
+                        .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        breadcrumb.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = pal.accentStart,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    breadcrumb.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(10.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SettingsBackButton(onBack)
             if (icon != null) {
                 Spacer(Modifier.width(12.dp))
-                SettingsThemeTile(icon, title, 44.dp)
+                SettingsThemeTile(icon, title, if (premium) 46.dp else 44.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (premium) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                    fontWeight = if (premium) FontWeight.ExtraBold else FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (helpShown()) {
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelMedium,
@@ -298,6 +332,6 @@ fun SettingsPageHeader(
             }
         }
         Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+        HorizontalDivider(color = pal?.divider ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
     }
 }

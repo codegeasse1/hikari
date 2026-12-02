@@ -94,7 +94,14 @@ import com.hikari.app.manga.MangaProvider
 import com.hikari.app.manga.MangaRecord
 import com.hikari.app.manga.MangaStore
 import com.hikari.app.ui.PosterLoader
+import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.VerificationNudge
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumSegmentedBar
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
 import com.hikari.app.web.WebViewActivity
@@ -381,38 +388,70 @@ fun MangaDetailScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // ---- Top bar ----
+        val premManga = isPremiumUi()
+        val palManga = if (premManga) rememberPremiumPalette() else null
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = if (premManga) 14.dp else 4.dp, vertical = if (premManga) 8.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (premManga) 8.dp else 0.dp),
         ) {
-            IconButton(onClick = { nav.popBackStack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+            if (premManga) {
+                PremiumIconPill(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = tr("Back"),
+                    onClick = { nav.popBackStack() },
+                    size = 38.dp,
+                )
+            } else {
+                IconButton(onClick = { nav.popBackStack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"))
+                }
             }
             Text(
                 title.ifBlank { meta?.title.orEmpty() },
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = openVerify) {
-                Icon(
-                    Icons.Filled.Public,
+            if (premManga) {
+                PremiumIconPill(
+                    icon = Icons.Filled.Public,
                     contentDescription = tr("Open the site to pass its Cloudflare check"),
+                    onClick = openVerify,
+                    size = 38.dp,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-            }
-            IconButton(
-                onClick = {
-                    MangaStore.dropChapters(key)
-                    chapters = emptyList()
-                    reload++
+                PremiumIconPill(
+                    icon = Icons.Filled.Refresh,
+                    contentDescription = tr("Refresh chapters"),
+                    onClick = {
+                        MangaStore.dropChapters(key)
+                        chapters = emptyList()
+                        reload++
+                    },
+                    size = 38.dp,
+                )
+            } else {
+                IconButton(onClick = openVerify) {
+                    Icon(
+                        Icons.Filled.Public,
+                        contentDescription = tr("Open the site to pass its Cloudflare check"),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = tr("Refresh chapters"))
+                IconButton(
+                    onClick = {
+                        MangaStore.dropChapters(key)
+                        chapters = emptyList()
+                        reload++
+                    }
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = tr("Refresh chapters"))
+                }
             }
         }
 
@@ -496,17 +535,30 @@ fun MangaDetailScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = {
-                                val rec = recordFor(meta, providerId, mangaUrl, title, posterUrl)
-                                followed = MangaStore.toggleFollow(rec)
-                            }) {
-                                Icon(
-                                    if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                            if (premManga) {
+                                PremiumActionPill(
+                                    label = if (followed) tr("Following") else tr("Follow"),
+                                    icon = if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    primary = followed,
+                                    onClick = {
+                                        val rec = recordFor(meta, providerId, mangaUrl, title, posterUrl)
+                                        followed = MangaStore.toggleFollow(rec)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (followed) tr("Following") else tr("Follow"))
+                            } else {
+                                FilledTonalButton(onClick = {
+                                    val rec = recordFor(meta, providerId, mangaUrl, title, posterUrl)
+                                    followed = MangaStore.toggleFollow(rec)
+                                }) {
+                                    Icon(
+                                        if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (followed) tr("Following") else tr("Follow"))
+                                }
                             }
                         }
                     }
@@ -518,19 +570,33 @@ fun MangaDetailScreen(
                     // The reading button knows where the user left off: it starts
                     // that chapter (the reader itself resumes on the exact page).
                     val target = readingTarget(chapters, progress?.chapterUrl)
-                    Button(
-                        onClick = { openChapter(nav, providerId, mangaUrl, title, posterUrl, target) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp),
-                    ) {
-                        Text(
-                            if (progress != null && target.url == progress.chapterUrl)
-                                tr("Continue — %s").replace("%s", target.label)
-                            else tr("Start reading — %s").replace("%s", target.label),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    val readLabel = if (progress != null && target.url == progress.chapterUrl)
+                        tr("Continue — %s").replace("%s", target.label)
+                    else tr("Start reading — %s").replace("%s", target.label)
+                    if (premManga) {
+                        PremiumActionPill(
+                            label = readLabel,
+                            icon = Icons.Filled.AutoStories,
+                            primary = true,
+                            onClick = { openChapter(nav, providerId, mangaUrl, title, posterUrl, target) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         )
+                    } else {
+                        Button(
+                            onClick = { openChapter(nav, providerId, mangaUrl, title, posterUrl, target) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                        ) {
+                            Text(
+                                readLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -597,22 +663,33 @@ fun MangaDetailScreen(
             }
 
             item(key = "detail-tabs") {
-                TabRow(
-                    selectedTabIndex = tab,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 14.dp),
-                ) {
-                    Tab(
-                        selected = tab == 0,
-                        onClick = { tab = 0 },
-                        text = { Text(tr("Chapters")) },
+                if (premManga) {
+                    PremiumSegmentedBar(
+                        labels = listOf(tr("Chapters"), tr("Comments")),
+                        selectedIndex = tab,
+                        onSelect = { tab = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
                     )
-                    Tab(
-                        selected = tab == 1,
-                        onClick = { tab = 1 },
-                        text = { Text(tr("Comments")) },
-                    )
+                } else {
+                    TabRow(
+                        selectedTabIndex = tab,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
+                    ) {
+                        Tab(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            text = { Text(tr("Chapters")) },
+                        )
+                        Tab(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            text = { Text(tr("Comments")) },
+                        )
+                    }
                 }
             }
 
@@ -673,21 +750,36 @@ fun MangaDetailScreen(
                                 Text(tr("Cancel"))
                             }
                         } else if (doneCount < chapters.size) {
-                            FilledTonalButton(
-                                onClick = {
-                                    MangaOffline.downloadAll(
-                                        providerId, mangaUrl,
-                                        title, posterUrl, chapters,
-                                    )
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                            if (premManga) {
+                                PremiumActionPill(
+                                    label = tr("Download all"),
+                                    icon = Icons.Filled.Download,
+                                    primary = false,
+                                    onClick = {
+                                        MangaOffline.downloadAll(
+                                            providerId, mangaUrl,
+                                            title, posterUrl, chapters,
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("Download all"))
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        MangaOffline.downloadAll(
+                                            providerId, mangaUrl,
+                                            title, posterUrl, chapters,
+                                        )
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("Download all"))
+                                }
                             }
                         }
                     }
@@ -1077,102 +1169,172 @@ private fun CommentsTab(
     }
 
     if (showNew) {
-        AlertDialog(
-            onDismissRequest = { if (!posting) showNew = false },
-            title = { Text(tr("New thread")) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        label = { Text(tr("Title")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        val postAction: () -> Unit = {
+            posting = true
+            postError = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    MangaMetadataRepository.postThread(app, title, newTitle, newBody)
+                }
+                posting = false
+                res.onSuccess {
+                    showNew = false
+                    android.widget.Toast.makeText(
+                        context,
+                        I18n.t("Thread posted"),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    onThreadsChanged(
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                MangaMetadataRepository.fetchThreads(app, title)
+                            }
+                        }.getOrDefault(threads)
                     )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = newBody,
-                        onValueChange = { newBody = it },
-                        label = { Text(tr("Message")) },
-                        minLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!postError.isNullOrBlank()) {
-                        Text(
-                            postError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                }.onFailure { e ->
+                    if (e.message == "NOT_SIGNED_IN") {
+                        showNew = false
+                        showLogin = true
+                    } else {
+                        postError = e.message
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !posting && newTitle.isNotBlank() && newBody.isNotBlank(),
-                    onClick = {
-                        posting = true
-                        postError = null
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                MangaMetadataRepository.postThread(app, title, newTitle, newBody)
-                            }
-                            posting = false
-                            res.onSuccess {
-                                showNew = false
-                                android.widget.Toast.makeText(
-                                    context,
-                                    I18n.t("Thread posted"),
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                                onThreadsChanged(
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            MangaMetadataRepository.fetchThreads(app, title)
-                                        }
-                                    }.getOrDefault(threads)
-                                )
-                            }.onFailure { e ->
-                                if (e.message == "NOT_SIGNED_IN") {
-                                    showNew = false
-                                    showLogin = true
-                                } else {
-                                    postError = e.message
-                                }
-                            }
-                        }
-                    },
+            }
+        }
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { if (!posting) showNew = false },
+                title = tr("New thread"),
+            ) {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text(tr("Title")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newBody,
+                    onValueChange = { newBody = it },
+                    label = { Text(tr("Message")) },
+                    minLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!postError.isNullOrBlank()) {
+                    Text(
+                        postError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 ) {
-                    Text(if (posting) tr("Posting…") else tr("Post"))
+                    PremiumActionPill(
+                        label = tr("Cancel"),
+                        primary = false,
+                        onClick = { if (!posting) showNew = false },
+                    )
+                    PremiumActionPill(
+                        label = if (posting) tr("Posting…") else tr("Post"),
+                        primary = true,
+                        enabled = !posting && newTitle.isNotBlank() && newBody.isNotBlank(),
+                        onClick = postAction,
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { if (!posting) showNew = false }) {
-                    Text(tr("Cancel"))
-                }
-            },
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!posting) showNew = false },
+                title = { Text(tr("New thread")) },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            label = { Text(tr("Title")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = newBody,
+                            onValueChange = { newBody = it },
+                            label = { Text(tr("Message")) },
+                            minLines = 4,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (!postError.isNullOrBlank()) {
+                            Text(
+                                postError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !posting && newTitle.isNotBlank() && newBody.isNotBlank(),
+                        onClick = postAction,
+                    ) {
+                        Text(if (posting) tr("Posting…") else tr("Post"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { if (!posting) showNew = false }) {
+                        Text(tr("Cancel"))
+                    }
+                },
+            )
+        }
     }
 
     if (showLogin) {
-        AlertDialog(
-            onDismissRequest = { showLogin = false },
-            title = { Text(tr("AniList sign-in needed")) },
-            text = { Text(tr("Posting a comment needs your AniList login — the same one under Settings → Trackers.")) },
-            confirmButton = {
-                Button(onClick = {
-                    showLogin = false
-                    onLoginNeeded()
-                }) {
-                    Text(tr("Open Settings"))
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { showLogin = false },
+                title = tr("AniList sign-in needed"),
+            ) {
+                Text(
+                    tr("Posting a comment needs your AniList login — the same one under Settings → Trackers."),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { showLogin = false })
+                    PremiumActionPill(label = tr("Open Settings"), primary = true, onClick = { showLogin = false; onLoginNeeded() })
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogin = false }) {
-                    Text(tr("Cancel"))
-                }
-            },
-        )
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showLogin = false },
+                title = { Text(tr("AniList sign-in needed")) },
+                text = { Text(tr("Posting a comment needs your AniList login — the same one under Settings → Trackers.")) },
+                confirmButton = {
+                    Button(onClick = {
+                        showLogin = false
+                        onLoginNeeded()
+                    }) {
+                        Text(tr("Open Settings"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLogin = false }) {
+                        Text(tr("Cancel"))
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -1193,7 +1355,22 @@ private fun ChapterRow(
 ) {
     var markOpen by remember { mutableStateOf(false) }
     var markHl by remember { mutableStateOf(-1) }
-    Box(Modifier.fillMaxWidth()) {
+    val premChapter = isPremiumUi()
+    val palChapter = if (premChapter) rememberPremiumPalette() else null
+    val chShape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (premChapter && palChapter != null) {
+                    Modifier
+                        .padding(vertical = 3.dp)
+                        .clip(chShape)
+                        .background(palChapter.cardBrush)
+                        .border(1.dp, if (isCurrent) palChapter.accentRim else palChapter.rimBrush, chShape)
+                } else Modifier
+            )
+    ) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1209,7 +1386,7 @@ private fun ChapterRow(
                     }
                 },
             )
-            .padding(vertical = 10.dp),
+            .padding(horizontal = if (premChapter) 12.dp else 0.dp, vertical = if (premChapter) 11.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A dot in the margin marks the chapter in progress — the same idiom the
