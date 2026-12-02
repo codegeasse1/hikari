@@ -1179,11 +1179,15 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             // of it with [LocalTaskbarInset].
         ) { padding ->
             CompositionLocalProvider(
-                LocalTaskbarInset provides if (showBar && !isTv) {
+                // Premium reserves the dock's height on the NavHost instead of
+                // leaving each screen to remember an inset (19 of 46 forgot,
+                // which is why content died under the bar). With the height
+                // reserved here, premium is 0.dp so nothing is padded twice.
+                LocalTaskbarInset provides if (showBar && !isTv && !premiumUi) {
                     val navBarBottom = with(LocalDensity.current) {
                         WindowInsets.navigationBars.getBottom(this).toDp()
                     }
-                    (if (premiumUi) PremiumBarInset else BarMetrics.inset(navStyle)) + navBarBottom
+                    BarMetrics.inset(navStyle) + navBarBottom
                 } else 0.dp
             ) {
                 SharedTransitionLayout {
@@ -1212,6 +1216,14 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                     },
                     modifier = Modifier
                         .padding(padding)
+                        // Premium: the dock floats over the page, so the page
+                        // itself is lifted clear of it here — every screen,
+                        // including the 19 that never applied the inset.
+                        .padding(
+                            bottom = if (premiumUi && showBar && !isTv) {
+                                PremiumBarInset
+                            } else 0.dp
+                        )
                         // A page with no bottom bar (a detail page, a grid)
                         // would otherwise end under the three buttons; the bar
                         // itself already lifts above them.

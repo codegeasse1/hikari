@@ -137,7 +137,10 @@ import com.hikari.app.ui.premium.PremiumBreathingEmblem
 import com.hikari.app.ui.premium.PremiumIconPill
 import com.hikari.app.ui.premium.PremiumMotion
 import com.hikari.app.ui.premium.PremiumSectionHeader
+import com.hikari.app.ui.premium.PremiumShelfTitle
+import com.hikari.app.ui.premium.PremiumShowAll
 import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressGlow
 import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.shape
 import kotlinx.coroutines.delay
@@ -197,7 +200,8 @@ private fun MediaRowVertical(
     onQuickPlay: ((MediaItem) -> Unit)?,
     keeperKey: String,
 ) {
-    Column(Modifier.padding(top = 20.dp)) {
+    val premiumRow = isPremiumUi() && !TvMode.current()
+    Column(Modifier.padding(top = if (premiumRow) 30.dp else 20.dp)) {
         ShelfHeader(title, providerName, showViewAll, onShowAll)
         val uniqueItems = rememberVisibleItems(items)
         val rowKeys = remember(uniqueItems) { uniqueItems.map { it.uniqueId } }
@@ -212,8 +216,8 @@ private fun MediaRowVertical(
         LazyRow(
             state = if (keeperKey.isBlank()) androidx.compose.foundation.lazy.rememberLazyListState()
             else keptListState(keeperKey, itemKeys = rowKeys),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = if (premiumRow) 20.dp else 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (premiumRow) 14.dp else 12.dp)
         ) {
             items(uniqueItems, key = { it.uniqueId }) { item ->
                 PosterCard(
@@ -240,36 +244,11 @@ private fun ShelfHeader(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     if (isPremiumUi()) {
-        val pal = rememberPremiumPalette()
-        PremiumSectionHeader(
+        PremiumShelfTitle(
             title = tr(title),
-            subtitle = providerName.takeIf { it.isNotBlank() },
-            modifier = Modifier.padding(start = 12.dp, end = 14.dp, bottom = 10.dp),
+            subtitle = providerName.takeIf { it.isNotBlank() }?.uppercase(),
             trailing = if (onShowAll != null && showViewAll) {
-                {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(pal.pillBg)
-                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
-                            .clickable(onClick = onShowAll)
-                            .padding(start = 12.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            tr("Show All"),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = pal.accentStart,
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = pal.accentStart,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+                { PremiumShowAll(tr("Show All"), onShowAll) }
             } else null,
         )
         return
@@ -1119,10 +1098,26 @@ fun PosterCard(
     // HeroFlightLayer. Same key shape the old shared element used.
     val flightKey = if (heroNamespace.isBlank()) item.uniqueId else heroNamespace + ":" + item.uniqueId
     val flightModel = Artwork.model(item)
+    // Premium: sculpted tile — spring press, accent rim, editorial title block.
+    // Normal UI keeps the flat card it has always drawn.
+    val premiumTile = isPremiumUi() && !TvMode.current()
+    val tileInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val tilePal = if (premiumTile) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(com.hikari.app.ui.premium.PremiumRadius.tile)
     Column(
         Modifier
             .width(cardWidth)
-            .clickable(onClick = { HeroFlight.arm(flightKey, flightModel); onClick() })
+            .then(if (premiumTile) Modifier.premiumPressGlow(tileInteraction) else Modifier)
+            .then(
+                if (premiumTile) {
+                    Modifier.clickable(
+                        interactionSource = tileInteraction,
+                        indication = null,
+                    ) { HeroFlight.arm(flightKey, flightModel); onClick() }
+                } else {
+                    Modifier.clickable(onClick = { HeroFlight.arm(flightKey, flightModel); onClick() })
+                }
+            )
             .scrollReveal(RevealAxis.Horizontal)
     ) {
         // Lookahead-crash guard: aspectRatio (sizing) and the shared-element
@@ -1134,6 +1129,13 @@ fun PosterCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
+                .then(
+                    if (premiumTile && tilePal != null) {
+                        Modifier
+                            .clip(tileShape)
+                            .border(0.8.dp, tilePal.pillBorder, tileShape)
+                    } else Modifier
+                )
         ) {
         Box(
             Modifier
@@ -1175,15 +1177,51 @@ fun PosterCard(
             QuickAddToLibrarySheet(item = picked, onDismiss = { quickLibraryItem = null })
         }
         if (style.showTitles) {
-            Text(
-                item.title,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
-            )
+            if (premiumTile) {
+                Column(Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp)) {
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = com.hikari.app.ui.premium.PremiumType.posterTitle,
+                            lineHeight = 16.sp,
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.95f),
+                    )
+                    val meta = buildList {
+                        item.year?.let { add(it.toString()) }
+                        when (item.type) {
+                            com.hikari.app.data.MediaType.MOVIE -> add("Movie")
+                            com.hikari.app.data.MediaType.SERIES -> add("Series")
+                            else -> Unit
+                        }
+                    }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = com.hikari.app.ui.premium.PremiumType.meta,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                    modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                )
+            }
         }
     }
 }

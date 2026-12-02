@@ -187,6 +187,7 @@ import com.hikari.app.ui.LoadingStyles
 import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumIconPill
+import com.hikari.app.ui.premium.PremiumMetaBlock
 import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.ui.premium.premiumStagger
@@ -8306,6 +8307,52 @@ private fun DetailsBlock(
     if ((hideHeadline || stats.isEmpty()) && meta.isEmpty() && ratings.isEmpty() && (hideHeadline || cert == null) &&
         d.director.isNullOrBlank() && d.writers.isEmpty()
     ) return
+
+    // Premium: collapse the six stacked grey lines into one headline row and
+    // one quiet second row, so the page reads as a poster plus two facts
+    // instead of a spec sheet. Normal UI keeps the original block verbatim.
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val headline = buildList {
+            if (!hideHeadline) {
+                addAll(stats)
+                if (cert != null) add(cert)
+            }
+        }.joinToString("  ·  ")
+        val secondary = buildList {
+            addAll(meta)
+            d.releaseDate?.takeIf { it.isNotBlank() }?.let {
+                add(formatReleaseDate(it))
+            }
+            if (!d.director.isNullOrBlank()) add(d.director)
+        }.joinToString("  ·  ")
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+            PremiumMetaBlock(
+                headline = headline.ifBlank { null },
+                secondary = secondary.ifBlank { null },
+            )
+            if (ratings.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                }
+            }
+            if (d.writers.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr("Writers") + "  ·  " + d.writers.joinToString(", "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
+    }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
         if (!hideHeadline && (stats.isNotEmpty() || cert != null)) {

@@ -41,9 +41,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +75,10 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavBackStackEntry
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.premium.PremiumMotion
+import com.hikari.app.ui.premium.PremiumGlyphTile
+import com.hikari.app.ui.premium.PremiumListRow
+import com.hikari.app.ui.premium.PremiumShelfTitle
+import com.hikari.app.ui.premium.PremiumSheetSurface
 import com.hikari.app.ui.premium.rememberPremiumPalette
 import kotlin.math.roundToInt
 
@@ -148,6 +158,9 @@ val PremiumBarInset: Dp = 92.dp
  *   scrolling down contracts the dock into a sleek minimal floating pill, scrolling up expands it.
  * - Supports horizontal drag-scrubbing across tabs with haptic feedback.
  */
+private const val MORE_ROUTE = "__premium_more__"
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PremiumBottomBar(
     currentRoute: String?,
@@ -157,10 +170,25 @@ fun PremiumBottomBar(
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
+    val allTabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
+    // Five destinations, not nine. Everything past the fourth lives behind
+    // "More" — a nav bar where every page is equally important is a toolbar,
+    // and nothing reads as primary.
+    val hasOverflow = allTabs.size > 5
+    val overflow = if (hasOverflow) allTabs.drop(4) else emptyList()
+    val tabs = if (hasOverflow) {
+        allTabs.take(4) + BottomTab(MORE_ROUTE, "More", Icons.Filled.MoreHoriz)
+    } else {
+        allTabs
+    }
+    var moreOpen by remember { mutableStateOf(false) }
     val pal = rememberPremiumPalette()
     val haptic = LocalHapticFeedback.current
-    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
+    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.let { idx ->
+        // A page opened from More keeps the More cell lit, so the dock never
+        // shows an empty selection.
+        if (idx < 0 && overflow.any { it.route == currentRoute }) tabs.lastIndex else idx
+    }
 
     val barHeight by animateDpAsState(
         targetValue = if (expanded) 66.dp else 52.dp,
@@ -256,7 +284,9 @@ fun PremiumBottomBar(
                         }
                         val target = dragHoverIdx
                         dragHoverIdx = null
-                        if (dragged && target != null && target != selectedNow) {
+                        if (dragged && target != null && target != selectedNow &&
+                            tabsNow[target].route != MORE_ROUTE
+                        ) {
                             navigateNow(tabsNow[target].route)
                         }
                     }
@@ -329,7 +359,10 @@ fun PremiumBottomBar(
                             interactionSource = interaction,
                             indication = null,
                         ) {
-                            if (index != selectedIndex) {
+                            if (tab.route == MORE_ROUTE) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                moreOpen = true
+                            } else if (index != selectedIndex) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNavigate(tab.route)
                             }
@@ -380,6 +413,45 @@ fun PremiumBottomBar(
                                 .clip(CircleShape)
                                 .background(tint.copy(alpha = 0.85f))
                         )
+                    }
+                }
+            }
+        }
+        if (moreOpen) {
+            ModalBottomSheet(
+                onDismissRequest = { moreOpen = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                scrimColor = Color.Black.copy(alpha = 0.58f),
+                dragHandle = null,
+                tonalElevation = 0.dp,
+            ) {
+                PremiumSheetSurface {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                        PremiumShelfTitle(
+                            title = tr("More"),
+                            subtitle = tr("Everything else, one tap away"),
+                            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+                        )
+                        overflow.forEach { tab ->
+                            PremiumListRow(
+                                title = tr(tab.label),
+                                leading = { PremiumGlyphTile(icon = tab.icon) },
+                                trailing = {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    moreOpen = false
+                                    onNavigate(tab.route)
+                                },
+                            )
+                        }
                     }
                 }
             }
