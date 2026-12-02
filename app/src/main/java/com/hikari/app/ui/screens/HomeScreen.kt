@@ -3183,7 +3183,8 @@ private fun HomeHeader(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Hamburger: opens the "Select Provider" drawer (hikari / HIKari music). Not on TV.
@@ -3196,7 +3197,7 @@ private fun HomeHeader(
             Text(
                 tr("Hikari"),
                 style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = accent,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
@@ -3219,14 +3220,14 @@ private fun HomeHeader(
                 )
             }
         }
-        IconButton(onClick = onSearch) {
+        IconButton(onClick = onSearch, modifier = Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (overlay) Color.Black.copy(alpha = 0.30f) else accent.copy(alpha = 0.10f))) {
             Icon(Icons.Filled.Search, contentDescription = tr("Search"), tint = iconTint)
         }
         // Translate: per-extension toggle — turns this extension's titles/text
         // into English inside the app. Shown whenever a provider is selected.
         selected?.let { pid ->
             val translateOn = com.hikari.app.data.Translator.isOn(pid)
-            IconButton(onClick = onTranslate) {
+            IconButton(onClick = onTranslate, modifier = Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (overlay) Color.Black.copy(alpha = 0.30f) else accent.copy(alpha = 0.10f))) {
                 Text(
                     tr("A\u3042"),
                     fontSize = 14.sp,
@@ -3243,7 +3244,7 @@ private fun HomeHeader(
         // WebView: opens this extension's own site in a WebView — for reading
         // it directly, and for passing a WAF check once if it does present one.
         if (selected != null) {
-            IconButton(onClick = onVerify) {
+            IconButton(onClick = onVerify, modifier = Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (overlay) Color.Black.copy(alpha = 0.30f) else accent.copy(alpha = 0.10f))) {
                 Icon(
                     Icons.Filled.Public,
                     contentDescription = tr("Open this extension's site in a web view"),
@@ -3254,7 +3255,7 @@ private fun HomeHeader(
         // Only shown while the Settings tab is hidden from the bottom bar — see
         // the parameter comment.
         onSettings?.let { open ->
-            IconButton(onClick = open) {
+            IconButton(onClick = open, modifier = Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (overlay) Color.Black.copy(alpha = 0.30f) else accent.copy(alpha = 0.10f))) {
                 Icon(
                     Icons.Filled.Settings,
                     contentDescription = tr("Settings"),
@@ -3270,6 +3271,14 @@ private fun HomeHeader(
 private object HomeFeedCache {
     val rows = object : LinkedHashMap<String, List<CatalogRow>>() {
         override fun removeEldestEntry(eldest: Map.Entry<String, List<CatalogRow>>): Boolean = size > 80
+    }
+}
+
+/** Memory-guard hook: the home feed's first-paint seed rows are re-fetched on
+ *  the next visit. Posted to the main thread, which is where the map is read. */
+fun trimHomeFeedCache() {
+    android.os.Handler(android.os.Looper.getMainLooper()).post {
+        runCatching { HomeFeedCache.rows.clear() }
     }
 }
 

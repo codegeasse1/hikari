@@ -8122,13 +8122,13 @@ private fun formatReleaseDate(iso: String): String {
 @Composable
 private fun AgeChip(label: String) {
     val tint = ageTint(label)
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(12.dp)
     Box(
         Modifier
             .clip(shape)
-            .background(tint.copy(alpha = 0.16f))
-            .border(1.dp, tint.copy(alpha = 0.40f), shape)
-            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .background(tint.copy(alpha = 0.12f))
+            .border(1.dp, tint.copy(alpha = 0.32f), shape)
+            .padding(horizontal = 10.dp, vertical = 3.dp)
     ) {
         Text(
             label,
@@ -8216,14 +8216,14 @@ private fun percentOf(value: String): Int =
 @Composable
 private fun RatingBadge(r: TitleRating, onClick: () -> Unit) {
     val tint = ratingTint(r)
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .clip(shape)
-            .background(tint.copy(alpha = 0.16f))
-            .border(1.dp, tint.copy(alpha = 0.40f), shape)
+            .background(tint.copy(alpha = 0.12f))
+            .border(1.dp, tint.copy(alpha = 0.32f), shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {

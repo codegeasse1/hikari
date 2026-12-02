@@ -5173,9 +5173,9 @@ private fun SectionHeader(title: String) {
         style = if (com.hikari.app.tv.TvMode.current()) MaterialTheme.typography.titleLarge
         else MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.2.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp)
+        letterSpacing = 1.4.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        modifier = Modifier.padding(start = 20.dp, top = 24.dp, bottom = 10.dp)
     )
 }
 
@@ -5650,11 +5650,19 @@ private fun RepoBrowserView(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                )
+                            )
+                        )
+                        .padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Theme glyph tile: no picture icons anywhere on this screen.
-                    SettingsThemeTile(Icons.Filled.Extension, "Installed", 44.dp)
+                    SettingsThemeTile(Icons.Filled.Extension, "Installed", 50.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

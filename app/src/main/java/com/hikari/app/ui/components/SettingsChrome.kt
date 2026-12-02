@@ -91,20 +91,28 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
         return
     }
     val accent = MaterialTheme.colorScheme.primary
-    val tile = RoundedCornerShape(size * 0.28f)
+    val tile = RoundedCornerShape(size * 0.32f)
     Box(
         Modifier
             .size(size)
             .clip(tile)
-            .background(accent.copy(alpha = 0.16f))
-            .border(1.dp, accent.copy(alpha = 0.38f), tile),
+            .background(
+                Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.08f))
+                )
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(accent.copy(alpha = 0.45f), accent.copy(alpha = 0.12f))),
+                tile,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = null,
             tint = accent,
-            modifier = Modifier.size(size * 0.52f),
+            modifier = Modifier.size(size * 0.50f),
         )
     }
 }
@@ -126,9 +134,13 @@ fun SettingsBrandBadge(key: String, icon: ImageVector, size: Dp = 46.dp) {
     Box(
         Modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.27f))
+            .clip(RoundedCornerShape(size * 0.32f))
             .background(Brush.linearGradient(listOf(spec.top, spec.bottom)))
-            .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(size * 0.27f)),
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f))),
+                RoundedCornerShape(size * 0.32f),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (spec.letters != null) {
@@ -213,10 +225,10 @@ private fun SettingsBackButton(onBack: () -> Unit) {
     val glass = rememberGlassTokens()
     Box(
         Modifier
-            .size(36.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(glass.fillTop)
-            .border(1.dp, glass.border, CircleShape)
+            .border(1.dp, Brush.verticalGradient(listOf(glass.highlight, glass.border)), CircleShape)
             .clickable(onClick = onBack)
             .tvPress(previewPass = true, onClick = onBack),
         contentAlignment = Alignment.Center,
@@ -225,7 +237,7 @@ private fun SettingsBackButton(onBack: () -> Unit) {
             Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = tr("Back to settings"),
             tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -242,38 +254,35 @@ fun SettingsPageHeader(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 4.dp)
+            .padding(bottom = 6.dp)
     ) {
         if (breadcrumb != null) {
             Text(
-                breadcrumb,
-                style = MaterialTheme.typography.labelMedium,
+                breadcrumb.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SettingsBackButton(onBack)
             if (icon != null) {
-                Spacer(Modifier.width(8.dp))
-                SettingsThemeTile(icon, title, 40.dp)
+                Spacer(Modifier.width(12.dp))
+                SettingsThemeTile(icon, title, 44.dp)
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = SETTINGS_TITLE_SIZE,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(1.dp))
                 if (helpShown()) {
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelMedium,
@@ -288,7 +297,7 @@ fun SettingsPageHeader(
                 trailing()
             }
         }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
     }
 }

@@ -247,7 +247,7 @@ import com.hikari.app.tv.tvPress
 private fun SettingsDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(start = 72.dp),
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
     )
 }
 
@@ -494,8 +494,8 @@ private fun SettingsSection(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (!summary.isNullOrBlank() && helpShown()) {
                     Text(
@@ -518,7 +518,7 @@ private fun SettingsSection(
         AnimatedVisibility(visible = expanded) {
             Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1613,12 +1613,12 @@ private fun SettingsFolderRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Theme tile for every folder AND sub-folder: no picture icons, and the
             // tile follows the selected accent colour.
-            SettingsThemeTile(folder.icon, folder.key)
+            SettingsThemeTile(folder.icon, folder.key, 50.dp)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1652,8 +1652,8 @@ private fun SettingsFolderRow(
                     else MaterialTheme.colorScheme.primary
                 }
                 else if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextMuted
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -1704,10 +1704,18 @@ private fun ExtensionsShortcutCard(installed: Int, onOpen: () -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SettingsThemeTile(Icons.Filled.Extension, "Extensions", 44.dp)
+            SettingsThemeTile(Icons.Filled.Extension, "Extensions", 50.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -3376,12 +3384,12 @@ private fun SettingsToggle(
 @Composable
 private fun SettingsCardHeading(icon: ImageVector, title: String, brandKey: String = title) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        SettingsThemeTile(icon, brandKey, size = 30.dp)
+        SettingsThemeTile(icon, brandKey, size = 34.dp)
         Spacer(Modifier.width(12.dp))
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

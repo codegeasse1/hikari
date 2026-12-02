@@ -51,6 +51,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -219,8 +220,8 @@ private fun MediaRowVertical(
     }
 }
 
-/** Shelf header in the reference app's shape: a red accent bar before the
- *  title, the provider as a small red caps line, and a red "Show All". */
+/** Shelf header: a confident title, the provider as a quiet accent caption
+ *  beneath it, and "Show All" as a soft accent pill with a chevron. */
 @Composable
 private fun ShelfHeader(
     title: String,
@@ -228,25 +229,17 @@ private fun ShelfHeader(
     showViewAll: Boolean,
     onShowAll: (() -> Unit)?,
 ) {
+    val accent = MaterialTheme.colorScheme.primary
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, end = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .width(4.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(MaterialTheme.colorScheme.primary),
-        )
-        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 tr(title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -254,16 +247,33 @@ private fun ShelfHeader(
                 Text(
                     providerName.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = accent.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp),
                 )
             }
         }
         if (onShowAll != null && showViewAll) {
-            TextButton(onClick = onShowAll) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = 0.12f))
+                    .clickable(onClick = onShowAll)
+                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     tr("Show All"),
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = accent,
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -1101,10 +1111,11 @@ fun PosterCard(
             Text(
                 item.title,
                 style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
             )
         }
     }
@@ -1167,14 +1178,33 @@ fun EmptyState(
     ) {
         // Television empty states read white/muted on the black page.
         val tv = TvMode.current()
-        Icon(
-            Icons.Filled.Movie,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = if (tv) com.hikari.app.tv.TvDesktop.TextMuted
-            else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(12.dp))
+        if (tv) {
+            Icon(
+                Icons.Filled.Movie,
+                contentDescription = null,
+                modifier = Modifier.size(56.dp),
+                tint = com.hikari.app.tv.TvDesktop.TextMuted
+            )
+        } else {
+            val tile = RoundedCornerShape(28.dp)
+            val accent = MaterialTheme.colorScheme.primary
+            Box(
+                Modifier
+                    .size(88.dp)
+                    .clip(tile)
+                    .background(accent.copy(alpha = 0.10f))
+                    .border(1.dp, accent.copy(alpha = 0.20f), tile),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Movie,
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp),
+                    tint = accent,
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
         Text(
             tr(title),
             style = MaterialTheme.typography.titleMedium,
@@ -1236,15 +1266,19 @@ fun GlassSearchField(
     // Television search field: flat elevated-black pill with a hairline edge
     // (the reference search bar); phones keep the glass pill.
     val tv = TvMode.current()
-    val fieldShape = RoundedCornerShape(30.dp)
+    val fieldShape = RoundedCornerShape(50)
+    var fieldFocused by remember { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
     Surface(
         shape = fieldShape,
         color = if (tv) com.hikari.app.tv.TvDesktop.SurfaceElevated
         else if (glass.dark) glass.fillTop else MaterialTheme.colorScheme.surface,
         shadowElevation = if (glass.dark || tv) 0.dp else 4.dp,
         modifier = modifier.border(
-            1.dp,
-            if (tv) com.hikari.app.tv.TvDesktop.GlassEdge else glass.border,
+            if (fieldFocused && !tv) 1.5.dp else 1.dp,
+            if (tv) com.hikari.app.tv.TvDesktop.GlassEdge
+            else if (fieldFocused) accent.copy(alpha = 0.70f)
+            else glass.border,
             fieldShape,
         )
     ) {
@@ -1259,6 +1293,7 @@ fun GlassSearchField(
                 Icons.Filled.Search,
                 contentDescription = null,
                 tint = if (tv) com.hikari.app.tv.TvDesktop.TextMuted
+                else if (fieldFocused) accent
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )
@@ -1286,6 +1321,7 @@ fun GlassSearchField(
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().tvTextFieldKeys(value)
+                        .onFocusChanged { fieldFocused = it.isFocused }
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 )
             }
@@ -2735,15 +2771,15 @@ private fun ContinueWatchingCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.5f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.85f),
+                            0.38f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.90f),
                         )
                     )
             )
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
             ) {
                 if ((h.episodeName.isNotBlank() || h.episodeId.isNotBlank()) &&
                     h.type != com.hikari.app.data.MediaType.MOVIE
@@ -2787,7 +2823,8 @@ private fun ContinueWatchingCard(
             if (remaining > 0L) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.65f),
+                    color = Color.Black.copy(alpha = 0.55f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
@@ -2796,7 +2833,7 @@ private fun ContinueWatchingCard(
                         I18n.t("%s left").replace("%s", fmtRemaining(remaining)),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -2804,13 +2841,16 @@ private fun ContinueWatchingCard(
                 Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.25f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.22f))
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(fraction)
-                        .height(3.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.primary)
                 )
             }
@@ -2823,7 +2863,7 @@ private fun fmtRemaining(ms: Long): String {
     return if (m >= 60L) "${m / 60}h ${m % 60}m" else "${m}m"
 }
 
-val GlassCornerRadius = 26.dp
+val GlassCornerRadius = 24.dp
 val GlassShape = RoundedCornerShape(GlassCornerRadius)
 
 @Composable
@@ -2847,10 +2887,15 @@ fun GlassCard(
                 if (tv) Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
                 else Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)), shape)
             )
-            .border(
-                1.dp,
-                if (tv) com.hikari.app.tv.TvDesktop.GlassEdge else glass.border,
-                cardShape,
+            // Rim light: brightest on the top edge, fading to the plain hairline
+            // — the card reads as catching light from above.
+            .then(
+                if (tv) Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, cardShape)
+                else Modifier.border(
+                    1.dp,
+                    Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                    cardShape,
+                )
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         content = content,
@@ -2954,26 +2999,31 @@ fun GlassDialog(
                 .clip(shape)
                 .background(
                     if (tv) com.hikari.app.tv.TvDesktop.SurfaceElevated
+                    else if (glass.dark) MaterialTheme.colorScheme.surfaceContainerHigh
                     else MaterialTheme.colorScheme.surface
                 )
                 .then(
                     if (tv) Modifier
                     else Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
                 )
-                .border(
-                    1.dp,
-                    if (tv) com.hikari.app.tv.TvDesktop.GlassEdge else glass.border,
-                    shape,
+                .then(
+                    if (tv) Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, shape)
+                    else Modifier.border(
+                        1.dp,
+                        Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                        shape,
+                    )
                 )
-                .padding(if (tv) 16.dp else 20.dp),
+                .padding(if (tv) 16.dp else 22.dp),
             content = {
                 if (title != null || showClose) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (title != null) {
                             Text(
                                 tr(title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                style = if (tv) MaterialTheme.typography.titleMedium
+                                else MaterialTheme.typography.titleLarge,
+                                fontWeight = if (tv) FontWeight.SemiBold else FontWeight.Bold,
                                 color = if (tv) com.hikari.app.tv.TvDesktop.TextPrimary
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
@@ -2992,7 +3042,7 @@ fun GlassDialog(
                             }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(if (tv) 4.dp else 8.dp))
                 }
                 content()
             },

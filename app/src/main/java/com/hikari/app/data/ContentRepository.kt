@@ -115,7 +115,32 @@ object SearchScope {
 
 class ContentRepository(private val manager: ProviderManager) {
 
+    init {
+        // For [trimMemory]: weak, so the guard never keeps a repository alive.
+        trimTarget = java.lang.ref.WeakReference(this)
+    }
+
     companion object {
+        @Volatile
+        private var trimTarget: java.lang.ref.WeakReference<ContentRepository>? = null
+
+        /** Memory-guard hook. Everything dropped here is a re-fetchable speed-up
+         *  (last-good fallbacks, per-title meta/episode memo, search results).
+         *  [deep] also drops the catalog fallbacks, which a failing host may want
+         *  back — so only the high tiers do it. */
+        fun trimMemory(deep: Boolean) {
+            runCatching { SearchResultsCache.clear() }
+            val repo = trimTarget?.get()
+            if (repo != null) {
+                runCatching { synchronized(repo.metaCache) { repo.metaCache.clear() } }
+                runCatching { synchronized(repo.episodeCache) { repo.episodeCache.clear() } }
+                runCatching { repo.directTmdbCache.clear() }
+            }
+            if (deep) {
+                runCatching { synchronized(lastGoodCatalogPage) { lastGoodCatalogPage.clear() } }
+            }
+        }
+
 
         /** The live diagnostic state of ONE pass (see the class note above). */
         class CrossTally {

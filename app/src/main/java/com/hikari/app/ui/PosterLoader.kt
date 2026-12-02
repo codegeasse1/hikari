@@ -127,6 +127,17 @@ object PosterLoader {
         stillPending.clear()
     }
 
+    /** Deeper release for the memory guard: every in-process bookkeeping map
+     *  of this object that can be rebuilt (request identities, pooled giant
+     *  data-URI strings, retry cooldowns). The posters themselves stay on disk
+     *  and re-resolve on the next scroll. In-flight decodes are untouched. */
+    fun clearTransient() {
+        clearMemory()
+        fileRequests.clear()
+        giantPool.clear()
+        lastAttempt.clear()
+    }
+
     /** First frames already fetched this session, keyed by URL. */
     private val stills = ConcurrentHashMap<String, android.graphics.Bitmap>()
 

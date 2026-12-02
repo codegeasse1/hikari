@@ -73,6 +73,12 @@ object DetailSnapshotCache {
         map.remove(key)
     }
 
+    /** Memory-guard hook: snapshots are a speed-up only, never the source of truth. */
+    @Synchronized
+    fun clearMemory() {
+        map.clear()
+    }
+
     // ---- disk persistence (plain org.json, no new dependencies) ----
 
     private fun loadDisk() {

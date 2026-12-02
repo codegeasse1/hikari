@@ -93,6 +93,14 @@ object MetaCache {
     /** Anything bigger than this never enters memory at all (disk only). */
     private const val MEM_SINGLE_MAX = 2L * 1024 * 1024
 
+    /** Memory-guard hook: drop the in-process mirror; the disk copy stays. */
+    fun clearMemory() {
+        synchronized(mem) {
+            mem.clear()
+            memBytes = 0L
+        }
+    }
+
     private fun memGet(key: String): Payload? = synchronized(mem) { mem[key] }
     private fun memPut(key: String, value: Payload) = synchronized(mem) {
         val prev = mem.put(key, value)

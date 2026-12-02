@@ -48,6 +48,12 @@ private fun darkColors(accent: HikariAccent) = darkColorScheme(
     onSurfaceVariant = HikariMuted,
     error = HikariError,
     outline = HikariMuted,
+    outlineVariant = HikariOutlineVariant,
+    surfaceContainerLowest = HikariContainerLowest,
+    surfaceContainerLow = HikariContainerLow,
+    surfaceContainer = HikariContainer,
+    surfaceContainerHigh = HikariContainerHigh,
+    surfaceContainerHighest = HikariContainerHighest,
     scrim = Color.Black,
 )
 
@@ -67,6 +73,12 @@ private fun lightColors(accent: HikariAccent) = lightColorScheme(
     onSurfaceVariant = HikariLightMuted,
     error = HikariLightError,
     outline = HikariLightMuted,
+    outlineVariant = HikariLightOutlineVariant,
+    surfaceContainerLowest = HikariLightContainerLowest,
+    surfaceContainerLow = HikariLightContainerLow,
+    surfaceContainer = HikariLightContainer,
+    surfaceContainerHigh = HikariLightContainerHigh,
+    surfaceContainerHighest = HikariLightContainerHighest,
     scrim = Color.Black,
 )
 
@@ -86,6 +98,12 @@ private fun glassColors(accent: HikariAccent) = darkColorScheme(
     onSurfaceVariant = Color(0xFFC9CEE3),
     error = HikariError,
     outline = HikariMuted,
+    outlineVariant = Color(0x33FFFFFF),
+    surfaceContainerLowest = Color(0x66101528),
+    surfaceContainerLow = Color(0x99141A30),
+    surfaceContainer = GlassSurface,
+    surfaceContainerHigh = Color(0xD91B2340),
+    surfaceContainerHighest = Color(0xE6222B4A),
     scrim = GlassScrim,
 )
 
@@ -105,6 +123,12 @@ private fun amoledColors(accent: HikariAccent) = darkColorScheme(
     onSurfaceVariant = HikariMuted,
     error = HikariError,
     outline = HikariMuted,
+    outlineVariant = AmoledOutlineVariant,
+    surfaceContainerLowest = AmoledContainerLowest,
+    surfaceContainerLow = AmoledContainerLow,
+    surfaceContainer = AmoledContainer,
+    surfaceContainerHigh = AmoledContainerHigh,
+    surfaceContainerHighest = AmoledContainerHighest,
     scrim = Color.Black,
 )
 
@@ -170,6 +194,7 @@ fun HikariTheme(
         MaterialTheme(
             colorScheme = shownScheme,
             typography = typographyWith(fontFamily),
+            shapes = HikariShapes,
             content = content,
         )
     }

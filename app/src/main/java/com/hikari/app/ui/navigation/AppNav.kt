@@ -716,11 +716,13 @@ private fun AppBottomBar(
                     val lensTopPx = with(densityNow) { 5.dp.toPx() }
                     val lensShape = RoundedCornerShape(50)
                     val lensTravel = abs(lensTarget - lensIdx).coerceAtMost(1.5f)
-                    val lensSheen = if (glass.dark) Color.White else primary
-                    val lensFillTop = lensSheen.copy(alpha = 0.14f + 0.12f * press)
-                    val lensFillBottom = primary.copy(alpha = 0.10f + 0.10f * press)
-                    val lensEdgeTop = lensSheen.copy(alpha = 0.40f)
-                    val lensEdgeBottom = lensSheen.copy(alpha = 0.06f)
+                    // Accent-tinted lens: the active tab is a soft glowing pill
+                    // of the app accent, not a grey smudge.
+                    val lensSheen = primary
+                    val lensFillTop = lensSheen.copy(alpha = 0.26f + 0.12f * press)
+                    val lensFillBottom = primary.copy(alpha = 0.12f + 0.10f * press)
+                    val lensEdgeTop = lensSheen.copy(alpha = 0.55f)
+                    val lensEdgeBottom = lensSheen.copy(alpha = 0.10f)
                     Box(
                         Modifier
                             .offset {

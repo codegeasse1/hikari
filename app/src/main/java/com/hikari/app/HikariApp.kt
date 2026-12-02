@@ -745,7 +745,34 @@ class HikariApp : Application() {
             (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
                 ?.isLowRamDevice
         }.getOrDefault(false) == true
-        if (low) 0.60f to 0.70f else 0.70f to 0.80f
+        // soft = cheap caches go; hard = everything re-fetchable goes (the
+        // 70% line asked for); emergency (see heapEmergency) also cuts network.
+        if (low) 0.55f to 0.65f else 0.60f to 0.70f
+    }
+
+    /** Last line before the runtime gives up: in-flight probes are cancelled too. */
+    private fun heapEmergency(): Boolean {
+        val rt = Runtime.getRuntime()
+        return rt.totalMemory() - rt.freeMemory() > rt.maxMemory() * (memHardRatio + 0.08f)
+    }
+
+    private fun heapRatio(): Float {
+        val rt = Runtime.getRuntime()
+        return (rt.totalMemory() - rt.freeMemory()).toFloat() / rt.maxMemory().toFloat()
+    }
+
+    @Volatile
+    private var lastReliefAt = 0L
+
+    /** Everything re-fetchable the app holds in RAM. Disk copies are untouched,
+     *  so the cost is a re-read on the next visit, not a lost page. */
+    private fun dropMemoryCaches(deep: Boolean) {
+        runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+        runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
+        runCatching { com.hikari.app.data.ContentRepository.trimMemory(deep) }
+        runCatching { com.hikari.app.data.MetaCache.clearMemory() }
+        runCatching { com.hikari.app.data.DetailSnapshotCache.clearMemory() }
+        if (deep) runCatching { com.hikari.app.ui.screens.trimHomeFeedCache() }
     }
     private val memSoftRatio: Float get() = memTiers.first
     private val memHardRatio: Float get() = memTiers.second
@@ -760,7 +787,17 @@ class HikariApp : Application() {
     private fun startHeapWatcher() {
         appScope.launch {
             while (isActive) {
-                delay(20_000)
+                // The old fixed 20s tick was slower than the heap can fill:
+                // the crash log shows 371MB → 485MB inside one tick. Poll
+                // fast once the heap is warm, slowly while it is cool.
+                val ratio = runCatching { heapRatio() }.getOrDefault(0f)
+                delay(
+                    when {
+                        ratio >= memSoftRatio -> 1_500L
+                        ratio >= memSoftRatio - 0.10f -> 4_000L
+                        else -> 10_000L
+                    }
+                )
                 if (foregroundActivities.get() <= 0) continue
                 runCatching {
                     if (heapPressure()) relieveHeapPressure("watch")
@@ -775,8 +812,10 @@ class HikariApp : Application() {
     fun softRelieve(caller: String) {
         if (!heapSoftPressure()) return
         runCatching { com.hikari.app.ui.PosterLoader.clearMemory() }
+        runCatching { com.hikari.app.data.ContentRepository.trimMemory(false) }
+        runCatching { com.hikari.app.data.MetaCache.clearMemory() }
         runCatching {
-            Logs.log("Memory", "heap soft ($caller) · ${com.hikari.app.data.MemoryReport.short()} → dropped stills")
+            Logs.log("Memory", "heap soft ($caller) · ${com.hikari.app.data.MemoryReport.short()} → dropped stills + memo caches")
         }
     }
 
@@ -785,13 +824,23 @@ class HikariApp : Application() {
      *  process loses the page. No-op without pressure. */
     fun relieveHeapPressure(caller: String) {
         if (!heapPressure()) return
+        val emergency = heapEmergency()
+        // Several call sites can fire at once (resume + detail + watcher):
+        // one full clean per 2.5s is enough, unless the heap is nearly gone.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!emergency && now - lastReliefAt < 2_500L) return
+        lastReliefAt = now
         val before = runCatching { com.hikari.app.data.MemoryReport.short() }.getOrNull().orEmpty()
-        runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
-        runCatching { com.hikari.app.ui.PosterLoader.clearMemory() }
+        dropMemoryCaches(deep = true)
+        if (emergency) runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
         // A nudge, not the fix: the caches above are the memory given back.
         System.gc()
         runCatching {
-            Logs.log("Memory", "heap pressure ($caller) · $before → dropped image caches")
+            val after = com.hikari.app.data.MemoryReport.short()
+            Logs.log(
+                "Memory",
+                "heap pressure ($caller${if (emergency) ", EMERGENCY" else ""}) · $before → $after · dropped all re-fetchable caches",
+            )
         }
     }
 
@@ -820,13 +869,10 @@ class HikariApp : Application() {
         val onTv = com.hikari.app.data.PerfMode.tvDevice
         val critical = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         if (onTv || critical || pressured) {
-            runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
             // TV already drops stills via the poster path; on a pressured
-            // phone the decoded stills go too, plus a GC nudge.
-            if (pressured) {
-                runCatching { com.hikari.app.ui.PosterLoader.clearMemory() }
-                System.gc()
-            }
+            // phone every re-fetchable cache goes, plus a GC nudge.
+            dropMemoryCaches(deep = pressured || critical)
+            if (pressured) System.gc()
         }
         runCatching {
             Logs.log(
@@ -971,6 +1017,15 @@ class HikariApp : Application() {
             runCatching { File(cacheDir, "crash.log").writeText(trace) }
             android.util.Log.e("HikariCrash", "Uncaught on ${thread.name}", t)
             val onMain = thread === android.os.Looper.getMainLooper().thread
+            // An OutOfMemoryError means the heap is full RIGHT NOW: free every
+            // re-fetchable cache and cut in-flight probes so the surviving
+            // threads (and the next allocation) have room. Worker-thread OOMs
+            // are not fatal to the process, so it keeps running.
+            if (generateSequence(t) { it.cause }.take(6).any { it is OutOfMemoryError }) {
+                runCatching { dropMemoryCaches(deep = true) }
+                runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+                runCatching { System.gc() }
+            }
             if (onMain) {
                 runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
             }

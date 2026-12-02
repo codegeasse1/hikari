@@ -12,12 +12,17 @@ data class GlassTokens(
     /** Fill at the card's bottom edge — a whisper darker. That tiny falloff is
      *  what makes a flat panel read as glass instead of paint. */
     val fillBottom: Color,
-    /** The hairline that separates a card from the page. This is what the
-     *  roundy-glass look is actually made of: without it, translucent cards on
-     *  a near-black page turn into muddy rectangles. */
+    /** The hairline that separates a card from the page. */
     val border: Color,
     /** True for the dark, glass and AMOLED themes. */
     val dark: Boolean,
+    /** Brightest point of the card's rim light (top edge). The rim fades from
+     *  this to [border] down the card, which is what gives a surface the feel
+     *  of catching light from above. Defaults keep older call sites valid. */
+    val highlight: Color = border,
+    /** A stronger edge for controls that must stand off the card they sit on
+     *  (selected chips, focused inputs). */
+    val borderStrong: Color = border,
 )
 
 @Composable
@@ -26,17 +31,21 @@ fun rememberGlassTokens(): GlassTokens {
     return remember(dark) {
         if (dark) {
             GlassTokens(
-                fillTop = Color.White.copy(alpha = 0.095f),
-                fillBottom = Color.White.copy(alpha = 0.045f),
-                border = Color.White.copy(alpha = 0.115f),
+                fillTop = Color.White.copy(alpha = 0.080f),
+                fillBottom = Color.White.copy(alpha = 0.038f),
+                border = Color.White.copy(alpha = 0.085f),
                 dark = true,
+                highlight = Color.White.copy(alpha = 0.20f),
+                borderStrong = Color.White.copy(alpha = 0.18f),
             )
         } else {
             GlassTokens(
                 fillTop = Color.White,
                 fillBottom = Color.White,
-                border = Color.Black.copy(alpha = 0.08f),
+                border = Color.Black.copy(alpha = 0.07f),
                 dark = false,
+                highlight = Color.White,
+                borderStrong = Color.Black.copy(alpha = 0.14f),
             )
         }
     }
