@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -97,15 +98,23 @@ object PremiumRadius {
 }
 
 object PremiumType {
-    /** Editorial section title. */
-    val section = 21.sp
+    /** Page display title — editorial serif. */
+    val display = 30.sp
+    /** Editorial section title — editorial serif. */
+    val section = 20.sp
     /** Poster title under a card. */
-    val posterTitle = 12.5.sp
+    val posterTitle = 13.sp
     /** Small meta line (year · type · runtime). */
-    val meta = 11.sp
+    val meta = 10.5.sp
+    /** Uppercase eyebrow above a title. */
+    val eyebrow = 10.sp
     /** Numeric emphasis. */
-    val stat = 26.sp
+    val stat = 28.sp
 }
+
+/** The one display face of the premium system: system serif for titles only,
+ *  so structure reads as editorial rather than generated. */
+val PremiumDisplayFamily = androidx.compose.ui.text.font.FontFamily.Serif
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Surfaces
@@ -185,9 +194,9 @@ fun PremiumSheetSurface(
 /**
  * The single section header used by every premium shelf.
  *
- * One accent tick, one bold title, an optional count pill and one trailing
- * action. Replaces the two competing header implementations that shipped
- * before (chevron pill vs bare text).
+ * One accent tick, one serif title, a quiet count and one trailing action.
+ * Replaces the two competing header implementations that shipped before
+ * (chevron pill vs bare text).
  */
 @Composable
 fun PremiumShelfTitle(
@@ -202,45 +211,53 @@ fun PremiumShelfTitle(
         modifier
             .fillMaxWidth()
             .padding(start = PremiumSpace.gutter, end = PremiumSpace.lg, bottom = PremiumSpace.md),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Bottom,
     ) {
-        // One 3dp accent tick — the visual signature of the premium system.
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(if (subtitle.isNullOrBlank()) 17.dp else 26.dp)
-                .clip(RoundedCornerShape(PremiumRadius.pill))
-                .background(Brush.verticalGradient(listOf(pal.accentStart, pal.accentEnd)))
-        )
-        Spacer(Modifier.width(PremiumSpace.md))
         Column(Modifier.weight(1f)) {
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = PremiumType.eyebrow,
+                        letterSpacing = 1.5.sp,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(width = 14.dp, height = 3.dp)
+                        .clip(RoundedCornerShape(PremiumRadius.pill))
+                        .background(pal.accentStart)
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PremiumDisplayFamily,
                         fontSize = PremiumType.section,
-                        letterSpacing = (-0.4).sp,
+                        letterSpacing = (-0.2).sp,
                     ),
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (count != null) {
+                if (count != null && count > 0) {
                     Spacer(Modifier.width(PremiumSpace.sm))
-                    PremiumBadge(text = count.toString())
+                    Text(
+                        count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            }
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
         if (trailing != null) {
@@ -646,16 +663,16 @@ fun PremiumSearchBar(
     val shape = RoundedCornerShape(PremiumRadius.pill)
     val focused = remember { androidx.compose.runtime.mutableStateOf(false) }
     val rim by animateColorAsState(
-        targetValue = if (focused.value) pal.accentStart.copy(alpha = 0.62f) else pal.pillBorder,
+        targetValue = if (focused.value) pal.accentStart.copy(alpha = 0.30f) else pal.pillBorder,
         animationSpec = tween(200),
         label = "search-rim",
     )
     Row(
         modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(54.dp)
             .clip(shape)
-            .background(pal.pillBg)
+            .background(pal.cardBrush)
             .border(1.dp, rim, shape)
             .padding(horizontal = PremiumSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
@@ -797,3 +814,213 @@ fun PremiumIconButton(
     highlighted = highlighted,
     tint = tint,
 )
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Editorial page system
+//
+// The premium app is laid out like a printed page: a small uppercase eyebrow,
+// a serif display line, a hairline rule, then content. Nothing is centred. The
+// accent is a 14dp tick, not a wash. These four primitives are what every
+// rebuilt screen composes from.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Small uppercase label that sits above a title. */
+@Composable
+fun PremiumEyebrow(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Text(
+        text.uppercase(),
+        modifier = modifier,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = PremiumType.eyebrow,
+            letterSpacing = 1.6.sp,
+        ),
+        fontWeight = FontWeight.SemiBold,
+        color = color.copy(alpha = 0.82f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Large editorial title (system serif). */
+@Composable
+fun PremiumDisplayTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onBackground,
+    maxLines: Int = 2,
+) {
+    Text(
+        text,
+        modifier = modifier,
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontFamily = PremiumDisplayFamily,
+            fontSize = PremiumType.display,
+            lineHeight = (PremiumType.display.value * 1.08f).sp,
+            letterSpacing = (-0.6).sp,
+        ),
+        fontWeight = FontWeight.Bold,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Top-of-page header: eyebrow, one serif display line, optional trailing slot
+ * and a hairline rule. Deliberately has no card and no background, so it reads
+ * as a masthead rather than a toolbar.
+ */
+@Composable
+fun PremiumPageHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    eyebrow: String? = null,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    horizontalPadding: Dp = PremiumSpace.gutter,
+) {
+    val pal = rememberPremiumPalette()
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(start = horizontalPadding, end = horizontalPadding, top = PremiumSpace.lg, bottom = PremiumSpace.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                if (!eyebrow.isNullOrBlank()) {
+                    PremiumEyebrow(eyebrow)
+                    Spacer(Modifier.height(4.dp))
+                }
+                PremiumDisplayTitle(title)
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(PremiumSpace.md))
+                trailing()
+            }
+        }
+        Spacer(Modifier.height(PremiumSpace.lg))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(pal.divider)
+        )
+    }
+}
+
+/**
+ * The premium empty state: left-aligned, no card, one thin-ringed glyph and at
+ * most two actions. Context comes from [icon], [eyebrow] and [title] — three
+ * screens must never share this text.
+ */
+@Composable
+fun PremiumEmptyState(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Filled.Movie,
+    eyebrow: String? = null,
+    detail: String? = null,
+    actionLabel: String? = null,
+    action: (() -> Unit)? = null,
+    action2Label: String? = null,
+    action2: (() -> Unit)? = null,
+) {
+    val pal = rememberPremiumPalette()
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = PremiumSpace.gutter, vertical = 40.dp),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Box(
+            Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(PremiumRadius.tile))
+                .background(pal.cardBrush)
+                .border(1.dp, pal.rimBrush, RoundedCornerShape(PremiumRadius.tile)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(Modifier.height(PremiumSpace.xxl))
+        if (!eyebrow.isNullOrBlank()) {
+            PremiumEyebrow(eyebrow)
+            Spacer(Modifier.height(6.dp))
+        }
+        PremiumDisplayTitle(title, maxLines = 3)
+        Spacer(Modifier.height(PremiumSpace.sm))
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!detail.isNullOrBlank()) {
+            Spacer(Modifier.height(PremiumSpace.sm))
+            Text(
+                detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (actionLabel != null && action != null) {
+            Spacer(Modifier.height(PremiumSpace.xxl))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PremiumActionPill(
+                    label = actionLabel,
+                    onClick = action,
+                    primary = true,
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                )
+                if (action2Label != null && action2 != null) {
+                    Spacer(Modifier.width(PremiumSpace.sm))
+                    PremiumActionPill(
+                        label = action2Label,
+                        onClick = action2,
+                        primary = false,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Skeleton block used by premium loading states. */
+@Composable
+fun PremiumSkeleton(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(PremiumRadius.tile),
+    shimmer: Boolean = true,
+) {
+    val pal = rememberPremiumPalette()
+    Box(
+        modifier
+            .clip(shape)
+            .background(pal.cardBrush)
+            .then(if (shimmer) Modifier.premiumShimmer() else Modifier)
+    )
+}

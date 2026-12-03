@@ -191,26 +191,16 @@ fun PremiumBottomBar(
     }
 
     val barHeight by animateDpAsState(
-        targetValue = if (expanded) 66.dp else 52.dp,
+        targetValue = if (expanded) 68.dp else 54.dp,
         animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-h",
     )
     val horizontalInset by animateDpAsState(
-        targetValue = when {
-            !expanded -> 36.dp
-            tabs.size >= 7 -> 10.dp
-            else -> 14.dp
-        },
+        targetValue = if (!expanded) 24.dp else 16.dp,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
     val shape = RoundedCornerShape(50)
-    // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
-    val selectedWeight = when {
-        tabs.size <= 4 -> 2.15f
-        tabs.size <= 6 -> 2.35f
-        else -> 1.85f
-    }
 
     var dragHoverIdx by remember { mutableStateOf<Int?>(null) }
     val tabsNow by rememberUpdatedState(tabs)
@@ -296,64 +286,46 @@ fun PremiumBottomBar(
         ) {
             tabs.forEachIndexed { index, tab ->
                 val selected = index == activeIdx
-                val weight by animateFloatAsState(
-                    targetValue = if (selected && expanded) selectedWeight else 1f,
-                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
-                    label = "pbar-w",
-                )
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val press by animateFloatAsState(
-                    targetValue = if (pressed) 0.88f else 1f,
+                    targetValue = if (pressed) 0.90f else 1f,
                     animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
                     label = "pbar-press",
                 )
-                val pop by animateFloatAsState(
-                    targetValue = if (selected) 1.12f else 1f,
-                    animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMediumLow),
-                    label = "pbar-pop",
-                )
                 val tint by animateColorAsState(
-                    targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(220),
+                    targetValue = if (selected) pal.accentStart
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    animationSpec = tween(200),
                     label = "pbar-tint",
                 )
                 val pillAlpha by animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
-                    animationSpec = tween(240),
+                    animationSpec = tween(220),
                     label = "pbar-pill",
                 )
+                val dotAlpha by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = tween(200),
+                    label = "pbar-dot",
+                )
 
+                // Equal widths. No cell ever grows: a nav bar is a set of
+                // peers, and an active item that swells to twice the size of
+                // its neighbours reads as a button, not a tab.
                 Box(
                     Modifier
-                        .weight(weight.coerceAtLeast(0.01f))
+                        .weight(1f)
                         .fillMaxHeight()
                         .graphicsLayer {
                             scaleX = press
                             scaleY = press
                         }
-                        .clip(shape)
+                        .padding(horizontal = 1.5.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(50))
                         .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    pal.accentStart.copy(alpha = pillAlpha),
-                                    pal.accentEnd.copy(alpha = pillAlpha),
-                                )
-                            )
-                        )
-                        .then(
-                            if (selected) {
-                                Modifier.border(
-                                    width = 0.8.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.40f * pillAlpha),
-                                            Color.Transparent,
-                                        )
-                                    ),
-                                    shape = shape,
-                                )
-                            } else Modifier
+                            if (pal.isLight) Color.Black.copy(alpha = 0.055f * pillAlpha)
+                            else Color.White.copy(alpha = 0.075f * pillAlpha)
                         )
                         .clickable(
                             interactionSource = interaction,
@@ -369,49 +341,37 @@ fun PremiumBottomBar(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
                             tab.icon,
                             contentDescription = tr(tab.label),
                             tint = tint,
-                            modifier = Modifier
-                                .size(if (expanded) 22.dp else 20.dp)
-                                .graphicsLayer {
-                                    scaleX = pop
-                                    scaleY = pop
-                                },
+                            modifier = Modifier.size(if (expanded) 21.dp else 20.dp),
                         )
-                        AnimatedVisibility(
-                            visible = selected && expanded && showLabels,
-                            enter = fadeIn(tween(200, delayMillis = 60)) +
-                                expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),
-                            exit = fadeOut(tween(90)) + shrinkHorizontally(tween(180)),
-                        ) {
-                            Column(Modifier.padding(start = 6.dp)) {
-                                Text(
-                                    tr(tab.label),
-                                    color = tint,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Clip,
-                                )
-                            }
+                        if (expanded && showLabels) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                tr(tab.label),
+                                color = tint,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.1.sp,
+                                ),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                    }
-                    if (selected && (!expanded || !showLabels)) {
                         Box(
                             Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 3.dp)
-                                .size(4.dp)
+                                .padding(top = 3.dp)
+                                .size(width = 14.dp, height = 2.dp)
                                 .clip(CircleShape)
-                                .background(tint.copy(alpha = 0.85f))
+                                .background(pal.accentStart.copy(alpha = dotAlpha))
                         )
                     }
                 }
@@ -421,9 +381,9 @@ fun PremiumBottomBar(
             ModalBottomSheet(
                 onDismissRequest = { moreOpen = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = Color.Transparent,
+                containerColor = pal.sheetTop,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                scrimColor = Color.Black.copy(alpha = 0.58f),
+                scrimColor = Color.Black.copy(alpha = 0.76f),
                 dragHandle = null,
                 tonalElevation = 0.dp,
             ) {

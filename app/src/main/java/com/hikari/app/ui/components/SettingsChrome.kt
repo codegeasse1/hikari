@@ -272,22 +272,14 @@ fun SettingsPageHeader(
     ) {
         if (breadcrumb != null) {
             if (pal != null) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(pal.accentStart.copy(alpha = 0.14f))
-                        .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        breadcrumb.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = pal.accentStart,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    breadcrumb.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             } else {
                 Text(
                     breadcrumb.uppercase(),
@@ -309,8 +301,12 @@ fun SettingsPageHeader(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = if (premium) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                    fontWeight = if (premium) FontWeight.ExtraBold else FontWeight.Bold,
+                    style = if (premium) MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = com.hikari.app.ui.premium.PremiumDisplayFamily,
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.4).sp,
+                    ) else MaterialTheme.typography.titleLarge,
+                    fontWeight = if (premium) FontWeight.Bold else FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,

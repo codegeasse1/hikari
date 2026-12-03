@@ -1216,6 +1216,21 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                     },
                     modifier = Modifier
                         .padding(padding)
+                        // Premium: every route starts below the status bar, once,
+                        // here. Sub-pages no longer draw their titles under the
+                        // clock (19 screens had no inset of their own).
+                        // Detail is the exception: its hero is deliberately
+                        // full-bleed and applies its own status-bar offset, so
+                        // a second inset here would push the artwork down and
+                        // leave a band above it.
+                        .then(
+                            // `fullscreenOff` already puts the status bar into
+                            // the Scaffold's padding, so only add it here when
+                            // the app is actually edge-to-edge.
+                            if (premiumUi && !fullscreenOff && currentRoute != Routes.DETAIL) {
+                                Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                            } else Modifier
+                        )
                         // Premium: the dock floats over the page, so the page
                         // itself is lifted clear of it here — every screen,
                         // including the 19 that never applied the inset.

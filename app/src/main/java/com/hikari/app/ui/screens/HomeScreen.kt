@@ -984,7 +984,7 @@ fun HomeScreen(nav: NavHostController) {
                 // Immersive 2 owns the top of the screen: the art bleeds to
                 // the top edge with the header floating over it (reference
                 // style). Every other banner keeps the header above the art.
-                val immersive2Full = !tvHome &&
+                val immersive2Full = !tvHome && !premHome &&
                     heroConfig.style == com.hikari.app.ui.components.HeroStyles.IMMERSIVE2 &&
                     featured.isNotEmpty()
                 if (immersive2Full) {
@@ -2601,12 +2601,12 @@ internal fun ProviderPickerSheet(
                     else GridCells.Fixed(1),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    // Bottom clearance for the floating pills below: the last
-                    // row scrolls fully clear of them, like a footer pad.
-                    contentPadding = PaddingValues(bottom = 84.dp),
+                    // The footer is in flow now, so the grid only needs a
+                    // small breath above it, not clearance for floating pills.
+                    contentPadding = PaddingValues(bottom = 8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
+                        .weight(1f, fill = true)
                         .heightIn(min = 60.dp, max = 560.dp),
                 ) {
                 if (shownCollections.isNotEmpty()) {
@@ -2906,11 +2906,13 @@ internal fun ProviderPickerSheet(
                     }
                 }
                 }
-                } // Column: the grid's own height ends here
+                // Footer lives in the sheet's own flow. It used to float over
+                // the last provider row, so the grid scrolled underneath the
+                // Close pill and the final extension was hard to tap.
                 Row(
                     Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 16.dp),
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2979,7 +2981,8 @@ internal fun ProviderPickerSheet(
                         }
                     }
                 }
-            } // Box
+            } // Column
+        } // Box
         } // Surface
     } // Dialog
 }
@@ -3495,136 +3498,101 @@ private fun HomeHeader(
     val prem = isPremiumUi() && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
-        val fg = if (overlay) Color.White else accent
-        val pillBgOverlay = Color.Black.copy(alpha = 0.48f)
-        val pillBorderOverlay = Color.White.copy(alpha = 0.24f)
+        val fg = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface
+        val muted = if (overlay) Color.White.copy(alpha = 0.62f)
+        else MaterialTheme.colorScheme.onSurfaceVariant
         Column(
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PremiumIconPill(
                     icon = Icons.Filled.Menu,
-                    contentDescription = "Select provider",
+                    contentDescription = "Open music",
                     onClick = { com.hikari.app.music.MusicMode.drawerOpen = true },
-                    size = 40.dp,
+                    size = 38.dp,
                     tint = fg,
                 )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        tr("Hikari"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp,
-                        color = if (overlay) Color.White else accent,
-                        maxLines = 1,
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .then(
+                            if (onPickProvider != null) {
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onPickProvider)
+                                    .padding(vertical = 2.dp)
+                            } else Modifier
+                        )
+                ) {
+                    com.hikari.app.ui.premium.PremiumEyebrow(
+                        text = tr("Watching from"),
+                        color = muted,
                     )
-                    Text(
-                        tr("Every stream, one place."),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (overlay) Color.White.copy(alpha = 0.80f)
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            providerLabel ?: tr("All providers"),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = com.hikari.app.ui.premium.PremiumDisplayFamily,
+                                fontSize = 21.sp,
+                                letterSpacing = (-0.2).sp,
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (onPickProvider != null) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Filled.ExpandMore,
+                                contentDescription = tr("Select provider"),
+                                modifier = Modifier.size(17.dp),
+                                tint = pal.accentStart,
+                            )
+                        }
+                    }
                 }
                 PremiumIconPill(
                     icon = Icons.Filled.Search,
                     contentDescription = tr("Search"),
                     onClick = onSearch,
-                    size = 40.dp,
+                    size = 38.dp,
                     tint = fg,
                 )
-                selected?.let { pid ->
-                    val translateOn = com.hikari.app.data.Translator.isOn(pid)
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (translateOn) Modifier.background(pal.accentBrush)
-                                else if (overlay) Modifier
-                                    .background(pillBgOverlay)
-                                    .border(1.dp, pillBorderOverlay, CircleShape)
-                                else Modifier
-                                    .background(pal.pillBg)
-                                    .border(1.dp, pal.pillBorder, CircleShape)
-                            )
-                            .premiumPressScale()
-                            .clickable(onClick = onTranslate),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            tr("A\u3042"),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when {
-                                translateOn -> pal.onAccent
-                                overlay -> Color.White
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                    }
-                    PremiumIconPill(
-                        icon = Icons.Filled.Public,
-                        contentDescription = tr("Open this extension's site in a web view"),
-                        onClick = onVerify,
-                        size = 40.dp,
-                        tint = fg,
-                    )
-                }
                 onSettings?.let { open ->
+                    Spacer(Modifier.width(6.dp))
                     PremiumIconPill(
                         icon = Icons.Filled.Settings,
                         contentDescription = tr("Settings"),
                         onClick = open,
-                        size = 40.dp,
+                        size = 38.dp,
                         tint = fg,
                     )
                 }
             }
-            if (onPickProvider != null && !providerLabel.isNullOrBlank()) {
+            selected?.let { pid ->
+                val translateOn = com.hikari.app.data.Translator.isOn(pid)
                 Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (overlay) SolidColor(pillBgOverlay) else pal.elevatedBrush)
-                        .border(
-                            1.dp,
-                            if (overlay) pillBorderOverlay else pal.accentRim,
-                            RoundedCornerShape(50),
-                        )
-                        .premiumPressScale()
-                        .clickable(onClick = onPickProvider)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    Modifier.padding(start = 50.dp, top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(pal.accentBrush)
+                    HeaderActionChip(
+                        label = if (translateOn) tr("Translated") else tr("Translate"),
+                        active = translateOn,
+                        onClick = onTranslate,
                     )
-                    Text(
-                        providerLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp),
-                    )
-                    Icon(
-                        Icons.Filled.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = if (overlay) Color.White.copy(alpha = 0.85f) else pal.accentStart,
+                    HeaderActionChip(
+                        label = tr("Open site"),
+                        active = false,
+                        onClick = onVerify,
                     )
                 }
             }
@@ -5553,3 +5521,29 @@ private fun HomeGenresButton(onClick: () -> Unit) {
 }
 
 /** The strip is gone: genres live only behind the Genres button now. */
+
+
+/** Quiet text action used under the premium home masthead (translate / site).
+ *  No circle, no accent fill unless it is on — accent discipline. */
+@Composable
+private fun HeaderActionChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        color = if (active) pal.accentStart else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (active) pal.accentStart.copy(alpha = 0.13f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    )
+}

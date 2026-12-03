@@ -557,7 +557,10 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
             state.dir = if ((start + end) / 2f < viewPx / 2f) -1f else 1f
             // Scroll floor fix: cards never turn invisible near viewport edges.
             val goal = if (premium) {
-                if (state.seen) 1f else visible.coerceIn(0.82f, 1f)
+                // Continuous, not once-and-done: every card responds to how
+                // much of it is on screen, so a horizontal row actually moves
+                // as the finger moves it instead of settling after first paint.
+                visible.coerceIn(0.55f, 1f)
             } else {
                 (visible / 0.9f).coerceIn(0f, 1f)
             }
@@ -573,11 +576,11 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
         .graphicsLayer {
             val p = shown.value.coerceIn(0f, 1f)
             if (premium) {
-                alpha = 0.82f + 0.18f * p
-                val s = 0.95f + 0.05f * p
+                alpha = 0.58f + 0.42f * p
+                val s = 0.94f + 0.06f * p
                 scaleX = s
                 scaleY = s
-                val d = (1f - p) * (shiftPx * 0.40f) * state.dir
+                val d = (1f - p) * (shiftPx * 0.62f) * state.dir
                 if (axis == RevealAxis.Horizontal) {
                     translationX = d
                     translationY = 0f
@@ -1184,12 +1187,17 @@ fun PosterCard(
                         item.title,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = com.hikari.app.ui.premium.PremiumType.posterTitle,
-                            lineHeight = 16.sp,
+                            lineHeight = 17.sp,
                         ),
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
+                        // Every tile reserves two lines whether it needs them or
+                        // not. Without this a one-line title shortened its card
+                        // and the whole shelf below pumped up and down as the
+                        // row scrolled.
+                        minLines = 2,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.95f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f),
                     )
                     val meta = buildList {
                         item.year?.let { add(it.toString()) }
@@ -1199,18 +1207,17 @@ fun PosterCard(
                             else -> Unit
                         }
                     }.joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            meta,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = com.hikari.app.ui.premium.PremiumType.meta,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        meta.ifBlank { "\u00A0" },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = com.hikari.app.ui.premium.PremiumType.meta,
+                            letterSpacing = 0.2.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             } else {
                 Text(
@@ -1276,65 +1283,25 @@ fun EmptyState(
      *  under [subtitle], verbatim: it is the one line that makes an empty
      *  catalog diagnosable instead of mysterious (see CatalogViewModel). */
     detail: String? = null,
+    /** Context glyph. The old state hardcoded a film icon for every screen. */
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Filled.Movie,
+    /** Small uppercase eyebrow above the title, e.g. "YOUR LIBRARY". */
+    eyebrow: String? = null,
 ) {
     val tv = TvMode.current()
     val premium = isPremiumUi() && !tv
     if (premium) {
-        GlassCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PremiumBreathingEmblem(icon = Icons.Filled.Movie, size = 84.dp)
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    tr(title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    tr(subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                if (!detail.isNullOrBlank()) {
-                    Text(
-                        tr(detail),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                }
-                if (actionLabel != null && action != null) {
-                    Spacer(Modifier.height(18.dp))
-                    PremiumActionPill(
-                        label = tr(actionLabel),
-                        onClick = action,
-                        primary = true,
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 11.dp),
-                    )
-                }
-                if (action2Label != null && action2 != null) {
-                    Spacer(Modifier.height(10.dp))
-                    PremiumActionPill(
-                        label = tr(action2Label),
-                        onClick = action2,
-                        primary = false,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                    )
-                }
-            }
-        }
+        com.hikari.app.ui.premium.PremiumEmptyState(
+            title = tr(title),
+            subtitle = tr(subtitle),
+            detail = detail?.let { tr(it) },
+            icon = icon,
+            eyebrow = eyebrow,
+            actionLabel = actionLabel?.let { tr(it) },
+            action = action,
+            action2Label = action2Label?.let { tr(it) },
+            action2 = action2,
+        )
         return
     }
     Column(
@@ -1452,7 +1419,7 @@ fun GlassSearchField(
         },
         shadowElevation = when {
             tv -> 0.dp
-            pal != null && fieldFocused -> 12.dp
+            pal != null -> 0.dp
             glass.dark -> 0.dp
             else -> 4.dp
         },
@@ -1463,16 +1430,20 @@ fun GlassSearchField(
                 } else Modifier
             )
             .border(
-                width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
+                // Premium keeps one hairline in every state. A thick accent
+                // ring around a text field reads as a text-selection artefact,
+                // not as focus; the cursor and the leading icon carry focus.
+                // The normal UI keeps its original focus ring untouched.
+                width = if (pal == null && fieldFocused && !tv) 1.5.dp else 1.dp,
                 brush = when {
                     tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
+                    pal != null -> pal.rimBrush
                     fieldFocused -> Brush.horizontalGradient(
                         listOf(
                             accent.copy(alpha = 0.78f * focusProgress + 0.22f),
                             (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
                         )
                     )
-                    pal != null -> pal.rimBrush
                     else -> SolidColor(glass.border)
                 },
                 shape = fieldShape,
@@ -1593,6 +1564,21 @@ fun HeroBanner(
     if (items.isEmpty()) return
     if (TvMode.current()) {
         HeroStaticCard(item = items.first(), onClick = onClick, modifier = modifier, config = config)
+        return
+    }
+    // Premium draws one editorial hero: edge-to-edge art under a three-stop
+    // scrim, a serif title and a single primary action. The five legacy banner
+    // shapes stay the normal UI's; a premium app must not look like a skin of
+    // them.
+    if (isPremiumUi()) {
+        com.hikari.app.ui.premium.PremiumHero(
+            items = items,
+            onOpen = onClick,
+            modifier = modifier,
+            onPlay = onPlay,
+            isFavorite = isFavorite,
+            onToggleFavorite = onToggleFavorite,
+        )
         return
     }
     when (HeroStyles.normalize(config.style)) {
