@@ -1,3 +1,12 @@
+## Hikari All Fix (this build)
+
+- **Premium UI — Ember Editorial repaint** — the premium mode now has its own design language instead of the old blue-glass look: warm obsidian/paper surfaces, a technical grid backdrop, sharper architectural corners, heavier editorial type, numbered section headers, flat instrument-panel surfaces, squircle controls, a new floating dock with a rectangular selected tile, vertical page transitions, a new Home masthead, and new Settings folder rows. The system cascades through every premium surface and shared card/row/pill/segment component.
+- **Universal server extractor** — every provider/extension link (CloudStream, Aniyomi, Stremio, Nuvio, SkyStream, Vega, IPTV, future plugins) goes through the same central resolver: direct media fast-path, known-host extractors, generic iframe/JS unpack, then a hidden WebView capture as the last resort. Successes are cached and unmarked embed links are detected too.
+- **Smooth playback** — Auto quality caps adaptive selection to the phone's real hardware decode ceiling (Force original keeps the source untouched), frame-rate matching is explicit, and the existing deep buffer/decoder fallback stays in place.
+- **FSR-style 4K upscaling** — a real GPU effect (RCAS-like adaptive sharpen + upscale) in the existing media3 pipeline. Off / FSR Auto / FSR Always, Light / Medium / Strong, live in the player Enhance menu and in Settings → Player → Video enhance; auto-disables on battery saver, severe heat, or dropped frames.
+- **Library tabs** — Library now separates **Hikari** (local saves) from **Trackers** (AniList/MAL/Trakt/Simkl/Kitsu/Shikimori/Nuvio shelves), with per-tab filters and counts.
+- **Auto-update extensions** — Settings → Sources & Extensions has a master switch (plus Wi-Fi-only). It now covers CloudStream, Nuvio and Aniyomi/Mihon extensions, with checksum/version checks, rollback, and no interruption to playback.
+
 ## Premium UI (new option)
 
 Settings → Appearance & Theme → **Premium UI** (off by default; phone/tablet only).

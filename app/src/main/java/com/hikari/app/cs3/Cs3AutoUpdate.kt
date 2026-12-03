@@ -23,8 +23,8 @@ object Cs3AutoUpdate {
 
     private const val TAG = "Cs3AutoUpdate"
 
-    /** At most one silent pass per day (manual Update buttons are unaffected). */
-    private const val INTERVAL_MS = 24L * 60 * 60 * 1000
+    /** At most one silent pass every 12 hours (manual Update buttons are unaffected). */
+    private const val INTERVAL_MS = 12L * 60 * 60 * 1000
 
     /** At most this many plugin files replaced per run — a repo-wide key
      *  rotation must not rewrite the whole library in one launch. */

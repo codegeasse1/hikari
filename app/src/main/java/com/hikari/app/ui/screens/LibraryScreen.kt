@@ -104,6 +104,22 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
 
     var activeCategory by remember { mutableStateOf<String?>(null) }
     var activeType by remember { mutableStateOf<String?>(null) }
+    // Library has two independent surfaces: what was saved inside Hikari and
+    // the shelves of the connected tracker. The tab is remembered.
+    val persistedTab by app.store.libraryTabFlow().collectAsState(initial = "hikari")
+    var activeTab by remember { mutableStateOf("hikari") }
+    LaunchedEffect(persistedTab) {
+        if (activeTab != persistedTab) {
+            activeTab = persistedTab
+            activeType = null
+        }
+    }
+    fun switchTab(tab: String) {
+        if (activeTab == tab) return
+        activeTab = tab
+        activeType = null
+        scope.launch { runCatching { app.store.setLibraryTab(tab) } }
+    }
     var moving by remember { mutableStateOf<MediaItem?>(null) }
     var managing by remember { mutableStateOf(false) }
     val style = rememberPosterStyle()
@@ -191,7 +207,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = TvUi.gridMinFor(104)),
         // Library position held per category (see ScrollKeeper).
-        state = com.hikari.app.ui.components.keptGridState("library:$activeCategory:$activeType"),
+        state = com.hikari.app.ui.components.keptGridState("library:$activeTab:$activeCategory:$activeType"),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -216,8 +232,15 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                             )
                         }
                         Text(
-                            if (saved.isEmpty()) I18n.t("Titles you save from the player show up here.")
-                            else I18n.t(if (saved.size == 1) "%s title saved" else "%s titles saved").replace("%s", saved.size.toString()),
+                            if (activeTab == "trackers") {
+                                if (trackerSource == "nuvio") I18n.t("Connect a tracker to see its lists here.")
+                                else I18n.t("Watchlists and personal lists from your connected tracker")
+                            } else if (saved.isEmpty()) {
+                                I18n.t("Titles you save from the player show up here.")
+                            } else {
+                                I18n.t(if (saved.size == 1) "%s title saved" else "%s titles saved")
+                                    .replace("%s", saved.size.toString())
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -242,7 +265,28 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                 }
             }
         }
-        if (saved.isNotEmpty() || hasManga || remoteShelves.isNotEmpty()) {
+        item(key = "library-tabs", span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LibraryChip(
+                    label = tr("Hikari"),
+                    count = saved.size + mangaCount,
+                    selected = activeTab == "hikari",
+                ) { switchTab("hikari") }
+                LibraryChip(
+                    label = tr("Trackers"),
+                    count = trackerItems.size,
+                    selected = activeTab == "trackers",
+                ) { switchTab("trackers") }
+            }
+        }
+        if ((activeTab == "hikari" && (saved.isNotEmpty() || hasManga)) ||
+            (activeTab == "trackers" && (remoteShelves.isNotEmpty() || trackerSource != "nuvio"))
+        ) {
             item(key = "library-type", span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(
                     Modifier
@@ -253,15 +297,23 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                     item(key = "type-all") {
                         LibraryChip(
                             label = labelAll,
-                            count = saved.size + mangaCount + trackerItems.size,
+                            count = if (activeTab == "hikari") saved.size + mangaCount
+                            else trackerItems.size,
                             selected = activeType == null,
                         ) { activeType = null }
                     }
+                    val hikariTypeCount: (String) -> Int = { t ->
+                        if (t == "manga") mangaCount else saved.count { typeOf(it) == t }
+                    }
+                    val trackerTypeCount: (String) -> Int = { t -> trackerItems.count { typeOf(it) == t } }
+                    val countFor: (String) -> Int = { t ->
+                        if (activeTab == "hikari") hikariTypeCount(t) else trackerTypeCount(t)
+                    }
                     val types = listOf(
-                        Triple("anime", labelAnime, saved.count { typeOf(it) == "anime" } + trackerItems.count { typeOf(it) == "anime" }),
-                        Triple("movie", labelMovies, saved.count { typeOf(it) == "movie" } + trackerItems.count { typeOf(it) == "movie" }),
-                        Triple("series", labelSeries, saved.count { typeOf(it) == "series" } + trackerItems.count { typeOf(it) == "series" }),
-                        Triple("manga", labelManga, mangaCount + trackerItems.count { typeOf(it) == "manga" }),
+                        Triple("anime", labelAnime, countFor("anime")),
+                        Triple("movie", labelMovies, countFor("movie")),
+                        Triple("series", labelSeries, countFor("series")),
+                        Triple("manga", labelManga, countFor("manga")),
                     )
                     items(types, key = { ti -> "type-" + ti.first }) { t ->
                         LibraryChip(
@@ -273,7 +325,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                 }
             }
         }
-        if (trackerSource != "nuvio") {
+        if (activeTab == "trackers" && trackerSource != "nuvio") {
             item(key = "tracker-library-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
                     Text(tr("Tracker library"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -342,12 +394,39 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             }
         }
 
-        if (hasManga && (activeType == null || activeType == "manga")) {
+        if (activeTab == "trackers" && trackerSource == "nuvio") {
+            item(key = "tracker-connect-empty", span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(
+                    title = tr("No tracker connected"),
+                    subtitle = tr(
+                        "Connect AniList, MyAnimeList, Trakt, Simkl, Kitsu or " +
+                            "Shikimori in Settings → Trackers and its watchlists " +
+                            "will appear here."
+                    ),
+                    actionLabel = tr("Open trackers"),
+                    action = { Routes.navigateTab(nav, Routes.SETTINGS) },
+                )
+            }
+        } else if (activeTab == "trackers" && !remoteLoading && remoteShelves.isEmpty()) {
+            item(key = "tracker-empty", span = { GridItemSpan(maxLineSpan) }) {
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        remoteError ?: tr("Nothing on your tracker yet."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (activeTab == "hikari" && hasManga && (activeType == null || activeType == "manga")) {
             item(key = "library-manga", span = { GridItemSpan(maxLineSpan) }) {
                 MangaLibraryShelf(nav)
             }
         }
-        if (saved.isNotEmpty()) {
+        if (activeTab == "hikari" && saved.isNotEmpty()) {
             item(key = "library-chips", span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(
                     Modifier
@@ -372,7 +451,10 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                 }
             }
         }
-        if (activeType == "manga" && !hasManga) {
+        if (activeTab != "hikari") {
+            // The Trackers tab renders its own shelves/empty state above; this
+            // chain is the local Hikari grid only.
+        } else if (activeType == "manga" && !hasManga) {
             item(key = "library-manga-empty", span = { GridItemSpan(maxLineSpan) }) {
                 Box(
                     Modifier

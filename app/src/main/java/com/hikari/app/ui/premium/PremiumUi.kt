@@ -122,15 +122,15 @@ object PremiumMotion {
 // ───────────────────────── Shapes ─────────────────────────
 
 val PremiumShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp),
 )
 
 /** Corner radius for [com.hikari.app.ui.components.GlassCard] in premium. */
-val PremiumCardRadius = 28.dp
+val PremiumCardRadius = 18.dp
 
 // ───────────────────────── Colours ─────────────────────────
 
@@ -150,53 +150,53 @@ fun premiumScheme(
     val light = mode == HikariThemeMode.LIGHT || base.onBackground.luminance() < 0.5f
     return when {
         light -> base.copy(
-            background = Color(0xFFF6F5FA),
-            surface = lerp(Color.White, accent, 0.025f),
-            surfaceVariant = lerp(Color(0xFFEFEEF5), accent, 0.065f),
-            surfaceContainerLowest = Color.White,
-            surfaceContainerLow = lerp(Color(0xFFFAFAFC), accent, 0.02f),
-            surfaceContainer = lerp(Color(0xFFF3F2F8), accent, 0.035f),
-            surfaceContainerHigh = lerp(Color(0xFFECEBF3), accent, 0.055f),
-            surfaceContainerHighest = lerp(Color(0xFFE4E3EE), accent, 0.075f),
-            outlineVariant = lerp(Color(0xFFD8D6E4), accent, 0.12f),
-            primaryContainer = lerp(Color(0xFFEDECF6), accent, 0.14f),
+            background = Color(0xFFF3EFE7),
+            surface = lerp(Color(0xFFFBF8F2), accent, 0.035f),
+            surfaceVariant = lerp(Color(0xFFE9E2D5), accent, 0.08f),
+            surfaceContainerLowest = Color(0xFFFFFCF6),
+            surfaceContainerLow = lerp(Color(0xFFF7F3EA), accent, 0.03f),
+            surfaceContainer = lerp(Color(0xFFEFEAE0), accent, 0.05f),
+            surfaceContainerHigh = lerp(Color(0xFFE6DFD2), accent, 0.07f),
+            surfaceContainerHighest = lerp(Color(0xFFDCD3C3), accent, 0.09f),
+            outlineVariant = lerp(Color(0xFFCFC5B3), accent, 0.14f),
+            primaryContainer = lerp(Color(0xFFE7DED0), accent, 0.16f),
         )
         mode == HikariThemeMode.AMOLED -> base.copy(
             background = AmoledBg,
-            surface = Color(0xFF07080C),
-            surfaceVariant = lerp(Color(0xFF11131B), accent, 0.05f),
+            surface = Color(0xFF0A0907),
+            surfaceVariant = lerp(Color(0xFF16130F), accent, 0.06f),
             surfaceContainerLowest = AmoledBg,
-            surfaceContainerLow = Color(0xFF050609),
-            surfaceContainer = lerp(Color(0xFF0A0B10), accent, 0.03f),
-            surfaceContainerHigh = lerp(Color(0xFF10121A), accent, 0.05f),
-            surfaceContainerHighest = lerp(Color(0xFF171A24), accent, 0.07f),
-            outlineVariant = lerp(Color(0xFF1D202C), accent, 0.14f),
-            primaryContainer = lerp(Color(0xFF10121A), accent, 0.18f),
+            surfaceContainerLow = Color(0xFF080705),
+            surfaceContainer = lerp(Color(0xFF0F0D0A), accent, 0.04f),
+            surfaceContainerHigh = lerp(Color(0xFF191510), accent, 0.06f),
+            surfaceContainerHighest = lerp(Color(0xFF221C15), accent, 0.08f),
+            outlineVariant = lerp(Color(0xFF2C251C), accent, 0.16f),
+            primaryContainer = lerp(Color(0xFF191510), accent, 0.20f),
             scrim = Color.Black,
         )
         mode == HikariThemeMode.GLASS || base.background.alpha < 0.99f -> base.copy(
             background = Color.Transparent,
-            surface = Color(0xD40D1429),
-            surfaceVariant = Color(0xC8141E3A),
-            surfaceContainerLowest = Color(0xA6080D1C),
-            surfaceContainerLow = Color(0xC20B1124),
-            surfaceContainer = Color(0xD60F1730),
-            surfaceContainerHigh = Color(0xEA131D3A),
-            surfaceContainerHighest = Color(0xF2182446),
-            outlineVariant = Color(0x30CFE0FF),
-            primaryContainer = lerp(Color(0xD815203E), accent, 0.18f),
+            surface = Color(0xD90B0A08),
+            surfaceVariant = Color(0xCC16130F),
+            surfaceContainerLowest = Color(0xA6080705),
+            surfaceContainerLow = Color(0xC20D0B08),
+            surfaceContainer = Color(0xD6110E0A),
+            surfaceContainerHigh = Color(0xEA191510),
+            surfaceContainerHighest = Color(0xF2221C15),
+            outlineVariant = Color(0x33E8D9C0),
+            primaryContainer = lerp(Color(0xD917130E), accent, 0.20f),
         )
         else -> base.copy(
-            background = Color(0xFF06070C),
-            surface = lerp(Color(0xFF0D0F17), accent, 0.04f),
-            surfaceVariant = lerp(Color(0xFF161925), accent, 0.07f),
-            surfaceContainerLowest = Color(0xFF040509),
-            surfaceContainerLow = lerp(Color(0xFF0A0C13), accent, 0.025f),
-            surfaceContainer = lerp(Color(0xFF10131C), accent, 0.045f),
-            surfaceContainerHigh = lerp(Color(0xFF171B27), accent, 0.065f),
-            surfaceContainerHighest = lerp(Color(0xFF1F2433), accent, 0.085f),
-            outlineVariant = lerp(Color(0xFF282D3E), accent, 0.12f),
-            primaryContainer = lerp(Color(0xFF171A26), accent, 0.18f),
+            background = Color(0xFF0B0A08),
+            surface = lerp(Color(0xFF12100C), accent, 0.05f),
+            surfaceVariant = lerp(Color(0xFF1B1712), accent, 0.08f),
+            surfaceContainerLowest = Color(0xFF070604),
+            surfaceContainerLow = lerp(Color(0xFF0E0C09), accent, 0.03f),
+            surfaceContainer = lerp(Color(0xFF14110D), accent, 0.05f),
+            surfaceContainerHigh = lerp(Color(0xFF1E1913), accent, 0.07f),
+            surfaceContainerHighest = lerp(Color(0xFF282119), accent, 0.09f),
+            outlineVariant = lerp(Color(0xFF332B21), accent, 0.14f),
+            primaryContainer = lerp(Color(0xFF1D1812), accent, 0.20f),
         )
     }
 }
@@ -205,16 +205,18 @@ fun premiumScheme(
 
 /** Same families as the stock scale, with a more editorial weight/tracking. */
 fun premiumTypography(base: Typography): Typography = base.copy(
-    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.4).sp),
-    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.1).sp),
-    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
-    headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
-    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
-    titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp),
+    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.Black, letterSpacing = (-2.0).sp),
+    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.Black, letterSpacing = (-1.6).sp),
+    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Black, letterSpacing = (-1.2).sp),
+    headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.Black, letterSpacing = (-1.0).sp),
+    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp),
+    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp),
+    titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp),
+    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp),
+    labelMedium = base.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+    labelSmall = base.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.7.sp),
 )
 
 // ───────────────────────── Press feedback ─────────────────────────
@@ -291,23 +293,18 @@ fun PremiumBackdrop(
     dark: Boolean,
     strengthScale: Float = 1f,
 ) {
-    val t = rememberInfiniteTransition(label = "premium-aurora")
+    val t = rememberInfiniteTransition(label = "premium-ember")
     val a by t.animateFloat(
         0f, 1f,
-        infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "aurora-a",
+        infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "ember-a",
     )
     val b by t.animateFloat(
         0f, 1f,
-        infiniteRepeatable(tween(31000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "aurora-b",
+        infiniteRepeatable(tween(34000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "ember-b",
     )
-    val c by t.animateFloat(
-        0f, 1f,
-        infiniteRepeatable(tween(37000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "aurora-c",
-    )
-    val strength = (if (dark) 1f else 0.55f) * strengthScale
+    val strength = (if (dark) 1f else 0.45f) * strengthScale
     Box(
         Modifier
             .fillMaxSize()
@@ -315,18 +312,31 @@ fun PremiumBackdrop(
                 val w = size.width
                 val h = size.height
                 val r = maxOf(w, h)
+                // Technical grid: the app sits on a measured surface, not a blur.
+                val step = r / 34f
+                val line = if (dark) Color.White.copy(alpha = 0.028f * strength)
+                else Color.Black.copy(alpha = 0.035f * strength)
+                var x = 0f
+                while (x <= w) {
+                    drawRect(line, topLeft = Offset(x, 0f), size = androidx.compose.ui.geometry.Size(1f, h))
+                    x += step
+                }
+                var y = 0f
+                while (y <= h) {
+                    drawRect(line, topLeft = Offset(0f, y), size = androidx.compose.ui.geometry.Size(w, 1f))
+                    y += step
+                }
                 fun pool(color: Color, cx: Float, cy: Float, radius: Float, alpha: Float) {
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(color.copy(alpha = (alpha * strength).coerceIn(0f, 0.65f)), Color.Transparent),
+                            colors = listOf(color.copy(alpha = (alpha * strength).coerceIn(0f, 0.55f)), Color.Transparent),
                             center = Offset(cx, cy),
                             radius = radius,
                         )
                     )
                 }
-                pool(lerp(Color(0xFF4F7EFF), accent, 0.28f), w * (0.18f + 0.48f * a), h * (0.06f + 0.12f * b), r * 0.58f, 0.18f)
-                pool(secondary, w * (0.90f - 0.46f * b), h * (0.40f + 0.16f * c), r * 0.52f, 0.14f)
-                pool(lerp(Color(0xFF39C4E8), accent, 0.22f), w * (0.22f + 0.36f * c), h * (0.90f - 0.14f * a), r * 0.56f, 0.12f)
+                pool(lerp(accent, Color(0xFFFF6A3D), 0.35f), w * (0.14f + 0.20f * a), h * (0.02f + 0.10f * b), r * 0.46f, 0.14f)
+                pool(secondary, w * (0.92f - 0.18f * b), h * (0.52f + 0.12f * a), r * 0.40f, 0.09f)
             }
     )
 }

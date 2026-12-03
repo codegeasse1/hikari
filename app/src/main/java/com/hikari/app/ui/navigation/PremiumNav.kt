@@ -16,8 +16,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,31 +90,26 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boo
     return from >= 0 && to >= 0 && from != to
 }
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDir(): Int =
-    if (tabIndexOf(targetState) >= tabIndexOf(initialState)) 1 else -1
-
 fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumEnter(): EnterTransition =
     if (isTabSwitch()) {
-        val dir = tabDir()
         fadeIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) +
-            scaleIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut), initialScale = 0.945f) +
-            slideInHorizontally(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) { dir * it / 12 }
+            scaleIn(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut), initialScale = 0.97f) +
+            slideInVertically(tween(TAB_IN_MS, delayMillis = TAB_OUT_MS, easing = PremiumMotion.EaseOut)) { it / 16 }
     } else {
-        fadeIn(tween(280, easing = PremiumMotion.EaseOut)) +
-            slideInHorizontally(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { it / 4 } +
-            scaleIn(tween(PUSH_MS, easing = PremiumMotion.EaseOut), initialScale = 0.94f)
+        fadeIn(tween(260, easing = PremiumMotion.EaseOut)) +
+            slideInVertically(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { it / 10 } +
+            scaleIn(tween(PUSH_MS, easing = PremiumMotion.EaseOut), initialScale = 0.97f)
     }
 
 fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumExit(): ExitTransition =
     if (isTabSwitch()) {
-        val dir = tabDir()
         fadeOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) +
-            scaleOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut), targetScale = 0.965f) +
-            slideOutHorizontally(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) { -dir * it / 20 }
+            scaleOut(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut), targetScale = 0.985f) +
+            slideOutVertically(tween(TAB_OUT_MS, easing = PremiumMotion.EaseInOut)) { -it / 22 }
     } else {
         fadeOut(tween(PUSH_MS, easing = PremiumMotion.EaseInOut)) +
-            scaleOut(tween(PUSH_MS, easing = PremiumMotion.EaseOut), targetScale = 0.94f) +
-            slideOutHorizontally(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { -it / 7 }
+            scaleOut(tween(PUSH_MS, easing = PremiumMotion.EaseOut), targetScale = 0.97f) +
+            slideOutVertically(tween(PUSH_MS, easing = PremiumMotion.EaseOut)) { -it / 14 }
     }
 
 fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopEnter(): EnterTransition =
@@ -122,8 +117,8 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopEnter(): EnterTr
         premiumEnter()
     } else {
         fadeIn(tween(POP_MS, easing = PremiumMotion.EaseOut)) +
-            scaleIn(tween(POP_MS, easing = PremiumMotion.EaseOut), initialScale = 0.94f) +
-            slideInHorizontally(tween(POP_MS, easing = PremiumMotion.EaseOut)) { -it / 7 }
+            scaleIn(tween(POP_MS, easing = PremiumMotion.EaseOut), initialScale = 0.98f) +
+            slideInVertically(tween(POP_MS, easing = PremiumMotion.EaseOut)) { -it / 14 }
     }
 
 fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopExit(): ExitTransition =
@@ -131,8 +126,8 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopExit(): ExitTran
         premiumExit()
     } else {
         fadeOut(tween(POP_MS - 60, easing = PremiumMotion.EaseInOut)) +
-            scaleOut(tween(POP_MS, easing = PremiumMotion.EaseOut), targetScale = 0.92f) +
-            slideOutHorizontally(tween(POP_MS, easing = PremiumMotion.EaseOut)) { it / 4 }
+            scaleOut(tween(POP_MS, easing = PremiumMotion.EaseOut), targetScale = 0.96f) +
+            slideOutVertically(tween(POP_MS, easing = PremiumMotion.EaseOut)) { it / 10 }
     }
 
 // ───────────────────────── Floating Spatial Dock ─────────────────────────
@@ -163,8 +158,8 @@ fun PremiumBottomBar(
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
 
     val barHeight by animateDpAsState(
-        targetValue = if (expanded) 66.dp else 52.dp,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (expanded) 58.dp else 50.dp,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-h",
     )
     val horizontalInset by animateDpAsState(
@@ -176,7 +171,7 @@ fun PremiumBottomBar(
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(12.dp)
     // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
     val selectedWeight = when {
         tabs.size <= 4 -> 2.15f
@@ -201,32 +196,17 @@ fun PremiumBottomBar(
                 .fillMaxWidth()
                 .height(barHeight)
                 .shadow(
-                    elevation = if (pal.isAmoled) 16.dp else 24.dp,
+                    elevation = if (pal.isAmoled) 8.dp else 14.dp,
                     shape = shape,
                     clip = false,
-                    ambientColor = pal.accentStart.copy(alpha = if (pal.isAmoled) 0.18f else 0.28f),
-                    spotColor = pal.accentStart.copy(alpha = if (pal.isAmoled) 0.30f else 0.50f),
+                    ambientColor = pal.accentStart.copy(alpha = 0.10f),
+                    spotColor = pal.accentStart.copy(alpha = 0.16f),
                 )
                 .clip(shape)
                 .background(pal.dockBg)
-                .then(
-                    if (pal.isGlass) {
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.03f))
-                            )
-                        )
-                    } else if (pal.isAmoled) {
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF0E1017), Color(0xFF050609))
-                            )
-                        )
-                    } else Modifier
-                )
                 .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(listOf(pal.dockHighlight, pal.dockBorder)),
+                    width = 0.8.dp,
+                    brush = Brush.verticalGradient(listOf(pal.dockBorder, pal.dockHighlight.copy(alpha = 0.35f))),
                     shape = shape,
                 )
                 .pointerInput(tabs.size) {
@@ -284,7 +264,8 @@ fun PremiumBottomBar(
                     label = "pbar-pop",
                 )
                 val tint by animateColorAsState(
-                    targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = tween(220),
                     label = "pbar-tint",
                 )
@@ -304,23 +285,17 @@ fun PremiumBottomBar(
                         }
                         .clip(shape)
                         .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    pal.accentStart.copy(alpha = pillAlpha),
-                                    pal.accentEnd.copy(alpha = pillAlpha),
-                                )
-                            )
+                            if (selected) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f * pillAlpha)
+                            } else {
+                                Color.Transparent
+                            }
                         )
                         .then(
                             if (selected) {
                                 Modifier.border(
-                                    width = 0.8.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.40f * pillAlpha),
-                                            Color.Transparent,
-                                        )
-                                    ),
+                                    width = 0.9.dp,
+                                    color = pal.accentStart.copy(alpha = 0.55f * pillAlpha),
                                     shape = shape,
                                 )
                             } else Modifier

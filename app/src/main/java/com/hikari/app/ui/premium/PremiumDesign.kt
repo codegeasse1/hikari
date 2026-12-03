@@ -289,7 +289,7 @@ fun Modifier.premiumPressScale(pressedScale: Float = 0.965f): Modifier {
 @Composable
 fun PremiumBentoCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(16.dp),
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -326,16 +326,7 @@ fun PremiumBentoCard(
             )
             .clip(shape)
             .background(if (highlighted) pal.elevatedBrush else pal.cardBrush, shape)
-            .then(
-                if (highlighted) {
-                    Modifier.background(
-                        Brush.horizontalGradient(
-                            listOf(pal.accentStart.copy(alpha = 0.13f), Color.Transparent)
-                        )
-                    )
-                } else Modifier
-            )
-            .border(1.dp, borderBrush, shape)
+            .border(if (highlighted) 1.4.dp else 0.8.dp, borderBrush, shape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -350,8 +341,9 @@ fun PremiumBentoCard(
 }
 
 /**
- * Editorial section header with a glowing vertical accent bar, title,
- * optional item count pill, and optional trailing action.
+ * Editorial section header: a numbered index, a tight title row, an optional
+ * count, and a trailing action. The rule/number treatment is the new premium
+ * signature — no glowing bars, no floating pills.
  */
 @Composable
 fun PremiumSectionHeader(
@@ -359,6 +351,7 @@ fun PremiumSectionHeader(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     count: Int? = null,
+    index: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val pal = rememberPremiumPalette()
@@ -368,12 +361,18 @@ fun PremiumSectionHeader(
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Text(
+            text = index?.let { (it + 1).toString().padStart(2, '0') } ?: "—",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = pal.accentStart.copy(alpha = 0.95f),
+            modifier = Modifier.width(28.dp),
+        )
         Box(
             Modifier
-                .width(3.5.dp)
-                .height(if (subtitle.isNullOrBlank()) 18.dp else 28.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Brush.verticalGradient(listOf(pal.accentStart, pal.accentEnd)))
+                .width(1.dp)
+                .height(if (subtitle.isNullOrBlank()) 18.dp else 30.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -388,20 +387,12 @@ fun PremiumSectionHeader(
                 )
                 if (count != null) {
                     Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(pal.accentStart.copy(alpha = 0.14f))
-                            .border(0.8.dp, pal.accentStart.copy(alpha = 0.28f), RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = pal.accentStart,
-                        )
-                    }
+                    Text(
+                        count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = pal.accentStart,
+                    )
                 }
             }
             if (!subtitle.isNullOrBlank()) {
@@ -441,7 +432,7 @@ fun PremiumSegmentedBar(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "seg-slide",
     )
-    val barShape = RoundedCornerShape(50)
+    val barShape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -453,7 +444,7 @@ fun PremiumSegmentedBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slotW = maxWidth / labels.size
-            val pillShape = RoundedCornerShape(50)
+            val pillShape = RoundedCornerShape(7.dp)
             Box(
                 Modifier
                     .offset {
@@ -462,14 +453,8 @@ fun PremiumSegmentedBar(
                     .width(slotW)
                     .fillMaxHeight()
                     .clip(pillShape)
-                    .background(pal.accentBrush)
-                    .border(
-                        0.8.dp,
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.40f), Color.Transparent)
-                        ),
-                        pillShape,
-                    )
+                    .background(pal.accentStart)
+                    .border(0.8.dp, pal.accentEnd.copy(alpha = 0.5f), pillShape)
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { idx, label ->
@@ -523,7 +508,7 @@ fun PremiumActionPill(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
 ) {
     val pal = rememberPremiumPalette()
-    val shape = RoundedCornerShape(50)
+    val shape = RoundedCornerShape(10.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -541,16 +526,12 @@ fun PremiumActionPill(
             }
             .clip(shape)
             .then(
-                if (primary) Modifier.background(pal.accentBrush)
+                if (primary) Modifier.background(pal.accentStart)
                 else Modifier.background(pal.pillBg)
             )
             .border(
-                width = 1.dp,
-                brush = if (primary) {
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.36f), Color.Transparent))
-                } else {
-                    Brush.verticalGradient(listOf(pal.rimTop, pal.rimBottom))
-                },
+                width = 0.8.dp,
+                color = if (primary) pal.accentEnd.copy(alpha = 0.5f) else pal.pillBorder,
                 shape = shape,
             )
             .clickable(
@@ -599,7 +580,7 @@ fun PremiumIconPill(
     tint: Color? = null,
 ) {
     val pal = rememberPremiumPalette()
-    val shape = CircleShape
+    val shape = RoundedCornerShape(size * 0.28f)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -683,9 +664,9 @@ fun PremiumSubPageHeader(
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(pal.accentStart.copy(alpha = 0.15f))
-                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(7.dp))
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                         ) {
                             Text(

@@ -192,6 +192,8 @@ import com.hikari.app.net.NetTuning
 import com.hikari.app.net.Updater
 import com.hikari.app.player.EnhancePreset
 import com.hikari.app.player.CustomEnhancePreset
+import com.hikari.app.player.FsrMode
+import com.hikari.app.player.FsrStrength
 import com.hikari.app.player.PlayerSkins
 import com.hikari.app.player.DefaultPlayback
 import com.hikari.app.ui.AppIconManager
@@ -931,6 +933,7 @@ fun SettingsScreen(nav: NavHostController) {
                             }
                         }
                     }
+                    item { SettingsCard { AutoUpdateExtensionsCard(app) } }
                     item {
                         SettingsCard {
                             CloneSiteShortcutCard {
@@ -2266,6 +2269,73 @@ private fun SettingsFolderRow(
     selected: Boolean = false,
     onClick: () -> Unit,
 ) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        PremiumBentoCard(
+            onClick = onClick,
+            shape = RoundedCornerShape(13.dp),
+            highlighted = selected,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = top),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(40.dp)
+                        .background(
+                            if (selected) pal.accentStart
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                            RoundedCornerShape(2.dp),
+                        )
+                )
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr(folder.title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Black,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (helpShown()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            tr(folder.subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(pal.pillBg)
+                        .border(0.8.dp, pal.pillBorder, RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     GlassCard(
         onClick = onClick,
         modifier = Modifier
@@ -9120,6 +9190,90 @@ private fun PlayerGesturesCard(onOpen: () -> Unit) {
     }
 }
 
+/** Silent extension auto-update master switch (CS3 + Nuvio + Aniyomi). */
+@Composable
+private fun AutoUpdateExtensionsCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val enabledFlow = remember { app.store.autoUpdateExtensionsFlow() }
+    val enabled by enabledFlow.collectAsState(initial = true)
+    val wifiFlow = remember { app.store.autoUpdateWifiOnlyFlow() }
+    val wifiOnly by wifiFlow.collectAsState(initial = false)
+
+    SettingsSection(
+        id = "sources.auto-update",
+        icon = Icons.Filled.Sync,
+        title = tr("Auto-update extensions"),
+        summary = if (enabled) tr("Keeps installed extensions fresh automatically")
+        else tr("Extensions only update when you tap Update"),
+    ) {
+        SettingsToggle(
+            label = tr("Auto-update extensions"),
+            supporting = tr(
+                "Checks the repos on launch and every few hours, then installs " +
+                    "any newer CloudStream, Nuvio or Aniyomi extension. A broken " +
+                    "publish is rolled back, and playback is never interrupted."
+            ),
+            checked = enabled,
+            onCheckedChange = { on ->
+                scope.launch { runCatching { app.store.setAutoUpdateExtensions(on) } }
+            },
+        )
+        SettingsToggle(
+            label = tr("Wi-Fi only"),
+            supporting = tr("Never download extension updates over mobile data"),
+            checked = wifiOnly,
+            onCheckedChange = { on ->
+                scope.launch { runCatching { app.store.setAutoUpdateWifiOnly(on) } }
+            },
+        )
+    }
+}
+
+/** A tappable "label / current value ›" settings row. */
+@Composable
+private fun SettingsChoiceRow(
+    label: String,
+    supporting: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            if (helpShown()) {
+                Text(
+                    supporting,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** Video enhance preset picker — real GPU colour grading of the video itself. */
 @Composable
 private fun VideoEnhanceCard(app: HikariApp) {
@@ -9131,6 +9285,17 @@ private fun VideoEnhanceCard(app: HikariApp) {
     var menuOpen by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CustomEnhancePreset?>(null) }
+    val upscaleModeFlow = remember { app.store.playerUpscaleModeFlow() }
+    val upscaleModeKey by upscaleModeFlow.collectAsState(initial = "auto")
+    val upscaleStrengthFlow = remember { app.store.playerUpscaleStrengthFlow() }
+    val upscaleStrengthIdx by upscaleStrengthFlow.collectAsState(initial = 1)
+    val qualityFlow = remember { app.store.playerQualityModeFlow() }
+    val qualityKey by qualityFlow.collectAsState(initial = "auto")
+    var upscaleMenuOpen by remember { mutableStateOf(false) }
+    var strengthMenuOpen by remember { mutableStateOf(false) }
+    var qualityMenuOpen by remember { mutableStateOf(false) }
+    val upscaleMode = FsrMode.fromKey(upscaleModeKey)
+    val upscaleStrength = FsrStrength.fromIndex(upscaleStrengthIdx)
     val activeCustom = customs.firstOrNull { it.key() == presetKey }
     val preset = EnhancePreset.fromKey(presetKey)
 
@@ -9204,6 +9369,97 @@ private fun VideoEnhanceCard(app: HikariApp) {
             }
         }
         if (customs.size < 12 || activeCustom != null) Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
+        SettingsChoiceRow(
+            label = tr("Upscaling"),
+            supporting = tr("FSR-style GPU upscale + sharpen — no offline processing"),
+            value = when (upscaleMode) {
+                FsrMode.OFF -> tr("Off")
+                FsrMode.AUTO -> tr("FSR — Auto")
+                FsrMode.ALWAYS -> tr("FSR — Always")
+            },
+            onClick = { upscaleMenuOpen = true },
+        )
+        if (upscaleMode != FsrMode.OFF) {
+            SettingsChoiceRow(
+                label = tr("Upscale strength"),
+                supporting = tr("Stronger sharpening; heavier on the GPU"),
+                value = tr(upscaleStrength.label),
+                onClick = { strengthMenuOpen = true },
+            )
+        }
+        SettingsChoiceRow(
+            label = tr("Playback quality"),
+            supporting = tr(
+                "Auto picks the highest rendition the phone's decoder can actually " +
+                    "play, so 8K on a 4K phone stays smooth. Force original plays the " +
+                    "source exactly as the server sent it."
+            ),
+            value = if (qualityKey == "original") tr("Force original") else tr("Auto (smooth)"),
+            onClick = { qualityMenuOpen = true },
+        )
+    }
+
+    if (upscaleMenuOpen) {
+        ChoiceDialog(
+            title = tr("Upscaling"),
+            items = listOf(
+                ChoiceItem(FsrMode.OFF.key, tr("Off"), tr("No upscaling or sharpening")),
+                ChoiceItem(
+                    FsrMode.AUTO.key,
+                    tr("FSR — Auto"),
+                    tr("Upscale only when the source is below your screen resolution"),
+                ),
+                ChoiceItem(
+                    FsrMode.ALWAYS.key,
+                    tr("FSR — Always"),
+                    tr("Upscale every video below 4K"),
+                ),
+            ),
+            selectedKey = upscaleMode.key,
+            onPick = { pick ->
+                scope.launch { runCatching { app.store.setPlayerUpscaleMode(pick) } }
+            },
+            onDismiss = { upscaleMenuOpen = false },
+        )
+    }
+
+    if (strengthMenuOpen) {
+        ChoiceDialog(
+            title = tr("Upscale strength"),
+            items = FsrStrength.entries.map {
+                ChoiceItem(it.key, tr(it.label), tr("Sharpening amount"))
+            },
+            selectedKey = upscaleStrength.key,
+            onPick = { pick ->
+                val index = FsrStrength.fromKey(pick).ordinal
+                scope.launch { runCatching { app.store.setPlayerUpscaleStrength(index) } }
+            },
+            onDismiss = { strengthMenuOpen = false },
+        )
+    }
+
+    if (qualityMenuOpen) {
+        ChoiceDialog(
+            title = tr("Playback quality"),
+            items = listOf(
+                ChoiceItem(
+                    "auto",
+                    tr("Auto (smooth)"),
+                    tr("Highest quality the phone's hardware decoder supports"),
+                ),
+                ChoiceItem(
+                    "original",
+                    tr("Force original"),
+                    tr("Play the source at its own quality even if the phone may stutter"),
+                ),
+            ),
+            selectedKey = qualityKey,
+            onPick = { pick ->
+                scope.launch { runCatching { app.store.setPlayerQualityMode(pick) } }
+            },
+            onDismiss = { qualityMenuOpen = false },
+        )
     }
 
     if (menuOpen) {

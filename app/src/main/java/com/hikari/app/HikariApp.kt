@@ -641,6 +641,9 @@ class HikariApp : Application() {
             // buttons, headless and bounded; reconciles + refreshes when files
             // actually moved. CS3-only.
             runCatching {
+                if (!com.hikari.app.cs3.AutoUpdateExtensions.allowed(this@HikariApp, store)) {
+                    return@runCatching
+                }
                 val updated = com.hikari.app.cs3.Cs3AutoUpdate.runIfDue(this@HikariApp, store)
                 if (updated > 0) {
                     Logs.log("Providers", "CS3 auto-update replaced $updated plugin file(s) — reconciling")
@@ -657,6 +660,9 @@ class HikariApp : Application() {
             // a swapped file takes effect on the next provider call (scrapers
             // are read per call), so only a refresh is needed. NUVIO-only.
             runCatching {
+                if (!com.hikari.app.cs3.AutoUpdateExtensions.allowed(this@HikariApp, store)) {
+                    return@runCatching
+                }
                 val updated = com.hikari.app.nuvio.NuvioAutoUpdate.runIfDue(this@HikariApp, store)
                 if (updated > 0) {
                     Logs.log("Providers", "Nuvio auto-update replaced $updated scraper file(s) — refreshing")
@@ -666,6 +672,21 @@ class HikariApp : Application() {
             runCatching {
                 if (com.hikari.app.aniyomi.AniyomiProviderSync.reconcile(this@HikariApp, store)) {
                     Logs.log("Providers", "Aniyomi sync changed the provider list — refreshing")
+                    providers.refresh()
+                }
+            }
+            // Silent Aniyomi/Mihon extension auto-update, behind the same
+            // Settings → Sources & Extensions switch as CS3/Nuvio. The
+            // installer validates and rolls back, so a bad repo publish cannot
+            // remove a working extension.
+            runCatching {
+                if (!com.hikari.app.cs3.AutoUpdateExtensions.allowed(this@HikariApp, store)) {
+                    return@runCatching
+                }
+                val updated = com.hikari.app.aniyomi.AniyomiAutoUpdate.runIfDue(this@HikariApp, store)
+                if (updated > 0) {
+                    Logs.log("Providers", "Aniyomi auto-update replaced $updated extension(s) — refreshing")
+                    com.hikari.app.aniyomi.AniyomiProviderSync.reconcile(this@HikariApp, store)
                     providers.refresh()
                 }
             }

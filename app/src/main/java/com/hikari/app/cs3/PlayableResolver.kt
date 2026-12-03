@@ -175,6 +175,28 @@ object PlayableResolver {
 
     private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** Successful generic extractions, so a page opened again (or warmed and
+     *  then tapped) does not re-walk the network. Keyed by page URL. */
+    private val resolvedCache =
+        java.util.concurrent.ConcurrentHashMap<String, List<StreamSource>>()
+
+    private val MEDIA_CAPTURE = Regex(
+        """(?i)(\.m3u8|\.mpd|master\.txt|\.mp4)(\?|#|$)"""
+    )
+
+    private val MEDIA_EXTENSIONS = listOf(
+        ".mp4", ".webm", ".mkv", ".flv", ".avi", ".mov", ".m4v", ".m4s",
+        ".ts", ".mp3", ".aac", ".ogg", ".ogv", ".m4a", ".wav", ".flac",
+        ".3gp", ".mpg", ".mpeg", ".opus", ".wmv", ".m3u", ".zip", ".rar", ".7z",
+    )
+
+    private fun looksDirectMedia(s: StreamSource): Boolean {
+        if (s.isM3u8 || s.isMpd) return true
+        val path = s.url.substringBefore('?').substringBefore('#').lowercase()
+        if (path.contains(".m3u8") || path.contains(".mpd") || path.contains("master.txt")) return true
+        return MEDIA_EXTENSIONS.any { path.endsWith(it) }
+    }
+
     /** Application-scoped, so a resolution outlives the screen that started it
      *  (the player is usually already open when it finishes). */
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -185,8 +207,39 @@ object PlayableResolver {
     private fun linkKey(s: StreamSource): String =
         s.ytId?.let { "yt:$it" } ?: ("ext:" + s.url.trim().lowercase())
 
-    private fun isLinkRow(s: StreamSource): Boolean =
-        s.ytId != null || (s.externalUrl && s.url.startsWith("http"))
+    private fun isLinkRow(s: StreamSource): Boolean {
+        if (s.ytId != null) return true
+        if (s.isTorrent || s.drm != null) return false
+        if (!s.url.startsWith("http")) return false
+        // A direct/HLS/DASH link already plays — never walk it as a page.
+        if (looksDirectMedia(s)) return false
+        // Everything else from any provider/extension is a candidate: a marked
+        // externalUrl, or an unmarked page/embed the provider forgot to flag.
+        return true
+    }
+
+    /** URL shapes that are a player page rather than an arbitrary CDN/API
+     *  endpoint. Used only for rows the provider did NOT mark externalUrl, so
+     *  an extensionless signed media URL is never pre-probed/burned just to
+     *  discover it was a video all along. */
+    private val EMBED_PATH = Regex(
+        """/(embed|e|v|d|player|play|watch|stream|file|hls|video)/|[?&](id|v|file|code|embed|url)=|\.html?(?:[?#]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val EMBED_HOSTS = listOf(
+        "dood", "playmogo", "ds2play", "doood", "d000", "doods", "myvidplay", "vide0",
+        "dsvplay", "fastream", "rumble", "luluvdo", "lulustream", "lulucdn", "kinoger",
+        "streamhg", "streamgg", "hgcloud", "vidhide", "cavanhabg", "tryzendm", "hqq",
+        "playhq", "megaplay", "megacloud", "rapid-cloud", "vidplay", "vidtube", "vidwish",
+        "mikora", "watching.onl", "shiora", "filemoon", "mixdrop", "streamtape", "vtube",
+        "voe", "upcloud", "streamwish", "mp4upload", "ok.ru", "dailymotion", "yourupload",
+    )
+
+    private fun looksEmbedish(url: String): Boolean {
+        if (EMBED_PATH.containsMatchIn(url)) return true
+        return EMBED_HOSTS.any { url.contains(it, ignoreCase = true) }
+    }
 
     fun warmLinks(sources: List<StreamSource>, onResolved: suspend (List<StreamSource>) -> Unit) {
         val links = sources.filter { isLinkRow(it) }
@@ -228,12 +281,18 @@ object PlayableResolver {
         }
 
     suspend fun resolve(sources: List<StreamSource>): List<StreamSource> {
-        if (sources.none { it.ytId != null || it.externalUrl }) return sources
+        if (sources.none { isLinkRow(it) }) return sources
         val deadline = System.currentTimeMillis() + BUDGET_MS
         val out = ArrayList<StreamSource>(sources.size)
         var tried = 0
         for (s in sources) {
-            if (s.ytId == null && !s.externalUrl) {
+            if (!isLinkRow(s)) {
+                out += s
+                continue
+            }
+            // Not an embed page: it is a direct/CDN URL the player's own probe
+            // handles. Do not spend a resolution slot on it.
+            if (s.ytId == null && !s.externalUrl && !looksEmbedish(s.url)) {
                 out += s
                 continue
             }
@@ -260,7 +319,83 @@ object PlayableResolver {
 
     private suspend fun resolveOne(s: StreamSource): List<StreamSource> {
         s.ytId?.let { return YouTubePlayables.resolve(it) }
-        if (!s.externalUrl || !s.url.startsWith("http")) return emptyList()
-        return FallbackResolver.resolveEmbedUrl(s.url, referer = null)
+        if (!s.url.startsWith("http") || !isLinkRow(s)) return emptyList()
+        // Unmarked rows are only walked when the URL really looks like a player
+        // page; a bare CDN/file endpoint is left to the player's own probe.
+        if (!s.externalUrl && !looksEmbedish(s.url)) return emptyList()
+        resolvedCache[s.url]?.let { return it }
+        if (!looksLikeHtmlPage(s.url, s.headers)) return emptyList()
+        val referer = s.headers.entries
+            .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+        var found = FallbackResolver.resolveEmbedUrl(s.url, referer = referer)
+        if (found.isEmpty()) found = webViewFallback(s)
+        if (found.isNotEmpty()) {
+            resolvedCache[s.url] = found
+            com.hikari.app.data.Logs.log(
+                "Search",
+                "universal extractor: \"${s.name}\" ${s.url.take(80)} → ${found.size} source(s)",
+            )
+        }
+        return found
+    }
+
+    /** Cheap classification so a direct binary is never downloaded as if it
+     *  were an HTML page. Reads at most 8 KB with a Range request. */
+    private suspend fun looksLikeHtmlPage(
+        url: String,
+        headers: Map<String, String>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val probeHeaders = LinkedHashMap(headers)
+        probeHeaders["Range"] = "bytes=0-8191"
+        val bytes = runCatching {
+            Http.get(url, probeHeaders).use { r ->
+                if (!r.isSuccessful) null else r.body?.source()?.readByteArray(8 * 1024)
+            }
+        }.getOrNull()
+        // Nothing readable: let the normal walker try (it has its own timeouts
+        // and error handling), rather than declaring the row dead here.
+        if (bytes == null || bytes.isEmpty()) return@withContext true
+        val head = String(bytes, Charsets.ISO_8859_1).trimStart()
+        val lower = head.lowercase()
+        when {
+            lower.startsWith("#extm3u") -> false
+            lower.contains("<mpd") -> false
+            head.length >= 8 && head.substring(4, 8).startsWith("ftyp") -> false
+            head.startsWith("\u0000") -> false
+            else -> lower.contains("<html") || lower.contains("<!doctype") ||
+                lower.contains("<head") || lower.contains("<script") ||
+                lower.contains("<iframe") || lower.contains("<video") ||
+                lower.contains("eval(") || lower.contains("player")
+        }
+    }
+
+    /** Last resort: run the page in a real WebView and capture the media
+     *  request its JS fires (Cloudflare/JS-only embeds). */
+    private suspend fun webViewFallback(s: StreamSource): List<StreamSource> {
+        val found = runCatching {
+            com.hikari.ext.HikariNet.resolveWithWebView(
+                s.url,
+                capture = MEDIA_CAPTURE,
+                additional = listOf(
+                    Regex("""(?i)\.m3u8"""),
+                    Regex("""(?i)\.mpd"""),
+                    Regex("""(?i)master\.txt"""),
+                ),
+                timeoutMs = 25_000L,
+            )
+        }.getOrDefault(emptyList())
+        return found.map { hit ->
+            val isM3u8 = hit.url.contains(".m3u8", true) || hit.url.contains("master.txt", true)
+            StreamSource(
+                name = s.name.ifBlank { "Hikari Auto" },
+                url = hit.url,
+                headers = hit.headers + mapOf("User-Agent" to Http.UA),
+                isM3u8 = isM3u8,
+                isMpd = hit.url.contains(".mpd", true),
+                provider = s.provider,
+                providerId = s.providerId,
+                providerName = s.providerName,
+            )
+        }
     }
 }

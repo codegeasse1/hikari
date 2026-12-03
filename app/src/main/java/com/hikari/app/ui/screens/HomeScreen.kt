@@ -3579,66 +3579,63 @@ private fun HomeHeader(
     val prem = isPremiumUi() && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
-        val fg = if (overlay) Color.White else accent
-        val pillBgOverlay = Color.Black.copy(alpha = 0.48f)
-        val pillBorderOverlay = Color.White.copy(alpha = 0.24f)
+        val fg = if (overlay) Color.White else MaterialTheme.colorScheme.onBackground
+        val quiet = if (overlay) Color.White.copy(alpha = 0.72f)
+        else MaterialTheme.colorScheme.onSurfaceVariant
         Column(
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PremiumIconPill(
                     icon = Icons.Filled.Menu,
-                    contentDescription = "Select provider",
+                    contentDescription = tr("Menu"),
                     onClick = { com.hikari.app.music.MusicMode.drawerOpen = true },
-                    size = 40.dp,
-                    tint = fg,
+                    size = 38.dp,
+                    tint = quiet,
                 )
-                Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(12.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        tr("Hikari"),
-                        style = MaterialTheme.typography.headlineMedium,
+                        tr("HIKARI"),
+                        style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp,
-                        color = if (overlay) Color.White else accent,
+                        letterSpacing = (-1.8).sp,
+                        color = fg,
                         maxLines = 1,
                     )
-                    Text(
-                        tr("Every stream, one place."),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (overlay) Color.White.copy(alpha = 0.80f)
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
+                        Modifier
+                            .padding(start = 3.dp, bottom = 7.dp)
+                            .size(6.dp)
+                            .background(pal.accentStart, CircleShape)
                     )
                 }
+                Spacer(Modifier.weight(1f))
                 PremiumIconPill(
                     icon = Icons.Filled.Search,
                     contentDescription = tr("Search"),
                     onClick = onSearch,
-                    size = 40.dp,
+                    size = 38.dp,
                     tint = fg,
                 )
                 selected?.let { pid ->
                     val translateOn = com.hikari.app.data.Translator.isOn(pid)
                     Box(
                         Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
+                            .padding(start = 6.dp)
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .then(
-                                if (translateOn) Modifier.background(pal.accentBrush)
-                                else if (overlay) Modifier
-                                    .background(pillBgOverlay)
-                                    .border(1.dp, pillBorderOverlay, CircleShape)
+                                if (translateOn) Modifier.background(pal.accentStart)
                                 else Modifier
                                     .background(pal.pillBg)
-                                    .border(1.dp, pal.pillBorder, CircleShape)
+                                    .border(0.8.dp, pal.pillBorder, RoundedCornerShape(10.dp))
                             )
                             .premiumPressScale()
                             .clickable(onClick = onTranslate),
@@ -3647,19 +3644,15 @@ private fun HomeHeader(
                         Text(
                             tr("A\u3042"),
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when {
-                                translateOn -> pal.onAccent
-                                overlay -> Color.White
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
+                            fontWeight = FontWeight.Black,
+                            color = if (translateOn) pal.onAccent else fg,
                         )
                     }
                     PremiumIconPill(
                         icon = Icons.Filled.Public,
                         contentDescription = tr("Open this extension's site in a web view"),
                         onClick = onVerify,
-                        size = 40.dp,
+                        size = 38.dp,
                         tint = fg,
                     )
                 }
@@ -3668,33 +3661,65 @@ private fun HomeHeader(
                         icon = Icons.Filled.Settings,
                         contentDescription = tr("Settings"),
                         onClick = open,
-                        size = 40.dp,
+                        size = 38.dp,
                         tint = fg,
                     )
                 }
             }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    tr("STREAMING OS"),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 3.sp,
+                    color = quiet,
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tr("PREMIUM"),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    color = pal.accentStart,
+                )
+            }
             if (onPickProvider != null && !providerLabel.isNullOrBlank()) {
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (overlay) SolidColor(pillBgOverlay) else pal.elevatedBrush)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (overlay) SolidColor(Color.Black.copy(alpha = 0.45f)) else pal.cardBrush)
                         .border(
-                            1.dp,
-                            if (overlay) pillBorderOverlay else pal.accentRim,
-                            RoundedCornerShape(50),
+                            0.8.dp,
+                            if (overlay) Color.White.copy(alpha = 0.22f) else pal.pillBorder,
+                            RoundedCornerShape(10.dp),
                         )
                         .premiumPressScale()
                         .clickable(onClick = onPickProvider)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Box(
                         Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(pal.accentBrush)
+                            .size(6.dp)
+                            .background(pal.accentStart, RoundedCornerShape(2.dp))
                     )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        tr("SOURCE"),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp,
+                        color = quiet,
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         providerLabel,
                         style = MaterialTheme.typography.labelMedium,
@@ -3702,12 +3727,12 @@ private fun HomeHeader(
                         color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp),
+                        modifier = Modifier.weight(1f),
                     )
                     Icon(
                         Icons.Filled.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(16.dp),
                         tint = if (overlay) Color.White.copy(alpha = 0.85f) else pal.accentStart,
                     )
                 }

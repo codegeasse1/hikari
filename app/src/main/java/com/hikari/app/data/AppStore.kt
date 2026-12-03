@@ -179,6 +179,20 @@ class AppStore(private val ctx: Context) {
         val CS3_AUTO_UPDATE_AT = longPreferencesKey("cs3AutoUpdateAt")
         /** Last silent Nuvio scraper auto-update pass, epoch millis (see NuvioAutoUpdate). */
         val NUVIO_AUTO_UPDATE_AT = longPreferencesKey("nuvioAutoUpdateAt")
+        /** Last silent Aniyomi/Mihon extension auto-update pass, epoch millis. */
+        val ANIYOMI_AUTO_UPDATE_AT = longPreferencesKey("aniyomiAutoUpdateAt")
+        /** Master switch for every silent extension auto-updater (see AutoUpdateExtensions). */
+        val AUTO_UPDATE_EXTENSIONS = booleanPreferencesKey("autoUpdateExtensions")
+        /** When true, silent extension updates only run on an unmetered Wi-Fi link. */
+        val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("autoUpdateWifiOnly")
+        /** FSR-style upscaling mode: off / auto / always (see com.hikari.app.player.FsrMode). */
+        val PLAYER_UPSCALE_MODE = stringPreferencesKey("playerUpscaleMode")
+        /** FSR strength index: 0 light, 1 medium, 2 strong. */
+        val PLAYER_UPSCALE_STRENGTH = intPreferencesKey("playerUpscaleStrength")
+        /** Playback quality preference: auto (highest decodable) / original (force source). */
+        val PLAYER_QUALITY_MODE = stringPreferencesKey("playerQualityMode")
+        /** Last Library tab the user was on: hikari / trackers. */
+        val LIBRARY_TAB = stringPreferencesKey("libraryTab")
         val TELEGRAM_DONT_SHOW = booleanPreferencesKey("telegramDontShow")
         val COMMUNITY_SEEN_VERSION = stringPreferencesKey("communitySeenVersion")
         /** The app version "Don't show this again" was ticked on — the tick
@@ -3083,6 +3097,83 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
         write("NUVIO_AUTO_UPDATE_AT") { it[K.NUVIO_AUTO_UPDATE_AT] = at }
     }
 
+    /** Last silent Aniyomi/Mihon extension auto-update pass, epoch millis (0 = never). */
+    suspend fun aniyomiAutoUpdateAt(): Long = store.data.first()[K.ANIYOMI_AUTO_UPDATE_AT] ?: 0L
+
+    suspend fun setAniyomiAutoUpdateAt(at: Long) {
+        write("ANIYOMI_AUTO_UPDATE_AT") { it[K.ANIYOMI_AUTO_UPDATE_AT] = at }
+    }
+
+    // ---- Extension auto-update master switch ----
+
+    /** ON by default: the silent CS3/Nuvio updaters have always run, and the
+     *  toggle exists so a user can stop them (see AutoUpdateExtensions). */
+    fun autoUpdateExtensionsFlow(): Flow<Boolean> =
+        store.data.map { it[K.AUTO_UPDATE_EXTENSIONS] ?: true }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun autoUpdateExtensions(): Boolean = autoUpdateExtensionsFlow().first()
+
+    suspend fun setAutoUpdateExtensions(on: Boolean) {
+        write("AUTO_UPDATE_EXTENSIONS") { it[K.AUTO_UPDATE_EXTENSIONS] = on }
+    }
+
+    fun autoUpdateWifiOnlyFlow(): Flow<Boolean> =
+        store.data.map { it[K.AUTO_UPDATE_WIFI_ONLY] ?: false }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun autoUpdateWifiOnly(): Boolean = autoUpdateWifiOnlyFlow().first()
+
+    suspend fun setAutoUpdateWifiOnly(on: Boolean) {
+        write("AUTO_UPDATE_WIFI_ONLY") { it[K.AUTO_UPDATE_WIFI_ONLY] = on }
+    }
+
+    // ---- Player upscaling & quality ----
+
+    /** FSR upscaling mode key: off / auto / always. */
+    fun playerUpscaleModeFlow(): Flow<String> =
+        store.data.map { it[K.PLAYER_UPSCALE_MODE] ?: "auto" }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun playerUpscaleMode(): String = playerUpscaleModeFlow().first()
+
+    suspend fun setPlayerUpscaleMode(mode: String) {
+        write("PLAYER_UPSCALE_MODE") { it[K.PLAYER_UPSCALE_MODE] = mode }
+    }
+
+    /** FSR strength: 0 light, 1 medium, 2 strong. */
+    fun playerUpscaleStrengthFlow(): Flow<Int> =
+        store.data.map { (it[K.PLAYER_UPSCALE_STRENGTH] ?: 1).coerceIn(0, 2) }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun playerUpscaleStrength(): Int = playerUpscaleStrengthFlow().first()
+
+    suspend fun setPlayerUpscaleStrength(index: Int) {
+        write("PLAYER_UPSCALE_STRENGTH") { it[K.PLAYER_UPSCALE_STRENGTH] = index.coerceIn(0, 2) }
+    }
+
+    /** Playback quality: "auto" (cap to what the device decodes) or "original". */
+    fun playerQualityModeFlow(): Flow<String> =
+        store.data.map { it[K.PLAYER_QUALITY_MODE] ?: "auto" }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun playerQualityMode(): String = playerQualityModeFlow().first()
+
+    suspend fun setPlayerQualityMode(mode: String) {
+        write("PLAYER_QUALITY_MODE") { it[K.PLAYER_QUALITY_MODE] = mode }
+    }
+
+    // ---- Library tabs ----
+
+    /** "hikari" (local saves) or "trackers" (connected tracker shelves). */
+    fun libraryTabFlow(): Flow<String> =
+        store.data.map { it[K.LIBRARY_TAB] ?: "hikari" }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun setLibraryTab(tab: String) {
+        val clean = if (tab == "trackers") "trackers" else "hikari"
+        write("LIBRARY_TAB") { it[K.LIBRARY_TAB] = clean }
+    }
     // ---- Per-extension auto-translate (WebView pages → English) ----
 
     /** Provider ids whose web pages are always translated to English. */

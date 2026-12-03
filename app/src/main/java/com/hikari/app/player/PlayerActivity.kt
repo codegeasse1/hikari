@@ -375,6 +375,18 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
             maybeEscapeSoftwareDecode()
+            // FSR is the first thing to go when the GPU cannot keep the
+            // framerate: 75 dropped frames with upscaling on is the signal, and
+            // the rest of this session plays plain. The source quality is left
+            // untouched — smoothness first, but never a hidden resolution cut.
+            if (dropCount >= 75 && !upscaleAutoDisabled && upscaleMode != FsrMode.OFF) {
+                upscaleAutoDisabled = true
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "upscaling auto-disabled after $dropCount dropped frames — plain scaling for this session",
+                )
+                applyVideoEnhance(force = true)
+            }
         }
 
         override fun onVideoDecoderInitialized(
@@ -3008,6 +3020,13 @@ class PlayerActivity : ComponentActivity() {
             enhancePresetKey = sanitizeEnhanceKey(
                 runCatching { store.enhancePreset() }.getOrNull()
             )
+            upscaleMode = FsrMode.fromKey(
+                runCatching { store.playerUpscaleMode() }.getOrNull()
+            )
+            upscaleStrength = FsrStrength.fromIndex(
+                runCatching { store.playerUpscaleStrength() }.getOrDefault(1)
+            )
+            qualityMode = runCatching { store.playerQualityMode() }.getOrNull() ?: "auto"
             // A device that once refused the effects pipeline is remembered, so
             // the player never arms it again (arming on such a device failed
             // every play, not just the one where a preset was picked).
@@ -3024,6 +3043,7 @@ class PlayerActivity : ComponentActivity() {
                 enhanceUnsupported = true
                 com.hikari.app.data.Logs.log("Player", "Shield TV detected — starting with video effects off")
             }
+            applyQualityMode()
             applyVideoEnhance(force = true)
         }
         // Brightness/volume swipes. Read with the other player preferences; ON
@@ -6276,6 +6296,21 @@ class PlayerActivity : ComponentActivity() {
     private var previewTask: Runnable? = null
     private var appliedEnhanceKey: String? = null
     private var appliedEnhanceHdr: Boolean? = null
+    /** Signature of the exact effect list on screen (key + SDR/HDR + upscale
+     *  target), so a colour/upscale change is applied once, not every frame. */
+    private var appliedEnhanceSig: String? = null
+    /** FSR upscaling choice for this session (Settings → Player → Video enhance). */
+    private var upscaleMode = FsrMode.AUTO
+    private var upscaleStrength = FsrStrength.MEDIUM
+    /** Set once a framerate collapse is measured with upscaling on: the rest of
+     *  this session drops back to plain (up)caling so the video stays smooth. */
+    private var upscaleAutoDisabled = false
+    /** "auto" caps adaptive selection to the device's hardware decode ceiling;
+     *  "original" plays the source exactly as sent. */
+    private var qualityMode = "auto"
+    /** The current video's real size, known once tracks change. */
+    private var currentVideoW = 0
+    private var currentVideoH = 0
     /** The episode actually playing, which an in-player switch moves forward.
      *  [currentEpisode] only ever knows the launch intent, so everything
      *  episode-scoped (subtitles, stats, next/previous) reads this instead —
@@ -6328,6 +6363,9 @@ class PlayerActivity : ComponentActivity() {
     /** Menu key for the "Create custom preset" row (see [showEnhanceMenu]). */
     private val ENHANCE_CREATE_KEY = "__create_custom__"
 
+    /** Menu key for the "Upscaling" row (see [showEnhanceMenu] / [showUpscaleMenu]). */
+    private val ENHANCE_UPSCALE_KEY = "__upscale__"
+
     /** One slider row of the custom-preset editor. */
     private class EnhanceSlider(
         val title: String,
@@ -6362,9 +6400,73 @@ class PlayerActivity : ComponentActivity() {
      * death on single-use signed links). One always-on no-op pass is cheaper
      * than a single rebuild.
      */
-    private fun effectiveEnhanceEffects(key: String, hdr: Boolean): List<Effect> {
-        if (!enhanceIsNatural(key)) return enhanceEffects(key, hdr)
-        return listOf(HslAdjustment.Builder().build())
+    private fun effectiveEnhanceEffects(key: String, hdr: Boolean): List<Effect> =
+        effectiveEnhanceEffects(key, hdr, fsrConfig())
+
+    private fun effectiveEnhanceEffects(
+        key: String,
+        hdr: Boolean,
+        fsr: FsrConfig?,
+    ): List<Effect> {
+        val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr)
+        else listOf(HslAdjustment.Builder().build())
+        return if (fsr != null) base + FsrUpscaler(fsr) else base
+    }
+
+    /** The upscale request for the picture on screen, or null when the feature
+     *  is off / unsafe on this device right now.
+     *
+     *  Auto only enlarges a source that is smaller than the display's short
+     *  side; Always doubles up to 4K. Both stop at 4K (there is nothing above
+     *  it to fill), skip 4K+ sources entirely, and stand down on battery saver,
+     *  severe thermal throttling, an unsupported effects pipeline, or after the
+     *  dropped-frame watchdog has already fired this session. */
+    private fun fsrConfig(): FsrConfig? {
+        if (upscaleMode == FsrMode.OFF || upscaleAutoDisabled) return null
+        if (enhanceUnsupported || batterySaverOn) return null
+        val w = currentVideoW
+        val h = currentVideoH
+        if (w <= 0 || h <= 0) return null
+        // Never stack a GPU pass on an already-4K picture.
+        if (h >= 2160) return null
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val thermal = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
+            if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) return null
+        }
+        val dm = resources.displayMetrics
+        val screenShort = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
+        val targetH = when (upscaleMode) {
+            FsrMode.OFF -> return null
+            FsrMode.AUTO -> {
+                if (h >= screenShort) h else minOf(2160, maxOf(h * 2, screenShort))
+            }
+            FsrMode.ALWAYS -> minOf(2160, maxOf(h * 2, screenShort))
+        }.coerceAtLeast(h)
+        if (targetH <= 0) return null
+        val targetW = ((w.toLong() * targetH) / h).toInt().coerceAtLeast(w)
+        // Even dimensions keep every decoder/encoder path happy.
+        val evenW = if (targetW % 2 == 0) targetW else targetW + 1
+        val evenH = if (targetH % 2 == 0) targetH else targetH + 1
+        return FsrConfig(evenW, evenH, upscaleStrength)
+    }
+
+    /** Applies the Auto/Force-original quality rule to the live player. Safe to
+     *  call repeatedly; it only touches the adaptive selection constraints. */
+    private fun applyQualityMode() {
+        val p = player ?: return
+        if (compatDownshift) return
+        val b = p.trackSelectionParameters.buildUpon()
+        if (qualityMode == "original") {
+            b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            b.setMaxVideoBitrate(Int.MAX_VALUE)
+        } else {
+            val cap = DeviceDecode.hardwareCapability()
+            if (cap != null) b.setMaxVideoSize(cap.maxWidth, cap.maxHeight)
+            else b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            b.setMaxVideoBitrate(Int.MAX_VALUE)
+        }
+        runCatching { p.trackSelectionParameters = b.build() }
     }
 
     /** True when the key means "no grading": Natural, or a custom preset with
@@ -6398,13 +6500,16 @@ class PlayerActivity : ComponentActivity() {
         if (batterySaverOn && !force) return
         val key = enhancePresetKey
         val hdr = isCurrentVideoHdr()
-        if (!force && key == appliedEnhanceKey && hdr == appliedEnhanceHdr) return
+        val fsr = fsrConfig()
+        val sig = "$key|$hdr|${fsr?.targetWidth}x${fsr?.targetHeight}|${fsr?.strength?.key}"
+        if (!force && sig == appliedEnhanceSig) return
+        appliedEnhanceSig = sig
         appliedEnhanceKey = key
         appliedEnhanceHdr = hdr
         // Nothing to apply and no pipeline to apply it to: skip the call
         // entirely, so Natural can never drag an unused GL pass into playback.
-        if (enhanceIsNatural(key) && !videoSinkArmed) return
-        runCatching { p.setVideoEffects(effectiveEnhanceEffects(key, hdr)) }
+        if (enhanceIsNatural(key) && fsr == null && !videoSinkArmed) return
+        runCatching { p.setVideoEffects(effectiveEnhanceEffects(key, hdr, fsr)) }
             .onFailure {
                 enhanceUnsupported = true
                 com.hikari.app.data.Logs.logError("Player", "video effects unavailable", it)
@@ -6521,6 +6626,7 @@ class PlayerActivity : ComponentActivity() {
         }
         appliedEnhanceKey = null
         appliedEnhanceHdr = null
+        appliedEnhanceSig = null
         noSubsRetry = false
         silentEffectsRebuild = true
         try {
@@ -6559,6 +6665,14 @@ class PlayerActivity : ComponentActivity() {
                 selected = c.key() == current,
             )
         }
+        keys += ENHANCE_UPSCALE_KEY
+        options += GlassOption(
+            label = I18n.t("Upscaling"),
+            sub = upscaleSummary(),
+            iconRes = R.drawable.ic_enhance,
+            marker = RowMarker.ICON,
+            chevron = true,
+        )
         keys += ENHANCE_CREATE_KEY
         options += GlassOption(
             label = I18n.t("Create custom preset"),
@@ -6584,6 +6698,10 @@ class PlayerActivity : ComponentActivity() {
             iconRes = R.drawable.ic_enhance,
         ) { which ->
             val key = keys.getOrNull(which) ?: return@showGlassMenu
+            if (key == ENHANCE_UPSCALE_KEY) {
+                showUpscaleMenu()
+                return@showGlassMenu
+            }
             if (key == ENHANCE_CREATE_KEY) {
                 showCustomEnhanceEditor(null)
                 return@showGlassMenu
@@ -6597,6 +6715,91 @@ class PlayerActivity : ComponentActivity() {
                 return@showGlassMenu
             }
             setEnhancePreset(EnhancePreset.fromKey(key))
+        }
+    }
+
+    /** One-line description of the active upscale choice, used in the menu. */
+    private fun upscaleSummary(): String {
+        val mode = when (upscaleMode) {
+            FsrMode.OFF -> I18n.t("Off")
+            FsrMode.AUTO -> I18n.t("FSR Auto")
+            FsrMode.ALWAYS -> I18n.t("FSR Always")
+        }
+        val suffix = if (upscaleMode == FsrMode.OFF) "" else " · " + I18n.t(upscaleStrength.label)
+        val disabled = if (upscaleAutoDisabled) " · " + I18n.t("auto-off (dropped frames)") else ""
+        return mode + suffix + disabled
+    }
+
+    /**
+     * The Upscaling submenu: mode (Off / FSR Auto / FSR Always) and strength.
+     * Changes apply to the picture immediately — the same effect-list swap the
+     * colour presets use, no player rebuild and no server re-resolve.
+     */
+    private fun showUpscaleMenu() {
+        val modes = listOf(FsrMode.OFF, FsrMode.AUTO, FsrMode.ALWAYS)
+        val keys = ArrayList<String>()
+        val options = ArrayList<GlassOption>()
+        for (m in modes) {
+            keys += "mode:${m.key}"
+            options += GlassOption(
+                label = when (m) {
+                    FsrMode.OFF -> I18n.t("Off")
+                    FsrMode.AUTO -> I18n.t("FSR — Auto")
+                    FsrMode.ALWAYS -> I18n.t("FSR — Always")
+                },
+                sub = when (m) {
+                    FsrMode.OFF -> I18n.t("No upscaling or sharpening")
+                    FsrMode.AUTO -> I18n.t("Upscale only when the source is below your screen resolution")
+                    FsrMode.ALWAYS -> I18n.t("Upscale every video below 4K")
+                },
+                iconRes = R.drawable.ic_enhance,
+                marker = RowMarker.ICON,
+                selected = upscaleMode == m,
+            )
+        }
+        for (s in FsrStrength.entries) {
+            keys += "strength:${s.key}"
+            options += GlassOption(
+                label = I18n.t("Strength: %s").replace("%s", I18n.t(s.label)),
+                sub = I18n.t("Sharpening amount"),
+                iconRes = R.drawable.ic_enhance,
+                marker = RowMarker.ICON,
+                selected = upscaleStrength == s,
+            )
+        }
+        showGlassMenu(
+            I18n.t("Upscaling"),
+            options,
+            hint = if (upscaleAutoDisabled) {
+                I18n.t("Turned off for this session after dropped frames — reopen the video to try again.")
+            } else {
+                I18n.t("GPU upscale + sharpen of the decoded picture. Light load; it sharpens edges, it cannot invent true 4K detail.")
+            },
+            iconRes = R.drawable.ic_enhance,
+        ) { which ->
+            val key = keys.getOrNull(which) ?: return@showGlassMenu
+            val store = (applicationContext as HikariApp).store
+            when {
+                key.startsWith("mode:") -> {
+                    upscaleMode = FsrMode.fromKey(key.substringAfter("mode:"))
+                    upscaleAutoDisabled = false
+                    lifecycleScope.launch {
+                        runCatching { store.setPlayerUpscaleMode(upscaleMode.key) }
+                    }
+                }
+                key.startsWith("strength:") -> {
+                    upscaleStrength = FsrStrength.fromKey(key.substringAfter("strength:"))
+                    lifecycleScope.launch {
+                        runCatching { store.setPlayerUpscaleStrength(upscaleStrength.ordinal) }
+                    }
+                }
+            }
+            applyVideoEnhance(force = true)
+            Toast.makeText(
+                this,
+                I18n.t("Upscaling: %s").replace("%s", upscaleSummary()),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -15823,6 +16026,10 @@ class PlayerActivity : ComponentActivity() {
         // A new source restarts the drop tally (see [dropWatcher]).
         dropCount = 0
         lastLoggedDrops = 0
+        // …and its own size/upscale budget until tracks report the new one.
+        currentVideoW = 0
+        currentVideoH = 0
+        upscaleAutoDisabled = false
         // ...and earns its own shift-to-Best prompt booking (see
         // [maybePromptDecoderShift]): a No on the last server must not mute
         // the next one.
@@ -16015,6 +16222,11 @@ class PlayerActivity : ComponentActivity() {
             // than via PlayerView XML attrs, which this media3 version lacks.
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            // Frame pacing: let the surface switch to the video's own refresh
+            // rate when the platform can do it seamlessly, so 24/25/30/60 fps
+            // content stops juddering on a 120 Hz panel. media3's default, made
+            // explicit here because smoothness is a stated player guarantee.
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
         this.player = player
         lastPlayedUrl = src.url
@@ -16063,6 +16275,11 @@ class PlayerActivity : ComponentActivity() {
             trackSel.setMaxVideoBitrate(1_200_000)
         }
         player.trackSelectionParameters = trackSel.build()
+        // Auto quality: cap adaptive selection to the hardware decode ceiling
+        // (Force original keeps the source untouched). Done again from the
+        // preference load and on every track change, so the saved choice is
+        // honoured even when it lands after the player was built.
+        applyQualityMode()
         player.addListener(listener)
         player.addListener(aiDubListener)
         // A dub that is running (or was running when the app was left) goes on with this player.
@@ -17187,6 +17404,37 @@ class PlayerActivity : ComponentActivity() {
                 )
             )
         }
+        for (m in listOf(FsrMode.OFF, FsrMode.AUTO, FsrMode.ALWAYS)) {
+            testingEnhanceKeys.add("__up_mode__:${m.key}")
+            enhance.add(
+                TOption(
+                    label = I18n.t("Upscaling: %s").replace(
+                        "%s",
+                        when (m) {
+                            FsrMode.OFF -> I18n.t("Off")
+                            FsrMode.AUTO -> I18n.t("FSR Auto")
+                            FsrMode.ALWAYS -> I18n.t("FSR Always")
+                        },
+                    ),
+                    sub = null,
+                    badge = null,
+                    selected = upscaleMode == m,
+                    key = enhance.size,
+                )
+            )
+        }
+        for (s in FsrStrength.entries) {
+            testingEnhanceKeys.add("__up_strength__:${s.key}")
+            enhance.add(
+                TOption(
+                    label = I18n.t("Upscale strength: %s").replace("%s", I18n.t(s.label)),
+                    sub = null,
+                    badge = null,
+                    selected = upscaleStrength == s,
+                    key = enhance.size,
+                )
+            )
+        }
         enhance.add(
             TOption(
                 label = I18n.t("Create custom preset"),
@@ -17568,7 +17816,26 @@ class PlayerActivity : ComponentActivity() {
                 showCustomEnhanceEditor(null)
             } else {
                 testingEnhanceKeys.getOrNull(key)?.let { ekey ->
-                    if (CustomEnhancePreset.isCustomKey(ekey)) {
+                    if (ekey.startsWith("__up_mode__:")) {
+                        upscaleMode = FsrMode.fromKey(ekey.substringAfter("__up_mode__:"))
+                        upscaleAutoDisabled = false
+                        lifecycleScope.launch {
+                            runCatching {
+                                (applicationContext as HikariApp).store
+                                    .setPlayerUpscaleMode(upscaleMode.key)
+                            }
+                        }
+                        applyVideoEnhance(force = true)
+                    } else if (ekey.startsWith("__up_strength__:")) {
+                        upscaleStrength = FsrStrength.fromKey(ekey.substringAfter("__up_strength__:"))
+                        lifecycleScope.launch {
+                            runCatching {
+                                (applicationContext as HikariApp).store
+                                    .setPlayerUpscaleStrength(upscaleStrength.ordinal)
+                            }
+                        }
+                        applyVideoEnhance(force = true)
+                    } else if (CustomEnhancePreset.isCustomKey(ekey)) {
                         if (ekey == enhancePresetKey) {
                             showCustomEnhanceEditor(customEnhanceList.firstOrNull { it.key() == ekey })
                         } else {
@@ -17933,6 +18200,7 @@ class PlayerActivity : ComponentActivity() {
             enhanceUnsupported = true
             appliedEnhanceKey = null
             appliedEnhanceHdr = null
+            appliedEnhanceSig = null
             com.hikari.app.data.Logs.log(
                 "Player",
                 "FAILSAFE: no picture with effects armed — disarming pipeline and replaying same server",
@@ -19207,6 +19475,8 @@ class PlayerActivity : ComponentActivity() {
      *  from the tracks callback. */
     private fun onKnownVideoSize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
+        currentVideoW = width
+        currentVideoH = height
         // Quality badge: the rendered video's height (updates per server,
         // since a different source can be a different resolution).
         val q = qualityBadgeFor(height)
@@ -19549,6 +19819,7 @@ class PlayerActivity : ComponentActivity() {
                 enhanceUnsupported = true
                 appliedEnhanceKey = null
                 appliedEnhanceHdr = null
+                appliedEnhanceSig = null
                 enhancePresetKey = EnhancePreset.NATURAL.key
                 com.hikari.app.data.Logs.logError(
                     "Player",
