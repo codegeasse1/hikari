@@ -102,12 +102,9 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
         if (tasks.isEmpty()) {
             item {
                 EmptyState(
-                    title = tr("No downloads yet"),
-                    subtitle = tr("Tap the Download button while watching a video to save it for " + "offline viewing inside Hikari, or into your phone's Downloads folder."),
+                    title = tr("No downloads yet"),                    subtitle = tr("Tap the Download button while watching a video to save it for " + "offline viewing inside Hikari, or into your phone's Downloads folder."),
                     actionLabel = tr("Browse"),
-                    action = { Routes.navigateTab(nav, Routes.HOME) },
-                    icon = Icons.Filled.Download,
-                    eyebrow = tr("Offline"),
+                    action = { Routes.navigateTab(nav, Routes.HOME) }
                 )
             }
         } else {

@@ -187,8 +187,8 @@ import com.hikari.app.ui.LoadingStyles
 import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumIconPill
-import com.hikari.app.ui.premium.PremiumMetaBlock
 import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumParallax
 import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.ui.premium.premiumStagger
 import com.hikari.app.ui.premium.rememberPremiumPalette
@@ -5004,7 +5004,9 @@ fun DetailScreen(
             }
             else -> {
                 LazyColumn(state = detailList, modifier = Modifier.fillMaxSize()) {
-                    item(key = "hero") { heroBlock() }
+                    item(key = "hero") {
+                        Box(Modifier.premiumParallax(detailList)) { heroBlock() }
+                    }
                     if (isTvLayout && detailIsSeries && episodePosterStyle) {
                         item(key = "tv-poster-episodes") {
                             Column(
@@ -5226,6 +5228,7 @@ fun DetailScreen(
                     }
                     if (!isTvLayout) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                     Column(
                         Modifier.padding(
                             start = 16.dp,
@@ -5331,6 +5334,7 @@ fun DetailScreen(
                             )
                         }
                         Spacer(Modifier.height(16.dp))
+                        }  // PremiumItem
                     }
                 }
                     }
@@ -5339,6 +5343,7 @@ fun DetailScreen(
                 val actionLabel = detailActionLabel
                 if (!isTvLayout) {
                 item {
+                    com.hikari.app.ui.premium.PremiumItem {
                     LaunchedEffect(Unit) {
                         if (!com.hikari.app.tv.TvMode.isTv) return@LaunchedEffect
                         delay(150L)
@@ -5468,19 +5473,23 @@ fun DetailScreen(
                             }
                         }
                     }
+                    }  // PremiumItem
                 }
                 }
                 if (isVegaPage && !isSeries && vegaMovieOptions.size > 1) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         VegaOptionPicker(
                             options = vegaMovieOptions.map { it.label },
                             selected = vegaMovieIndex.coerceIn(0, vegaMovieOptions.lastIndex),
                             onPick = { vm.setVegaMovie(it) },
                         )
+                        }  // PremiumItem
                     }
                 }
                 if (!isTvLayout) {
                 item {
+                    com.hikari.app.ui.premium.PremiumItem {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -5502,10 +5511,12 @@ fun DetailScreen(
                             active = false,
                         ) { markSheet = true }
                     }
+                    }  // PremiumItem
                 }
                 }
                 extras?.details?.let { det ->
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         if (isTvLayout) {
                             val detailRows = ArrayList<Pair<String, String>>(8)
                             det.status?.let { detailRows.add(tr("Status") to trStatus(it)) }
@@ -5546,6 +5557,7 @@ fun DetailScreen(
                                 onRatingClick = { ratingInfo = it },
                             )
                         }
+                        }  // PremiumItem
                     }
                 }
                 // Production companies / networks — one tap opens everything
@@ -5557,6 +5569,7 @@ fun DetailScreen(
                 // the row is skipped when the lookup found nothing.
                 if (!isTvLayout) extras?.companies?.takeIf { it.isNotEmpty() }?.let { companies ->
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ProductionRow(companies) { c ->
                             val spec = TmdbSpec(
                                 type = if (c.isNetwork) TmdbSourceType.NETWORK
@@ -5571,6 +5584,7 @@ fun DetailScreen(
                             )
                             Routes.safeNavigate(nav, Routes.tmdbGridSpec(spec.encode(), c.name))
                         }
+                        }  // PremiumItem
                     }
                 }
                 // Shelves still resolving with nothing to show yet: skeletons
@@ -5585,6 +5599,7 @@ fun DetailScreen(
                     val characters = extrasNow.castIsCharacters
                     if (isTvLayout) {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             val showAll = cast.size > 8
                             val visible = if (showAll) cast.take(8) else cast
                             Column(
@@ -5629,6 +5644,7 @@ fun DetailScreen(
                                     }
                                 }
                             }
+                            }  // PremiumItem
                         }
                         if (showFullCast) {
                             // The whole roster in a dialog grid — the TV
@@ -5681,6 +5697,7 @@ fun DetailScreen(
                         }
                     } else {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             CastRow(cast, characters = characters) { member ->
                                 // A character cell searches their ACTOR (the
                                 // searchable name); a cast cell searches the actor
@@ -5688,6 +5705,7 @@ fun DetailScreen(
                                 val query = if (characters) member.character ?: member.name else member.name
                                 Routes.safeNavigate(nav, Routes.searchQuery(query))
                             }
+                            }  // PremiumItem
                         }
                     }
                 }
@@ -5697,6 +5715,7 @@ fun DetailScreen(
                 extras?.trailers?.takeIf { it.isNotEmpty() }?.let { trailers ->
                     if (isTvLayout) {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -5726,9 +5745,11 @@ fun DetailScreen(
                                     }
                                 }
                             }
+                            }  // PremiumItem
                         }
                     } else {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             TrailerRow(trailers) { trailer ->
                                 openYouTubeVideo(
                                     context,
@@ -5736,6 +5757,7 @@ fun DetailScreen(
                                     (m?.title ?: title) + " — " + trailer.name
                                 )
                             }
+                            }  // PremiumItem
                         }
                     }
                 }
@@ -5761,6 +5783,7 @@ fun DetailScreen(
                 if (isSeries && !isTvLayout) {
                     if (isVegaPage && vegaPacks.size > 1) {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             // The picker's position is the LIST position; the
                             // provider's key is the pack's own index (blank
                             // entries are skipped when the list is built, so
@@ -5774,9 +5797,11 @@ fun DetailScreen(
                                 selected = packPos,
                                 onPick = { vm.setVegaPack(vegaPacks[it].index) },
                             )
+                            }  // PremiumItem
                         }
                     }
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -5941,6 +5966,7 @@ fun DetailScreen(
                                 }
                             }
                         }
+                        }  // PremiumItem
                     }
                     // Tracker-known state for this title (your status on the
                     // service + how far you watched/read) — nothing when the
@@ -5973,6 +5999,7 @@ fun DetailScreen(
                     }
                     if (sortedEps.isEmpty()) {
                         item {
+                            com.hikari.app.ui.premium.PremiumItem {
                             if (episodesLoading || !episodesLoaded) {
                                 Row(
                                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -6014,6 +6041,7 @@ fun DetailScreen(
                                     }
                                 }
                             }
+                            }  // PremiumItem
                         }
                     } else {
                         // Providers that stamp the same poster on every
@@ -6110,6 +6138,7 @@ fun DetailScreen(
                 }
                 if (isIptvPage && iptvSiblings.isNotEmpty()) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ShelfRow(
                             heading = tr("More from this playlist"),
                             shelf = iptvSiblings,
@@ -6122,10 +6151,12 @@ fun DetailScreen(
                                 Routes.safeNavigate(nav, Routes.searchQuery(it.title))
                             },
                         )
+                        }  // PremiumItem
                     }
                 }
                 extras?.collection?.takeIf { it.items.isNotEmpty() }?.let { coll ->
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ShelfRow(
                             heading = coll.name.ifBlank { tr("Collection") },
                             shelf = coll.items,
@@ -6138,10 +6169,12 @@ fun DetailScreen(
                                 Routes.safeNavigate(nav, Routes.searchQuery(it.title))
                             },
                         )
+                        }  // PremiumItem
                     }
                 }
                 if (related.isNotEmpty()) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ShelfRow(
                             heading = if (relatedFromPlugin) tr("Recommended") else tr("Related"),
                             shelf = related,
@@ -6157,10 +6190,12 @@ fun DetailScreen(
                                 Routes.safeNavigate(nav, Routes.searchQuery(it.title))
                             },
                         )
+                        }  // PremiumItem
                     }
                 }
                 if (similar.isNotEmpty()) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ShelfRow(
                             heading = tr("Similar"),
                             shelf = similar,
@@ -6174,10 +6209,12 @@ fun DetailScreen(
                                 Routes.safeNavigate(nav, Routes.searchQuery(it.title))
                             },
                         )
+                        }  // PremiumItem
                     }
                 }
                 if (recommended.isNotEmpty()) {
                     item {
+                        com.hikari.app.ui.premium.PremiumItem {
                         ShelfRow(
                             heading = tr("Recommended"),
                             shelf = recommended,
@@ -6191,6 +6228,7 @@ fun DetailScreen(
                                 Routes.safeNavigate(nav, Routes.searchQuery(it.title))
                             },
                         )
+                        }  // PremiumItem
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -6200,13 +6238,21 @@ fun DetailScreen(
     }
 
     if (!isTvLayout && isPremiumUi()) {
-        if (headerProgress > 0.52f) {
-            val palTop = rememberPremiumPalette()
+        // Opaque (the old translucent sheet let the page text show through the
+        // bar) and animated in/out instead of popping at the scroll threshold.
+        val palTop = rememberPremiumPalette()
+        androidx.compose.animation.AnimatedVisibility(
+            visible = headerProgress > 0.52f,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(280)) { -it / 3 },
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { -it / 3 },
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(palTop.sheetBrush)
+                    .background(if (palTop.canvas.alpha >= 0.99f) palTop.canvas else Color(0xFF07080D))
             ) {
                 Box(
                     Modifier
@@ -8307,52 +8353,6 @@ private fun DetailsBlock(
     if ((hideHeadline || stats.isEmpty()) && meta.isEmpty() && ratings.isEmpty() && (hideHeadline || cert == null) &&
         d.director.isNullOrBlank() && d.writers.isEmpty()
     ) return
-
-    // Premium: collapse the six stacked grey lines into one headline row and
-    // one quiet second row, so the page reads as a poster plus two facts
-    // instead of a spec sheet. Normal UI keeps the original block verbatim.
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-        val headline = buildList {
-            if (!hideHeadline) {
-                addAll(stats)
-                if (cert != null) add(cert)
-            }
-        }.joinToString("  ·  ")
-        val secondary = buildList {
-            addAll(meta)
-            d.releaseDate?.takeIf { it.isNotBlank() }?.let {
-                add(formatReleaseDate(it))
-            }
-            if (!d.director.isNullOrBlank()) add(d.director)
-        }.joinToString("  ·  ")
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-            PremiumMetaBlock(
-                headline = headline.ifBlank { null },
-                secondary = secondary.ifBlank { null },
-            )
-            if (ratings.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
-                }
-            }
-            if (d.writers.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    tr("Writers") + "  ·  " + d.writers.joinToString(", "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        return
-    }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
         if (!hideHeadline && (stats.isNotEmpty() || cert != null)) {

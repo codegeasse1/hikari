@@ -178,6 +178,7 @@ import com.hikari.app.ui.premium.PremiumIconPill
 import com.hikari.app.ui.premium.PremiumSectionHeader
 import com.hikari.app.ui.premium.PremiumSubPageHeader
 import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumParallax
 import com.hikari.app.ui.premium.premiumAppear
 import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.ui.premium.premiumSheetEnter
@@ -984,7 +985,7 @@ fun HomeScreen(nav: NavHostController) {
                 // Immersive 2 owns the top of the screen: the art bleeds to
                 // the top edge with the header floating over it (reference
                 // style). Every other banner keeps the header above the art.
-                val immersive2Full = !tvHome && !premHome &&
+                val immersive2Full = !tvHome &&
                     heroConfig.style == com.hikari.app.ui.components.HeroStyles.IMMERSIVE2 &&
                     featured.isNotEmpty()
                 if (immersive2Full) {
@@ -1028,7 +1029,8 @@ fun HomeScreen(nav: NavHostController) {
                                 }
                             },
                             config = heroConfig,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .premiumParallax(feedState),
                         )
                         HomeHeader(
                             selected = headerSelection,
@@ -2601,16 +2603,16 @@ internal fun ProviderPickerSheet(
                     else GridCells.Fixed(1),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    // The footer is in flow now, so the grid only needs a
-                    // small breath above it, not clearance for floating pills.
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    // Bottom clearance for the floating pills below: the last
+                    // row scrolls fully clear of them, like a footer pad.
+                    contentPadding = PaddingValues(bottom = 84.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = true)
+                        .weight(1f, fill = false)
                         .heightIn(min = 60.dp, max = 560.dp),
                 ) {
                 if (shownCollections.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (!premSheet) item(span = { GridItemSpan(maxLineSpan) }) {
                         PickerSectionLabel(tr("Personal catalogues"))
                     }
                     item(key = "personal-catalogues", span = { GridItemSpan(maxLineSpan) }) {
@@ -2696,7 +2698,7 @@ internal fun ProviderPickerSheet(
                     }
                 }
                 if (connectedTrackers.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { PickerSectionLabel(tr("Trackers")) }
+                    if (!premSheet) item(span = { GridItemSpan(maxLineSpan) }) { PickerSectionLabel(tr("Trackers")) }
                     item(key = "trackers-parent", span = { GridItemSpan(maxLineSpan) }) {
                         PickerRow(label = tr("Trackers"), isSelected = false, multi = false, leadingIcon = Icons.Filled.List,
                             supporting = I18n.t("%s connected").replace("%s", connectedTrackers.size.toString()),
@@ -2736,6 +2738,7 @@ internal fun ProviderPickerSheet(
                         val mkey = member.config.id
                         val mticked = mkey in working
                         TvProviderCard(
+                            modifier = if (premSheet) Modifier.premiumAppear() else Modifier,
                             name = if (pack.cross) pack.memberEngine(i).ifBlank { pack.memberLabel(i) } else pack.memberLabel(i),
                             supporting = listOf(
                                 member.config.type.groupLabel,
@@ -2804,6 +2807,7 @@ internal fun ProviderPickerSheet(
                         repoLabels[pack.primary.config.id]?.takeIf { it.isNotBlank() }?.let { "($it)" }
                     } else null
                     TvProviderCard(
+                        modifier = if (premSheet) Modifier.premiumAppear() else Modifier,
                         name = pack.label,
                         supporting = when {
                             streamOnly -> I18n.t("%s addon · browses TMDB").replace(
@@ -2906,13 +2910,26 @@ internal fun ProviderPickerSheet(
                     }
                 }
                 }
-                // Footer lives in the sheet's own flow. It used to float over
-                // the last provider row, so the grid scrolled underneath the
-                // Close pill and the final extension was hard to tap.
+                } // Column: the grid's own height ends here
+                if (premSheet && pal != null) {
+                    // Fade the list out under the buttons so nothing ever
+                    // collides with Close / Done.
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(104.dp)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(Color.Transparent, pal.sheetBottom.copy(alpha = 0.97f))
+                                )
+                            )
+                    )
+                }
                 Row(
                     Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 20.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2981,8 +2998,7 @@ internal fun ProviderPickerSheet(
                         }
                     }
                 }
-            } // Column
-        } // Box
+            } // Box
         } // Surface
     } // Dialog
 }
@@ -3045,6 +3061,32 @@ private fun FilterChipLine(label: String, selected: Boolean, onClick: () -> Unit
 /** An all-caps section heading inside the picker ("Collections", "Providers"). */
 @Composable
 private fun PickerSectionLabel(text: String) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        Row(
+            Modifier.padding(top = 18.dp, bottom = 2.dp, start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(pal.accentStart, pal.accentEnd)
+                        )
+                    )
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text.uppercase(),
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
@@ -3159,14 +3201,33 @@ private fun PickerRow(
 ) {
     val latestClick by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onLongClick)
-    Column(Modifier.fillMaxWidth()) {
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = rememberPremiumPalette()
+    val rowShape = RoundedCornerShape(if (prem) 20.dp else 10.dp)
+    Column(Modifier.fillMaxWidth().then(if (prem) Modifier.premiumAppear() else Modifier)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                    else Color.Transparent
+                .then(if (prem) Modifier.premiumPressScale() else Modifier)
+                .clip(rowShape)
+                .then(
+                    if (prem) {
+                        Modifier
+                            .background(pal.cardBrush)
+                            .background(
+                                if (isSelected) pal.accentStart.copy(alpha = 0.14f) else Color.Transparent
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) pal.accentStart.copy(alpha = 0.75f) else pal.rimBottom,
+                                rowShape,
+                            )
+                    } else {
+                        Modifier.background(
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            else Color.Transparent
+                        )
+                    }
                 )
                 .then(
                     if (onLongClick == null) Modifier.clickable(onClick = onClick)
@@ -3188,7 +3249,7 @@ private fun PickerRow(
                             holdOrTap({ latestHold?.invoke() }, { latestClick() })
                         }
                 )
-                .padding(horizontal = 10.dp, vertical = 13.dp),
+                .padding(horizontal = if (prem) 14.dp else 10.dp, vertical = if (prem) 14.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (flagCode != null) {
@@ -3196,19 +3257,39 @@ private fun PickerRow(
                 Spacer(Modifier.width(10.dp))
             }
             if (leadingIcon != null) {
-                Icon(
-                    leadingIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(10.dp))
+                if (prem) {
+                    val tile = RoundedCornerShape(14.dp)
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(tile)
+                            .background(pal.elevatedBrush)
+                            .border(1.dp, pal.rimBrush, tile),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            leadingIcon,
+                            contentDescription = null,
+                            tint = pal.accentStart,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                } else {
+                    Icon(
+                        leadingIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    style = if (prem) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.Bold else if (prem) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -3310,7 +3391,7 @@ private fun PickerRow(
                 }
             }
         }
-        if (showDivider) {
+        if (showDivider && !prem) {
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 modifier = Modifier.padding(start = if (leadingIcon != null) 38.dp else 10.dp),
@@ -3498,101 +3579,136 @@ private fun HomeHeader(
     val prem = isPremiumUi() && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
-        val fg = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface
-        val muted = if (overlay) Color.White.copy(alpha = 0.62f)
-        else MaterialTheme.colorScheme.onSurfaceVariant
+        val fg = if (overlay) Color.White else accent
+        val pillBgOverlay = Color.Black.copy(alpha = 0.48f)
+        val pillBorderOverlay = Color.White.copy(alpha = 0.24f)
         Column(
             modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PremiumIconPill(
                     icon = Icons.Filled.Menu,
-                    contentDescription = "Open music",
+                    contentDescription = "Select provider",
                     onClick = { com.hikari.app.music.MusicMode.drawerOpen = true },
-                    size = 38.dp,
+                    size = 40.dp,
                     tint = fg,
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .then(
-                            if (onPickProvider != null) {
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onPickProvider)
-                                    .padding(vertical = 2.dp)
-                            } else Modifier
-                        )
-                ) {
-                    com.hikari.app.ui.premium.PremiumEyebrow(
-                        text = tr("Watching from"),
-                        color = muted,
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("Hikari"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.5).sp,
+                        color = if (overlay) Color.White else accent,
+                        maxLines = 1,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            providerLabel ?: tr("All providers"),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = com.hikari.app.ui.premium.PremiumDisplayFamily,
-                                fontSize = 21.sp,
-                                letterSpacing = (-0.2).sp,
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (onPickProvider != null) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.Filled.ExpandMore,
-                                contentDescription = tr("Select provider"),
-                                modifier = Modifier.size(17.dp),
-                                tint = pal.accentStart,
-                            )
-                        }
-                    }
+                    Text(
+                        tr("Every stream, one place."),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (overlay) Color.White.copy(alpha = 0.80f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 PremiumIconPill(
                     icon = Icons.Filled.Search,
                     contentDescription = tr("Search"),
                     onClick = onSearch,
-                    size = 38.dp,
+                    size = 40.dp,
                     tint = fg,
                 )
+                selected?.let { pid ->
+                    val translateOn = com.hikari.app.data.Translator.isOn(pid)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (translateOn) Modifier.background(pal.accentBrush)
+                                else if (overlay) Modifier
+                                    .background(pillBgOverlay)
+                                    .border(1.dp, pillBorderOverlay, CircleShape)
+                                else Modifier
+                                    .background(pal.pillBg)
+                                    .border(1.dp, pal.pillBorder, CircleShape)
+                            )
+                            .premiumPressScale()
+                            .clickable(onClick = onTranslate),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            tr("A\u3042"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                translateOn -> pal.onAccent
+                                overlay -> Color.White
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    PremiumIconPill(
+                        icon = Icons.Filled.Public,
+                        contentDescription = tr("Open this extension's site in a web view"),
+                        onClick = onVerify,
+                        size = 40.dp,
+                        tint = fg,
+                    )
+                }
                 onSettings?.let { open ->
-                    Spacer(Modifier.width(6.dp))
                     PremiumIconPill(
                         icon = Icons.Filled.Settings,
                         contentDescription = tr("Settings"),
                         onClick = open,
-                        size = 38.dp,
+                        size = 40.dp,
                         tint = fg,
                     )
                 }
             }
-            selected?.let { pid ->
-                val translateOn = com.hikari.app.data.Translator.isOn(pid)
+            if (onPickProvider != null && !providerLabel.isNullOrBlank()) {
                 Row(
-                    Modifier.padding(start = 50.dp, top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (overlay) SolidColor(pillBgOverlay) else pal.elevatedBrush)
+                        .border(
+                            1.dp,
+                            if (overlay) pillBorderOverlay else pal.accentRim,
+                            RoundedCornerShape(50),
+                        )
+                        .premiumPressScale()
+                        .clickable(onClick = onPickProvider)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    HeaderActionChip(
-                        label = if (translateOn) tr("Translated") else tr("Translate"),
-                        active = translateOn,
-                        onClick = onTranslate,
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(pal.accentBrush)
                     )
-                    HeaderActionChip(
-                        label = tr("Open site"),
-                        active = false,
-                        onClick = onVerify,
+                    Text(
+                        providerLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 220.dp),
+                    )
+                    Icon(
+                        Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (overlay) Color.White.copy(alpha = 0.85f) else pal.accentStart,
                     )
                 }
             }
@@ -5521,29 +5637,3 @@ private fun HomeGenresButton(onClick: () -> Unit) {
 }
 
 /** The strip is gone: genres live only behind the Genres button now. */
-
-
-/** Quiet text action used under the premium home masthead (translate / site).
- *  No circle, no accent fill unless it is on — accent discipline. */
-@Composable
-private fun HeaderActionChip(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    val pal = rememberPremiumPalette()
-    Text(
-        label,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-        color = if (active) pal.accentStart else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (active) pal.accentStart.copy(alpha = 0.13f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    )
-}

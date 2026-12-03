@@ -73,3 +73,30 @@ fun Modifier.premiumSheetEnter(): Modifier = composed {
 fun PremiumItem(content: @androidx.compose.runtime.Composable () -> Unit) {
     androidx.compose.foundation.layout.Box(Modifier.premiumAppear()) { content() }
 }
+
+/**
+ * Hero parallax for a screen's first list item: the art drifts down at ~45% of
+ * the scroll speed (so it seems to sit further back) and fades out as it
+ * leaves. Reads the list state in the draw phase only — no recomposition.
+ */
+fun Modifier.premiumParallax(
+    state: androidx.compose.foundation.lazy.LazyListState,
+    factor: Float = 0.45f,
+): Modifier = composed {
+    if (!isPremiumUi()) return@composed this
+    graphicsLayer {
+        if (state.firstVisibleItemIndex == 0) {
+            val off = state.firstVisibleItemScrollOffset.toFloat()
+            translationY = off * factor
+            alpha = (1f - (off / size.height.coerceAtLeast(1f)) * 0.85f).coerceIn(0f, 1f)
+        }
+    }
+}
+
+/** The colour pages fade into under the floating taskbar (opaque canvas, ~92%). */
+@androidx.compose.runtime.Composable
+fun premiumScrimColor(): androidx.compose.ui.graphics.Color {
+    val pal = rememberPremiumPalette()
+    val base = if (pal.canvas.alpha >= 0.99f) pal.canvas else androidx.compose.ui.graphics.Color(0xFF07080D)
+    return base.copy(alpha = 0.94f)
+}

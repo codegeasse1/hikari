@@ -5730,16 +5730,32 @@ private fun RepoBrowserView(
             if (isPremiumUi() && !tvBrowser) {
                 val pal = rememberPremiumPalette()
                 val enabledCount = providers.count { it.config.enabled }
-                com.hikari.app.ui.premium.PremiumPageHeader(
-                    title = tr("Extensions"),
-                    eyebrow = tr("Sources & repositories"),
-                    subtitle = tr("Everything that feeds this app, in one place."),
-                    trailing = {
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                tr("Extensions"),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PremiumExtStatChip("${providers.size} " + tr("installed"), pal.accentStart)
+                                PremiumExtStatChip("$enabledCount " + tr("active"), pal.accentEnd)
+                                PremiumExtStatChip("${repos.size} " + tr("repos"), MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         Row(
                             Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(pal.pillBg)
-                                .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
                                 .clickable { showSourceLang = true }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -5747,7 +5763,7 @@ private fun RepoBrowserView(
                             Icon(
                                 Icons.Filled.Language,
                                 contentDescription = sourceLangTitle,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = pal.accentStart,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
@@ -5757,29 +5773,7 @@ private fun RepoBrowserView(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                    },
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    Text(
-                        "${providers.size} installed",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        "$enabledCount active",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = pal.accentStart,
-                    )
-                    Text(
-                        if (repos.size == 1) "1 repo" else "${repos.size} repos",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    }
                 }
             } else {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
@@ -9577,10 +9571,8 @@ private fun SourcesOverviewView(
         if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
             PremiumSubPageHeader(
                 title = tr("All sources"),
-                subtitle = I18n.t(if (providers.size == 1) "%s extension" else "%s extensions")
-                    .replace("%s", providers.size.toString()) + " · " +
-                    I18n.t(if (repos.size == 1) "%s repo" else "%s repos")
-                        .replace("%s", repos.size.toString()),
+                subtitle = I18n.t("%s extensions").replace("%s", providers.size.toString()) + " · " +
+                    I18n.t("%s repos").replace("%s", repos.size.toString()),
                 onBack = onBack,
             )
         } else {
@@ -10492,8 +10484,7 @@ private fun PremiumExtEngineTile(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SettingsThemeTile(icon, brandKey, 38.dp)
@@ -10501,21 +10492,14 @@ private fun PremiumExtEngineTile(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    // Long engine names ("Anymex / Sora") used to die as
-                    // "Anymex / S…" on one line. Two tight lines read better
-                    // than an ellipsis and keep the tile's height fixed.
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 15.sp,
-                    ),
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    minLines = 2,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

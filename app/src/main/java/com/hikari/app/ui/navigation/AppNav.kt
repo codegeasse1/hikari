@@ -463,6 +463,11 @@ object Routes {
             nav.popBackStack(route, /* inclusive = */ false, /* saveState = */ true)
         }.getOrDefault(false)
         if (popped) return
+        // Entering a tab from the taskbar always opens it at the top (coming
+        // back from a detail screen is a different path and keeps position).
+        com.hikari.app.ui.components.ScrollKeeper.markFresh(
+            com.hikari.app.ui.components.ScrollKeeper.prefixesForTab(route)
+        )
         runCatching {
             nav.navigate(route) {
                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -1179,15 +1184,11 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             // of it with [LocalTaskbarInset].
         ) { padding ->
             CompositionLocalProvider(
-                // Premium reserves the dock's height on the NavHost instead of
-                // leaving each screen to remember an inset (19 of 46 forgot,
-                // which is why content died under the bar). With the height
-                // reserved here, premium is 0.dp so nothing is padded twice.
-                LocalTaskbarInset provides if (showBar && !isTv && !premiumUi) {
+                LocalTaskbarInset provides if (showBar && !isTv) {
                     val navBarBottom = with(LocalDensity.current) {
                         WindowInsets.navigationBars.getBottom(this).toDp()
                     }
-                    BarMetrics.inset(navStyle) + navBarBottom
+                    (if (premiumUi) PremiumBarInset else BarMetrics.inset(navStyle)) + navBarBottom
                 } else 0.dp
             ) {
                 SharedTransitionLayout {
@@ -1216,29 +1217,6 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                     },
                     modifier = Modifier
                         .padding(padding)
-                        // Premium: every route starts below the status bar, once,
-                        // here. Sub-pages no longer draw their titles under the
-                        // clock (19 screens had no inset of their own).
-                        // Detail is the exception: its hero is deliberately
-                        // full-bleed and applies its own status-bar offset, so
-                        // a second inset here would push the artwork down and
-                        // leave a band above it.
-                        .then(
-                            // `fullscreenOff` already puts the status bar into
-                            // the Scaffold's padding, so only add it here when
-                            // the app is actually edge-to-edge.
-                            if (premiumUi && !fullscreenOff && currentRoute != Routes.DETAIL) {
-                                Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                            } else Modifier
-                        )
-                        // Premium: the dock floats over the page, so the page
-                        // itself is lifted clear of it here — every screen,
-                        // including the 19 that never applied the inset.
-                        .padding(
-                            bottom = if (premiumUi && showBar && !isTv) {
-                                PremiumBarInset
-                            } else 0.dp
-                        )
                         // A page with no bottom bar (a detail page, a grid)
                         // would otherwise end under the three buttons; the bar
                         // itself already lifts above them.
@@ -1517,6 +1495,22 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         }
         if (showBar && !isTv) {
             if (premiumUi) {
+                // Fade the page out under the floating bar, so posters and text
+                // never collide with it at the bottom of any screen.
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(PremiumBarInset + 64.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    com.hikari.app.ui.premium.premiumScrimColor(),
+                                )
+                            )
+                        )
+                )
                 PremiumBottomBar(
                     currentRoute = tabRoute,
                     hidden = visibleTabs,

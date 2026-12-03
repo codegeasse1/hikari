@@ -394,8 +394,6 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                     subtitle = tr("Tap the heart in the player while watching a movie or series " + "and it will be saved here for later."),
                     actionLabel = tr("Browse"),
                     action = { Routes.navigateTab(nav, Routes.HOME) },
-                    icon = Icons.Filled.Favorite,
-                    eyebrow = tr("Saved titles"),
                 )
             }
         } else if (visibleSaved.isEmpty()) {

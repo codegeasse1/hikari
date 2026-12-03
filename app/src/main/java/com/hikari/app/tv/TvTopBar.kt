@@ -1,5 +1,8 @@
 package com.hikari.app.tv
 
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -1932,23 +1935,54 @@ fun TvProviderCard(
     langCode: String? = null,
     /** Phone picker actions (pin, pack caret) — null on TV, which has none. */
     trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    // Premium UI on a phone: a sculpted card with an icon tile, a bigger name,
+    // an animated accent ring + check badge when picked. TV keeps its own look.
+    val prem = !TvMode.isTv && isPremiumUi()
+    val pal = rememberPremiumPalette()
+    val shape = RoundedCornerShape(if (prem) 22.dp else 20.dp)
     val latestClick by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onHold)
+    val sel by androidx.compose.animation.core.animateFloatAsState(
+        if (selected) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "prov-sel",
+    )
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .then(if (prem) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
-            .background(
-                if (selected) Cs3.accent.copy(alpha = 0.28f)
-                else TvDesktop.SurfaceCard.copy(alpha = 0.45f)
-            )
-            .border(
-                1.dp,
-                if (selected) Cs3.accent
-                else TvDesktop.GlassEdge,
-                shape,
+            .then(
+                if (prem) {
+                    Modifier
+                        .background(pal.cardBrush)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(pal.accentStart.copy(alpha = 0.20f * sel), Color.Transparent)
+                            )
+                        )
+                        .border(
+                            if (selected) 1.5.dp else 1.dp,
+                            if (selected) androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(pal.accentStart, pal.accentEnd)
+                            ) else pal.rimBrush,
+                            shape,
+                        )
+                } else {
+                    Modifier
+                        .background(
+                            if (selected) Cs3.accent.copy(alpha = 0.28f)
+                            else TvDesktop.SurfaceCard.copy(alpha = 0.45f)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) Cs3.accent
+                            else TvDesktop.GlassEdge,
+                            shape,
+                        )
+                }
             )
             .then(
                 when {
@@ -1962,11 +1996,27 @@ fun TvProviderCard(
                         .pointerInput(Unit) { holdOrTap({ latestHold?.invoke() }, { latestClick() }) }
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(
+                horizontal = if (prem) 14.dp else 12.dp,
+                vertical = if (prem) 12.dp else 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        icon()
-        Spacer(Modifier.width(10.dp))
+        if (prem) {
+            val tile = RoundedCornerShape(14.dp)
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(tile)
+                    .background(pal.elevatedBrush)
+                    .border(1.dp, pal.rimBrush, tile),
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+            Spacer(Modifier.width(14.dp))
+        } else {
+            icon()
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1982,15 +2032,15 @@ fun TvProviderCard(
                 }
                 Text(
                     name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = TvDesktop.TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (prem) 15.sp else 13.sp),
+                    fontWeight = if (prem && selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (prem) MaterialTheme.colorScheme.onSurface else TvDesktop.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (!langCode.isNullOrBlank()) {
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     LangTag(langCode)
                 }
                 if (!tag.isNullOrBlank()) {
@@ -1998,7 +2048,7 @@ fun TvProviderCard(
                     Text(
                         tag,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Cs3.accent,
+                        color = if (prem) pal.accentStart else Cs3.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2008,10 +2058,36 @@ fun TvProviderCard(
                 Text(
                     supporting,
                     style = MaterialTheme.typography.labelSmall,
-                    color = TvDesktop.TextMuted,
+                    color = if (prem) MaterialTheme.colorScheme.onSurfaceVariant else TvDesktop.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+        }
+        if (prem) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = androidx.compose.animation.scaleIn(
+                    androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 420f)
+                ) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
+            ) {
+                Box(
+                    Modifier
+                        .padding(start = 8.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(pal.accentBrush),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = pal.onAccent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
         if (trailing != null) {

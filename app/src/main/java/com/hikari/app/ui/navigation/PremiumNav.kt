@@ -41,15 +41,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,10 +69,6 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavBackStackEntry
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.premium.PremiumMotion
-import com.hikari.app.ui.premium.PremiumGlyphTile
-import com.hikari.app.ui.premium.PremiumListRow
-import com.hikari.app.ui.premium.PremiumShelfTitle
-import com.hikari.app.ui.premium.PremiumSheetSurface
 import com.hikari.app.ui.premium.rememberPremiumPalette
 import kotlin.math.roundToInt
 
@@ -158,9 +148,6 @@ val PremiumBarInset: Dp = 92.dp
  *   scrolling down contracts the dock into a sleek minimal floating pill, scrolling up expands it.
  * - Supports horizontal drag-scrubbing across tabs with haptic feedback.
  */
-private const val MORE_ROUTE = "__premium_more__"
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PremiumBottomBar(
     currentRoute: String?,
@@ -170,37 +157,32 @@ fun PremiumBottomBar(
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val allTabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
-    // Five destinations, not nine. Everything past the fourth lives behind
-    // "More" — a nav bar where every page is equally important is a toolbar,
-    // and nothing reads as primary.
-    val hasOverflow = allTabs.size > 5
-    val overflow = if (hasOverflow) allTabs.drop(4) else emptyList()
-    val tabs = if (hasOverflow) {
-        allTabs.take(4) + BottomTab(MORE_ROUTE, "More", Icons.Filled.MoreHoriz)
-    } else {
-        allTabs
-    }
-    var moreOpen by remember { mutableStateOf(false) }
+    val tabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
     val pal = rememberPremiumPalette()
     val haptic = LocalHapticFeedback.current
-    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.let { idx ->
-        // A page opened from More keeps the More cell lit, so the dock never
-        // shows an empty selection.
-        if (idx < 0 && overflow.any { it.route == currentRoute }) tabs.lastIndex else idx
-    }
+    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
 
     val barHeight by animateDpAsState(
-        targetValue = if (expanded) 68.dp else 54.dp,
+        targetValue = if (expanded) 66.dp else 52.dp,
         animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-h",
     )
     val horizontalInset by animateDpAsState(
-        targetValue = if (!expanded) 24.dp else 16.dp,
+        targetValue = when {
+            !expanded -> 36.dp
+            tabs.size >= 7 -> 10.dp
+            else -> 14.dp
+        },
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
     val shape = RoundedCornerShape(50)
+    // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
+    val selectedWeight = when {
+        tabs.size <= 4 -> 2.15f
+        tabs.size <= 6 -> 2.35f
+        else -> 1.85f
+    }
 
     var dragHoverIdx by remember { mutableStateOf<Int?>(null) }
     val tabsNow by rememberUpdatedState(tabs)
@@ -274,9 +256,7 @@ fun PremiumBottomBar(
                         }
                         val target = dragHoverIdx
                         dragHoverIdx = null
-                        if (dragged && target != null && target != selectedNow &&
-                            tabsNow[target].route != MORE_ROUTE
-                        ) {
+                        if (dragged && target != null && target != selectedNow) {
                             navigateNow(tabsNow[target].route)
                         }
                     }
@@ -286,132 +266,120 @@ fun PremiumBottomBar(
         ) {
             tabs.forEachIndexed { index, tab ->
                 val selected = index == activeIdx
+                val weight by animateFloatAsState(
+                    targetValue = if (selected && expanded) selectedWeight else 1f,
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
+                    label = "pbar-w",
+                )
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val press by animateFloatAsState(
-                    targetValue = if (pressed) 0.90f else 1f,
+                    targetValue = if (pressed) 0.88f else 1f,
                     animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
                     label = "pbar-press",
                 )
+                val pop by animateFloatAsState(
+                    targetValue = if (selected) 1.12f else 1f,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMediumLow),
+                    label = "pbar-pop",
+                )
                 val tint by animateColorAsState(
-                    targetValue = if (selected) pal.accentStart
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    animationSpec = tween(200),
+                    targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(220),
                     label = "pbar-tint",
                 )
                 val pillAlpha by animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
-                    animationSpec = tween(220),
+                    animationSpec = tween(240),
                     label = "pbar-pill",
                 )
-                val dotAlpha by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
-                    animationSpec = tween(200),
-                    label = "pbar-dot",
-                )
 
-                // Equal widths. No cell ever grows: a nav bar is a set of
-                // peers, and an active item that swells to twice the size of
-                // its neighbours reads as a button, not a tab.
                 Box(
                     Modifier
-                        .weight(1f)
+                        .weight(weight.coerceAtLeast(0.01f))
                         .fillMaxHeight()
                         .graphicsLayer {
                             scaleX = press
                             scaleY = press
                         }
-                        .padding(horizontal = 1.5.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(shape)
                         .background(
-                            if (pal.isLight) Color.Black.copy(alpha = 0.055f * pillAlpha)
-                            else Color.White.copy(alpha = 0.075f * pillAlpha)
+                            Brush.horizontalGradient(
+                                listOf(
+                                    pal.accentStart.copy(alpha = pillAlpha),
+                                    pal.accentEnd.copy(alpha = pillAlpha),
+                                )
+                            )
+                        )
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    width = 0.8.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.40f * pillAlpha),
+                                            Color.Transparent,
+                                        )
+                                    ),
+                                    shape = shape,
+                                )
+                            } else Modifier
                         )
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
                         ) {
-                            if (tab.route == MORE_ROUTE) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                moreOpen = true
-                            } else if (index != selectedIndex) {
+                            if (index != selectedIndex) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNavigate(tab.route)
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     ) {
                         Icon(
                             tab.icon,
                             contentDescription = tr(tab.label),
                             tint = tint,
-                            modifier = Modifier.size(if (expanded) 21.dp else 20.dp),
+                            modifier = Modifier
+                                .size(if (expanded) 22.dp else 20.dp)
+                                .graphicsLayer {
+                                    scaleX = pop
+                                    scaleY = pop
+                                },
                         )
-                        if (expanded && showLabels) {
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                tr(tab.label),
-                                color = tint,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 0.1.sp,
-                                ),
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        AnimatedVisibility(
+                            visible = selected && expanded && showLabels,
+                            enter = fadeIn(tween(200, delayMillis = 60)) +
+                                expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),
+                            exit = fadeOut(tween(90)) + shrinkHorizontally(tween(180)),
+                        ) {
+                            Column(Modifier.padding(start = 6.dp)) {
+                                Text(
+                                    tr(tab.label),
+                                    color = tint,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            }
                         }
+                    }
+                    if (selected && (!expanded || !showLabels)) {
                         Box(
                             Modifier
-                                .padding(top = 3.dp)
-                                .size(width = 14.dp, height = 2.dp)
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 3.dp)
+                                .size(4.dp)
                                 .clip(CircleShape)
-                                .background(pal.accentStart.copy(alpha = dotAlpha))
+                                .background(tint.copy(alpha = 0.85f))
                         )
-                    }
-                }
-            }
-        }
-        if (moreOpen) {
-            ModalBottomSheet(
-                onDismissRequest = { moreOpen = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = pal.sheetTop,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                scrimColor = Color.Black.copy(alpha = 0.76f),
-                dragHandle = null,
-                tonalElevation = 0.dp,
-            ) {
-                PremiumSheetSurface {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-                        PremiumShelfTitle(
-                            title = tr("More"),
-                            subtitle = tr("Everything else, one tap away"),
-                            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
-                        )
-                        overflow.forEach { tab ->
-                            PremiumListRow(
-                                title = tr(tab.label),
-                                leading = { PremiumGlyphTile(icon = tab.icon) },
-                                trailing = {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    moreOpen = false
-                                    onNavigate(tab.route)
-                                },
-                            )
-                        }
                     }
                 }
             }

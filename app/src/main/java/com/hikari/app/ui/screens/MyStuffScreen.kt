@@ -160,17 +160,6 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-            val sectionTitle = when (section) {
-                MyStuff.HISTORY -> tr("History")
-                MyStuff.DOWNLOADS -> tr("Downloads")
-                else -> tr("Library")
-            }
-            com.hikari.app.ui.premium.PremiumPageHeader(
-                title = sectionTitle,
-                eyebrow = tr("My Stuff"),
-            )
-        }
         // One section left means the strip is a single pill: hide it rather than
         // draw a lone button that does nothing but take a row of the screen.
         if (strip.size > 1) {

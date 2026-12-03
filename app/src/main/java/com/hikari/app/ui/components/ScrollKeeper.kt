@@ -34,6 +34,47 @@ object ScrollKeeper {
     fun drop(key: String) {
         positions.remove(key)
     }
+
+    // ── Fresh tab entry ──────────────────────────────────────────────────
+    // Tapping a taskbar tab from another tab must open that tab at the TOP.
+    // Coming BACK from a detail screen must still land where you were. Both
+    // look like "the tab screen enters composition", so the taskbar marks the
+    // tab's key prefixes as fresh for a short window; any kept*State created
+    // inside that window starts at the top and ignores the saved position.
+    private val freshUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val FRESH_WINDOW_MS = 3_000L
+
+    fun markFresh(prefixes: List<String>) {
+        val until = android.os.SystemClock.uptimeMillis() + FRESH_WINDOW_MS
+        for (p in prefixes) {
+            freshUntil[p] = until
+            positions.keys.filter { it.startsWith(p) }.forEach { positions.remove(it) }
+        }
+    }
+
+    fun isFresh(key: String): Boolean {
+        if (freshUntil.isEmpty()) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        for ((p, until) in freshUntil) {
+            if (now < until && key.startsWith(p)) return true
+        }
+        return false
+    }
+
+    /** Saved-position key prefixes that belong to each taskbar tab. */
+    fun prefixesForTab(route: String): List<String> = when (route) {
+        "home" -> listOf("home")
+        "anime-calendar" -> listOf("animeCal", "tmdbCal")
+        "search" -> listOf("search", "provider-search")
+        "library" -> listOf("library", "history", "downloads")
+        "manga" -> listOf("manga:")
+        "iptv" -> listOf("iptv", "liveTv")
+        "stats" -> listOf("stats")
+        "telegram" -> listOf("tg")
+        "extensions" -> listOf("extensions", "extRepo", "extInstalled")
+        "settings" -> listOf("settings")
+        else -> emptyList()
+    }
 }
 
 private const val RESTORE_WAIT_MS = 10_000L
@@ -52,16 +93,24 @@ fun keptListState(
     /** Called while waiting when the target row is not loaded yet (paged lists). */
     onNeedMore: (() -> Unit)? = null,
 ): LazyListState {
-    val saved = remember(key) { ScrollKeeper.load(key) }
+    val fresh = remember(key) { ScrollKeeper.isFresh(key) }
+    val saved = remember(key) { if (fresh) null else ScrollKeeper.load(key) }
     val startIndex = if (saved?.anchor != null) 0 else (saved?.index ?: 0).coerceAtLeast(0)
     val startOffset = if (saved?.anchor != null) 0 else (saved?.offset ?: 0).coerceAtLeast(0)
-    val state = rememberLazyListState(
-        initialFirstVisibleItemIndex = startIndex,
-        initialFirstVisibleItemScrollOffset = startOffset,
-    )
+    // Fresh tab entry: a plain remember (not rememberSaveable) so the position
+    // the navigation library saved on the way out can't be restored either.
+    val state = if (fresh) {
+        remember(key) { LazyListState(0, 0) }
+    } else {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = startIndex,
+            initialFirstVisibleItemScrollOffset = startOffset,
+        )
+    }
     val keysNow = rememberUpdatedState(itemKeys)
     val needMoreNow = rememberUpdatedState(onNeedMore)
     LaunchedEffect(key) {
+        if (fresh) return@LaunchedEffect
         val s = ScrollKeeper.load(key)
         if (s == null) {
             scrollLog("miss key=$key")
@@ -163,18 +212,24 @@ fun keptGridState(
     /** Called while waiting when the target cell is not loaded yet (paged grids). */
     onNeedMore: (() -> Unit)? = null,
 ): LazyGridState {
-    val saved = remember(key) { ScrollKeeper.load(key) }
+    val fresh = remember(key) { ScrollKeeper.isFresh(key) }
+    val saved = remember(key) { if (fresh) null else ScrollKeeper.load(key) }
     // Same no-high-seed rule as the list version (see keptListState): with an
     // anchor the grid starts at the top and the effect lands on the anchor.
     val startIndex = if (saved?.anchor != null) 0 else (saved?.index ?: 0).coerceAtLeast(0)
     val startOffset = if (saved?.anchor != null) 0 else (saved?.offset ?: 0).coerceAtLeast(0)
-    val state = rememberLazyGridState(
-        initialFirstVisibleItemIndex = startIndex,
-        initialFirstVisibleItemScrollOffset = startOffset,
-    )
+    val state = if (fresh) {
+        remember(key) { LazyGridState(0, 0) }
+    } else {
+        rememberLazyGridState(
+            initialFirstVisibleItemIndex = startIndex,
+            initialFirstVisibleItemScrollOffset = startOffset,
+        )
+    }
     val keysNow = rememberUpdatedState(itemKeys)
     val needMoreNow = rememberUpdatedState(onNeedMore)
     LaunchedEffect(key) {
+        if (fresh) return@LaunchedEffect
         val s = ScrollKeeper.load(key)
         if (s == null) {
             scrollLog("miss key=$key")
@@ -270,9 +325,15 @@ fun keptGridState(
 
 @Composable
 fun keptScrollState(key: String): ScrollState {
-    val saved = remember(key) { ScrollKeeper.load(key) }
-    val state = rememberScrollState(initial = (saved?.offset ?: 0).coerceAtLeast(0))
+    val fresh = remember(key) { ScrollKeeper.isFresh(key) }
+    val saved = remember(key) { if (fresh) null else ScrollKeeper.load(key) }
+    val state = if (fresh) {
+        remember(key) { ScrollState(0) }
+    } else {
+        rememberScrollState(initial = (saved?.offset ?: 0).coerceAtLeast(0))
+    }
     LaunchedEffect(key) {
+        if (fresh) return@LaunchedEffect
         val s = ScrollKeeper.load(key)
         if (s == null) {
             scrollLog("miss key=$key")

@@ -633,35 +633,41 @@ fun SearchScreen(
         if (TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(title = tr("Search"), subtitle = if (selected.isEmpty()) tr("All providers") else if (soleName != null) soleName else tr("%s sources").replace("%s", selected.size.toString()))
         } else if (premSearch) {
-            val palHeader = rememberPremiumPalette()
-            val scopeBadge = when {
-                selected.isEmpty() -> tr("All providers")
-                soleName != null -> soleName
-                else -> tr("%s sources").replace("%s", selected.size.toString())
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr("Search"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.weight(1f),
+                )
+                val pal = rememberPremiumPalette()
+                val scopeBadge = when {
+                    selected.isEmpty() -> tr("All providers")
+                    soleName != null -> soleName
+                    else -> tr("%s sources").replace("%s", selected.size.toString())
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.pillBg)
+                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        scopeBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pal.accentStart,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            com.hikari.app.ui.premium.PremiumPageHeader(
-                title = tr("Search"),
-                eyebrow = tr("Discover"),
-                trailing = {
-                    Box(
-                        Modifier
-                            .widthIn(max = 148.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(palHeader.pillBg)
-                            .border(1.dp, palHeader.pillBorder, RoundedCornerShape(50))
-                            .padding(horizontal = 11.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            scopeBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-            )
         }
     var showProviders by remember { mutableStateOf(false) }
     var providerKind by remember { mutableStateOf<ProviderType?>(null) }

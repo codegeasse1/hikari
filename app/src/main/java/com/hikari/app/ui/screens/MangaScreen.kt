@@ -478,15 +478,46 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             Column {
                 val premHead = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
                 if (premHead) {
-                    com.hikari.app.ui.premium.PremiumPageHeader(
-                        title = if (wantNovel) tr("Novel") else tr("Manga"),
-                        eyebrow = tr("Reading"),
-                        subtitle = if (engines.isEmpty()) tr("No manga engines installed yet.")
-                        else if (progress.isEmpty() && library.isEmpty())
-                            tr("Follow a title to keep it here, and pick up where you left off.")
-                        else tr("Continue reading, your library, and your engines' own lists."),
-                        horizontalPadding = 0.dp,
-                    )
+                    val palHead = rememberPremiumPalette()
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palHead.pillBg)
+                                .border(1.dp, palHead.accentRim, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = palHead.accentStart,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (wantNovel) tr("Novel") else tr("Manga"),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.4).sp,
+                            )
+                            Text(
+                                if (engines.isEmpty()) tr("No manga engines installed yet.")
+                                else if (progress.isEmpty() && library.isEmpty())
+                                    tr("Follow a title to keep it here, and pick up where you left off.")
+                                else tr("Continue reading, your library, and your engines' own lists."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 } else {
                     Text(
                         if (wantNovel) tr("Novel") else tr("Manga"),

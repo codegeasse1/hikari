@@ -1376,25 +1376,35 @@ fun SettingsScreen(nav: NavHostController) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            com.hikari.app.ui.premium.PremiumEyebrow(
-                                tr("Settings"),
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            com.hikari.app.ui.premium.PremiumDisplayTitle(
-                                tr("Control Center"),
-                            )
-                            Spacer(Modifier.height(3.dp))
                             Text(
-                                "${currentTheme.label} · ${HikariAccent.fromKey(appAccentKey).label}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tr("Control Center"),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(pal.accentBrush)
+                                )
+                                Text(
+                                    "${currentTheme.label} · ${HikariAccent.fromKey(appAccentKey).label}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         Row(
                             Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(pal.pillBg)
-                                .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
+                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
                                 .clickable { showProfiles = true }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,

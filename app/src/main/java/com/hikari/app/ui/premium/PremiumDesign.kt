@@ -151,20 +151,20 @@ fun rememberPremiumPalette(): PremiumPalette {
                 isGlass = false,
                 isLight = false,
                 canvas = Color.Black,
-                cardTop = Color(0xFF0B0C11),
-                cardBottom = Color(0xFF05060A),
-                cardElevatedTop = Color(0xFF15171F),
-                cardElevatedBottom = Color(0xFF0B0C11),
+                cardTop = Color(0xFF0C0D12),
+                cardBottom = Color(0xFF06070A),
+                cardElevatedTop = Color(0xFF13151E),
+                cardElevatedBottom = Color(0xFF0A0B10),
                 rimTop = Color.White.copy(alpha = 0.22f),
                 rimBottom = Color.White.copy(alpha = 0.06f),
                 accentRim = start.copy(alpha = 0.42f),
                 pillBg = Color(0xFF10121A),
                 pillBorder = Color.White.copy(alpha = 0.12f),
-                dockBg = Color(0xFB06070B),
+                dockBg = Color(0xF507080C),
                 dockBorder = Color.White.copy(alpha = 0.11f),
                 dockHighlight = Color.White.copy(alpha = 0.26f),
-                sheetTop = Color(0xFF101218),
-                sheetBottom = Color(0xFF08090E),
+                sheetTop = Color(0xF70C0D14),
+                sheetBottom = Color(0xFA06070B),
                 divider = Color.White.copy(alpha = 0.08f),
                 accentStart = start,
                 accentEnd = end,
@@ -178,10 +178,10 @@ fun rememberPremiumPalette(): PremiumPalette {
                 isLight = false,
                 canvas = Color.Transparent,
                 // Crisp midnight-sapphire frosted glass (eliminates muddy brown wash & invisible sheets)
-                cardTop = Color(0xE60E1528),
-                cardBottom = Color(0xE6080C18),
-                cardElevatedTop = Color(0xF0131B31),
-                cardElevatedBottom = Color(0xE60A0F1E),
+                cardTop = Color(0xBC101830),
+                cardBottom = Color(0xAC090F20),
+                cardElevatedTop = Color(0xD815203E),
+                cardElevatedBottom = Color(0xCA0C1327),
                 rimTop = Color(0x52DCE8FF),
                 rimBottom = Color(0x188FA8E0),
                 accentRim = start.copy(alpha = 0.58f),
@@ -190,8 +190,8 @@ fun rememberPremiumPalette(): PremiumPalette {
                 dockBg = Color(0xEA0B1124),
                 dockBorder = Color(0x2ED6E4FF),
                 dockHighlight = Color(0x66E8F0FF),
-                sheetTop = Color(0xFF0D1429),
-                sheetBottom = Color(0xFF080C18),
+                sheetTop = Color(0xF20D1429),
+                sheetBottom = Color(0xF7070B18),
                 divider = Color(0x1ECFE0FF),
                 accentStart = start,
                 accentEnd = end,
@@ -205,7 +205,7 @@ fun rememberPremiumPalette(): PremiumPalette {
                 isLight = true,
                 canvas = cs.background,
                 cardTop = Color.White,
-                cardBottom = Color(0xFFF7F6FB),
+                cardBottom = Color(0xFFFAF9FD),
                 cardElevatedTop = Color.White,
                 cardElevatedBottom = Color(0xFFF4F3FA),
                 rimTop = Color.White,
@@ -230,20 +230,20 @@ fun rememberPremiumPalette(): PremiumPalette {
                 isGlass = false,
                 isLight = false,
                 canvas = cs.background,
-                cardTop = Color(0xFF111319),
-                cardBottom = Color(0xFF090A0E),
-                cardElevatedTop = Color(0xFF191C24),
-                cardElevatedBottom = Color(0xFF101117),
-                rimTop = Color.White.copy(alpha = 0.20f),
-                rimBottom = Color.White.copy(alpha = 0.05f),
+                cardTop = Color(0xFF131621),
+                cardBottom = Color(0xFF0C0E16),
+                cardElevatedTop = Color(0xFF1A1E2C),
+                cardElevatedBottom = Color(0xFF121520),
+                rimTop = Color.White.copy(alpha = 0.28f),
+                rimBottom = Color.White.copy(alpha = 0.07f),
                 accentRim = start.copy(alpha = 0.45f),
                 pillBg = Color.White.copy(alpha = 0.07f),
                 pillBorder = Color.White.copy(alpha = 0.11f),
-                dockBg = Color(0xFA0B0D13),
+                dockBg = Color(0xEA0E111B),
                 dockBorder = Color.White.copy(alpha = 0.11f),
                 dockHighlight = Color.White.copy(alpha = 0.30f),
-                sheetTop = Color(0xFF14171F),
-                sheetBottom = Color(0xFF0B0C11),
+                sheetTop = Color(0xF5151926),
+                sheetBottom = Color(0xFA0B0D14),
                 divider = Color.White.copy(alpha = 0.085f),
                 accentStart = start,
                 accentEnd = end,
@@ -350,10 +350,8 @@ fun PremiumBentoCard(
 }
 
 /**
- * Editorial section header: optional eyebrow, short accent tick, serif title,
- * quiet item count and one trailing action. Same vocabulary as
- * [PremiumShelfTitle] so an in-page block and a shelf never look like two
- * different products.
+ * Editorial section header with a glowing vertical accent bar, title,
+ * optional item count pill, and optional trailing action.
  */
 @Composable
 fun PremiumSectionHeader(
@@ -364,61 +362,56 @@ fun PremiumSectionHeader(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val pal = rememberPremiumPalette()
-    // Same editorial header as PremiumShelfTitle: eyebrow (when there is a
-    // subtitle), a short accent tick, serif title, a quiet count. The old
-    // 3.5dp gradient bar and accent count pill competed with the shelf titles
-    // directly above them.
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.Bottom,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(if (subtitle.isNullOrBlank()) 18.dp else 28.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Brush.verticalGradient(listOf(pal.accentStart, pal.accentEnd)))
+        )
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    subtitle.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = PremiumType.eyebrow,
-                        letterSpacing = 1.5.sp,
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(width = 14.dp, height = 3.dp)
-                        .clip(RoundedCornerShape(PremiumRadius.pill))
-                        .background(pal.accentStart)
-                )
-                Spacer(Modifier.width(8.dp))
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = PremiumDisplayFamily,
-                        fontSize = PremiumType.section,
-                        letterSpacing = (-0.2).sp,
-                    ),
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (count != null && count > 0) {
+                if (count != null) {
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pal.accentStart.copy(alpha = 0.14f))
+                            .border(0.8.dp, pal.accentStart.copy(alpha = 0.28f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.accentStart,
+                        )
+                    }
                 }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         if (trailing != null) {
@@ -648,9 +641,7 @@ fun PremiumIconPill(
     }
 }
 
-/** Top sub-page header: back control, serif title, one quiet meta line.
- *  The count badge lives on the meta line, never beside the title, so a long
- *  repo name is never shortened to make room for it. */
+/** Sculpted top sub-page header with floating back pill, title, subtitle, and trailing slot. */
 @Composable
 fun PremiumSubPageHeader(
     title: String,
@@ -660,10 +651,11 @@ fun PremiumSubPageHeader(
     badge: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val pal = rememberPremiumPalette()
     Column(
         modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -677,27 +669,39 @@ fun PremiumSubPageHeader(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontFamily = PremiumDisplayFamily,
-                        fontSize = 23.sp,
-                        letterSpacing = (-0.4).sp,
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val metaLine = listOfNotNull(
-                    badge?.takeIf { it.isNotBlank() },
-                    subtitle?.takeIf { it.isNotBlank() },
-                ).joinToString("  ·  ")
-                if (metaLine.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        metaLine,
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.accentStart.copy(alpha = 0.15f))
+                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.accentStart,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

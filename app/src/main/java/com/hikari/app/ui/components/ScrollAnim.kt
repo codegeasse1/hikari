@@ -70,5 +70,11 @@ fun Modifier.hikariWobble(): Modifier {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WithoutPlatformOverscroll(content: @Composable () -> Unit) {
+    // Premium UI keeps the system's native edge stretch/glow (its own rubber
+    // band is switched off above), so every list still answers at the ends.
+    if (com.hikari.app.ui.premium.isPremiumUi() && !TvMode.current()) {
+        content()
+        return
+    }
     CompositionLocalProvider(LocalOverscrollConfiguration provides null, content = content)
 }
