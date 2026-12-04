@@ -122,15 +122,15 @@ object PremiumMotion {
 // ───────────────────────── Shapes ─────────────────────────
 
 val PremiumShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp),
 )
 
 /** Corner radius for [com.hikari.app.ui.components.GlassCard] in premium. */
-val PremiumCardRadius = 18.dp
+val PremiumCardRadius = 20.dp
 
 // ───────────────────────── Colours ─────────────────────────
 
@@ -304,6 +304,7 @@ fun PremiumBackdrop(
         infiniteRepeatable(tween(34000, easing = LinearEasing), RepeatMode.Reverse),
         label = "ember-b",
     )
+    val animations = com.hikari.app.ui.premium.rememberAnimationsOn()
     val strength = (if (dark) 1f else 0.45f) * strengthScale
     Box(
         Modifier
@@ -312,20 +313,10 @@ fun PremiumBackdrop(
                 val w = size.width
                 val h = size.height
                 val r = maxOf(w, h)
-                // Technical grid: the app sits on a measured surface, not a blur.
-                val step = r / 34f
-                val line = if (dark) Color.White.copy(alpha = 0.028f * strength)
-                else Color.Black.copy(alpha = 0.035f * strength)
-                var x = 0f
-                while (x <= w) {
-                    drawRect(line, topLeft = Offset(x, 0f), size = androidx.compose.ui.geometry.Size(1f, h))
-                    x += step
-                }
-                var y = 0f
-                while (y <= h) {
-                    drawRect(line, topLeft = Offset(0f, y), size = androidx.compose.ui.geometry.Size(w, 1f))
-                    y += step
-                }
+                val av = if (animations) a else 0.5f
+                val bv = if (animations) b else 0.5f
+                // Two slow ember pools on warm charcoal — no per-frame grid,
+                // which keeps scrolling on low-end phones smooth.
                 fun pool(color: Color, cx: Float, cy: Float, radius: Float, alpha: Float) {
                     drawRect(
                         brush = Brush.radialGradient(
@@ -335,8 +326,8 @@ fun PremiumBackdrop(
                         )
                     )
                 }
-                pool(lerp(accent, Color(0xFFFF6A3D), 0.35f), w * (0.14f + 0.20f * a), h * (0.02f + 0.10f * b), r * 0.46f, 0.14f)
-                pool(secondary, w * (0.92f - 0.18f * b), h * (0.52f + 0.12f * a), r * 0.40f, 0.09f)
+                pool(lerp(accent, Color(0xFFFF6A3D), 0.35f), w * (0.14f + 0.20f * av), h * (0.02f + 0.10f * bv), r * 0.46f, 0.14f)
+                pool(secondary, w * (0.92f - 0.18f * bv), h * (0.52f + 0.12f * av), r * 0.40f, 0.09f)
             }
     )
 }

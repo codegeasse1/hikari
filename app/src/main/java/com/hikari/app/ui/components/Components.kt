@@ -1241,59 +1241,72 @@ fun EmptyState(
     val tv = TvMode.current()
     val premium = isPremiumUi() && !tv
     if (premium) {
-        GlassCard(
-            modifier = Modifier
+        val pal = rememberPremiumPalette()
+        Column(
+            Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(horizontal = 24.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
+            Box(
                 Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(pal.accentStart.copy(alpha = 0.10f))
+                    .border(0.8.dp, pal.accentStart.copy(alpha = 0.24f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                PremiumBreathingEmblem(icon = Icons.Filled.Movie, size = 84.dp)
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    tr(title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
+                Icon(
+                    Icons.Filled.Movie,
+                    contentDescription = null,
+                    tint = pal.accentStart,
+                    modifier = Modifier.size(26.dp),
                 )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                tr(title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                tr(subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .padding(top = 6.dp),
+            )
+            if (!detail.isNullOrBlank()) {
                 Text(
-                    tr(subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tr(detail),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .padding(top = 8.dp),
                 )
-                if (!detail.isNullOrBlank()) {
-                    Text(
-                        tr(detail),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                }
-                if (actionLabel != null && action != null) {
-                    Spacer(Modifier.height(18.dp))
-                    PremiumActionPill(
-                        label = tr(actionLabel),
-                        onClick = action,
-                        primary = true,
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 11.dp),
-                    )
-                }
-                if (action2Label != null && action2 != null) {
-                    Spacer(Modifier.height(10.dp))
-                    PremiumActionPill(
-                        label = tr(action2Label),
-                        onClick = action2,
-                        primary = false,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                    )
-                }
+            }
+            if (actionLabel != null && action != null) {
+                Spacer(Modifier.height(16.dp))
+                PremiumActionPill(
+                    label = tr(actionLabel),
+                    onClick = action,
+                    primary = true,
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                )
+            }
+            if (action2Label != null && action2 != null) {
+                Spacer(Modifier.height(8.dp))
+                PremiumActionPill(
+                    label = tr(action2Label),
+                    onClick = action2,
+                    primary = false,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                )
             }
         }
         return

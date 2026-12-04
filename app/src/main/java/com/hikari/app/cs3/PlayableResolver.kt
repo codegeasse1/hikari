@@ -281,28 +281,37 @@ object PlayableResolver {
         }
 
     suspend fun resolve(sources: List<StreamSource>): List<StreamSource> {
-        if (sources.none { isLinkRow(it) }) return sources
+        Logs.log("PlayableResolver", "resolve called with ${sources.size} sources")
+        if (sources.none { isLinkRow(it) }) {
+            Logs.log("PlayableResolver", "No link rows found, returning original")
+            return sources
+        }
         val deadline = System.currentTimeMillis() + BUDGET_MS
         val out = ArrayList<StreamSource>(sources.size)
         var tried = 0
         for (s in sources) {
             if (!isLinkRow(s)) {
+                Logs.log("PlayableResolver", "Skipping non-link row: ${s.name.take(30)}")
                 out += s
                 continue
             }
             // Not an embed page: it is a direct/CDN URL the player's own probe
             // handles. Do not spend a resolution slot on it.
             if (s.ytId == null && !s.externalUrl && !looksEmbedish(s.url)) {
+                Logs.log("PlayableResolver", "Not embedish: ${s.url.take(80)}")
                 out += s
                 continue
             }
             if (tried >= MAX_ROWS || System.currentTimeMillis() >= deadline) {
+                Logs.log("PlayableResolver", "Budget exceeded, skipping rest")
                 out += s
                 continue
             }
             tried++
+            Logs.log("PlayableResolver", "Resolving: ${s.name.take(30)} url=${s.url.take(80)}")
             val resolved = withTimeoutOrNull(PER_ROW_MS) { resolveOne(s) }.orEmpty()
             if (resolved.isEmpty()) {
+                Logs.log("PlayableResolver", "No resolved sources")
                 out += s
                 continue
             }
@@ -314,6 +323,7 @@ object PlayableResolver {
             )
             out += relabel(s, resolved)
         }
+        Logs.log("PlayableResolver", "Returning ${out.size} sources (${tried} resolved)")
         return out
     }
 

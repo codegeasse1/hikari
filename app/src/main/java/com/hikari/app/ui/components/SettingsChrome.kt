@@ -99,14 +99,10 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
         Modifier
             .size(size)
             .clip(tile)
-            .background(
-                Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.08f))
-                )
-            )
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
             .border(
-                1.dp,
-                Brush.verticalGradient(listOf(accent.copy(alpha = 0.45f), accent.copy(alpha = 0.12f))),
+                0.8.dp,
+                accent.copy(alpha = 0.24f),
                 tile,
             ),
         contentAlignment = Alignment.Center,

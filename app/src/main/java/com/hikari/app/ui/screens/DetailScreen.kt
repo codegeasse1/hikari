@@ -1757,7 +1757,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cacheKey(item: MediaItem, ep: Episode?, originOnly: Boolean = false): String =
-        item.providerId + "|" + item.id + "|" + (ep?.id ?: "") + if (originOnly) "|o" else "|a"
+        item.providerId + "|" + item.id + "|" + (ep?.id ?: "") + "|S${ep?.season ?: 0}E${ep?.number ?: 0}" + if (originOnly) "|o" else "|a"
 
     fun backgroundSweepBusy(episode: Episode?): Boolean {
         val m = _meta.value ?: return false
@@ -2151,7 +2151,17 @@ fun DetailScreen(
     }
 
     val sortedEps = remember(episodes) {
-        episodes.orEmpty().sortedWith(compareBy({ it.season }, { it.number }))
+        val list = episodes.orEmpty()
+        // Log episode data for debugging episode mismatch bugs
+        if (list.isNotEmpty()) {
+            com.hikari.app.data.Logs.log(
+                "Detail",
+                "Episodes loaded: ${list.size} total, first 3: ${
+                    list.take(3).joinToString { "S${it.season}E${it.number} id=${it.id.take(8)}" }
+                }"
+            )
+        }
+        list.sortedWith(compareBy({ it.season }, { it.number }))
     }
     /** Episode ids the tracker already counts as watched/read: the first N
      *  in airing order, so multi-season shows map sensibly too. Local marks
@@ -2539,6 +2549,14 @@ fun DetailScreen(
                     },
                 )
                 val epForSearch: Episode? = ep ?: firstEpisodeOrNull()
+                // Validate episode integrity - fix for episode mismatch bugs
+                if (ep != null && epForSearch != null && ep.id != epForSearch.id) {
+                    com.hikari.app.data.Logs.log(
+                        "Detail",
+                        "WARNING: Episode mismatch! Clicked: S${ep.season}E${ep.number} id=${ep.id.take(8)}, " +
+                        "Searching: S${epForSearch.season}E${epForSearch.number} id=${epForSearch.id.take(8)}"
+                    )
+                }
                 searchedEpisode = epForSearch
                 if (ep == null && epForSearch != null) {
                     onUi { selectedEp = epForSearch }
@@ -3034,6 +3052,10 @@ fun DetailScreen(
         return true
     }
     val tryPlay: (Episode?) -> Unit = { ep ->
+        com.hikari.app.data.Logs.log(
+            "Detail",
+            "tryPlay: ${if (ep == null) "movie/unspecified" else "S${ep.season}E${ep.number} id=${ep.id.take(8)} name=${ep.name?.take(20)}"}"
+        )
         if (!playBlocked(ep)) {
             if (scraperImageMode) openScraperReader(ep)
             else {

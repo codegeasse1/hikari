@@ -6438,9 +6438,11 @@ class PlayerActivity : ComponentActivity() {
         val screenShort = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val targetH = when (upscaleMode) {
             FsrMode.OFF -> return null
-            FsrMode.AUTO -> {
-                if (h >= screenShort) h else minOf(2160, maxOf(h * 2, screenShort))
-            }
+            // Always work at 2× (capped at 4K). On a 1080p phone this means a
+            // 1080p source is rendered at 2160 and downsampled — that is what
+            // makes the sharpen pass actually visible instead of being lost
+            // when target == source.
+            FsrMode.AUTO -> minOf(2160, maxOf(h * 2, screenShort))
             FsrMode.ALWAYS -> minOf(2160, maxOf(h * 2, screenShort))
         }.coerceAtLeast(h)
         if (targetH <= 0) return null
@@ -6506,6 +6508,13 @@ class PlayerActivity : ComponentActivity() {
         appliedEnhanceSig = sig
         appliedEnhanceKey = key
         appliedEnhanceHdr = hdr
+        if (fsr != null) {
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "upscaling ${fsr.strength.key} ${currentVideoW}x${currentVideoH} -> " +
+                    "${fsr.targetWidth}x${fsr.targetHeight} (mode=${upscaleMode.key})",
+            )
+        }
         // Nothing to apply and no pipeline to apply it to: skip the call
         // entirely, so Natural can never drag an unused GL pass into playback.
         if (enhanceIsNatural(key) && fsr == null && !videoSinkArmed) return
@@ -6786,6 +6795,18 @@ class PlayerActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         runCatching { store.setPlayerUpscaleMode(upscaleMode.key) }
                     }
+                    // If this device previously refused the effects pipeline,
+                    // an explicit Upscaling pick is the user asking us to try
+                    // again: clear the flag and reopen the same source with the
+                    // pipeline armed before the renderer enables.
+                    if (enhanceUnsupported && upscaleMode != FsrMode.OFF) {
+                        enhanceUnsupported = false
+                        lifecycleScope.launch {
+                            runCatching { store.setEnhanceUnsupported(false) }
+                        }
+                        armPipelineForKey(enhancePresetKey, I18n.t("Upscaling"))
+                        return@showGlassMenu
+                    }
                 }
                 key.startsWith("strength:") -> {
                     upscaleStrength = FsrStrength.fromKey(key.substringAfter("strength:"))
@@ -6795,11 +6816,22 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             applyVideoEnhance(force = true)
-            Toast.makeText(
-                this,
-                I18n.t("Upscaling: %s").replace("%s", upscaleSummary()),
-                Toast.LENGTH_SHORT,
-            ).show()
+            val fsr = fsrConfig()
+            val message = when {
+                upscaleMode == FsrMode.OFF -> I18n.t("Upscaling off")
+                fsr != null -> I18n.t("Upscaling active · %s").replace(
+                    "%s",
+                    "${fsr.targetWidth}×${fsr.targetHeight}",
+                )
+                currentVideoW <= 0 || currentVideoH <= 0 ->
+                    I18n.t("Upscaling starts with the first frame")
+                currentVideoH >= 2160 ->
+                    I18n.t("Source is already 4K — nothing to upscale")
+                enhanceUnsupported || batterySaverOn ->
+                    I18n.t("Upscaling is paused by battery/effects settings")
+                else -> I18n.t("Upscaling unavailable for this video")
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 

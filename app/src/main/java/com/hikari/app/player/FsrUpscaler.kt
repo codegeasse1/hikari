@@ -42,9 +42,9 @@ enum class FsrMode(val key: String) {
 
 @UnstableApi
 enum class FsrStrength(val key: String, val amount: Float, val label: String) {
-    LIGHT("light", 0.30f, "Light"),
-    MEDIUM("medium", 0.60f, "Medium"),
-    STRONG("strong", 0.95f, "Strong");
+    LIGHT("light", 0.45f, "Light"),
+    MEDIUM("medium", 0.85f, "Medium"),
+    STRONG("strong", 1.35f, "Strong");
 
     companion object {
         fun fromIndex(index: Int): FsrStrength = entries.getOrElse(index) { MEDIUM }
@@ -149,8 +149,7 @@ private class FsrShaderProgram(
     }
 
     private companion object {
-        const val VERTEX_SHADER = """
-#version 100
+        const val VERTEX_SHADER = """#version 100
 attribute vec4 aFramePosition;
 uniform mat4 uTransformationMatrix;
 uniform mat4 uTexTransformationMatrix;
@@ -169,8 +168,7 @@ void main() {
          * the local min/max — the clamp is what stops harsh overshoot on
          * subtitles, hard edges and film grain.
          */
-        const val FRAGMENT_SHADER = """
-#version 100
+        const val FRAGMENT_SHADER = """#version 100
 precision highp float;
 uniform sampler2D uTexSampler;
 uniform vec2 uInputSize;

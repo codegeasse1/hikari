@@ -133,7 +133,7 @@ fun AnimatedContentTransitionScope<NavBackStackEntry>.premiumPopExit(): ExitTran
 // ───────────────────────── Floating Spatial Dock ─────────────────────────
 
 /** Space pages keep clear at their bottom for the premium dock (capsule + margins). */
-val PremiumBarInset: Dp = 92.dp
+val PremiumBarInset: Dp = 116.dp
 
 /**
  * Premium Spatial Dock:

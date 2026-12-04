@@ -47,9 +47,11 @@ fun Modifier.premiumAppear(delayMs: Int = 0): Modifier = composed {
     }
 }
 
-/** Capped staggered entrance for grid/list items in Premium UI. */
+/** Capped staggered entrance for grid/list items in Premium UI. Only the
+ *  first screenful animates: scrolling a 700-item list must never re-run an
+ *  entrance animation for every row (that was a real source of scroll jank). */
 fun Modifier.premiumStagger(index: Int, stepMs: Int = 32): Modifier =
-    premiumAppear(delayMs = (index.coerceIn(0, 8)) * stepMs)
+    if (index > 9) this else premiumAppear(delayMs = index * stepMs)
 
 /** Modal / overlay entrance: crisp vertical glide + slight zoom settle. */
 fun Modifier.premiumSheetEnter(): Modifier = composed {
@@ -71,7 +73,9 @@ fun Modifier.premiumSheetEnter(): Modifier = composed {
 /** Wraps one lazy-list row so it rises into place when it scrolls in (premium only). */
 @androidx.compose.runtime.Composable
 fun PremiumItem(content: @androidx.compose.runtime.Composable () -> Unit) {
-    androidx.compose.foundation.layout.Box(Modifier.premiumAppear()) { content() }
+    // Deliberately no entrance animation per row: a long list must scroll at
+    // native speed, and the screen-level transition already carries the motion.
+    androidx.compose.foundation.layout.Box { content() }
 }
 
 /**

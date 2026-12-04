@@ -361,20 +361,31 @@ fun PremiumSectionHeader(
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = index?.let { (it + 1).toString().padStart(2, '0') } ?: "—",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = pal.accentStart.copy(alpha = 0.95f),
-            modifier = Modifier.width(28.dp),
-        )
-        Box(
-            Modifier
-                .width(1.dp)
-                .height(if (subtitle.isNullOrBlank()) 18.dp else 30.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
-        )
-        Spacer(Modifier.width(10.dp))
+        if (index != null) {
+            Text(
+                text = (index + 1).toString().padStart(2, '0'),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = pal.accentStart.copy(alpha = 0.95f),
+                modifier = Modifier.width(28.dp),
+            )
+            Box(
+                Modifier
+                    .width(1.dp)
+                    .height(if (subtitle.isNullOrBlank()) 18.dp else 30.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+            )
+            Spacer(Modifier.width(10.dp))
+        } else {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(if (subtitle.isNullOrBlank()) 18.dp else 26.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(pal.accentStart)
+            )
+            Spacer(Modifier.width(11.dp))
+        }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
