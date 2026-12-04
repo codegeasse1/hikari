@@ -185,6 +185,12 @@ class AppStore(private val ctx: Context) {
         val AUTO_UPDATE_EXTENSIONS = booleanPreferencesKey("autoUpdateExtensions")
         /** When true, silent extension updates only run on an unmetered Wi-Fi link. */
         val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("autoUpdateWifiOnly")
+        /** Auto-update Hikari itself (Settings → Sources & Extensions). */
+        val APP_AUTO_UPDATE = booleanPreferencesKey("appAutoUpdate")
+        /** Last automatic Hikari APK check/download, epoch millis. */
+        val APP_AUTO_UPDATE_AT = longPreferencesKey("appAutoUpdateAt")
+        /** When true, the app updater only downloads over unmetered Wi-Fi. */
+        val APP_AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("appAutoUpdateWifiOnly")
         /** FSR-style upscaling mode: off / auto / always (see com.hikari.app.player.FsrMode). */
         val PLAYER_UPSCALE_MODE = stringPreferencesKey("playerUpscaleMode")
         /** FSR strength index: 0 light, 1 medium, 2 strong. */
@@ -3126,6 +3132,34 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setAutoUpdateWifiOnly(on: Boolean) {
         write("AUTO_UPDATE_WIFI_ONLY") { it[K.AUTO_UPDATE_WIFI_ONLY] = on }
+    }
+
+    // ---- App (APK) auto-update ----
+
+    fun appAutoUpdateFlow(): Flow<Boolean> =
+        store.data.map { it[K.APP_AUTO_UPDATE] ?: false }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun appAutoUpdate(): Boolean = appAutoUpdateFlow().first()
+
+    suspend fun setAppAutoUpdate(on: Boolean) {
+        write("APP_AUTO_UPDATE") { it[K.APP_AUTO_UPDATE] = on }
+    }
+
+    fun appAutoUpdateWifiOnlyFlow(): Flow<Boolean> =
+        store.data.map { it[K.APP_AUTO_UPDATE_WIFI_ONLY] ?: true }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun appAutoUpdateWifiOnly(): Boolean = appAutoUpdateWifiOnlyFlow().first()
+
+    suspend fun setAppAutoUpdateWifiOnly(on: Boolean) {
+        write("APP_AUTO_UPDATE_WIFI_ONLY") { it[K.APP_AUTO_UPDATE_WIFI_ONLY] = on }
+    }
+
+    suspend fun appAutoUpdateAt(): Long = store.data.first()[K.APP_AUTO_UPDATE_AT] ?: 0L
+
+    suspend fun setAppAutoUpdateAt(at: Long) {
+        write("APP_AUTO_UPDATE_AT") { it[K.APP_AUTO_UPDATE_AT] = at }
     }
 
     // ---- Player upscaling & quality ----

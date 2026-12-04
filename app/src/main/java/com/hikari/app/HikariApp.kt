@@ -690,6 +690,11 @@ class HikariApp : Application() {
                     providers.refresh()
                 }
             }
+            // Scheduled self-update of the app itself (once a day, Wi-Fi-only
+            // when asked): download the APK and open the system installer.
+            runCatching {
+                com.hikari.app.net.AppAutoUpdate.runIfDue(this@HikariApp, store)
+            }
             runCatching {
                 if (com.hikari.app.manga.MangaExtensionManager.backfillLangs(this@HikariApp, store)) {
                     Logs.log("Providers", "Manga language backfill filled blank rows — refreshing")

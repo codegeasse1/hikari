@@ -350,6 +350,8 @@ fun PremiumSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    /** Small, quiet label shown INLINE after the title (one-line headers). */
+    caption: String? = null,
     count: Int? = null,
     index: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -358,7 +360,7 @@ fun PremiumSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (index != null) {
@@ -395,7 +397,19 @@ fun PremiumSectionHeader(
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (!caption.isNullOrBlank()) {
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        caption,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
                 if (count != null) {
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -660,44 +674,49 @@ fun PremiumSubPageHeader(
                 size = 42.dp,
             )
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (!badge.isNullOrBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(pal.accentStart.copy(alpha = 0.15f))
-                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = pal.accentStart,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
+            // One-line masthead: title, subtitle and badge share a single row
+            // instead of stacking a second caption line under every sub-page.
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                }
+                if (!badge.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.accentStart.copy(alpha = 0.15f))
+                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.accentStart,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             if (trailing != null) {

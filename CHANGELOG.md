@@ -1,4 +1,15 @@
-## Hikari Many Design (this build)
+## Hikari Fixes & Redesign (this build)
+
+- **Home polish** — merged the duplicate overlines into the masthead/source row; the hero description is capped at two lines with smaller pager dots and reduced padding; shelf headers are one line with an inline provider caption and a chevron Show All; rows are tighter with soft dividers.
+- **Posters** — one status badge per poster, Movie/Series removed from the artwork, a fixed caption well (no row bobbing), draw-phase press scaling, and a larger decode for cinema cards.
+- **Continue Watching** — compact 16:9 strip in Premium UI: no remove button, no "time left" pill, 2dp progress rule.
+- **Layout** — bottom inset plus an end spacer so the floating taskbar never covers the last shelf; Add-repo is pinned above the dock with no dead gap.
+- **Navigation and search** — Manga Popular/Latest stay in the engine page's top bar; duplicated headings and extension names removed; one-line mastheads on sub-pages; the search fields move to the top; shared dialogs keep their rounded shape; long labels ellipsize.
+- **Player recovery** — 403/404/410/428 never walk the UA/header ladder: re-extract once, then blacklist the host; recovery resumes at the seek position; 403/428 hosts are probed before play; the cover says "Refreshing link…".
+- **Cloudflare** — verification cookies are flushed to the shared jar, the verify view returns RESULT_OK and screens reload automatically.
+- **Updates** — scheduled self-update for the Hikari APK (once a day, optional Wi-Fi-only, download + system installer) alongside the existing extension auto-updaters.
+
+## Hikari Many Design (previous build)
 
 - **Upscaling now always applies when selected** — the persisted "device cannot do video effects" flag is gone; a GL failure only stands down the source that failed, and the next video retries. Battery-saver, thermal and dropped-frame auto-off are removed. New per-video fallback runs a native-resolution sharpen if supersampling is refused. Off / Auto / Always remain in the player menu.
 - **Sharper FSR shader** — RCAS-style limiting with headroom (the old local-min/max clamp cancelled most of the effect, especially at Light); strength values raised so Light is visible.

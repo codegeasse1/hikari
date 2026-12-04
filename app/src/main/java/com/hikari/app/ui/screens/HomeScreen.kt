@@ -951,6 +951,7 @@ fun HomeScreen(nav: NavHostController) {
             uniqueRows.forEach { row -> add(row.key.ifBlank { "${row.providerName}|${row.title}" }) }
             if (rows.isEmpty() && !loading && collectionFolderRows.isEmpty()) add("home-empty")
             if (tvHome) add("tv-genres")
+            if (premHome) add("home-end-spacer")
         }
     }
     val feedState = com.hikari.app.ui.components.keptListState("home", itemKeys = feedKeys)
@@ -1419,6 +1420,13 @@ fun HomeScreen(nav: NavHostController) {
                     HomeGenresButton(onClick = { showGenres = true })
                 }
             }
+            // Breathing room after the last shelf: the floating taskbar never
+            // eats the final row, and the feed does not end flush against it.
+            if (premHome) {
+                item(key = "home-end-spacer") {
+                    Spacer(Modifier.height(28.dp))
+                }
+            }
         }
         if (TvMode.current()) {
             // Nuvio-style layout: header bar (provider pill) on top, the fixed
@@ -1474,7 +1482,9 @@ fun HomeScreen(nav: NavHostController) {
                 modifier = Modifier.fillMaxSize(),
                 // The taskbar floats over the feed, so the feed has to end below it
                 // rather than above a reserved strip (see LocalTaskbarInset).
-                contentPadding = PaddingValues(bottom = LocalTaskbarInset.current + 16.dp),
+                contentPadding = PaddingValues(
+                    bottom = LocalTaskbarInset.current + if (premHome) 28.dp else 16.dp,
+                ),
                 content = feedContent,
             )
         }
@@ -3666,30 +3676,6 @@ private fun HomeHeader(
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    tr("STREAMING OS"),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 3.sp,
-                    color = quiet,
-                )
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    tr("PREMIUM"),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    color = pal.accentStart,
-                )
-            }
             if (onPickProvider != null && !providerLabel.isNullOrBlank()) {
                 Row(
                     Modifier
@@ -3712,14 +3698,6 @@ private fun HomeHeader(
                             .background(pal.accentStart, RoundedCornerShape(2.dp))
                     )
                     Spacer(Modifier.width(9.dp))
-                    Text(
-                        tr("SOURCE"),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp,
-                        color = quiet,
-                    )
-                    Spacer(Modifier.width(10.dp))
                     Text(
                         providerLabel,
                         style = MaterialTheme.typography.labelMedium,
@@ -4755,7 +4733,7 @@ private fun HomeSectionHeader(title: String, onShowAll: (() -> Unit)? = null) {
     if (isPremiumUi() && !TvMode.current()) {
         PremiumSectionHeader(
             title = tr(title),
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
             trailing = onShowAll?.let { click ->
                 {
                     val pal = rememberPremiumPalette()

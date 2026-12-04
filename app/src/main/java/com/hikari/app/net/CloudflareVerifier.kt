@@ -1,6 +1,9 @@
 package com.hikari.app.net
 
 import android.webkit.CookieManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.hikari.app.HikariApp
 import okhttp3.Interceptor
 import okhttp3.Request
@@ -8,6 +11,11 @@ import okhttp3.Response
 import java.util.concurrent.CountDownLatch
 
 object CloudflareVerifier {
+
+    /** Bumped whenever a verification WebView closes. Screens observe it to
+     *  re-run their load the moment the clearance lands — no manual Retry. */
+    var verifiedTick by mutableStateOf(0)
+        private set
 
     /** Hosts that answered with a Cloudflare challenge we could not pass, with
      *  the time of the attempt. Drives the actionable hint ("Cloudflare check
@@ -193,6 +201,8 @@ object CloudflareVerifier {
      *  servers again without waiting out the record's own age. */
     fun onVerifyViewClosed(host: String?) {
         runCatching { CookieManager.getInstance().flush() }
+        // Wake every screen waiting on the verification result.
+        verifiedTick++
         if (host == null) return
         synchronized(lock) { inFlight[host]?.countDown() }
         if (clearanceFor("https://$host/") != null) clearBlocked(host)

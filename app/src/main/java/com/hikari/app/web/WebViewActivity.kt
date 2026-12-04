@@ -1804,6 +1804,17 @@ class WebViewActivity : ComponentActivity() {
         }
     }
 
+    /** A verification view closes with RESULT_OK so the launching screen can
+     *  reload immediately (challenge passed or dismissed — either way the
+     *  caller should try again with the jar it now has). */
+    override fun finish() {
+        if (autoCloseWhenCloudflarePassed) {
+            runCatching { CookieManager.getInstance().flush() }
+            runCatching { setResult(RESULT_OK) }
+        }
+        super.finish()
+    }
+
     override fun onDestroy() {
         verifyHandler.removeCallbacksAndMessages(null)
         scanHandler.removeCallbacksAndMessages(null)

@@ -445,8 +445,21 @@ fun PosterArt(
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val shape = style.shape()
-    val badges = rememberPosterBadges(item, style)
-    val epPills = rememberPosterEpBadges(if (style.showEpBadges) item else null)
+    // One badge per poster: quality/type tags are reduced to a single tag, and
+    // the Movie/Series word is kept OFF the artwork (it says nothing about the
+    // picture and cluttered every cell).
+    val premiumArt = isPremiumUi()
+    val badges = rememberPosterBadges(item, style).let { all ->
+        if (!premiumArt) all
+        else all.filterNot {
+            it == com.hikari.app.i18n.tr("Movie") || it == com.hikari.app.i18n.tr("Series")
+        }.take(1)
+    }
+    val epPills = rememberPosterEpBadges(if (style.showEpBadges) item else null).let {
+        // Premium keeps exactly one status tag: never stack a Dub/Sub pill on
+        // top of a quality tag.
+        if (premiumArt && badges.isNotEmpty()) emptyList() else it
+    }
     val glass = rememberGlassTokens()
     val effects = PosterEffects.normalizeSet(style.effects)
     val tilted = PosterEffects.TILT in effects

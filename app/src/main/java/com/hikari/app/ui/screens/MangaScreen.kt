@@ -125,6 +125,9 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     val app = context.applicationContext as HikariApp
     val all by app.providers.providers.collectAsState()
     var mangaTab by rememberSaveable { mutableStateOf("manga") }
+    // Premium top-bar choice: which engine list a Browse row opens. The
+    // per-row Popular/Latest chips moved up here.
+    var mangaBrowseMode by rememberSaveable { mutableStateOf("popular") }
     val wantNovel = mangaTab == "novel"
     fun isNovelEngineId(id: String): Boolean =
         com.hikari.app.manga.MangaExtensionManager.isNovelId(id) ||
@@ -500,20 +503,18 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             )
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                if (wantNovel) tr("Novel") else tr("Manga"),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-0.4).sp,
-                            )
+                            // One-line masthead: the big "Manga" headline
+                            // repeated the tab right underneath it, so the
+                            // subtitle alone now names the page.
                             Text(
                                 if (engines.isEmpty()) tr("No manga engines installed yet.")
                                 else if (progress.isEmpty() && library.isEmpty())
                                     tr("Follow a title to keep it here, and pick up where you left off.")
                                 else tr("Continue reading, your library, and your engines' own lists."),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -565,6 +566,17 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             tabResetTick++
                         }
                     }
+                }
+                if (premHead) {
+                    Spacer(Modifier.height(8.dp))
+                    PremiumSegmentedBar(
+                        labels = listOf(tr("Popular"), tr("Latest")),
+                        selectedIndex = if (mangaBrowseMode == "latest") 1 else 0,
+                        onSelect = { idx ->
+                            mangaBrowseMode = if (idx == 1) "latest" else "popular"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 GlassSearchField(
@@ -842,6 +854,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         EngineRow(
                             engine = p,
                             nav = nav,
+                            browseMode = mangaBrowseMode,
                             pinned = p.config.id in pinned,
                             revealPin = pinReveal == p.config.id,
                             onRevealPin = { pinReveal = if (pinReveal == p.config.id) null else p.config.id },
@@ -875,6 +888,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             EngineRow(
                                 engine = p,
                                 nav = nav,
+                                browseMode = mangaBrowseMode,
                                 pinned = p.config.id in pinned,
                                 revealPin = pinReveal == p.config.id,
                                 onRevealPin = { pinReveal = if (pinReveal == p.config.id) null else p.config.id },
@@ -938,6 +952,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
 private fun EngineRow(
     engine: ContentProvider,
     nav: NavHostController,
+    browseMode: String = "popular",
     pinned: Boolean,
     revealPin: Boolean,
     onRevealPin: () -> Unit,
@@ -952,6 +967,7 @@ private fun EngineRow(
     // click lambda, and this label is needed by one.
     val popularLabel = tr("Popular")
     val latestLabel = tr("Latest")
+    val browseLabel = if (browseMode == "latest") latestLabel else popularLabel
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
     val cardShape = RoundedCornerShape(if (prem) 18.dp else 14.dp)
@@ -981,7 +997,7 @@ private fun EngineRow(
                         onTap = {
                             if (revealPin) onRevealPin()
                             else openCatalog(
-                                nav, providerId, name, "popular", popularLabel, catalogRawType,
+                                nav, providerId, name, browseMode, browseLabel, catalogRawType,
                             )
                         },
                     )
@@ -989,7 +1005,7 @@ private fun EngineRow(
                 .tvPress(previewPass = false, onClick = {
                     if (revealPin) onRevealPin()
                     else openCatalog(
-                        nav, providerId, name, "popular", popularLabel, catalogRawType,
+                        nav, providerId, name, browseMode, browseLabel, catalogRawType,
                     )
                 })
                 .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 10.dp),
@@ -1025,15 +1041,20 @@ private fun EngineRow(
                         modifier = Modifier.padding(start = 6.dp)
                     )
                 }
-                Row(
-                    Modifier.padding(top = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    EngineAction(popularLabel, primaryAccent = true) {
-                        openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType)
-                    }
-                    EngineAction(latestLabel, primaryAccent = false) {
-                        openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType)
+                // Premium puts Popular / Latest in the engine page's own top
+                // bar (see CatalogScreen's PremiumSegmentedBar), so each Browse
+                // row stays one clean line: tap opens Popular, switch in-page.
+                if (!prem) {
+                    Row(
+                        Modifier.padding(top = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        EngineAction(popularLabel, primaryAccent = true) {
+                            openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType)
+                        }
+                        EngineAction(latestLabel, primaryAccent = false) {
+                            openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType)
+                        }
                     }
                 }
             }

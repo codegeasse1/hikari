@@ -1,5 +1,6 @@
 package com.hikari.app.ui.components
 import com.hikari.app.ui.premium.premiumAppear
+import com.hikari.app.ui.premium.premiumPressScale
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -199,7 +201,14 @@ private fun MediaRowVertical(
     onQuickPlay: ((MediaItem) -> Unit)?,
     keeperKey: String,
 ) {
-    Column(Modifier.padding(top = 20.dp)) {
+    Column(Modifier.padding(top = if (isPremiumUi()) 12.dp else 20.dp)) {
+        if (isPremiumUi()) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+        }
         ShelfHeader(title, providerName, showViewAll, onShowAll)
         val uniqueItems = rememberVisibleItems(items)
         val rowKeys = remember(uniqueItems) { uniqueItems.map { it.uniqueId } }
@@ -245,8 +254,10 @@ private fun ShelfHeader(
         val pal = rememberPremiumPalette()
         PremiumSectionHeader(
             title = tr(title),
-            subtitle = providerName.takeIf { it.isNotBlank() },
-            modifier = Modifier.padding(start = 12.dp, end = 14.dp, bottom = 10.dp),
+            // One-line shelf header: the provider rides inline as a quiet
+            // caption instead of a second line, so rows keep a tight rhythm.
+            caption = providerName.takeIf { it.isNotBlank() },
+            modifier = Modifier.padding(start = 12.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
             trailing = if (onShowAll != null && showViewAll) {
                 {
                     Row(
@@ -345,7 +356,14 @@ private fun MediaRowCinema(
             }
         }
     }
-    Column(Modifier.padding(top = 20.dp)) {
+    Column(Modifier.padding(top = if (isPremiumUi()) 12.dp else 20.dp)) {
+        if (isPremiumUi()) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+        }
         ShelfHeader(title, providerName, showViewAll, onShowAll)
         // Settings -> Customize -> Poster cards: the landscape size (280dp at
         // "Default"), never wider than the screen.
@@ -1109,6 +1127,7 @@ fun PosterCard(
     heroNamespace: String = "",
 ) {
     val badge = rememberPosterScore(item, style)
+    val premiumCard = isPremiumUi() && !TvMode.current()
     // 120dp on a phone / the screen-based width on TV, times the size chosen in
     // Settings -> Customize -> Poster cards (1f at "Default").
     val cardWidth = TvUi.posterWidth()
@@ -1124,6 +1143,9 @@ fun PosterCard(
     Column(
         Modifier
             .width(cardWidth)
+            // Press feedback lives in the draw phase (graphicsLayer), so a tap
+            // never changes layout and the row cannot bob.
+            .then(if (premiumCard) Modifier.premiumPressScale() else Modifier)
             .clickable(onClick = { HeroFlight.arm(flightKey, flightModel); onClick() })
             .scrollReveal(RevealAxis.Horizontal)
     ) {
@@ -1167,8 +1189,10 @@ fun PosterCard(
                 modifier = Modifier.fillMaxSize(),
                 // 120dp card: decode at cell size, not full resolution (see
                 // PosterLoader.cellModel) — full-size decodes per scrolling
-                // cell are what make row scrolling feel heavy.
-                coilSize = 360 to 540,
+                // cell are what make row scrolling feel heavy. Cinema cards
+                // ask for a wider decode so the larger landscape art stays
+                // crisp (the "cinematic upscale").
+                coilSize = if (style.isCinema(false) && premiumCard) 640 to 360 else 360 to 540,
             )
             if (quickMenu.visible) QuickMenuOverlay(quickMenu.selected)
             }
@@ -1177,14 +1201,25 @@ fun PosterCard(
             QuickAddToLibrarySheet(item = picked, onDismiss = { quickLibraryItem = null })
         }
         if (style.showTitles) {
+            val titleModifier = if (premiumCard) {
+                // Fixed caption well: a one-line title and a two-line title
+                // occupy the same height, so neighbours never shove the row.
+                Modifier
+                    .height(40.dp)
+                    .padding(top = 7.dp, start = 2.dp, end = 2.dp)
+            } else {
+                Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
+            }
             Text(
                 item.title,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
+                // Ellipsis (not clipping) is what makes a long title end in a
+                // clean line instead of a chopped glyph.
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                modifier = titleModifier
             )
         }
     }
@@ -1726,7 +1761,7 @@ private fun HeroImmersive(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
                         .graphicsLayer {
                             val o = offsetOf()
                             translationX = o * size.width * 0.35f
@@ -1835,8 +1870,8 @@ private fun HeroImmersive(
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 // Follows the finger: the dot nearest the pager's position
                 // stretches into a pill, the others shrink back.
@@ -1845,7 +1880,7 @@ private fun HeroImmersive(
                     val near = (1f - kotlin.math.abs(position - i)).coerceIn(0f, 1f)
                     Box(
                         Modifier
-                            .size(width = (6f + 18f * near).dp, height = 6.dp)
+                            .size(width = (4f + 12f * near).dp, height = 4.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.White.copy(alpha = 0.38f + 0.62f * near))
                     )
@@ -1955,7 +1990,7 @@ private fun HeroImmersive2(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
                         .graphicsLayer {
                             val o = offsetOf()
                             translationX = o * size.width * 0.35f
@@ -2114,8 +2149,8 @@ private fun HeroImmersive2(
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 // Follows the finger: the dot nearest the pager's position
                 // stretches into a pill, the others shrink back.
@@ -2124,7 +2159,7 @@ private fun HeroImmersive2(
                     val near = (1f - kotlin.math.abs(position - i)).coerceIn(0f, 1f)
                     Box(
                         Modifier
-                            .size(width = (6f + 18f * near).dp, height = 6.dp)
+                            .size(width = (4f + 12f * near).dp, height = 4.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.White.copy(alpha = 0.38f + 0.62f * near))
                     )
@@ -2196,7 +2231,7 @@ private fun HeroCarousel(
                     Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
                 ) {
                     Text(
                         item.title,
@@ -2283,7 +2318,7 @@ private fun HeroCarousel(
                 items.indices.forEach { i ->
                     Box(
                         Modifier
-                            .size(width = if (i == active) 16.dp else 6.dp, height = 6.dp)
+                            .size(width = if (i == active) 12.dp else 4.dp, height = 4.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (i == active) Color.White else Color.White.copy(alpha = 0.4f))
                     )
@@ -2499,13 +2534,13 @@ private suspend fun enrichHeroItem(item: MediaItem): HeroEnriched? = runCatching
 private fun HeroDots(active: Int, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     Row(
-        modifier.padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier.padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for (i in 0 until count) {
             Box(
                 Modifier
-                    .size(width = if (i == active) 16.dp else 6.dp, height = 6.dp)
+                    .size(width = if (i == active) 12.dp else 4.dp, height = 4.dp)
                     .clip(RoundedCornerShape(50))
                     .background(if (i == active) Color.White else Color.White.copy(alpha = 0.4f))
             )
@@ -2852,7 +2887,7 @@ private fun HeroShowcase(
                                 heroOverview(item)!!.trim(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
@@ -2976,8 +3011,7 @@ fun ContinueWatchingRow(
         if (isPremiumUi()) {
             PremiumSectionHeader(
                 title = tr("Continue Watching"),
-                subtitle = tr("Resume where you left off"),
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, bottom = 2.dp),
             )
         } else {
             Text(
@@ -3017,6 +3051,9 @@ private fun ContinueWatchingCard(
     onFocus: () -> Unit = {},
 ) {
     val style = rememberPosterStyle()
+    // Compact premium strip: a tight 16:9 card with only the progress rule —
+    // no remove button, no "time left" pill, no episode chrome.
+    val compact = isPremiumUi() && !TvMode.current()
     val fraction = if (h.durationMs > 0L) {
         (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -3025,7 +3062,7 @@ private fun ContinueWatchingCard(
     // next shelf's title and poster tops still peek in under this one.
     val cardWidth = if (TvMode.current()) {
         com.hikari.app.tv.TvHomeMetrics.cardHeight() * 1.45f
-    } else 230.dp
+    } else if (compact) 176.dp else 230.dp
     Column(
         Modifier
             .width(cardWidth)
@@ -3071,9 +3108,14 @@ private fun ContinueWatchingCard(
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 18.dp)
+                    .padding(
+                        start = if (compact) 8.dp else 12.dp,
+                        end = if (compact) 8.dp else 12.dp,
+                        bottom = if (compact) 12.dp else 18.dp,
+                    )
             ) {
-                if ((h.episodeName.isNotBlank() || h.episodeId.isNotBlank()) &&
+                if (!compact &&
+                    (h.episodeName.isNotBlank() || h.episodeId.isNotBlank()) &&
                     h.type != com.hikari.app.data.MediaType.MOVIE
                 ) {
                     Text(
@@ -3093,7 +3135,7 @@ private fun ContinueWatchingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (removable) {
+            if (removable && !compact) {
                 Box(
                     Modifier
                         .align(Alignment.TopStart)
@@ -3112,7 +3154,7 @@ private fun ContinueWatchingCard(
                     )
                 }
             }
-            if (remaining > 0L) {
+            if (remaining > 0L && !compact) {
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = Color.Black.copy(alpha = 0.55f),
@@ -3133,15 +3175,15 @@ private fun ContinueWatchingCard(
                 Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .height(4.dp)
+                    .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 6.dp else 8.dp)
+                    .height(if (compact) 2.dp else 4.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.22f))
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(fraction)
-                        .height(4.dp)
+                        .height(if (compact) 2.dp else 4.dp)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.primary)
                 )
@@ -3220,7 +3262,7 @@ fun GlassDialog(
     val pal = if (premium) rememberPremiumPalette() else null
     val shape = when {
         tv -> RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge)
-        premium -> RoundedCornerShape(28.dp)
+        premium -> RoundedCornerShape(30.dp)
         else -> GlassShape
     }
 

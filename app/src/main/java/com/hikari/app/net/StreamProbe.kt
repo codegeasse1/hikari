@@ -35,8 +35,27 @@ object StreamProbe {
 
     private val badUrls = ConcurrentHashMap.newKeySet<String>()
 
+    /** Hosts that answered a probe with 403/428. They are probed before play
+     *  (see [needsResolve]) and skipped when the probe confirms the wall,
+     *  instead of handing ExoPlayer a host we already know refuses us. */
+    private val challengeHosts = ConcurrentHashMap.newKeySet<String>()
+
     /** True when a probe has already reached [url] and been told it is dead. */
     fun knownBad(url: String): Boolean = url.isNotBlank() && url in badUrls
+
+    /** True when [url]'s host answered a probe with 403/428. */
+    fun knownChallenge(url: String): Boolean {
+        if (url.isBlank()) return false
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+        return host in challengeHosts
+    }
+
+    private fun noteChallengeHost(url: String) {
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return
+        if (host.isBlank()) return
+        challengeHosts.add(host)
+        if (challengeHosts.size > 300) runCatching { challengeHosts.clear() }
+    }
 
     private const val MAX_DEPTH = 3
     // Fix 4 (don't buffer bodies): 16KB is plenty to sniff #EXTM3U / <MPD /
@@ -267,9 +286,13 @@ object StreamProbe {
         isM3u8: Boolean = false,
         isMpd: Boolean = false,
     ): Boolean {
-        if (isTorrent || isM3u8 || isMpd) return false
+        if (isTorrent) return false
         if (isLoopbackUrl(url)) return false
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        // A host that already answered 403/428 is probed before playback even
+        // when the URL looks like a plain media file or an HLS/DASH manifest.
+        if (knownChallenge(url)) return true
+        if (isM3u8 || isMpd) return false
         if (url.contains(".m3u8", true) || url.contains(".mpd", true)) return false
         if (url.contains("master.txt", true)) return false
         return !hasMediaExtension(url)
@@ -364,6 +387,10 @@ object StreamProbe {
                     CloudflareVerifier.markBlocked(url)
                     return null
                 }
+                // 403/428 without a Cloudflare interstitial is still a refused
+                // host: record it so the player probes before playing and
+                // skips it once the probe confirms the wall.
+                if (r.code == 403 || r.code == 428) noteChallengeHost(url)
                 // Remember a terminal answer (server error, gone) so the player
                 // can skip this URL instead of paying its own prepare + error
                 // timeout to re-discover the same thing. 401/403 are excluded:

@@ -935,6 +935,7 @@ fun SettingsScreen(nav: NavHostController) {
                         }
                     }
                     item { SettingsCard { AutoUpdateExtensionsCard(app) } }
+                    item { SettingsCard { AutoUpdateAppCard(app) } }
                     item {
                         SettingsCard {
                             CloneSiteShortcutCard {
@@ -9235,6 +9236,45 @@ private fun AutoUpdateExtensionsCard(app: HikariApp) {
                 scope.launch { runCatching { app.store.setAutoUpdateWifiOnly(on) } }
             },
         )
+    }
+}
+
+/** Scheduled self-update for Hikari itself (APK download + system installer). */
+@Composable
+private fun AutoUpdateAppCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val enabled by remember { app.store.appAutoUpdateFlow() }.collectAsState(initial = false)
+    val wifiOnly by remember { app.store.appAutoUpdateWifiOnlyFlow() }.collectAsState(initial = true)
+
+    SettingsSection(
+        id = "sources.auto-update-app",
+        icon = Icons.Filled.SystemUpdate,
+        title = tr("Auto-update Hikari"),
+        summary = if (enabled) tr("Checks once a day and opens the Android installer")
+        else tr("The app only updates when you tap Check for updates"),
+    ) {
+        SettingsToggle(
+            label = tr("Auto-update Hikari"),
+            supporting = tr(
+                "Once a day Hikari checks GitHub for a newer build, downloads it " +
+                    "and opens the system installer. You still confirm the install " +
+                    "on Android's own screen."
+            ),
+            checked = enabled,
+            onCheckedChange = { on ->
+                scope.launch { runCatching { app.store.setAppAutoUpdate(on) } }
+            },
+        )
+        if (enabled) {
+            SettingsToggle(
+                label = tr("Wi-Fi only"),
+                supporting = tr("Never download an app update over mobile data"),
+                checked = wifiOnly,
+                onCheckedChange = { on ->
+                    scope.launch { runCatching { app.store.setAppAutoUpdateWifiOnly(on) } }
+                },
+            )
+        }
     }
 }
 

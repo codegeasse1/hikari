@@ -632,52 +632,9 @@ fun SearchScreen(
     ) {
         if (TvMode.current()) {
             com.hikari.app.tv.TvScreenHeader(title = tr("Search"), subtitle = if (selected.isEmpty()) tr("All providers") else if (soleName != null) soleName else tr("%s sources").replace("%s", selected.size.toString()))
-        } else if (premSearch) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        tr("DISCOVER").uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        color = rememberPremiumPalette().accentStart,
-                    )
-                    Text(
-                        tr("Search"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp,
-                    )
-                }
-                val pal = rememberPremiumPalette()
-                val scopeBadge = when {
-                    selected.isEmpty() -> tr("All providers")
-                    soleName != null -> soleName
-                    else -> tr("%s sources").replace("%s", selected.size.toString())
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(pal.pillBg)
-                        .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        scopeBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = pal.accentStart,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
+        // Premium: the search field is the first thing on the screen — no
+        // oversized DISCOVER/Search masthead pushing it below the fold.
     var showProviders by remember { mutableStateOf(false) }
     var providerKind by remember { mutableStateOf<ProviderType?>(null) }
     // Cloned-only view for the Select Provider sheet (see the "Cloned" chip).
@@ -705,7 +662,7 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .padding(
                     horizontal = if (com.hikari.app.tv.TvMode.current()) 20.dp else 16.dp,
-                    vertical = if (com.hikari.app.tv.TvMode.current()) 10.dp else 8.dp
+                    vertical = if (com.hikari.app.tv.TvMode.current()) 10.dp else if (premSearch) 12.dp else 8.dp
                 ),
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -145,6 +145,9 @@ fun UpdateDialog(
     }
     AlertDialog(
         onDismissRequest = { if (downloading == null && !checking) onDismiss() },
+        // Shared dialog chrome: use the theme's rounded window shape so the
+        // update sheet matches every other dialog in Premium UI.
+        shape = MaterialTheme.shapes.extraLarge,
         title = {
             Text(if (s?.available == true) I18n.t("Update available") else I18n.t("Hikari updates"))
         },

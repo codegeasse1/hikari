@@ -3691,6 +3691,12 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     val vm: ExtensionsViewModel = viewModel(activity)
     val providers by vm.providers.collectAsState()
     val scope = rememberCoroutineScope()
+    // A Verify WebView just closed: re-read the extension list so an install
+    // that was blocked by the challenge appears without a manual refresh.
+    val verifyTick = com.hikari.app.net.CloudflareVerifier.verifiedTick
+    LaunchedEffect(verifyTick) {
+        if (verifyTick > 0) runCatching { vm.requestRefresh() }
+    }
 
     var openRepoUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
@@ -9267,8 +9273,10 @@ private fun SourceFolderView(
                 .fillMaxWidth()
                 .weight(1f),
             contentPadding = PaddingValues(
-                // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 8.dp,
+                // Premium: the pinned Add-repo bar already clears the floating
+                // taskbar, so padding here would leave a dead gap. The normal
+                // UI keeps its original inset.
+                bottom = if (isPremiumUi() && !tvFolder) 8.dp else LocalTaskbarInset.current + 8.dp,
             )
         ) {
             if (folder == SourceFolder.ANYMEX_HOME) {
@@ -10005,8 +10013,8 @@ private fun AddRepoButton(label: String, onClick: () -> Unit) {
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 10.dp,
-                    bottom = 12.dp + LocalTaskbarInset.current,
+                    top = 8.dp,
+                    bottom = 8.dp + LocalTaskbarInset.current,
                 ),
             contentPadding = PaddingValues(vertical = 14.dp),
         )
@@ -10156,8 +10164,10 @@ private fun AllReposView(
                 .fillMaxWidth()
                 .weight(1f),
             contentPadding = PaddingValues(
-                // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 8.dp,
+                // Premium: the pinned Add-repo bar already clears the floating
+                // taskbar, so padding here would leave a dead gap. The normal
+                // UI keeps its original inset.
+                bottom = if (isPremiumUi() && !tvAllRepos) 8.dp else LocalTaskbarInset.current + 8.dp,
             )
         ) {
             if (repos.isEmpty()) {

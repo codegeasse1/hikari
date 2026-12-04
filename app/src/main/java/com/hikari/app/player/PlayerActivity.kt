@@ -6737,15 +6737,15 @@ class PlayerActivity : ComponentActivity() {
     private fun upscaleSummary(): String {
         val mode = when (upscaleMode) {
             FsrMode.OFF -> I18n.t("Off")
-            FsrMode.AUTO -> I18n.t("FSR Auto")
-            FsrMode.ALWAYS -> I18n.t("FSR Always")
+            FsrMode.AUTO -> I18n.t("Auto")
+            FsrMode.ALWAYS -> I18n.t("Always")
         }
         val suffix = if (upscaleMode == FsrMode.OFF) "" else " · " + I18n.t(upscaleStrength.label)
         return mode + suffix
     }
 
     /**
-     * The Upscaling submenu: mode (Off / FSR Auto / FSR Always) and strength.
+     * The Upscaling submenu: mode (Off / Auto / Always) and strength.
      * Changes apply to the picture immediately — the same effect-list swap the
      * colour presets use, no player rebuild and no server re-resolve.
      */
@@ -6758,8 +6758,8 @@ class PlayerActivity : ComponentActivity() {
             options += GlassOption(
                 label = when (m) {
                     FsrMode.OFF -> I18n.t("Off")
-                    FsrMode.AUTO -> I18n.t("FSR — Auto")
-                    FsrMode.ALWAYS -> I18n.t("FSR — Always")
+                    FsrMode.AUTO -> I18n.t("Auto")
+                    FsrMode.ALWAYS -> I18n.t("Always")
                 },
                 sub = when (m) {
                     FsrMode.OFF -> I18n.t("No upscaling or sharpening")
@@ -15927,9 +15927,11 @@ class PlayerActivity : ComponentActivity() {
             probeDialog?.let { runCatching { it.dismiss() } }
             probeDialog = null
             if (currentIndex != index) return@launch
-            if (resolved == null && StreamProbe.knownBad(src.url)) {
+            val probeRefused = resolved == null &&
+                (StreamProbe.knownBad(src.url) || StreamProbe.knownChallenge(src.url))
+            if (probeRefused) {
                 // The probe reached the host and was told the URL is dead (an
-                // HTTP 5xx/404/410). Handing that to ExoPlayer anyway cost a
+                // HTTP 5xx/404/410) or refused (403/428). Handing that to ExoPlayer anyway cost a
                 // full prepare + error cycle per dead server — with a provider
                 // like MovieBlast handing out four dead qualities, that is what
                 // "it keeps loading server and then fails" was. Walk on now,
@@ -19836,10 +19838,15 @@ class PlayerActivity : ComponentActivity() {
             // below skips its siblings instead of grinding through them one
             // 13-second error at a time.
             val terminalHostFailure = (httpStatus != null && httpStatus >= 500) ||
-                httpStatus == 404 || httpStatus == 410 ||
+                httpStatus == 404 || httpStatus == 410 || httpStatus == 428 ||
                 code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                 code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
+            // 403/404/410/428 are the dead-link class: no header / UA / HDR
+            // ladder can repair them. Re-extract exactly once, then blacklist
+            // the host instead of burning retries on the same stale URL.
+            val noLadderStatus = httpStatus == 403 || httpStatus == 404 ||
+                httpStatus == 410 || httpStatus == 428
             if (terminalHostFailure) {
                 val h = mirrorHostOf(sources.getOrNull(currentIndex)?.url.orEmpty())
                 if (h.isNotBlank()) deadHosts.add(h)
@@ -19939,7 +19946,7 @@ class PlayerActivity : ComponentActivity() {
                 (details.contains("IllegalArgumentException", true) &&
                     (details.contains("User-Agent", true) || details.contains("Header", true)))
             if (!isCs3Failed && (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue) &&
-                headerVariant < 2 && !terminalHostFailure
+                headerVariant < 2 && !terminalHostFailure && !noLadderStatus
             ) {
                 headerVariant++
                 // Silent retry — same server, next header set down. The only
@@ -19956,7 +19963,7 @@ class PlayerActivity : ComponentActivity() {
             // exclusions as the header walk (CS3 verbatim parity), plus
             // loopback (the proxy owns that leg) and non-HTTP rows.
             val failedSrc = sources.getOrNull(currentIndex)
-            if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && failedSrc != null &&
+            if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && !noLadderStatus && failedSrc != null &&
                 !failedSrc.torrentStream && !failedSrc.local && !isLoopbackHost(failedSrc.url) &&
                 (failedSrc.url.startsWith("http://", ignoreCase = true) ||
                     failedSrc.url.startsWith("https://", ignoreCase = true)) &&
@@ -19993,18 +20000,34 @@ class PlayerActivity : ComponentActivity() {
             // a fresh link before walking the list — exactly like a stale
             // 403 — instead of grinding sibling rows of the same dead file.
             val staleGoneRefresh = httpStatus == 404 || httpStatus == 410
-            if ((httpStatus == 403 || loopback400Refresh || stale5xxRefresh || staleGoneRefresh) &&
+            val preconditionRefresh = httpStatus == 428
+            if ((httpStatus == 403 || loopback400Refresh || stale5xxRefresh ||
+                    staleGoneRefresh || preconditionRefresh) &&
                 liveSessionId != null &&
-                signedLinkRefreshes < 2 &&
+                signedLinkRefreshes < 1 &&
                 !isLiveSource(sources.getOrNull(currentIndex))
             ) {
                 signedLinkRefreshes++
+                // Resume at the exact position the user was on. A fresh link
+                // otherwise restarts the film from the beginning.
+                val keepOnRelink = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
+                if (keepOnRelink > 0L) {
+                    startPositionMs = keepOnRelink
+                    seekPending = true
+                }
                 sources.getOrNull(currentIndex)?.url
                     ?.takeIf { it.isNotBlank() }
                     ?.let { triedUrls.add(it) }
                 noSubsRetry = false
                 resetHeaderWalk()
                 if (refreshSources(currentIndex, details)) return
+            }
+            // The one re-extract already happened (or there was no session to
+            // ask): blacklist this host so the failover does not walk its
+            // sibling mirrors one 13-second error at a time.
+            if (noLadderStatus && (liveSessionId == null || signedLinkRefreshes >= 1)) {
+                val h = mirrorHostOf(sources.getOrNull(currentIndex)?.url.orEmpty())
+                if (h.isNotBlank()) deadHosts.add(h)
             }
             // A dud link extracted mid-search: the SAME server is very often
             // fine a moment later, once the provider search has finished and
@@ -20040,7 +20063,7 @@ class PlayerActivity : ComponentActivity() {
                 // search's own line ("Finding the best server… (23s)") while
                 // this server was being re-resolved, so a dead link looked like
                 // a search that was still going nowhere.
-                loadingStatusBase = "Reconnecting — $wantName"
+                loadingStatusBase = I18n.t("Refreshing link…")
                 loadingStatus?.text = loadingStatusBase
                 loadingSpinnerStatus?.text = loadingStatusBase
                 coverPlaybackLine = loadingStatusBase
@@ -20050,7 +20073,7 @@ class PlayerActivity : ComponentActivity() {
                 val keepPosition = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
                 Toast.makeText(
                     this@PlayerActivity,
-                    I18n.t("Reconnecting — %s").replace("%s", wantName),
+                    I18n.t("Refreshing link…"),
                     Toast.LENGTH_SHORT
                 ).show()
                 liveSessionId?.let { StreamsLive.requestRefresh(it) }
@@ -20852,14 +20875,24 @@ class PlayerActivity : ComponentActivity() {
         resetHeaderWalk()
         noSubsRetry = false
         val failedName = sources.getOrNull(failedIndex)?.name.orEmpty()
+        // Seek-aware recovery: a fresh link continues where the old one died,
+        // not at 0:00. Capture the position before the player is replaced.
+        val keepOnRecovery = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
+        if (keepOnRecovery > 0L) {
+            startPositionMs = keepOnRecovery
+            seekPending = true
+        }
         // Hide the error panel and put the title card back up: from the user's
         // point of view this is another "finding your server" moment, not a
         // failure — and the providers may take a few seconds to answer.
         errorPanel?.visibility = View.GONE
+        loadingStatusBase = I18n.t("Refreshing link…")
+        loadingStatus?.text = loadingStatusBase
+        loadingSpinnerStatus?.text = loadingStatusBase
         if (loadingBanner?.visibility != View.VISIBLE &&
             loadingSpinner?.visibility != View.VISIBLE
         ) showLoadingCover()
-        Toast.makeText(this, I18n.t("Looking for other servers…"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, I18n.t("Refreshing link…"), Toast.LENGTH_SHORT).show()
         // A refresh is a fresh search by definition (the user is asking for new
         // servers), so a held sweep must not be kept back by it.
         StreamsLive.releaseSweep(session)
