@@ -3011,7 +3011,7 @@ fun ContinueWatchingRow(
         if (isPremiumUi()) {
             PremiumSectionHeader(
                 title = tr("Continue Watching"),
-                modifier = Modifier.padding(horizontal = 12.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 2.dp),
             )
         } else {
             Text(
