@@ -50,6 +50,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1188,35 +1190,99 @@ fun PosterCard(
     }
 }
 
+/**
+ * One skeleton block that sweeps a highlight across itself instead of
+ * pulsing a flat colour. The sweep reads as "content is arriving" and, just
+ * as importantly, the block keeps the exact size and radius of the real card
+ * it stands in for — so nothing jumps when the data lands.
+ */
 @Composable
-fun ShimmerRow() {
-    val transition = rememberInfiniteTransition(label = I18n.t("shimmer"))
-    val alpha by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(950, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse),
-        label = tr("alpha")
+fun ShimmerBlock(
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp),
+) {
+    val transition = rememberInfiniteTransition(label = "shimmer-sweep")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmer-progress",
     )
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val highlight = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier
+            .clip(shape)
+            .drawBehind {
+                val w = size.width.coerceAtLeast(1f)
+                val band = w * 0.85f
+                val cx = -band + (w + band * 2f) * progress
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            base.copy(alpha = 0.30f),
+                            base.copy(alpha = 0.42f),
+                            highlight.copy(alpha = 0.07f),
+                            base.copy(alpha = 0.42f),
+                            base.copy(alpha = 0.30f),
+                        ),
+                        start = Offset(cx - band, 0f),
+                        end = Offset(cx, size.height),
+                    ),
+                )
+            }
+    )
+}
+
+/**
+ * A whole loading shelf: heading placeholder, subtitle placeholder and a row
+ * of poster-shaped cards with a title line under each. Matches the real
+ * Home row closely enough that the swap is invisible.
+ */
+@Composable
+fun ShimmerRow(cards: Int = 5) {
     val premium = isPremiumUi()
-    val tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
-    Column(Modifier.padding(top = 20.dp)) {
-        Box(
+    val cardW = if (premium) 132.dp else 120.dp
+    val cardRadius = RoundedCornerShape(if (premium) 22.dp else 12.dp)
+    Column(Modifier.padding(top = 22.dp)) {
+        ShimmerBlock(
             Modifier
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .size(width = if (premium) 140.dp else 120.dp, height = 16.dp)
-                .background(tint, RoundedCornerShape(if (premium) 8.dp else 4.dp))
+                .padding(horizontal = 16.dp)
+                .width(if (premium) 158.dp else 120.dp)
+                .height(18.dp),
+            RoundedCornerShape(9.dp),
         )
+        Spacer(Modifier.height(7.dp))
+        ShimmerBlock(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .width(if (premium) 96.dp else 78.dp)
+                .height(11.dp),
+            RoundedCornerShape(6.dp),
+        )
+        Spacer(Modifier.height(14.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
         ) {
-            items(5) {
-                Box(
-                    Modifier
-                        .width(120.dp)
-                        .aspectRatio(2f / 3f)
-                        .background(tint, RoundedCornerShape(if (premium) 18.dp else 12.dp))
-                )
+            items(cards) {
+                Column(Modifier.width(cardW)) {
+                    ShimmerBlock(Modifier.fillMaxWidth().aspectRatio(2f / 3f), cardRadius)
+                    Spacer(Modifier.height(9.dp))
+                    ShimmerBlock(
+                        Modifier.fillMaxWidth(0.9f).height(12.dp),
+                        RoundedCornerShape(6.dp),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    ShimmerBlock(
+                        Modifier.fillMaxWidth(0.55f).height(10.dp),
+                        RoundedCornerShape(5.dp),
+                    )
+                }
             }
         }
     }

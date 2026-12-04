@@ -1848,7 +1848,29 @@ class ContentRepository(private val manager: ProviderManager) {
         translateRows(HomeDedupe.apply(rows, typeIndex(active)))
     }
 
+    /** Last-good Home rows per feed, so returning to Home paints instantly
+     *  while the live pass refreshes behind it. Short TTL: rows are a browse
+     *  surface, not a library. */
+    private val homeRowCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<CatalogRow>>>()
+
+    private fun homeCacheKey(providerId: String?, allowManga: Boolean, ids: Set<String>? = null): String =
+        (ids?.sorted()?.joinToString(",") ?: (providerId ?: "*")) + "|" + allowManga
+
+    private fun homeCacheGet(key: String): List<CatalogRow>? {
+        val hit = homeRowCache[key] ?: return null
+        if (System.currentTimeMillis() - hit.first > 10 * 60_000L) return null
+        return hit.second
+    }
+
+    private fun homeCachePut(key: String, rows: List<CatalogRow>) {
+        if (rows.isEmpty()) return
+        homeRowCache[key] = System.currentTimeMillis() to rows
+    }
+
     fun homeRowsStreaming(providerId: String? = null, allowManga: Boolean = false): Flow<List<CatalogRow>> = flow {
+        val cacheKey = homeCacheKey(providerId, allowManga)
+        homeCacheGet(cacheKey)?.let { emit(it) }
         val providerCatalogsEnabled = runCatching { HikariApp.instance.store.providerCatalogsEnabled() }.getOrDefault(true)
         val animeFallback = if (!providerCatalogsEnabled && providerId == null) {
             runCatching { AnimeCatalogRepository.homeRows() }.getOrDefault(emptyList())
@@ -1857,15 +1879,25 @@ class ContentRepository(private val manager: ProviderManager) {
             match = { providerId == null || it.config.id == providerId },
             allowDisabledProviderFallback = providerId != null,
             allowManga = allowManga,
-        ).collect { rows -> emit(if (animeFallback.isEmpty()) rows else animeFallback + rows) }
+        ).collect { rows ->
+            val merged = if (animeFallback.isEmpty()) rows else animeFallback + rows
+            if (merged.isNotEmpty()) homeCachePut(cacheKey, merged)
+            emit(merged)
+        }
     }
 
-    fun homeRowsStreamingFor(ids: Set<String>, allowManga: Boolean = false): Flow<List<CatalogRow>> =
+    fun homeRowsStreamingFor(ids: Set<String>, allowManga: Boolean = false): Flow<List<CatalogRow>> = flow {
+        val cacheKey = homeCacheKey(null, allowManga, ids)
+        homeCacheGet(cacheKey)?.let { emit(it) }
         homeRowsStreamingWhere(
             match = { it.config.id in ids },
             allowDisabledProviderFallback = true,
             allowManga = allowManga,
-        )
+        ).collect { rows ->
+            if (rows.isNotEmpty()) homeCachePut(cacheKey, rows)
+            emit(rows)
+        }
+    }
 
     private fun homeRowsStreamingWhere(
         match: (ContentProvider) -> Boolean,

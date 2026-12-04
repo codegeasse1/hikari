@@ -2442,6 +2442,18 @@ fun DetailScreen(
         // The session exists from the tap: late servers land in it, and a
         // closed page's session is never recreated (see StreamsLive.append).
         StreamsLive.begin(sid)
+        // Pin the EXACT episode this tap asked for on the session before any
+        // provider runs. The player reads this for its title card, resume key
+        // and history; leaving it null until the search settles was the window
+        // in which a fast player could bind the previous episode ("tap E2,
+        // watch E1; back and tap again is correct").
+        if (ep != null) {
+            StreamsLive.setEpisode(sid, ep)
+            com.hikari.app.data.Logs.log(
+                "Detail",
+                "play tap → S${ep.season}E${ep.number} id=${ep.id.take(10)}",
+            )
+        }
         // A previous tap's search must not keep running behind this one (a
         // tap per episode otherwise stacks full searches that outlive their
         // pages). A launched player is unaffected: it holds its own session

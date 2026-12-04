@@ -1,4 +1,15 @@
-## Hikari All Fix (this build)
+## Hikari Many Design (this build)
+
+- **Upscaling now always applies when selected** — the persisted "device cannot do video effects" flag is gone; a GL failure only stands down the source that failed, and the next video retries. Battery-saver, thermal and dropped-frame auto-off are removed. New per-video fallback runs a native-resolution sharpen if supersampling is refused. Off / Auto / Always remain in the player menu.
+- **Sharper FSR shader** — RCAS-style limiting with headroom (the old local-min/max clamp cancelled most of the effect, especially at Light); strength values raised so Light is visible.
+- **Auto vs Always fixed** — Auto upscales only when the source is below the screen short side; Always upscales every source below 4K.
+- **Episode tap fix** — the session pins the exact episode at tap time and the cache key carries season/episode, so "tap E2, play E1" can no longer come from a stale entry.
+- **Rounded design pass** — larger corner scale across the premium system (cards, segments, icon controls, dock, settings tiles, SOURCE bar) while keeping every size/height unchanged.
+- **New skeletons** — sweeping shimmer blocks shaped like the real posters/titles (title + subtitle + card + caption), so Home/Detail loading no longer shows flat grey slabs and nothing jumps when data lands.
+- **Home row cache** — last-good rows paint immediately on return; a live refresh replaces them.
+- **Silky scroll** — list entrance animation still capped; no per-row animation on long lists.
+
+## Hikari All Fix (previous build)
 
 - **Premium UI — Ember Editorial repaint** — the premium mode now has its own design language instead of the old blue-glass look: warm obsidian/paper surfaces, a technical grid backdrop, sharper architectural corners, heavier editorial type, numbered section headers, flat instrument-panel surfaces, squircle controls, a new floating dock with a rectangular selected tile, vertical page transitions, a new Home masthead, and new Settings folder rows. The system cascades through every premium surface and shared card/row/pill/segment component.
 - **Universal server extractor** — every provider/extension link (CloudStream, Aniyomi, Stremio, Nuvio, SkyStream, Vega, IPTV, future plugins) goes through the same central resolver: direct media fast-path, known-host extractors, generic iframe/JS unpack, then a hidden WebView capture as the last resort. Successes are cached and unmarked embed links are detected too.

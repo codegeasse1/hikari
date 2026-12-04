@@ -985,7 +985,13 @@ private fun CatalogSkeletonGrid(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(if (cinema) 16f / 9f else 2f / 3f)
-                        .clip(RoundedCornerShape(if (tvSkel) 8.dp else 14.dp))
+                        .clip(
+                            RoundedCornerShape(
+                                if (tvSkel) 8.dp
+                                else if (com.hikari.app.ui.premium.isPremiumUi()) 22.dp
+                                else 14.dp
+                            )
+                        )
                         .background(
                             if (tvSkel) com.hikari.app.tv.TvDesktop.SurfaceElevated
                             else MaterialTheme.colorScheme.surfaceVariant

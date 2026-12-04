@@ -639,12 +639,21 @@ fun SearchScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    tr("Search"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("DISCOVER").uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                        color = rememberPremiumPalette().accentStart,
+                    )
+                    Text(
+                        tr("Search"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.5).sp,
+                    )
+                }
                 val pal = rememberPremiumPalette()
                 val scopeBadge = when {
                     selected.isEmpty() -> tr("All providers")

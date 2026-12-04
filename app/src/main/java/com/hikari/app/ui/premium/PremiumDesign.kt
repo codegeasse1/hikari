@@ -289,7 +289,7 @@ fun Modifier.premiumPressScale(pressedScale: Float = 0.965f): Modifier {
 @Composable
 fun PremiumBentoCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(22.dp),
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -443,7 +443,7 @@ fun PremiumSegmentedBar(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "seg-slide",
     )
-    val barShape = RoundedCornerShape(10.dp)
+    val barShape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -455,7 +455,7 @@ fun PremiumSegmentedBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slotW = maxWidth / labels.size
-            val pillShape = RoundedCornerShape(7.dp)
+            val pillShape = RoundedCornerShape(12.dp)
             Box(
                 Modifier
                     .offset {
@@ -519,7 +519,7 @@ fun PremiumActionPill(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
 ) {
     val pal = rememberPremiumPalette()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(50)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -591,7 +591,7 @@ fun PremiumIconPill(
     tint: Color? = null,
 ) {
     val pal = rememberPremiumPalette()
-    val shape = RoundedCornerShape(size * 0.28f)
+    val shape = RoundedCornerShape(size * 0.40f)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -675,9 +675,9 @@ fun PremiumSubPageHeader(
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(pal.accentStart.copy(alpha = 0.15f))
-                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(7.dp))
+                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(10.dp))
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                         ) {
                             Text(
@@ -727,7 +727,7 @@ fun PremiumBreathingEmblem(
         animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "emblem-halo",
     )
-    val tile = RoundedCornerShape(size * 0.32f)
+    val tile = RoundedCornerShape(size * 0.38f)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Box(
             Modifier

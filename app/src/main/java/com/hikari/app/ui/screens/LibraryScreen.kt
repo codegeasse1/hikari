@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.hikari.app.HikariApp
 import com.hikari.app.data.LibraryCategory
@@ -226,9 +227,17 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                     Column(Modifier.weight(1f)) {
                         if (!embedded) {
                             Text(
+                                tr("YOUR SPACE").uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
                                 tr("Library"),
                                 style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.5).sp,
                             )
                         }
                         Text(

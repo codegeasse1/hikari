@@ -171,7 +171,7 @@ fun PremiumBottomBar(
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(26.dp)
     // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
     val selectedWeight = when {
         tabs.size <= 4 -> 2.15f

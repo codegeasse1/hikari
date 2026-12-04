@@ -3694,12 +3694,12 @@ private fun HomeHeader(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(if (overlay) SolidColor(Color.Black.copy(alpha = 0.45f)) else pal.cardBrush)
                         .border(
                             0.8.dp,
                             if (overlay) Color.White.copy(alpha = 0.22f) else pal.pillBorder,
-                            RoundedCornerShape(10.dp),
+                            RoundedCornerShape(18.dp),
                         )
                         .premiumPressScale()
                         .clickable(onClick = onPickProvider)

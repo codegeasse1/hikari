@@ -375,18 +375,9 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
             maybeEscapeSoftwareDecode()
-            // FSR is the first thing to go when the GPU cannot keep the
-            // framerate: 75 dropped frames with upscaling on is the signal, and
-            // the rest of this session plays plain. The source quality is left
-            // untouched — smoothness first, but never a hidden resolution cut.
-            if (dropCount >= 75 && !upscaleAutoDisabled && upscaleMode != FsrMode.OFF) {
-                upscaleAutoDisabled = true
-                com.hikari.app.data.Logs.log(
-                    "Player",
-                    "upscaling auto-disabled after $dropCount dropped frames — plain scaling for this session",
-                )
-                applyVideoEnhance(force = true)
-            }
+            // Upscaling is NOT switched off for dropped frames any more. A
+            // selected mode stays selected: the drop tally is evidence for the
+            // log, never a silent off-switch the user cannot see.
         }
 
         override fun onVideoDecoderInitialized(
@@ -3027,19 +3018,17 @@ class PlayerActivity : ComponentActivity() {
                 runCatching { store.playerUpscaleStrength() }.getOrDefault(1)
             )
             qualityMode = runCatching { store.playerQualityMode() }.getOrNull() ?: "auto"
-            // A device that once refused the effects pipeline is remembered, so
-            // the player never arms it again (arming on such a device failed
-            // every play, not just the one where a preset was picked).
-            enhanceUnsupported = runCatching {
-                (applicationContext as HikariApp).store.enhanceUnsupported()
-            }.getOrDefault(false)
-            // Nvidia Shield TV starts with effects off for THIS session: its GL
-            // stack is the "no video displayed" report — audio plays, every
-            // server black-screens. The picture must never depend on a GPU
-            // grade, so the pipeline stays disarmed there until the user picks
-            // a preset themselves (which fails gracefully with a toast, not a
-            // black screen). In-memory only — no persisted flag is written.
-            if (!enhanceUnsupported && isShieldTv()) {
+            // Video effects are always attempted. The old code persisted ONE
+            // frame-processor failure as "this device cannot do video effects"
+            // and then never armed the pipeline again, while the menu still
+            // showed the user's choice — upscaling looked ON and did nothing.
+            // A GL failure is per-video (HDR / 10-bit / software-decode path),
+            // not a device property, so it is retried on every source and only
+            // ever stands down the source that failed.
+            enhanceUnsupported = false
+            if (isShieldTv()) {
+                // Shield's GL stack is the known "audio plays, picture black"
+                // case; it starts disarmed for this session only.
                 enhanceUnsupported = true
                 com.hikari.app.data.Logs.log("Player", "Shield TV detected — starting with video effects off")
             }
@@ -6305,6 +6294,10 @@ class PlayerActivity : ComponentActivity() {
     /** Set once a framerate collapse is measured with upscaling on: the rest of
      *  this session drops back to plain (up)caling so the video stays smooth. */
     private var upscaleAutoDisabled = false
+
+    /** A GL failure on the CURRENT source only. Reset on every new source, so
+     *  one bad video never disables the feature for the next one. */
+    private var effectsFailedForCurrentVideo = false
     /** "auto" caps adaptive selection to the device's hardware decode ceiling;
      *  "original" plays the source exactly as sent. */
     private var qualityMode = "auto"
@@ -6422,27 +6415,26 @@ class PlayerActivity : ComponentActivity() {
      *  severe thermal throttling, an unsupported effects pipeline, or after the
      *  dropped-frame watchdog has already fired this session. */
     private fun fsrConfig(): FsrConfig? {
-        if (upscaleMode == FsrMode.OFF || upscaleAutoDisabled) return null
-        if (enhanceUnsupported || batterySaverOn) return null
+        // Only the user's own Off choice or a failure on THIS source stands the
+        // effect down. No battery-saver / thermal / dropped-frame gating: the
+        // user asked for it, so it runs.
+        if (upscaleMode == FsrMode.OFF || effectsFailedForCurrentVideo) return null
+        // Shield TV only (in-memory session guard, never persisted).
+        if (enhanceUnsupported) return null
         val w = currentVideoW
         val h = currentVideoH
         if (w <= 0 || h <= 0) return null
-        // Never stack a GPU pass on an already-4K picture.
+        // Nothing above 4K to fill.
         if (h >= 2160) return null
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val thermal = runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
-            if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) return null
-        }
         val dm = resources.displayMetrics
         val screenShort = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
         val targetH = when (upscaleMode) {
             FsrMode.OFF -> return null
-            // Always work at 2× (capped at 4K). On a 1080p phone this means a
-            // 1080p source is rendered at 2160 and downsampled — that is what
-            // makes the sharpen pass actually visible instead of being lost
-            // when target == source.
-            FsrMode.AUTO -> minOf(2160, maxOf(h * 2, screenShort))
+            // Auto: only when the source is below the screen's short side.
+            // Always: every source below 4K. Both render at 2× (capped 4K) so
+            // the sharpen pass is visible instead of being lost at 1:1.
+            FsrMode.AUTO ->
+                if (h >= screenShort) h else minOf(2160, maxOf(h * 2, screenShort))
             FsrMode.ALWAYS -> minOf(2160, maxOf(h * 2, screenShort))
         }.coerceAtLeast(h)
         if (targetH <= 0) return null
@@ -6497,9 +6489,6 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applyVideoEnhance(force: Boolean = false) {
         val p = player ?: return
-        // Battery saver: no GL grade unless the user explicitly picks one
-        // (see [batterySaverOn]) — effects cost real watts on weak GPUs.
-        if (batterySaverOn && !force) return
         val key = enhancePresetKey
         val hdr = isCurrentVideoHdr()
         val fsr = fsrConfig()
@@ -6520,9 +6509,35 @@ class PlayerActivity : ComponentActivity() {
         if (enhanceIsNatural(key) && fsr == null && !videoSinkArmed) return
         runCatching { p.setVideoEffects(effectiveEnhanceEffects(key, hdr, fsr)) }
             .onFailure {
-                enhanceUnsupported = true
-                com.hikari.app.data.Logs.logError("Player", "video effects unavailable", it)
-                android.util.Log.w("HikariPlayer", "video effects unavailable", it)
+                // Per-video fallback, never a device verdict. Retry once with a
+                // plain native-resolution sharpen (no supersampling, a much
+                // cheaper GL pass); if even that fails, this source plays
+                // plain. The next video starts fresh.
+                effectsFailedForCurrentVideo = true
+                appliedEnhanceSig = null
+                com.hikari.app.data.Logs.logError(
+                    "Player",
+                    "video effects failed for this source — trying a native-resolution pass",
+                    it,
+                )
+                val simple = if (currentVideoW > 0 && currentVideoH > 0) {
+                    runCatching {
+                        p.setVideoEffects(
+                            effectiveEnhanceEffects(
+                                key,
+                                hdr,
+                                FsrConfig(currentVideoW, currentVideoH, upscaleStrength),
+                            )
+                        )
+                    }.isSuccess
+                } else false
+                if (!simple) {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "native-resolution effects also failed — this source plays plain",
+                    )
+                    runCatching { p.setVideoEffects(emptyList()) }
+                }
             }
     }
 
@@ -6555,9 +6570,9 @@ class PlayerActivity : ComponentActivity() {
         enhancePresetKey = key
         editorDraft = null
         val label = enhanceLabel(key)
-        val needsPipeline = !enhanceIsNatural(key)
+        val needsPipeline = !enhanceIsNatural(key) || fsrConfig() != null
         val p = player
-        if (needsPipeline && !enhanceUnsupported && !videoSinkArmed &&
+        if (needsPipeline && !videoSinkArmed &&
             p != null && currentIndex in sources.indices
         ) {
             // The player was opened on Natural, so media3 never created the
@@ -6570,13 +6585,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         applyVideoEnhance(force = true)
-        if (enhanceUnsupported && needsPipeline) {
-            Toast.makeText(
-                this,
-                I18n.t("This device can't apply video effects — the preset was skipped."),
-                Toast.LENGTH_SHORT
-            ).show()
-        } else if (needsPipeline) {
+        if (needsPipeline) {
             Toast.makeText(this, I18n.t("%s applied").replace("%s", label), Toast.LENGTH_SHORT).show()
         }
         persistEnhanceKey(key)
@@ -6693,10 +6702,7 @@ class PlayerActivity : ComponentActivity() {
         showGlassMenu(
             I18n.t("Video enhance"),
             options,
-            hint = if (enhanceUnsupported) {
-                "Not available on this device — its video pipeline refused " +
-                    "media3's effects engine, so Natural is used instead."
-            } else if (customs.isNotEmpty()) {
+            hint = if (customs.isNotEmpty()) {
                 "Realtime colour grading of the video itself. " +
                     "Natural applies nothing at all. Tap a custom preset to " +
                     "apply it — tap it again to edit or delete it."
@@ -6735,8 +6741,7 @@ class PlayerActivity : ComponentActivity() {
             FsrMode.ALWAYS -> I18n.t("FSR Always")
         }
         val suffix = if (upscaleMode == FsrMode.OFF) "" else " · " + I18n.t(upscaleStrength.label)
-        val disabled = if (upscaleAutoDisabled) " · " + I18n.t("auto-off (dropped frames)") else ""
-        return mode + suffix + disabled
+        return mode + suffix
     }
 
     /**
@@ -6779,11 +6784,10 @@ class PlayerActivity : ComponentActivity() {
         showGlassMenu(
             I18n.t("Upscaling"),
             options,
-            hint = if (upscaleAutoDisabled) {
-                I18n.t("Turned off for this session after dropped frames — reopen the video to try again.")
-            } else {
-                I18n.t("GPU upscale + sharpen of the decoded picture. Light load; it sharpens edges, it cannot invent true 4K detail.")
-            },
+            hint = I18n.t(
+                "GPU upscale + sharpen of the decoded picture. It sharpens edges and " +
+                    "reconstructs detail; it cannot invent true 4K detail."
+            ),
             iconRes = R.drawable.ic_enhance,
         ) { which ->
             val key = keys.getOrNull(which) ?: return@showGlassMenu
@@ -6792,18 +6796,19 @@ class PlayerActivity : ComponentActivity() {
                 key.startsWith("mode:") -> {
                     upscaleMode = FsrMode.fromKey(key.substringAfter("mode:"))
                     upscaleAutoDisabled = false
+                    // A new explicit pick also forgets a failure from the
+                    // previous video, so "On" always means on.
+                    effectsFailedForCurrentVideo = false
+                    dropCount = 0
                     lifecycleScope.launch {
                         runCatching { store.setPlayerUpscaleMode(upscaleMode.key) }
                     }
-                    // If this device previously refused the effects pipeline,
-                    // an explicit Upscaling pick is the user asking us to try
-                    // again: clear the flag and reopen the same source with the
-                    // pipeline armed before the renderer enables.
-                    if (enhanceUnsupported && upscaleMode != FsrMode.OFF) {
-                        enhanceUnsupported = false
-                        lifecycleScope.launch {
-                            runCatching { store.setEnhanceUnsupported(false) }
-                        }
+                    // The pipeline must exist before the renderer enables. If
+                    // this source was opened on Natural it was never armed, so
+                    // reopen the same URL once (position kept) with it armed.
+                    if (upscaleMode != FsrMode.OFF && !videoSinkArmed &&
+                        player != null && currentIndex in sources.indices
+                    ) {
                         armPipelineForKey(enhancePresetKey, I18n.t("Upscaling"))
                         return@showGlassMenu
                     }
@@ -6827,9 +6832,9 @@ class PlayerActivity : ComponentActivity() {
                     I18n.t("Upscaling starts with the first frame")
                 currentVideoH >= 2160 ->
                     I18n.t("Source is already 4K — nothing to upscale")
-                enhanceUnsupported || batterySaverOn ->
-                    I18n.t("Upscaling is paused by battery/effects settings")
-                else -> I18n.t("Upscaling unavailable for this video")
+                effectsFailedForCurrentVideo ->
+                    I18n.t("This video's decoder refused the GPU pass — playing it plain")
+                else -> I18n.t("Upscaling starts with the first frame")
             }
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
@@ -7058,7 +7063,7 @@ class PlayerActivity : ComponentActivity() {
         previewTask = null
         if (player == null) return
         if (!renderedFirstFrame) return
-        if (!draft.isNeutral() && !enhanceUnsupported && !videoSinkArmed &&
+        if (!draft.isNeutral() && !effectsFailedForCurrentVideo && !videoSinkArmed &&
             currentIndex in sources.indices && !previewArmedOnce
         ) {
             previewArmedOnce = true
@@ -16062,6 +16067,7 @@ class PlayerActivity : ComponentActivity() {
         currentVideoW = 0
         currentVideoH = 0
         upscaleAutoDisabled = false
+        effectsFailedForCurrentVideo = false
         // ...and earns its own shift-to-Best prompt booking (see
         // [maybePromptDecoderShift]): a No on the last server must not mute
         // the next one.
@@ -16359,7 +16365,7 @@ class PlayerActivity : ComponentActivity() {
         // The HDR-safe variant of the preset is handed over because the stream's
         // colour transfer is not known until prepare() has run; onTracksChanged
         // refines it to the exact SDR/HDR effect list a moment later.
-        if (!enhanceUnsupported) {
+        if (!enhanceUnsupported && !effectsFailedForCurrentVideo) {
             runCatching {
                 player.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, hdr = true))
                 videoSinkArmed = true
@@ -18229,7 +18235,8 @@ class PlayerActivity : ComponentActivity() {
         if (videoSinkArmed && !firstFrameRetried) {
             firstFrameRetried = true
             videoSinkArmed = false
-            enhanceUnsupported = true
+            // Do NOT condemn the device: this is a per-source re-route.
+            effectsFailedForCurrentVideo = true
             appliedEnhanceKey = null
             appliedEnhanceHdr = null
             appliedEnhanceSig = null
@@ -19848,27 +19855,21 @@ class PlayerActivity : ComponentActivity() {
                     code == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
             if (effectsIssue && videoSinkArmed) {
                 videoSinkArmed = false
-                enhanceUnsupported = true
+                // Stand down THIS source only. The user's chosen mode is kept,
+                // nothing is persisted, and the next video gets the effect.
+                effectsFailedForCurrentVideo = true
                 appliedEnhanceKey = null
                 appliedEnhanceHdr = null
                 appliedEnhanceSig = null
-                enhancePresetKey = EnhancePreset.NATURAL.key
                 com.hikari.app.data.Logs.logError(
                     "Player",
-                    "video effects failed on this device — enhance disabled",
+                    "video effects failed for this source — retrying it plain; next video keeps effects",
                     error
                 )
-                lifecycleScope.launch {
-                    runCatching {
-                        val store = (applicationContext as HikariApp).store
-                        store.setEnhanceUnsupported(true)
-                        store.setEnhancePreset(EnhancePreset.NATURAL.key)
-                    }
-                }
                 Toast.makeText(
                     this@PlayerActivity,
-                    I18n.t("This device can't apply video effects — turning them off."),
-                    Toast.LENGTH_LONG
+                    I18n.t("This video can't use video effects — playing it without them."),
+                    Toast.LENGTH_SHORT
                 ).show()
                 noSubsRetry = false
                 playSource(currentIndex)

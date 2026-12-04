@@ -14,19 +14,22 @@ import androidx.media3.effect.GlShaderProgram
 /**
  * FSR-style real-time upscaling for the media3 effect pipeline.
  *
- * This is the light, in-playback upscaler — the same family of technique the
- * anime-upscaling players use: a GPU bilinear upscale followed by a contrast
- * adaptive sharpening pass (RCAS-like), clamped to the local neighbourhood so
- * it sharpens edges without the white halos ordinary unsharp-mask produces.
+ * This is the light, in-playback upscaler: a GPU bilinear upscale followed by
+ * a contrast-adaptive sharpening pass. It does NOT invent new detail (that
+ * needs an offline neural super-resolution pass). It reconstructs edges and
+ * removes the softness a low-resolution source has when the display stretches
+ * it to a bigger panel, which is what makes 480p/720p read as clean on a
+ * 1080p/4K screen.
  *
- * It does NOT invent new detail (that needs an offline neural super-resolution
- * pass). It reconstructs edges and removes the softness a low-resolution
- * source has when the display stretches it to a bigger panel, which is what
- * makes 480p/720p anime read as clean on a 1080p/4K screen.
+ * The previous revision clamped the sharpened value to the local min/max of a
+ * five-tap cross. On real footage that clamp cancelled most of the boost —
+ * especially at the Light strength — so the feature looked like it did
+ * nothing. This revision uses an RCAS-style limit relative to the local
+ * contrast (with headroom), so edges are visibly sharpened while halos stay
+ * bounded.
  *
- * HDR is safe: it runs in the same linear working space media3 hands the
- * effects chain, and only touches luminance relationships, never transfer
- * curves.
+ * HDR is safe: it runs in the same working space media3 hands the effects
+ * chain.
  */
 @UnstableApi
 enum class FsrMode(val key: String) {
@@ -36,15 +39,17 @@ enum class FsrMode(val key: String) {
 
     companion object {
         fun fromKey(key: String?): FsrMode =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: AUTO
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: OFF
     }
 }
 
 @UnstableApi
 enum class FsrStrength(val key: String, val amount: Float, val label: String) {
-    LIGHT("light", 0.45f, "Light"),
-    MEDIUM("medium", 0.85f, "Medium"),
-    STRONG("strong", 1.35f, "Strong");
+    // Amounts are shader multipliers. They are deliberately noticeable:
+    // 0.8 is already a clear crispening, not a placebo.
+    LIGHT("light", 0.8f, "Light"),
+    MEDIUM("medium", 1.5f, "Medium"),
+    STRONG("strong", 2.4f, "Strong");
 
     companion object {
         fun fromIndex(index: Int): FsrStrength = entries.getOrElse(index) { MEDIUM }
@@ -67,6 +72,13 @@ data class FsrConfig(
  */
 @UnstableApi
 class FsrUpscaler(private val config: FsrConfig) : GlEffect {
+
+    init {
+        com.hikari.app.data.Logs.log(
+            "FsrUpscaler",
+            "created ${config.targetWidth}x${config.targetHeight} strength=${config.strength.key}",
+        )
+    }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         FsrShaderProgram(
@@ -112,10 +124,8 @@ private class FsrShaderProgram(
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         this.inputWidth = inputWidth.coerceAtLeast(1)
         this.inputHeight = inputHeight.coerceAtLeast(1)
-        // The target was computed with the source's aspect ratio. Guard against
-        // an impossible/oversized request so a bad display metric can never
-        // allocate a gigantic texture, and respect the GPU's own texture limit
-        // (a 4K target on a GLES2 chip that tops out at 2048 would simply fail).
+        // Respect the GPU's own texture limit; a 4K target on a chip that
+        // tops out at 2048 would simply fail.
         val maxTexture = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTexture, 0)
         val gpuCap = if (maxTexture[0] in 512..16384) maxTexture[0] else 4096
@@ -124,6 +134,10 @@ private class FsrShaderProgram(
         glProgram.setFloatsUniform(
             "uInputSize",
             floatArrayOf(this.inputWidth.toFloat(), this.inputHeight.toFloat()),
+        )
+        com.hikari.app.data.Logs.log(
+            "FsrUpscaler",
+            "configure ${inputWidth}x${inputHeight} → ${tw}x${th} sharp=$sharpness",
         )
         return Size(tw, th)
     }
@@ -144,7 +158,7 @@ private class FsrShaderProgram(
         try {
             glProgram.delete()
         } catch (_: GlUtil.GlException) {
-            // Nothing to do on teardown; the context is going away anyway.
+            // The context is going away anyway.
         }
     }
 
@@ -163,10 +177,16 @@ void main() {
 """
 
         /**
-         * Bilinear upscale (the GPU does that while sampling) plus an RCAS-like
-         * adaptive sharpen. The five-tap cross is high-passed, then clamped to
-         * the local min/max — the clamp is what stops harsh overshoot on
-         * subtitles, hard edges and film grain.
+         * Bilinear upscale (the GPU does that while sampling) plus an
+         * RCAS-style adaptive sharpen.
+         *
+         * The high-pass is (center - 4-neighbour blur). Its magnitude is
+         * limited relative to the local contrast [mx-mn] with 75% headroom, so
+         * a hard edge gets a real boost without white halos, while a flat area
+         * (contrast ≈ 0) stays untouched — that is what stops grain and
+         * subtitles from sparkling. The 1.6 multiplier keeps the effect
+         * visible at the Light strength; the clamp is the safety net, not the
+         * main term.
          */
         const val FRAGMENT_SHADER = """#version 100
 precision highp float;
@@ -177,15 +197,17 @@ varying vec2 vTexSamplingCoord;
 void main() {
   vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
   vec2 t = 1.0 / max(uInputSize, vec2(1.0, 1.0));
-  vec4 n = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, -t.y));
-  vec4 s = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0,  t.y));
-  vec4 e = texture2D(uTexSampler, vTexSamplingCoord + vec2( t.x, 0.0));
-  vec4 w = texture2D(uTexSampler, vTexSamplingCoord + vec2(-t.x, 0.0));
-  vec3 mn = min(c.rgb, min(min(n.rgb, s.rgb), min(e.rgb, w.rgb)));
-  vec3 mx = max(c.rgb, max(max(n.rgb, s.rgb), max(e.rgb, w.rgb)));
-  vec3 blur = (n.rgb + s.rgb + e.rgb + w.rgb) * 0.25;
-  vec3 sharp = c.rgb + (c.rgb - blur) * uSharpness;
-  gl_FragColor = vec4(clamp(sharp, mn, mx), c.a);
+  vec3 n = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, -t.y)).rgb;
+  vec3 s = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0,  t.y)).rgb;
+  vec3 e = texture2D(uTexSampler, vTexSamplingCoord + vec2( t.x, 0.0)).rgb;
+  vec3 w = texture2D(uTexSampler, vTexSamplingCoord + vec2(-t.x, 0.0)).rgb;
+  vec3 mn = min(c.rgb, min(min(n, s), min(e, w)));
+  vec3 mx = max(c.rgb, max(max(n, s), max(e, w)));
+  vec3 blur = (n + s + e + w) * 0.25;
+  vec3 hp = (c.rgb - blur) * uSharpness * 1.6;
+  vec3 limit = max(mx - mn, vec3(0.004)) * 0.75;
+  vec3 sharp = c.rgb + clamp(hp, -limit, limit);
+  gl_FragColor = vec4(clamp(sharp, 0.0, 1.0), c.a);
 }
 """
     }

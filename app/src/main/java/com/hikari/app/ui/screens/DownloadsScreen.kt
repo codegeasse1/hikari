@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.hikari.app.data.MediaType
@@ -92,9 +93,17 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
         if (!embedded) {
             item {
                 Text(
+                    tr("OFFLINE").uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
                     tr("Downloads"),
                     style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
             }

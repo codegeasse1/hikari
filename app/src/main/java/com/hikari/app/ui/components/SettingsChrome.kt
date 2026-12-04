@@ -94,7 +94,7 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
         return
     }
     val accent = MaterialTheme.colorScheme.primary
-    val tile = RoundedCornerShape(size * 0.32f)
+    val tile = RoundedCornerShape(size * 0.40f)
     Box(
         Modifier
             .size(size)
@@ -133,12 +133,12 @@ fun SettingsBrandBadge(key: String, icon: ImageVector, size: Dp = 46.dp) {
     Box(
         Modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.32f))
+            .clip(RoundedCornerShape(size * 0.40f))
             .background(Brush.linearGradient(listOf(spec.top, spec.bottom)))
             .border(
                 1.dp,
                 Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f))),
-                RoundedCornerShape(size * 0.32f),
+                RoundedCornerShape(size * 0.40f),
             ),
         contentAlignment = Alignment.Center,
     ) {

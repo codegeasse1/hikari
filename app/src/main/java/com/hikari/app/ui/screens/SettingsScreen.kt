@@ -170,6 +170,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.hikari.app.BuildConfig
 import com.hikari.app.HikariApp
@@ -1634,9 +1635,17 @@ fun SettingsScreen(nav: NavHostController) {
             item {
                 Column(Modifier.fillMaxWidth()) {
                     Text(
+                        tr("CONTROL ROOM").uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
                         tr("Settings"),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.5).sp,
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(

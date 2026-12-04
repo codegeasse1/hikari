@@ -122,15 +122,15 @@ object PremiumMotion {
 // ───────────────────────── Shapes ─────────────────────────
 
 val PremiumShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp),
+    extraSmall = RoundedCornerShape(14.dp),
+    small = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(26.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(38.dp),
 )
 
 /** Corner radius for [com.hikari.app.ui.components.GlassCard] in premium. */
-val PremiumCardRadius = 20.dp
+val PremiumCardRadius = 26.dp
 
 // ───────────────────────── Colours ─────────────────────────
 
