@@ -1787,46 +1787,13 @@ private fun HeroImmersive(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = buildList {
-                        when (item.type) {
-                            MediaType.MOVIE -> add("Movie")
-                            MediaType.SERIES -> add("Series")
-                            else -> {}
-                        }
-                        (if (item.genres.isNotEmpty()) item.genres else heroEn?.genres.orEmpty()).take(1).forEach { add(it) }
-                        (item.year ?: heroEn?.year)?.let { add(it.toString()) }
-                    }.joinToString("  \u2022  ")
-                    if ((config.showMeta && metaLine.isNotBlank()) || heroScore != null) {
+                    if (heroScore != null) {
                         Row(
                             Modifier.padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (heroScore != null) {
-                                HeroScoreChip(heroScore)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            if (config.showMeta && metaLine.isNotBlank()) {
-                                Text(
-                                    metaLine,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            HeroScoreChip(heroScore)
                         }
-                    }
-                    if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                        Text(
-                            heroOverview(item)!!.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
                     Spacer(Modifier.height(14.dp))
                     if (isPremiumUi()) {
@@ -2016,46 +1983,13 @@ private fun HeroImmersive2(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = buildList {
-                        when (item.type) {
-                            MediaType.MOVIE -> add("Movie")
-                            MediaType.SERIES -> add("Series")
-                            else -> {}
-                        }
-                        (if (item.genres.isNotEmpty()) item.genres else heroEn?.genres.orEmpty()).take(1).forEach { add(it) }
-                        (item.year ?: heroEn?.year)?.let { add(it.toString()) }
-                    }.joinToString("  \u2022  ")
-                    if ((config.showMeta && metaLine.isNotBlank()) || heroScore != null) {
+                    if (heroScore != null) {
                         Row(
                             Modifier.padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (heroScore != null) {
-                                HeroScoreChip(heroScore)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            if (config.showMeta && metaLine.isNotBlank()) {
-                                Text(
-                                    metaLine,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            HeroScoreChip(heroScore)
                         }
-                    }
-                    if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                        Text(
-                            heroOverview(item)!!.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
                     Spacer(Modifier.height(14.dp))
                     val premHero2 = isPremiumUi()
@@ -2247,35 +2181,7 @@ private fun HeroCarousel(
             androidx.compose.runtime.LaunchedEffect(item.uniqueId) {
                 com.hikari.app.ui.Artwork.retryMiss(item)
             }
-                    val metaLine = buildList {
-                        when (item.type) {
-                            MediaType.MOVIE -> add("Movie")
-                            MediaType.SERIES -> add("Series")
-                            else -> {}
-                        }
-                        (if (item.genres.isNotEmpty()) item.genres else heroEn?.genres.orEmpty()).take(2).forEach { add(it) }
-                        (item.year ?: heroEn?.year)?.let { add(it.toString()) }
-                    }.joinToString("  ·  ")
-                    if (config.showMeta && metaLine.isNotBlank()) {
-                        Text(
-                            metaLine,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                        Text(
-                            heroOverview(item)!!.trim(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
+
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (heroScore != null) {
@@ -2391,35 +2297,7 @@ private fun HeroStaticCard(
             androidx.compose.runtime.LaunchedEffect(item.uniqueId) {
                 com.hikari.app.ui.Artwork.retryMiss(item)
             }
-                val metaLine = buildList {
-                    when (item.type) {
-                        MediaType.MOVIE -> add("Movie")
-                        MediaType.SERIES -> add("Series")
-                        else -> {}
-                    }
-                    (if (item.genres.isNotEmpty()) item.genres else heroEn?.genres.orEmpty()).take(2).forEach { add(it) }
-                    (item.year ?: heroEn?.year)?.let { add(it.toString()) }
-                }.joinToString("  ·  ")
-                if (config.showMeta && metaLine.isNotBlank()) {
-                    Text(
-                        metaLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                    Text(
-                        heroOverview(item)!!.trim(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                }
+
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (heroScore != null) {
@@ -2619,27 +2497,7 @@ private fun HeroSpotlight(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = heroMetaLine(item)
-                    if (config.showMeta && metaLine.isNotBlank()) {
-                        Text(
-                            metaLine,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
-                    if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                        Text(
-                            heroOverview(item)!!.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.74f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
+
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (heroScore != null) {
@@ -2737,27 +2595,7 @@ private fun HeroCompact(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = heroMetaLine(item)
-                    if (config.showMeta && metaLine.isNotBlank()) {
-                        Text(
-                            metaLine,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
-                    if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                        Text(
-                            heroOverview(item)!!.trim(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.66f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
+
                 }
                 Row(
                     Modifier
@@ -2871,27 +2709,7 @@ private fun HeroShowcase(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val metaLine = heroMetaLine(item)
-                        if (config.showMeta && metaLine.isNotBlank()) {
-                            Text(
-                                metaLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                        }
-                        if (config.showOverview && !heroOverview(item).isNullOrBlank()) {
-                            Text(
-                                heroOverview(item)!!.trim(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
+
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (heroScore != null) {

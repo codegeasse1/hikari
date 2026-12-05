@@ -67,12 +67,10 @@ object PosterLoader {
     fun model(url: String?): Any? {
         // A provider that left no art is a blank cell by construction — count
         // it, so the Logs screen can tell "empty-handed" apart from "failed".
-        if (url.isNullOrBlank()) {
-            com.hikari.app.data.Logs.traceSampledEvery(
-                "Poster", "empty-poster", 50L,
-            ) { "blank posterUrl from provider (no art to fetch)" }
-            return null
-        }
+        // Hot path: a blank poster is normal. Logging here allocated a
+        // SimpleDateFormat for every blank cell and the OOM stack ended inside
+        // it while the Manga grid composed. No log, no allocation.
+        if (url.isNullOrBlank()) return null
         val raw = normalize(url) ?: return null
         // Clone-site host moves (see CloneHosts): stale cached art keeps loading.
         val u = com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw

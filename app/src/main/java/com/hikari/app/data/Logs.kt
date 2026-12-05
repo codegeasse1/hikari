@@ -37,7 +37,13 @@ object Logs {
 
     /** SimpleDateFormat is not thread-safe: every format call happens under
      *  [lock] (logging runs on the main thread AND on IO threads). */
-    private fun stampOf(fmt: SimpleDateFormat): String = synchronized(lock) { fmt.format(Date()) }
+    private val stampFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    }
+
+    private fun stampOf(@Suppress("UNUSED_PARAMETER") fmt: SimpleDateFormat): String =
+        stampFormat.get()?.format(Date()) ?: ""
 
     /** One queued file operation. The writer thread is the ONLY thing that ever
      *  touches the log files — that is what keeps `log()` free of disk I/O. */

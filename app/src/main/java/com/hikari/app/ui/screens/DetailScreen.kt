@@ -2272,6 +2272,9 @@ fun DetailScreen(
     // The mark sheet (the check button beside Play) — see the block below the
     // library picker.
     var markSheet by remember { mutableStateOf(false) }
+    // Premium phone detail: the yellow reference's Details / Cast / Production /
+    // Trailer pills. TV keeps its own stacked layout.
+    var detailTab by rememberSaveable { mutableStateOf("details") }
     var showFullCast by remember { mutableStateOf(false) }
 
     var playerLaunched by remember { mutableStateOf(false) }
@@ -5524,31 +5527,53 @@ fun DetailScreen(
                 if (!isTvLayout) {
                 item {
                     com.hikari.app.ui.premium.PremiumItem {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (markWatched) {
-                            MarkChip(tr("Watched"), active = true) { markSheet = true }
+                    if (isPremiumUi()) {
+                        MarkStrip(
+                            watched = markWatched,
+                            watching = markWatching,
+                            later = markLater,
+                            onClick = { markSheet = true },
+                        )
+                    } else {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (markWatched) {
+                                MarkChip(tr("Watched"), active = true) { markSheet = true }
+                            }
+                            if (markWatching) {
+                                MarkChip(tr("Watching"), active = true) { markSheet = true }
+                            }
+                            if (markLater) {
+                                MarkChip(tr("Watch later"), active = true) { markSheet = true }
+                            }
+                            MarkChip(
+                                if (markAnything) tr("Change") else tr("Mark"),
+                                active = false,
+                            ) { markSheet = true }
                         }
-                        if (markWatching) {
-                            MarkChip(tr("Watching"), active = true) { markSheet = true }
-                        }
-                        if (markLater) {
-                            MarkChip(tr("Watch later"), active = true) { markSheet = true }
-                        }
-                        MarkChip(
-                            if (markAnything) tr("Change") else tr("Mark"),
-                            active = false,
-                        ) { markSheet = true }
                     }
                     }  // PremiumItem
                 }
                 }
-                extras?.details?.let { det ->
+                if (!isTvLayout) {
+                    item {
+                        com.hikari.app.ui.premium.PremiumItem {
+                        DetailPillTabs(
+                            selected = detailTab,
+                            hasCast = extras?.cast?.isNotEmpty() == true,
+                            hasProduction = extras?.companies?.isNotEmpty() == true,
+                            hasTrailer = extras?.trailers?.isNotEmpty() == true,
+                            onSelect = { detailTab = it },
+                        )
+                        }  // PremiumItem
+                    }
+                }
+                if (isTvLayout || detailTab == "details") extras?.details?.let { det ->
                     item {
                         com.hikari.app.ui.premium.PremiumItem {
                         if (isTvLayout) {
@@ -5601,7 +5626,7 @@ fun DetailScreen(
                 // reads them in the hero's own plate row (reference layout),
                 // so the page row below would show every studio twice — and
                 // the row is skipped when the lookup found nothing.
-                if (!isTvLayout) extras?.companies?.takeIf { it.isNotEmpty() }?.let { companies ->
+                if (detailTab == "production") extras?.companies?.takeIf { it.isNotEmpty() }?.let { companies ->
                     item {
                         com.hikari.app.ui.premium.PremiumItem {
                         ProductionRow(companies) { c ->
@@ -5624,11 +5649,13 @@ fun DetailScreen(
                 // Shelves still resolving with nothing to show yet: skeletons
                 // hold each row's place instead of blank space — real rows
                 // replace them in place, so nothing stale is ever painted.
-                if (!isTvLayout && extras?.companies.isNullOrEmpty() && !shelvesSettled) {
+                if ((isTvLayout || detailTab == "production") &&
+                    extras?.companies.isNullOrEmpty() && !shelvesSettled
+                ) {
                     item(key = "shelves-skel-companies") { ShimmerRow() }
                 }
                 val extrasNow = extras
-                if (extrasNow != null && extrasNow.cast.isNotEmpty()) {
+                if ((isTvLayout || detailTab == "cast") && extrasNow != null && extrasNow.cast.isNotEmpty()) {
                     val cast = extrasNow.cast
                     val characters = extrasNow.castIsCharacters
                     if (isTvLayout) {
@@ -5743,10 +5770,12 @@ fun DetailScreen(
                         }
                     }
                 }
-                if ((extrasNow == null || extrasNow.cast.isEmpty()) && !shelvesSettled) {
+                if ((isTvLayout || detailTab == "cast") &&
+                    (extrasNow == null || extrasNow.cast.isEmpty()) && !shelvesSettled
+                ) {
                     item(key = "shelves-skel-cast") { ShimmerRow() }
                 }
-                extras?.trailers?.takeIf { it.isNotEmpty() }?.let { trailers ->
+                if (isTvLayout || detailTab == "trailer") extras?.trailers?.takeIf { it.isNotEmpty() }?.let { trailers ->
                     if (isTvLayout) {
                         item {
                             com.hikari.app.ui.premium.PremiumItem {
@@ -5795,7 +5824,9 @@ fun DetailScreen(
                         }
                     }
                 }
-                if (extras?.trailers.isNullOrEmpty() && !shelvesSettled) {
+                if ((isTvLayout || detailTab == "trailer") &&
+                    extras?.trailers.isNullOrEmpty() && !shelvesSettled
+                ) {
                     item(key = "shelves-skel-trailers") { ShimmerRow() }
                 }
                 if (isTvLayout && tvScreenshots.isNotEmpty()) {
@@ -10036,6 +10067,105 @@ private suspend fun englishSearchName(title: String, isTmdbRow: Boolean): String
         }
     }?.takeIf { it.isNotBlank() && it != own } ?: return null
     return stripSearchDecorations(english).ifBlank { english }
+}
+
+/**
+ * Full-width watch-status strip: status icon + label on the left, the action
+ * on the right, all in one tappable card (the layout from the reference).
+ * Replaces the separate Watched / Watching / Change pills.
+ */
+@Composable
+private fun DetailPillTabs(
+    selected: String,
+    hasCast: Boolean,
+    hasProduction: Boolean,
+    hasTrailer: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val tabs = buildList {
+        add("details" to tr("Details"))
+        if (hasCast) add("cast" to tr("Cast"))
+        if (hasProduction) add("production" to tr("Production"))
+        if (hasTrailer) add("trailer" to tr("Trailer"))
+    }
+    if (tabs.size <= 1) return
+    com.hikari.app.ui.premium.PremiumSegmentedBar(
+        labels = tabs.map { it.second },
+        selectedIndex = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0),
+        onSelect = { idx -> onSelect(tabs.getOrNull(idx)?.first ?: "details") },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun MarkStrip(
+    watched: Boolean,
+    watching: Boolean,
+    later: Boolean,
+    onClick: () -> Unit,
+) {
+    val pal = rememberPremiumPalette()
+    val active = watched || watching || later
+    val status = when {
+        watched -> tr("Watched")
+        watching -> tr("Watching")
+        later -> tr("Watch later")
+        else -> tr("Not watched")
+    }
+    val action = if (active) tr("Change") else tr("Mark")
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+            .clip(shape)
+            .then(
+                if (active) Modifier.background(pal.accentStart.copy(alpha = 0.10f))
+                else Modifier.background(pal.cardBrush)
+            )
+            .border(
+                1.dp,
+                if (active) pal.accentRim else pal.pillBorder,
+                shape,
+            )
+            .premiumPressScale()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = if (active) pal.accentStart else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(9.dp))
+        Text(
+            status,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            action,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = pal.accentStart,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(3.dp))
+        Text(
+            "\u203A",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = pal.accentStart,
+        )
+    }
 }
 
 @Composable

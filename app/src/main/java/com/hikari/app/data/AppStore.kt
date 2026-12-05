@@ -191,8 +191,11 @@ class AppStore(private val ctx: Context) {
         val APP_AUTO_UPDATE_AT = longPreferencesKey("appAutoUpdateAt")
         /** When true, the app updater only downloads over unmetered Wi-Fi. */
         val APP_AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("appAutoUpdateWifiOnly")
-        /** FSR-style upscaling mode: off / auto / always (see com.hikari.app.player.FsrMode). */
-        val PLAYER_UPSCALE_MODE = stringPreferencesKey("playerUpscaleMode")
+        /** FSR-style upscaling mode: off / auto / always (see com.hikari.app.player.FsrMode).
+         *  The "2" suffix deliberately starts everyone at Off: the previous
+         *  default was Auto, and the old stored value must not keep upscaling
+         *  on for users who never chose it. */
+        val PLAYER_UPSCALE_MODE = stringPreferencesKey("playerUpscaleMode2")
         /** FSR strength index: 0 light, 1 medium, 2 strong. */
         val PLAYER_UPSCALE_STRENGTH = intPreferencesKey("playerUpscaleStrength")
         /** Playback quality preference: auto (highest decodable) / original (force source). */
@@ -3166,7 +3169,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     /** FSR upscaling mode key: off / auto / always. */
     fun playerUpscaleModeFlow(): Flow<String> =
-        store.data.map { it[K.PLAYER_UPSCALE_MODE] ?: "auto" }
+        store.data.map { it[K.PLAYER_UPSCALE_MODE] ?: "off" }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun playerUpscaleMode(): String = playerUpscaleModeFlow().first()

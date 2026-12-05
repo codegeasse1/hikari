@@ -144,7 +144,10 @@ fun pageBackground(): Color {
     return when {
         bg.alpha >= 0.99f -> bg
         mode == HikariThemeMode.AMOLED -> AmoledBg
-        mode == HikariThemeMode.GLASS -> Color(0xFF0B0E1A)
+        // Glass: the page must stay see-through so the root gradient / aurora
+        // behind every screen is visible. Returning an opaque navy here was
+        // what made Glass look like plain black once Home painted its surface.
+        mode == HikariThemeMode.GLASS -> Color.Transparent
         // See-through page colour over a light theme (custom background picture).
         bg.luminance() > 0.5f -> HikariLightBg
         else -> HikariBg

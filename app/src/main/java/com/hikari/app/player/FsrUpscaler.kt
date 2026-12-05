@@ -49,7 +49,8 @@ enum class FsrStrength(val key: String, val amount: Float, val label: String) {
     // 0.8 is already a clear crispening, not a placebo.
     LIGHT("light", 0.8f, "Light"),
     MEDIUM("medium", 1.5f, "Medium"),
-    STRONG("strong", 2.4f, "Strong");
+    STRONG("strong", 2.4f, "Strong"),
+    CINEMATIC("cinematic", 2.1f, "Cinematic");
 
     companion object {
         fun fromIndex(index: Int): FsrStrength = entries.getOrElse(index) { MEDIUM }
@@ -86,6 +87,10 @@ class FsrUpscaler(private val config: FsrConfig) : GlEffect {
             targetWidth = config.targetWidth,
             targetHeight = config.targetHeight,
             sharpness = config.strength.amount,
+            // The colour grade is part of the upscale now, not a separate
+            // "Cinematic" strength: it scales with the chosen strength so the
+            // picture visibly changes at every setting.
+            grade = (config.strength.amount / 2.4f).coerceIn(0f, 1f),
         )
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
@@ -98,6 +103,7 @@ private class FsrShaderProgram(
     private val targetWidth: Int,
     private val targetHeight: Int,
     private val sharpness: Float,
+    private val grade: Float,
 ) : BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
 
     private val glProgram: GlProgram = try {
@@ -119,6 +125,7 @@ private class FsrShaderProgram(
         glProgram.setFloatsUniform("uTransformationMatrix", identity)
         glProgram.setFloatsUniform("uTexTransformationMatrix", identity)
         glProgram.setFloatUniform("uSharpness", sharpness)
+        glProgram.setFloatUniform("uGrade", grade)
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
@@ -193,6 +200,7 @@ precision highp float;
 uniform sampler2D uTexSampler;
 uniform vec2 uInputSize;
 uniform float uSharpness;
+uniform float uGrade;
 varying vec2 vTexSamplingCoord;
 void main() {
   vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
@@ -207,7 +215,29 @@ void main() {
   vec3 hp = (c.rgb - blur) * uSharpness * 1.6;
   vec3 limit = max(mx - mn, vec3(0.004)) * 0.75;
   vec3 sharp = c.rgb + clamp(hp, -limit, limit);
-  gl_FragColor = vec4(clamp(sharp, 0.0, 1.0), c.a);
+
+  // Filmic colour grade that runs WITH the upscale: richer saturation,
+  // a little more contrast, warm highlights and cool shadows. It scales
+  // with the strength slider so the difference is visible on real footage
+  // instead of a barely-there 6% tint.
+  float l = dot(sharp, vec3(0.2126, 0.7152, 0.0722));
+  float sat = 1.10 + 0.20 * uGrade;
+  vec3 graded = mix(vec3(l), sharp, sat);
+  float contrast = 1.02 + 0.07 * uGrade;
+  graded = (graded - 0.5) * contrast + 0.5;
+  // Warm the highlights, cool the shadows: the classic cinematic split.
+  float hi = smoothstep(0.35, 1.0, l);
+  float lo = 1.0 - smoothstep(0.0, 0.55, l);
+  graded.r += 0.035 * uGrade * hi;
+  graded.b += 0.025 * uGrade * lo;
+  // Lift the deepest blacks a touch so the grade does not crush detail.
+  graded += vec3(0.010 * uGrade) * lo;
+
+  // Subtle dither stops the extra contrast banding in flat skies.
+  float d = fract(sin(dot(vTexSamplingCoord * vec2(1234.5, 9876.5),
+                          vec2(12.9898, 78.233))) * 43758.5453);
+  graded += (d - 0.5) / 255.0;
+  gl_FragColor = vec4(clamp(graded, 0.0, 1.0), c.a);
 }
 """
     }

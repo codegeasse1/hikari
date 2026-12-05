@@ -6289,7 +6289,7 @@ class PlayerActivity : ComponentActivity() {
      *  target), so a colour/upscale change is applied once, not every frame. */
     private var appliedEnhanceSig: String? = null
     /** FSR upscaling choice for this session (Settings → Player → Video enhance). */
-    private var upscaleMode = FsrMode.AUTO
+    private var upscaleMode = FsrMode.OFF
     private var upscaleStrength = FsrStrength.MEDIUM
     /** Set once a framerate collapse is measured with upscaling on: the rest of
      *  this session drops back to plain (up)caling so the video stays smooth. */
@@ -15694,7 +15694,24 @@ class PlayerActivity : ComponentActivity() {
      *  that leaves a frozen black screen. */
     private fun playDirect(index: Int) {
         try {
-            val src = sources[index]
+            var src = sources[index]
+            // Some Nuvio sources hand out a proxy wrapper, e.g.
+            // p.111477.xyz/bulk?u=https://a.111477.xyz/.... The wrapper often
+            // answers 403 while the real file host serves the video. Play the
+            // unwrapped target first instead of sending the wrapper to
+            // ExoPlayer and showing a raw 403.
+            val proxyTarget = proxyTargetOf(src.url)
+            if (proxyTarget != null) {
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "unwrapping proxy source \"${src.name}\" → ${runCatching { java.net.URI(proxyTarget).host }.getOrDefault("-")}",
+                )
+                val list = sources.toMutableList()
+                list[index] = src.copy(url = proxyTarget)
+                sources = list
+                src = list[index]
+                notifySourcesChanged()
+            }
             com.hikari.app.data.Logs.log(
                 "Player",
                 "playDirect server ${index + 1}/${sources.size} \"${src.name}\" " +
@@ -15977,6 +15994,16 @@ class PlayerActivity : ComponentActivity() {
         list[index] = StreamProbe.apply(src.toStreamSource(), resolved).toPlayerSource()
         sources = list
         notifySourcesChanged()
+    }
+
+    /** The real target inside a provider's bulk/proxy wrapper, or null. */
+    private fun proxyTargetOf(url: String): String? {
+        val target = runCatching {
+            android.net.Uri.parse(url).getQueryParameter("u")
+                ?: android.net.Uri.parse(url).getQueryParameter("url")
+        }.getOrNull() ?: return null
+        if (!target.startsWith("http://") && !target.startsWith("https://")) return null
+        return target.takeIf { it != url }
     }
 
     private fun playDirectInner(index: Int) {
@@ -17452,8 +17479,8 @@ class PlayerActivity : ComponentActivity() {
                         "%s",
                         when (m) {
                             FsrMode.OFF -> I18n.t("Off")
-                            FsrMode.AUTO -> I18n.t("FSR Auto")
-                            FsrMode.ALWAYS -> I18n.t("FSR Always")
+                            FsrMode.AUTO -> I18n.t("Auto")
+                            FsrMode.ALWAYS -> I18n.t("Always")
                         },
                     ),
                     sub = null,

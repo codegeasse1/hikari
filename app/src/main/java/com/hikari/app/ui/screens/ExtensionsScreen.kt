@@ -9276,7 +9276,7 @@ private fun SourceFolderView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvFolder) 8.dp else LocalTaskbarInset.current + 8.dp,
+                bottom = if (isPremiumUi() && !tvFolder) 0.dp else LocalTaskbarInset.current + 8.dp,
             )
         ) {
             if (folder == SourceFolder.ANYMEX_HOME) {
@@ -10013,10 +10013,13 @@ private fun AddRepoButton(label: String, onClick: () -> Unit) {
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
-                    bottom = 8.dp + LocalTaskbarInset.current,
+                    // The dock's page inset includes its transparent outer
+                    // padding. Let the button sit in that spare strip, just
+                    // above the visible capsule, instead of floating high.
+                    top = 4.dp,
+                    bottom = (LocalTaskbarInset.current - 40.dp).coerceAtLeast(4.dp),
                 ),
-            contentPadding = PaddingValues(vertical = 14.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
         )
         return
     }
@@ -10167,7 +10170,7 @@ private fun AllReposView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvAllRepos) 8.dp else LocalTaskbarInset.current + 8.dp,
+                bottom = if (isPremiumUi() && !tvAllRepos) 0.dp else LocalTaskbarInset.current + 8.dp,
             )
         ) {
             if (repos.isEmpty()) {

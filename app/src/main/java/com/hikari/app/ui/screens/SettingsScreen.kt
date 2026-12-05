@@ -9335,7 +9335,7 @@ private fun VideoEnhanceCard(app: HikariApp) {
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CustomEnhancePreset?>(null) }
     val upscaleModeFlow = remember { app.store.playerUpscaleModeFlow() }
-    val upscaleModeKey by upscaleModeFlow.collectAsState(initial = "auto")
+    val upscaleModeKey by upscaleModeFlow.collectAsState(initial = "off")
     val upscaleStrengthFlow = remember { app.store.playerUpscaleStrengthFlow() }
     val upscaleStrengthIdx by upscaleStrengthFlow.collectAsState(initial = 1)
     val qualityFlow = remember { app.store.playerQualityModeFlow() }
@@ -9421,11 +9421,11 @@ private fun VideoEnhanceCard(app: HikariApp) {
         Spacer(Modifier.height(4.dp))
         SettingsChoiceRow(
             label = tr("Upscaling"),
-            supporting = tr("FSR-style GPU upscale + sharpen — no offline processing"),
+            supporting = tr("GPU upscale + cinematic colour grade — off by default"),
             value = when (upscaleMode) {
                 FsrMode.OFF -> tr("Off")
-                FsrMode.AUTO -> tr("FSR — Auto")
-                FsrMode.ALWAYS -> tr("FSR — Always")
+                FsrMode.AUTO -> tr("Auto")
+                FsrMode.ALWAYS -> tr("Always")
             },
             onClick = { upscaleMenuOpen = true },
         )
@@ -9456,13 +9456,13 @@ private fun VideoEnhanceCard(app: HikariApp) {
                 ChoiceItem(FsrMode.OFF.key, tr("Off"), tr("No upscaling or sharpening")),
                 ChoiceItem(
                     FsrMode.AUTO.key,
-                    tr("FSR — Auto"),
-                    tr("Upscale only when the source is below your screen resolution"),
+                    tr("Auto"),
+                    tr("Upscale + cinematic colour only when the source is below your screen resolution"),
                 ),
                 ChoiceItem(
                     FsrMode.ALWAYS.key,
-                    tr("FSR — Always"),
-                    tr("Upscale every video below 4K"),
+                    tr("Always"),
+                    tr("Upscale + cinematic colour every video below 4K"),
                 ),
             ),
             selectedKey = upscaleMode.key,

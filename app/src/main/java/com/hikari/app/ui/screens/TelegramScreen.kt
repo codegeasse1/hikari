@@ -8,6 +8,7 @@ import com.hikari.app.data.Logs
 import com.hikari.app.i18n.I18n
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -64,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +90,8 @@ import com.hikari.app.ui.components.PosterImage
 import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.premiumPressScale
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -747,6 +753,32 @@ private fun TgSectionPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    if (isPremiumUi()) {
+        val pal = rememberPremiumPalette()
+        val shape = RoundedCornerShape(50)
+        val fg = if (selected) pal.accentStart else MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            Modifier
+                .clip(shape)
+                .background(if (selected) pal.accentStart.copy(alpha = 0.16f) else pal.pillBg)
+                .border(1.dp, if (selected) pal.accentRim else pal.pillBorder, shape)
+                .premiumPressScale()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+                maxLines = 1,
+            )
+        }
+        return
+    }
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
@@ -1484,6 +1516,90 @@ private fun TelegramChatRow(
     // Archived chats are the same chats, filed in the other list, so the row
     // says which one it came from instead of quietly looking identical.
     val kindLabel = if (archived) baseLabel + " · " + tr("Archived") else baseLabel
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    if (prem) {
+        val pal = rememberPremiumPalette()
+        val shape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(pal.cardBrush)
+                .border(1.dp, pal.rimBrush, shape)
+                .premiumPressScale()
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Real Telegram photos are not part of Td.Chat here, so give the
+            // row a proper circular identity tile (accent wash + initial)
+            // instead of a generic bookmark/send glyph.
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                pal.accentStart.copy(alpha = 0.32f),
+                                pal.accentEnd.copy(alpha = 0.16f),
+                            )
+                        )
+                    )
+                    .border(1.dp, pal.accentRim, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    title.firstOrNull()?.uppercase() ?: "\u2022",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = pal.accentStart,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    kindLabel + if (unread > 0) " · " + unread + " " + tr("chats") else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (unread > 0) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.accentStart.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        unread.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = pal.accentStart,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

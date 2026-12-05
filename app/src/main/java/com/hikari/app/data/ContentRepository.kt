@@ -573,6 +573,21 @@ class ContentRepository(private val manager: ProviderManager) {
          *  [streamsRememberedKey] (title+episode). See [startSweepIfNeeded]. */
         val sweeps = ConcurrentHashMap<String, Sweep>()
 
+        /** Full stop for every background sweep. Called when the player/server
+         *  page is gone: no title's sweep may keep booting providers after the
+         *  user left. The next Play starts a fresh lookup. */
+        fun cancelAllSweeps() {
+            synchronized(sweeps) {
+                sweeps.values.forEach { it.job?.cancel() }
+                sweeps.clear()
+                pendingWork.clear()
+            }
+            sweepOwned.clear()
+            heldSweepKeys.clear()
+            heldSweeps.clear()
+            Logs.log("Search", "all background sweeps cancelled — player/server page closed")
+        }
+
         val sweepOwned: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         class PendingWork(
@@ -1091,9 +1106,9 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private val CROSS_EXT_SEARCH_CONCURRENCY: Int = deviceFanOut()
     private val CROSS_EXT_EXTRACT_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 20
+        if (com.hikari.app.data.PerfMode.tvDevice) 6 else 10
     private val CROSS_EXT_DETAIL_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 12 else 32
+        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 14
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
@@ -1111,9 +1126,13 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private fun deviceFanOut(): Int {
         val cores = Runtime.getRuntime().availableProcessors()
-        if (com.hikari.app.data.PerfMode.tvDevice) return (cores * 2).coerceIn(6, 16)
-        if (com.hikari.app.data.PerfMode.active) return (cores * 3).coerceIn(12, 36)
-        return (cores * 6).coerceIn(24, 96)
+        // Every Nuvio repo boots a QuickJS VM. The old 24–96 fan-out started
+        // 40+ VMs at once on an 8-core phone and was the final push that put
+        // the heap at 511/512 MB. All providers are still asked; only the
+        // number in flight at one instant is capped, and the list streams in.
+        if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(4, 8)
+        if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(8, 16)
+        return (cores * 2).coerceIn(6, 10)
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024

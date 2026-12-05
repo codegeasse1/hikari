@@ -549,7 +549,19 @@ fun CatalogScreen(
                     Icon(Icons.Filled.ArrowBack, contentDescription = tr("Back"))
                 }
             }
-            Spacer(Modifier.weight(1f))
+            if (premCatalog && !mangaPair) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tr(shownName),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             val settingsProvider = remember(providerId) { hikari.providers.byId(providerId) }
             val settingsType = settingsProvider?.config?.type
             if (settingsType == ProviderType.NUVIO || settingsType == ProviderType.VEGA ||
@@ -590,30 +602,42 @@ fun CatalogScreen(
                 subtitle = providerName.takeIf { it.isNotBlank() },
             )
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 6.dp)
-        ) {
-            if (!com.hikari.app.tv.TvMode.current()) {
-                if (premCatalog) {
-                    // One-line masthead: the catalogue name and its extension
-                    // share the line instead of stacking two headings.
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            tr(shownName),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                } else {
+        if (premCatalog) {
+            // Popular/Latest and search live above the grid, directly under the
+            // top bar. Removing the old masthead row gives the posters the
+            // height it used to take.
+            if (mangaPair) {
+                PremiumSegmentedBar(
+                    labels = listOf(popularLabel, latestLabel),
+                    selectedIndex = if (selectedCatalog == MangaProvider.CATALOG_LATEST) 1 else 0,
+                    onSelect = { idx ->
+                        vm.switchCatalog(if (idx == 1) MangaProvider.CATALOG_LATEST else MangaProvider.CATALOG_POPULAR)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+                )
+            }
+            if (catalogSearch) {
+                GlassSearchField(
+                    value = typedQuery,
+                    onValueChange = { typedQuery = it },
+                    placeholder = if (iptvShelfSearch) I18n.t("Search channels…")
+                    else I18n.t("Search %s…").replace("%s", tr(shownName)),
+                    height = 46.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+                )
+            }
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 6.dp)
+            ) {
+                if (!com.hikari.app.tv.TvMode.current()) {
                     Text(
                         tr(shownName),
                         style = MaterialTheme.typography.headlineMedium,
@@ -631,19 +655,7 @@ fun CatalogScreen(
                         )
                     }
                 }
-            }
-            if (mangaPair) {
-                if (premCatalog) {
-                    Spacer(Modifier.height(10.dp))
-                    PremiumSegmentedBar(
-                        labels = listOf(popularLabel, latestLabel),
-                        selectedIndex = if (selectedCatalog == MangaProvider.CATALOG_LATEST) 1 else 0,
-                        onSelect = { idx ->
-                            vm.switchCatalog(if (idx == 1) MangaProvider.CATALOG_LATEST else MangaProvider.CATALOG_POPULAR)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
+                if (mangaPair) {
                     Row(
                         Modifier.padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -657,18 +669,18 @@ fun CatalogScreen(
                     }
                 }
             }
-        }
-        if (catalogSearch) {
-            GlassSearchField(
-                value = typedQuery,
-                onValueChange = { typedQuery = it },
-                placeholder = if (iptvShelfSearch) I18n.t("Search channels…")
-                else I18n.t("Search %s…").replace("%s", tr(shownName)),
-                height = 46.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-            )
+            if (catalogSearch) {
+                GlassSearchField(
+                    value = typedQuery,
+                    onValueChange = { typedQuery = it },
+                    placeholder = if (iptvShelfSearch) I18n.t("Search channels…")
+                    else I18n.t("Search %s…").replace("%s", tr(shownName)),
+                    height = 46.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                )
+            }
         }
         if (items.isEmpty() && loading) {
             Box(Modifier.fillMaxSize()) {

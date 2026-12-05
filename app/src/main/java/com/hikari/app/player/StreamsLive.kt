@@ -159,6 +159,12 @@ object StreamsLive {
         originSettled.remove(id)
         sweepKeys.remove(id)
         sweepOwners.remove(id)
-        if (sessions.isEmpty()) com.hikari.app.data.SearchScope.serverPageOpen = false
+        if (sessions.isEmpty()) {
+            com.hikari.app.data.SearchScope.serverPageOpen = false
+            // Nothing is waiting for a server page or a player now: stop every
+            // background sweep, not just this session's. This is the
+            // "player closed but it kept searching" leak.
+            runCatching { ContentRepository.cancelAllSweeps() }
+        }
     }
 }

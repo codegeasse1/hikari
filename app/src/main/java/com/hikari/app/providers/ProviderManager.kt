@@ -166,11 +166,28 @@ class ProviderManager(private val store: AppStore, private val context: Context)
         warmer?.cancel()
         warmer = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
             var done = 0
+            // Publish in chunks instead of one StateFlow emission (and one
+            // list copy) per provider. With 791 installed extensions the old
+            // append-per-provider path made 791 copies + 791 log lines and
+            // held the lock hot while Home/Manga were composing.
+            val batch = ArrayList<ContentProvider>(24)
+            fun flush() {
+                if (batch.isEmpty()) return
+                synchronized(demandLock) {
+                    val have = _providers.value.mapTo(HashSet()) { it.config.id }
+                    val add = batch.filter { it.config.id !in have }
+                    if (add.isNotEmpty()) _providers.value = _providers.value + add
+                }
+                batch.clear()
+            }
             for (config in configs) {
-                if (!isActive) return@launch
+                if (!isActive) {
+                    flush()
+                    return@launch
+                }
                 val known = synchronized(demandLock) {
                     _providers.value.any { it.config.id == config.id }
-                }
+                } || batch.any { it.config.id == config.id }
                 if (!known) {
                     // An extension is third-party code. A bad constructor or a
                     // freshly-installed module must never take down the app:
@@ -185,15 +202,13 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                         }
                         .getOrNull()
                     if (loaded != null) {
-                        synchronized(demandLock) {
-                            if (_providers.value.none { it.config.id == config.id }) {
-                                _providers.value = _providers.value + loaded
-                            }
-                        }
+                        batch += loaded
+                        if (batch.size >= 24) flush()
                     }
                 }
                 if (++done % 32 == 0) kotlinx.coroutines.yield()
             }
+            flush()
             com.hikari.app.data.Logs.log(
                 "Providers",
                 "warmer finished: ${_providers.value.size} of ${configs.size} installed",

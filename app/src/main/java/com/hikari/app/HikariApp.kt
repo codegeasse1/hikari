@@ -590,15 +590,23 @@ class HikariApp : Application() {
             providers.refresh()
             Logs.log("Providers", "refreshed: ${providers.configCount()} installed")
             appScope.launch {
+                var lastLogged = 0
                 providers.providers.collect { list ->
-                    val enabled = list.count { it.config.enabled }
-                    Logs.log(
-                        "Providers",
-                        "provider list: ${list.size} installed, $enabled enabled (" +
-                            com.hikari.app.data.ContentRepository.providerCounts(
-                                list.filter { it.config.enabled },
-                            ) + ")",
-                    )
+                    val total = providers.configCount()
+                    // The warmer now publishes in chunks. Log only when the
+                    // count really moved by a chunk or the list is complete;
+                    // one line per provider was 951 lines at startup.
+                    if (list.size >= total || list.size - lastLogged >= 32) {
+                        lastLogged = list.size
+                        val enabled = list.count { it.config.enabled }
+                        Logs.log(
+                            "Providers",
+                            "provider list: ${list.size}/$total installed, $enabled enabled (" +
+                                com.hikari.app.data.ContentRepository.providerCounts(
+                                    list.filter { it.config.enabled },
+                                ) + ")",
+                        )
+                    }
                 }
             }
             // The active profile's snapshot must never predate an install:
