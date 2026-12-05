@@ -160,6 +160,10 @@ fun StatsScreen(
         if (openPanel != null) openPanel = null else onBack?.invoke()
     }
 
+    // Hoisted: the LazyListScope below is not a @Composable context, so the
+    // premium header gate reads this instead of calling isPremiumUi() inline.
+    val premSectionHead = isPremiumUi()
+
     LazyColumn(
         // Stats position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("stats"),
@@ -376,7 +380,7 @@ fun StatsScreen(
         }
 
         // ---- Daily averages ----
-        if (isPremiumUi()) {
+        if (premSectionHead) {
             item {
                 PremiumSectionHeader(
                     title = tr("Daily averages"),
