@@ -15,7 +15,7 @@ import com.hikari.app.ui.SourceLangs
 fun LangTag(code: String?, modifier: Modifier = Modifier) {
     val short = shortLangCode(code) ?: return
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
         modifier = modifier,
     ) {

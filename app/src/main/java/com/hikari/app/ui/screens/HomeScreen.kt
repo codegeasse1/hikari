@@ -3640,12 +3640,12 @@ private fun HomeHeader(
                         Modifier
                             .padding(start = 6.dp)
                             .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(CircleShape)
                             .then(
                                 if (translateOn) Modifier.background(pal.accentStart)
                                 else Modifier
                                     .background(pal.pillBg)
-                                    .border(0.8.dp, pal.pillBorder, RoundedCornerShape(10.dp))
+                                    .border(0.8.dp, pal.pillBorder, CircleShape)
                             )
                             .premiumPressScale()
                             .clickable(onClick = onTranslate),

@@ -1169,11 +1169,28 @@ private fun TelegramAccountCard(app: HikariApp) {
         }
     }
 
+    // Premium: the account block is a sculpted identity card with the same
+    // 24dp card language and accent rim as every other page, not a flat
+    // surfaceVariant rectangle.
+    val premTg = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val tgShape = RoundedCornerShape(if (premTg) 24.dp else 16.dp)
+    val tgPal = if (premTg) rememberPremiumPalette() else null
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .clip(tgShape)
+            .then(
+                if (tgPal != null) {
+                    Modifier
+                        .background(tgPal.cardBrush, tgShape)
+                        .border(0.8.dp, tgPal.rimBrush, tgShape)
+                } else {
+                    Modifier.background(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        tgShape,
+                    )
+                }
+            )
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1528,7 +1545,7 @@ private fun TelegramChatRow(
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
-        val shape = RoundedCornerShape(18.dp)
+        val shape = RoundedCornerShape(22.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1540,9 +1557,9 @@ private fun TelegramChatRow(
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Real Telegram photos are not part of Td.Chat here, so give the
-            // row a proper circular identity tile (accent wash + initial)
-            // instead of a generic bookmark/send glyph.
+            // The chat's real channel/group photo (Td.Chat.photoFileId). The
+            // accent tile + initial only shows while it loads or when the
+            // chat genuinely has no photo.
             Box(
                 Modifier
                     .size(46.dp)

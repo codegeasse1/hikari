@@ -468,12 +468,17 @@ private fun SettingsCard(
     top: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    GlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = top),
-        content = content,
-    )
+    val modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = top)
+    // Premium settings are real bento cards, not a flat page with dividers.
+    if (isPremiumUi()) {
+        com.hikari.app.ui.premium.PremiumBentoCard(modifier = modifier) {
+            content()
+        }
+    } else {
+        GlassCard(modifier = modifier, content = content)
+    }
 }
 
 private val openSettingsSections = mutableStateMapOf<String, Boolean>()

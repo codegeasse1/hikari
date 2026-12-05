@@ -457,7 +457,9 @@ fun PremiumSegmentedBar(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "seg-slide",
     )
-    val barShape = RoundedCornerShape(16.dp)
+    // A true liquid capsule, matching the provider pill and the circular
+    // top-bar controls — not a rounded rectangle.
+    val barShape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -469,7 +471,7 @@ fun PremiumSegmentedBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val slotW = maxWidth / labels.size
-            val pillShape = RoundedCornerShape(12.dp)
+            val pillShape = RoundedCornerShape(50)
             Box(
                 Modifier
                     .offset {
@@ -706,9 +708,9 @@ fun PremiumSubPageHeader(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(50))
                             .background(pal.accentStart.copy(alpha = 0.15f))
-                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(10.dp))
+                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(

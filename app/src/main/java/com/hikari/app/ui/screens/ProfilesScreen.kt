@@ -80,6 +80,10 @@ import com.hikari.app.ui.components.GlassShape
 import com.hikari.app.ui.components.LocalHideHelp
 import com.hikari.app.ui.components.SettingsPageHeader
 import com.hikari.app.ui.navigation.LocalTaskbarInset
+import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1041,6 +1045,129 @@ private fun ProfileRow(
     onDelete: () -> Unit,
     onLock: () -> Unit,
 ) {
+    if (isPremiumUi()) {
+        val pal = rememberPremiumPalette()
+        // Premium: the active profile is a full-width identity card (large
+        // portrait, accent ring, "In use" capsule) with named action pills
+        // underneath, instead of a settings row with three tiny icon buttons.
+        PremiumBentoCard(
+            modifier = Modifier.fillMaxWidth(),
+            highlighted = active,
+            onClick = if (!active) ({ if (!busy) onOpen() }) else null,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        ProfileAvatar(
+                            profile = profile,
+                            name = profile.name,
+                            active = active,
+                            size = 58.dp,
+                        )
+                        if (active) {
+                            Box(
+                                Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.accentStart)
+                                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = pal.onAccent,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            profile.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (active) pal.accentStart.copy(alpha = 0.18f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    if (active) tr("In use") else tr("Tap to switch"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) pal.accentStart
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (profile.locked) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = tr("Locked"),
+                                    tint = pal.accentStart,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                        if (summary.isNotBlank()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Rename"),
+                        icon = Icons.Filled.Edit,
+                        primary = false,
+                        enabled = !busy,
+                        onClick = onRename,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                    PremiumActionPill(
+                        label = if (profile.locked) tr("Locked") else tr("Lock"),
+                        icon = if (profile.locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                        primary = false,
+                        enabled = !busy,
+                        onClick = onLock,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                    if (canDelete) {
+                        PremiumActionPill(
+                            label = tr("Delete"),
+                            icon = Icons.Filled.Delete,
+                            primary = false,
+                            enabled = !busy && !active,
+                            onClick = onDelete,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     GlassCard(
         onClick = { if (!active) onOpen() },
         modifier = Modifier.fillMaxWidth(),

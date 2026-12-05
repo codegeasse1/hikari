@@ -76,10 +76,13 @@ object PremiumUi {
     fun ensureLoaded(ctx: Context) {
         if (loaded) return
         loaded = true
+        // Premium is the app's shipped look: a fresh install (and any install
+        // that never opened the old Appearance toggle) gets the redesigned
+        // pages straight away. An explicit opt-out is still honoured.
         enabled = runCatching {
             ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY, false)
-        }.getOrDefault(false)
+                .getBoolean(KEY, true)
+        }.getOrDefault(true)
     }
 
     fun setEnabled(ctx: Context, value: Boolean) {

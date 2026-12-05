@@ -1230,7 +1230,7 @@ private fun EnginePackRow(
             // The count is the point of the pack: how many same-named
             // sources this one file publishes.
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
             ) {
                 Text(

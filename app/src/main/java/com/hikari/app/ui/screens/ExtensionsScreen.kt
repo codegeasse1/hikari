@@ -6906,6 +6906,14 @@ private sealed interface RepoListEntry {
 /** A section heading inside a repo's listing ("Anime extensions", 84). */
 @Composable
 private fun RepoGroupHeader(title: String, count: Int) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        PremiumSectionHeader(
+            title = title,
+            count = count,
+            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -6929,6 +6937,28 @@ private fun RepoGroupHeader(title: String, count: Int) {
 /** One of the "All / Manga / Anime" chips above a mixed repo's listing. */
 @Composable
 private fun RepoKindChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        val pal = rememberPremiumPalette()
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (selected) Modifier.background(pal.accentStart)
+                    else Modifier.background(pal.pillBg).border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+                color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),

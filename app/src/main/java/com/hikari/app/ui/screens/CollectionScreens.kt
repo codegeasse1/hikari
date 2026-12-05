@@ -191,6 +191,7 @@ import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.PosterImage
 import com.hikari.app.ui.navigation.Routes
 import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumSubPageHeader
 import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.rememberPosterScore
 import com.hikari.app.ui.rememberPosterStyle
@@ -4218,6 +4219,23 @@ private fun PageHeader(
      *  Netflix-style logo). Blank keeps the text title. */
     titleLogo: String? = null,
 ) {
+    // Premium folder/catalog pages get the same sculpted masthead as the rest
+    // of the app. A custom hero or logo keeps the editorial treatment below.
+    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current() &&
+        heroBackdrop.isNullOrBlank() && titleLogo.isNullOrBlank()
+    ) {
+        PremiumSubPageHeader(
+            title = tr(title),
+            subtitle = if (subtitle.isNotBlank()) tr(subtitle) else null,
+            onBack = onBack,
+            trailing = if (actions != null) {
+                { actions() }
+            } else {
+                null
+            },
+        )
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         var heroFailed by remember(heroBackdrop) { mutableStateOf(false) }
         var logoFailed by remember(titleLogo) { mutableStateOf(false) }

@@ -4,8 +4,10 @@ import com.hikari.app.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,7 +52,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.hikari.app.HikariApp
@@ -59,9 +64,57 @@ import com.hikari.app.ui.components.GlassCard
 import com.hikari.app.ui.components.SettingsPageHeader
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.ui.premium.PremiumBentoCard
+import com.hikari.app.ui.premium.PremiumSectionHeader
 import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.premium.premiumAppear
 import kotlinx.coroutines.launch
+
+/** Premium pages use a bento card; the classic pages keep the glass card. */
+@Composable
+private fun StatCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (isPremiumUi()) {
+        PremiumBentoCard(modifier = modifier, onClick = onClick, content = content)
+    } else {
+        GlassCard(modifier = modifier, onClick = onClick, content = content)
+    }
+}
+
+/** Circular level-progress gauge — the rank block's premium centrepiece. */
+@Composable
+private fun RankRing(progress: Float, label: String, size: Dp = 62.dp) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = this.size.minDimension * 0.10f
+            drawArc(
+                color = accent.copy(alpha = 0.16f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = accent,
+                startAngle = -90f,
+                sweepAngle = 360f * progress.coerceIn(0.01f, 1f),
+                useCenter = false,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+        }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Black,
+            color = accent,
+            maxLines = 1,
+        )
+    }
+}
 
 /** Which drill-down the headline figures have open (null = none). */
 private const val PANEL_TIME = "time"
@@ -231,7 +284,7 @@ fun StatsScreen(
 
         // ---- Rank and level progress ----
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            StatCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -264,12 +317,13 @@ fun StatsScreen(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            RankRing(
+                                progress = rank.progress,
+                                label = (rank.progress * 100).toInt().toString() + "%",
+                                size = 52.dp,
+                            )
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 rank.xp.toString() + " XP",
                                 style = MaterialTheme.typography.labelSmall,
@@ -322,6 +376,14 @@ fun StatsScreen(
         }
 
         // ---- Daily averages ----
+        if (isPremiumUi()) {
+            item {
+                PremiumSectionHeader(
+                    title = tr("Daily averages"),
+                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                )
+            }
+        }
         item {
             Row(
                 Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -358,15 +420,22 @@ fun StatsScreen(
         val favourite = snapshot.favourite
         if (favourite != null) {
             item {
-                Text(
-                    tr("Favorite Title"),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-                )
+                if (isPremiumUi()) {
+                    PremiumSectionHeader(
+                        title = tr("Favorite Title"),
+                        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                    )
+                } else {
+                    Text(
+                        tr("Favorite Title"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
+                    )
+                }
             }
             item {
-                GlassCard(
+                StatCard(
                     Modifier.fillMaxWidth(),
                     // The card is about ONE title, so it is a door to it, the
                     // same way every row below is.
@@ -427,16 +496,23 @@ fun StatsScreen(
 
         // ---- Activity heatmap ----
         item {
-            Text(
-                tr("Activity Heatmap"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-            )
+            if (isPremiumUi()) {
+                PremiumSectionHeader(
+                    title = tr("Activity Heatmap"),
+                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                )
+            } else {
+                Text(
+                    tr("Activity Heatmap"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
+                )
+            }
         }
         item {
             val weeks = remember(snapshot, today) { snapshot.heatmap(today = today) }
-            GlassCard(Modifier.fillMaxWidth()) {
+            StatCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
                         monthLabelOf(weeks),
@@ -550,7 +626,7 @@ private fun StatTile(
      *  the streak) passes nothing and stays a plain card. */
     onClick: (() -> Unit)? = null,
 ) {
-    GlassCard(modifier = modifier, onClick = onClick) {
+    StatCard(modifier = modifier, onClick = onClick) {
         Column(Modifier.padding(horizontal = 11.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -726,7 +802,7 @@ private fun PanelCard(
     /** Opens a title's own page; null leaves the rows unclickable. */
     onOpenTitle: ((WatchStats.TitleTotal) -> Unit)? = null,
 ) {
-    GlassCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+    StatCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

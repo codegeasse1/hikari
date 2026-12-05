@@ -5105,7 +5105,7 @@ fun DetailScreen(
                                             val seasonWatched = markAllWatched
                                             Surface(
                                                 onClick = { markSheet = true },
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = RoundedCornerShape(50),
                                                 color = if (seasonWatched) Color(0xFF4ADE80).copy(alpha = 0.18f)
                                                 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                                 border = androidx.compose.foundation.BorderStroke(
@@ -5126,7 +5126,7 @@ fun DetailScreen(
                                         Cs3SortChip(ascending = !epsNewestFirst, onClick = { epsNewestFirst = !epsNewestFirst })
                                         Surface(
                                             onClick = { cycleEpisodeView() },
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = CircleShape,
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                             border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
                                             modifier = Modifier.size(38.dp),
@@ -7487,7 +7487,9 @@ private fun MinimalLoadingCard(
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            // Keep the premium backdrop/aurora visible while the page loads
+            // instead of flashing an opaque rectangle over it.
+            .background(com.hikari.app.ui.theme.pageBackground())
     ) {
         Column(
             Modifier
