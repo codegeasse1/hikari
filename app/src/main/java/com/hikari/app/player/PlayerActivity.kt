@@ -17562,7 +17562,19 @@ class PlayerActivity : ComponentActivity() {
         collapse = { playerView?.hideController() },
         toggleLock = { if (controlsLocked) unlockControls() else lockControls() },
         togglePlay = {
-            player?.let { pl -> if (pl.isPlaying) pl.pause() else pl.play() }
+            player?.let { pl ->
+                if (pl.isPlaying) {
+                    pl.pause()
+                } else {
+                    // A user-initiated resume gets a fresh recovery budget:
+                    // paused signed links (403/428) were failing because the
+                    // earlier automatic re-extract budget was already spent.
+                    refreshAttempts = 0
+                    signedLinkRefreshes = 0
+                    sameServerRelinkUsed = false
+                    pl.play()
+                }
+            }
             pokeTesting()
         },
         back10 = {
@@ -20263,9 +20275,33 @@ class PlayerActivity : ComponentActivity() {
      *  hotlink check treats the slashed form as a different string. An
      *  explicitly set Referer is never overridden. */
     private fun withKnownHotlinkReferer(url: String, h: Map<String, String>): Map<String, String> {
-        if (h.keys.any { it.equals("Referer", ignoreCase = true) }) return h
-        if (url.contains("fastream", ignoreCase = true)) return h + ("Referer" to "https://fastream.to")
-        return h
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        // Providers that answer 403/428 unless the browser Origin is present.
+        // planetaryodyssey.xyz literally returns "Forbidden.Origin:
+        // https://vidrock.net"; bcdn.hakunayamata.com is VidLink's signed CDN
+        // and needs the same Origin/Referer pair.
+        val origin = when {
+            host.contains("planetaryodyssey") -> "https://vidrock.net"
+            host.contains("hakunayamata") -> "https://vidlink.pro"
+            host.contains("fastream") -> "https://fastream.to"
+            else -> null
+        }
+        var out = h
+        if (out.keys.none { it.equals("Referer", ignoreCase = true) }) {
+            if (origin != null) out = out + ("Referer" to "$origin/")
+        }
+        if (out.keys.none { it.equals("Origin", ignoreCase = true) }) {
+            val ref = out.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+            val refOrigin = ref?.let {
+                runCatching {
+                    val u = java.net.URI(it)
+                    "${u.scheme}://${u.host}"
+                }.getOrNull()
+            }
+            val chosen = origin ?: refOrigin
+            if (chosen != null) out = out + ("Origin" to chosen)
+        }
+        return out
     }
 
     /** True for an extension's own local server URL (its /m3u8 proxy, e.g.

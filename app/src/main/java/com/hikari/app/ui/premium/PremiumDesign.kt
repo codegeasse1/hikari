@@ -289,7 +289,7 @@ fun Modifier.premiumPressScale(pressedScale: Float = 0.965f): Modifier {
 @Composable
 fun PremiumBentoCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -605,7 +605,9 @@ fun PremiumIconPill(
     tint: Color? = null,
 ) {
     val pal = rememberPremiumPalette()
-    val shape = RoundedCornerShape(size * 0.40f)
+    // Full circle, like the provider pill / dock. The old 40% radius made the
+    // top bar read as a row of rounded rectangles beside a pill.
+    val shape = CircleShape
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(

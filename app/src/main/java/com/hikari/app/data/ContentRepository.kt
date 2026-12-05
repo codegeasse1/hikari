@@ -3240,6 +3240,17 @@ class ContentRepository(private val manager: ProviderManager) {
                 )
                 return
             }
+            val rt = Runtime.getRuntime()
+            val heapHigh = (rt.totalMemory() - rt.freeMemory()) > rt.maxMemory() * 0.85f
+            if (heapHigh) {
+                com.hikari.app.data.Logs.log(
+                    "Search",
+                    "sweep \"" + item.title + "\" parked — heap is above 85%; " +
+                        (recorded.byTitle.size + recorded.direct.size) +
+                        " provider(s) kept for when memory drops",
+                )
+                return
+            }
             val live = sweeps.values.count { it.job?.isActive == true }
             if (live >= MAX_PARALLEL_SWEEPS) {
                 com.hikari.app.data.Logs.log(

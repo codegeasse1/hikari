@@ -79,6 +79,7 @@ import com.hikari.app.HikariApp
 import com.hikari.app.i18n.tr
 import com.hikari.app.net.Http
 import com.hikari.app.telegram.Td
+import coil.compose.AsyncImage
 import com.hikari.app.telegram.TdFileDataSource
 import com.hikari.app.telegram.TelegramChannels
 import com.hikari.app.telegram.TelegramLinks
@@ -877,6 +878,7 @@ private fun TelegramMyChats(
                             kind = chat.kind,
                             unread = chat.unread,
                             archived = chat.archived,
+                            photoFileId = chat.photoFileId,
                             onOpen = { onOpenChat(chat.id, chat.title) },
                         )
                     }
@@ -1499,8 +1501,15 @@ private fun TelegramChatRow(
     kind: Td.Chat.Kind,
     unread: Int,
     archived: Boolean = false,
+    photoFileId: Int = 0,
     onOpen: () -> Unit,
 ) {
+    var photoPath by remember(photoFileId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(photoFileId) {
+        if (photoFileId != 0) {
+            photoPath = withContext(Dispatchers.IO) { Td.thumbPath(photoFileId) }
+        }
+    }
     val icon = when (kind) {
         Td.Chat.Kind.SAVED -> Icons.Filled.Bookmark
         Td.Chat.Kind.CHANNEL -> Icons.Filled.Tag
@@ -1549,12 +1558,23 @@ private fun TelegramChatRow(
                     .border(1.dp, pal.accentRim, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    title.firstOrNull()?.uppercase() ?: "\u2022",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = pal.accentStart,
-                )
+                val path = photoPath
+                if (path != null) {
+                    AsyncImage(
+                        model = File(path),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    // Fallback only: real photo is loading or the chat has none.
+                    Text(
+                        title.firstOrNull()?.uppercase() ?: "\u2022",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Black,
+                        color = pal.accentStart,
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

@@ -49,6 +49,8 @@ object Td {
         val order: Long,
         val unread: Int,
         val archived: Boolean = false,
+        /** TDLib small chat photo file id, 0 when the chat has no photo. */
+        val photoFileId: Int = 0,
     ) {
         enum class Kind { SAVED, PRIVATE, GROUP, CHANNEL, SECRET }
     }
@@ -753,6 +755,9 @@ object Td {
                 order = if (order != 0L) order else archive,
                 unread = chat.unreadCount,
                 archived = order == 0L && archive != 0L,
+                // Real channel/group image, not a letter placeholder. The UI
+                // downloads the small photo through Td.thumbPath.
+                photoFileId = chat.photo?.small?.id ?: chat.photo?.big?.id ?: 0,
             )
         }.sortedWith(
             compareBy(

@@ -162,6 +162,26 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      * and skipped, and a later [byId] demand retries it. Cancelled + replaced
      * on every refresh so only one warmer ever runs.
      */
+    /** Heap used as a fraction of this process's ceiling. */
+    private fun heapRatio(): Float {
+        val rt = Runtime.getRuntime()
+        return (rt.totalMemory() - rt.freeMemory()).toFloat() / rt.maxMemory().toFloat()
+    }
+
+    /** Do not let the warmer push a nearly-full heap over the edge. It waits
+     *  for the caches/search to give memory back instead of instantiating
+     *  another plugin/VM. */
+    private suspend fun awaitHeapRoom(): Boolean {
+        var waited = 0L
+        while (heapRatio() > 0.80f && waited < 30_000L) {
+            kotlinx.coroutines.delay(1_500L)
+            waited += 1_500L
+        }
+        // Still high after the grace period: stop warming rather than crash.
+        // The loaded providers keep working; the rest load on demand.
+        return heapRatio() <= 0.85f
+    }
+
     private fun launchWarmer(configs: List<ProviderConfig>) {
         warmer?.cancel()
         warmer = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
@@ -183,6 +203,15 @@ class ProviderManager(private val store: AppStore, private val context: Context)
             for (config in configs) {
                 if (!isActive) {
                     flush()
+                    return@launch
+                }
+                if (!awaitHeapRoom()) {
+                    flush()
+                    com.hikari.app.data.Logs.log(
+                        "Providers",
+                        "warmer paused — heap still high after waiting; " +
+                            "${_providers.value.size} of ${configs.size} loaded, rest on demand",
+                    )
                     return@launch
                 }
                 val known = synchronized(demandLock) {
