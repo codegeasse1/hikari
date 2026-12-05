@@ -12,6 +12,11 @@ enum class HikariAccent(
     /** Light-theme variant of the accent: the [start] colour darkened enough to
      *  stay readable as text/icons on a white surface. */
     val light: Color,
+    /** Extra curated roles used by the Spectrum mix. Solid accents leave these
+     *  at their defaults, so every existing theme is unchanged. */
+    val secondary: Color = end,
+    val tertiary: Color = start,
+    val highlight: Color = end,
 ) {
     AMBER("amber", "Amber", Color(0xFFF5C569), Color(0xFFE0A93B), Color(0xFF8A6200)),
     VIOLET("violet", "Violet", Color(0xFF00B4DB), Color(0xFF9D4EDD), Color(0xFF5B2FA8)),
@@ -23,6 +28,19 @@ enum class HikariAccent(
     ORANGE("orange", "Orange", Color(0xFFFFB056), Color(0xFFF0590A), Color(0xFFB4530A)),
     PINK("pink", "Pink", Color(0xFFFF7BC5), Color(0xFFE0248A), Color(0xFFB3266E)),
     PURPLE("purple", "Purple", Color(0xFFB98CFF), Color(0xFF7B2CBF), Color(0xFF6A2BB0)),
+    /**
+     * Curated multi-accent mix: a warm rose primary, violet secondary, teal
+     * tertiary and amber highlight. The app distributes these by MEANING
+     * (section bars, engine tiles, progress, badges) instead of tinting every
+     * control one colour. Contrast-checked for AMOLED / Glass / Dark / Light.
+     */
+    SPECTRUM(
+        "spectrum", "Spectrum",
+        Color(0xFFFF6B6B), Color(0xFFD90429), Color(0xFFB3202A),
+        secondary = Color(0xFFB98CFF),
+        tertiary = Color(0xFF2FE0B0),
+        highlight = Color(0xFFF5C569),
+    ),
     MONO("mono", "Mono", Color(0xFFE6E8F0), Color(0xFF8A90A8), Color(0xFF4A4F63));
 
     /** The solid accent — the colour used for buttons, selected tabs, icons. */

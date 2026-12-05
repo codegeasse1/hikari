@@ -117,7 +117,21 @@ data class PremiumPalette(
     val accentStart: Color,
     val accentEnd: Color,
     val onAccent: Color,
+    val isSpectrum: Boolean = accent == HikariAccent.SPECTRUM,
+    val accentSecondary: Color = accentStart,
+    val accentTertiary: Color = accentEnd,
+    val accentHighlight: Color = accentEnd,
 ) {
+    /** Stable role colour for a section/title. Solid accents keep their single
+     *  colour; Spectrum distributes its four curated hues by seed, so the same
+     *  screen always gets the same colour (never random). */
+    fun roleFor(seed: String): Color {
+        if (!isSpectrum) return accentStart
+        val roles = listOf(accentStart, accentSecondary, accentTertiary, accentHighlight)
+        val i = (seed.hashCode() and Int.MAX_VALUE) % roles.size
+        return roles[i]
+    }
+
     val accentBrush: Brush
         get() = Brush.horizontalGradient(listOf(accentStart, accentEnd))
 
@@ -169,6 +183,9 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentStart = start,
                 accentEnd = end,
                 onAccent = onAcc,
+                accentSecondary = accent.secondary,
+                accentTertiary = accent.tertiary,
+                accentHighlight = accent.highlight,
             )
             HikariThemeMode.GLASS -> PremiumPalette(
                 mode = mode,
@@ -196,6 +213,9 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentStart = start,
                 accentEnd = end,
                 onAccent = onAcc,
+                accentSecondary = accent.secondary,
+                accentTertiary = accent.tertiary,
+                accentHighlight = accent.highlight,
             )
             HikariThemeMode.LIGHT -> PremiumPalette(
                 mode = mode,
@@ -222,6 +242,9 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentStart = start,
                 accentEnd = end,
                 onAccent = onAcc,
+                accentSecondary = accent.secondary,
+                accentTertiary = accent.tertiary,
+                accentHighlight = accent.highlight,
             )
             HikariThemeMode.DARK -> PremiumPalette(
                 mode = mode,
@@ -248,6 +271,9 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentStart = start,
                 accentEnd = end,
                 onAccent = onAcc,
+                accentSecondary = accent.secondary,
+                accentTertiary = accent.tertiary,
+                accentHighlight = accent.highlight,
             )
         }
     }
@@ -368,7 +394,7 @@ fun PremiumSectionHeader(
                 text = (index + 1).toString().padStart(2, '0'),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = pal.accentStart.copy(alpha = 0.95f),
+                color = pal.roleFor(title).copy(alpha = 0.95f),
                 modifier = Modifier.width(28.dp),
             )
             Box(
@@ -384,7 +410,7 @@ fun PremiumSectionHeader(
                     .width(3.dp)
                     .height(if (subtitle.isNullOrBlank()) 18.dp else 26.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(pal.accentStart)
+                    .background(pal.roleFor(title))
             )
             Spacer(Modifier.width(11.dp))
         }
@@ -709,7 +735,7 @@ fun PremiumSubPageHeader(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(pal.accentStart.copy(alpha = 0.15f))
+                            .background(pal.roleFor(title).copy(alpha = 0.15f))
                             .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
@@ -717,7 +743,7 @@ fun PremiumSubPageHeader(
                             badge,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = pal.accentStart,
+                            color = pal.roleFor(title),
                             maxLines = 1,
                         )
                     }

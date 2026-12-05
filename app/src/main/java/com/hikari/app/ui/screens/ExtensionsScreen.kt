@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7026,14 +7027,40 @@ private fun RepoPluginsView(
     var filter by rememberSaveable { mutableStateOf("") }
     // Which of the two kinds to show, when this repo holds both. "" = all.
     var kindFilter by rememberSaveable { mutableStateOf("") }
+    // Install-state filter: "" = all, "not" = not installed, "installed",
+    // "update" = an installed row with a newer version in the repo.
+    var installFilter by rememberSaveable { mutableStateOf("") }
     fun kindOf(p: Cs3RepoPlugin): String =
         installedKinds[p.pkg] ?: p.contentKind
+    fun isInstalled(p: Cs3RepoPlugin): Boolean =
+        SourceUrls.anyKeyIn(p.url, installedUrls)
+    fun hasUpdate(p: Cs3RepoPlugin): Boolean =
+        SourceUrls.anyKeyIn(p.url, outdatedUrls)
     val mangaCount = plugins.count { kindOf(it) == "manga" }
     val animeCount = plugins.count { kindOf(it) == "anime" }
     val mixed = mangaCount > 0 && animeCount > 0
-    val matched = remember(plugins, filter, kindFilter, installedKinds) {
+    val installedTotal = remember(plugins, installedUrls) {
+        plugins.count { SourceUrls.anyKeyIn(it.url, installedUrls) }
+    }
+    val notInstalledTotal = remember(plugins, installedUrls) {
+        plugins.count { !isDartOnlyPlugin(it) && !SourceUrls.anyKeyIn(it.url, installedUrls) }
+    }
+    val updateTotal = remember(plugins, outdatedUrls) {
+        plugins.count { SourceUrls.anyKeyIn(it.url, outdatedUrls) }
+    }
+    val matched = remember(
+        plugins, filter, kindFilter, installFilter, installedKinds, installedUrls, outdatedUrls,
+    ) {
         plugins.filter { p ->
+            val installed = SourceUrls.anyKeyIn(p.url, installedUrls)
+            val stateOk = when (installFilter) {
+                "not" -> !installed && !isDartOnlyPlugin(p)
+                "installed" -> installed
+                "update" -> SourceUrls.anyKeyIn(p.url, outdatedUrls)
+                else -> true
+            }
             (kindFilter.isBlank() || kindOf(p) == kindFilter) &&
+                stateOk &&
                 (filter.isBlank() ||
                     p.name.contains(filter, ignoreCase = true) ||
                     p.pkg.contains(filter, ignoreCase = true) ||
@@ -7231,6 +7258,48 @@ private fun RepoPluginsView(
                 }
             }
         }
+        // Install-state pills: the answer to "show me only what is still not
+        // installed in this repo". Counts are the repo's own totals, not the
+        // current search's, so the numbers stay stable while typing.
+        if (plugins.isNotEmpty()) {
+            LazyRow(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item("state-all") {
+                    RepoKindChip(
+                        label = tr("All") + " " + plugins.size,
+                        selected = installFilter.isBlank(),
+                    ) { installFilter = "" }
+                }
+                if (notInstalledTotal > 0) {
+                    item("state-not") {
+                        RepoKindChip(
+                            label = tr("Not installed") + " " + notInstalledTotal,
+                            selected = installFilter == "not",
+                        ) { installFilter = if (installFilter == "not") "" else "not" }
+                    }
+                }
+                if (installedTotal > 0) {
+                    item("state-installed") {
+                        RepoKindChip(
+                            label = tr("Installed") + " " + installedTotal,
+                            selected = installFilter == "installed",
+                        ) { installFilter = if (installFilter == "installed") "" else "installed" }
+                    }
+                }
+                if (updateTotal > 0) {
+                    item("state-update") {
+                        RepoKindChip(
+                            label = tr("Updates") + " " + updateTotal,
+                            selected = installFilter == "update",
+                        ) { installFilter = if (installFilter == "update") "" else "update" }
+                    }
+                }
+            }
+        }
         val distinctEntries: List<RepoListEntry> = remember(entries) { entries.distinctBy { it.key } }
         // Counted once per data change, not per recomposition: three full
         // scans with a provider lookup each used to re-run on every frame
@@ -7271,7 +7340,9 @@ private fun RepoPluginsView(
                 bottom = LocalTaskbarInset.current + 24.dp,
             )
         ) {
-            if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
+            if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() &&
+                kindFilter.isBlank() && installFilter.isBlank()
+            ) {
                 item(key = "prem-repo-cmdbar") {
                     Row(
                         Modifier
@@ -7307,7 +7378,9 @@ private fun RepoPluginsView(
                     }
                 }
             } else {
-            if (plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank()) {
+            if (plugins.isNotEmpty() && filter.isBlank() && kindFilter.isBlank() &&
+                installFilter.isBlank()
+            ) {
                 item {
                     OutlinedButton(
                         onClick = onTestAll,
@@ -7328,7 +7401,9 @@ private fun RepoPluginsView(
                     }
                 }
             }
-            if (plugins.isNotEmpty() && uninstalled > 0 && filter.isBlank() && kindFilter.isBlank()) {
+            if (plugins.isNotEmpty() && uninstalled > 0 && filter.isBlank() &&
+                kindFilter.isBlank() && installFilter.isBlank()
+            ) {
                 item {
                     Button(
                         onClick = onInstallAll,
@@ -8469,6 +8544,7 @@ private fun PluginRow(
 ) {
     val glass = rememberGlassTokens()
     val tileShape = RoundedCornerShape(12.dp)
+    val premRow = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     val dartOnly = isDartOnlyPlugin(p)
     val rowAction: (() -> Unit)? = when {
         !installed && dartOnly -> null
@@ -8503,11 +8579,11 @@ private fun PluginRow(
     GlassCard(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
+            .padding(vertical = if (premRow) 3.dp else 6.dp)
     ) {
         Column(
             Modifier
-                .padding(12.dp)
+                .padding(if (premRow) 10.dp else 12.dp)
                 .focusGroup()
                 .focusRequester(cardFocus)
                 .focusProperties {
@@ -8521,7 +8597,7 @@ private fun PluginRow(
     ) {
         Box(
             Modifier
-                .size(40.dp)
+                .size(if (premRow) 36.dp else 40.dp)
                 .clip(tileShape)
                 .background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
                 .border(1.dp, glass.border, tileShape),
@@ -8531,7 +8607,7 @@ private fun PluginRow(
                 p = p,
                 kind = kind,
                 repoUrl = repoUrl,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(if (premRow) 25.dp else 28.dp)
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -8565,7 +8641,7 @@ private fun PluginRow(
                 meta,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = if (premRow) 1 else 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (testText != null) {
@@ -8576,6 +8652,36 @@ private fun PluginRow(
                     else MaterialTheme.colorScheme.error,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        // State badge: installed / update / not installed, readable without
+        // reading the button labels. Spectrum colours it by state too.
+        if (isPremiumUi()) {
+            val stateLabel = when {
+                !installed -> tr("Not installed")
+                updateAvailable -> tr("Update")
+                else -> tr("Installed")
+            }
+            val stateColor = when {
+                !installed -> MaterialTheme.colorScheme.onSurfaceVariant
+                updateAvailable -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.primary
+            }
+            Box(
+                Modifier
+                    .padding(start = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(stateColor.copy(alpha = 0.16f))
+                    .border(0.8.dp, stateColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    stateLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = stateColor,
+                    maxLines = 1,
                 )
             }
         }
@@ -8601,8 +8707,8 @@ private fun PluginRow(
         }
         // Actions below the name — Test, Uninstall, Update, Install — with the
         // full width to themselves, so the name above can never collapse.
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-            Spacer(Modifier.height(10.dp))
+        if (premRow) {
+            Spacer(Modifier.height(8.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

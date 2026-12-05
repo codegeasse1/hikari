@@ -2953,14 +2953,14 @@ private fun ContinueWatchingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (removable && !compact) {
+            if (removable) {
                 Box(
                     Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .size(26.dp)
+                        .align(if (compact) Alignment.TopEnd else Alignment.TopStart)
+                        .padding(if (compact) 6.dp else 8.dp)
+                        .size(if (compact) 30.dp else 26.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.62f))
+                        .background(Color.Black.copy(alpha = 0.68f))
                         .clickable(onClick = onRemove),
                     contentAlignment = Alignment.Center,
                 ) {

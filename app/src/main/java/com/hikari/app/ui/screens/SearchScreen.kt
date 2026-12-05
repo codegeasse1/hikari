@@ -439,6 +439,10 @@ fun SearchScreen(
     }
     // The engine picked, by its label; empty = every engine.
     var engineKey by rememberSaveable { mutableStateOf("") }
+    // Grouped shelves (each provider its own row) or one unified grid. Grouped
+    // is the default; Grid is the "just show me everything" view.
+    var resultView by rememberSaveable { mutableStateOf("grouped") }
+    var expandedProvider by rememberSaveable { mutableStateOf<String?>(null) }
     val engineCounts = remember(filtered, engineOf) {
         val counts = HashMap<String, Int>()
         for (item in filtered) {
@@ -1117,6 +1121,29 @@ fun SearchScreen(
                         }
                     }
                 }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tr("View"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    EngineChip(
+                        label = tr("Grouped"),
+                        selected = resultView == "grouped" && expandedProvider == null,
+                        onClick = { expandedProvider = null; resultView = "grouped" },
+                    )
+                    EngineChip(
+                        label = tr("Grid"),
+                        selected = resultView == "grid" || expandedProvider != null,
+                        onClick = { expandedProvider = null; resultView = "grid" },
+                    )
+                }
                 if (collectionHits.isNotEmpty()) {
                     CollectionHitsRow(
                         if (filterOn) {
@@ -1161,7 +1188,6 @@ fun SearchScreen(
                     RepoProvenance.nameMap(providers.map { it.config }, searchRepos)
                 }
                 val groupedVisible = remember(visible) { visible.groupBy { it.providerId } }
-                var expandedProvider by rememberSaveable { mutableStateOf<String?>(null) }
                 val effectiveExpanded = if (tvSearch) null
                     else expandedProvider?.takeIf { groupedVisible.containsKey(it) }
                 BackHandler(enabled = !tvSearch && effectiveExpanded != null) {
@@ -1171,8 +1197,8 @@ fun SearchScreen(
                 val gridItems = rememberVisibleItems(gridSource)
                 val searchKeys = remember(gridItems) { gridItems.map { it.uniqueId } }
                 val gridStateKey = if (tvSearch) "search:$query|$activeEngine"
-                    else "search:$query|$activeEngine|$effectiveExpanded"
-                if (!tvSearch && effectiveExpanded == null) {
+                    else "search:$query|$activeEngine|$effectiveExpanded|$resultView"
+                if (!tvSearch && effectiveExpanded == null && resultView == "grouped") {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()

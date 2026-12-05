@@ -93,7 +93,12 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
         SettingsBrandBadge(key, icon, size)
         return
     }
-    val accent = MaterialTheme.colorScheme.primary
+    // Spectrum distributes its roles by row key: extensions, engines, account
+    // and system sections stop being one flat colour. Solid accents keep the
+    // user's single colour (roleFor returns accentStart when not Spectrum).
+    val pal = if (isPremiumUi()) rememberPremiumPalette() else null
+    val accent = pal?.roleFor(key.ifBlank { "settings" })
+        ?: MaterialTheme.colorScheme.primary
     val tile = RoundedCornerShape(size * 0.40f)
     Box(
         Modifier

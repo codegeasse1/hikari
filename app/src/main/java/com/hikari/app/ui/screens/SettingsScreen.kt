@@ -64,6 +64,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Panorama
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwitchAccount
@@ -1446,6 +1447,9 @@ fun SettingsScreen(nav: NavHostController) {
                 }
             }
             if (settingsQuery.isBlank()) {
+                // Quick controls: the four switches people change most, on the
+                // Control Center itself instead of one page deeper.
+                item(key = "prem-quick-controls") { QuickControlsCard(app) }
                 // Live Appearance & Theme Studio Card
                 item(key = "prem-studio-card") {
                     PremiumSettingsStudioCard(
@@ -1956,6 +1960,64 @@ fun SettingsScreen(nav: NavHostController) {
                     TextButton(onClick = { showClearDataDialog = false }) { Text(tr("Cancel")) }
                 },
             )
+        }
+    }
+}
+
+/** The Control Center's own quick switches, not another menu door. */
+@Composable
+private fun QuickControlsCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val autoplay by remember { app.store.autoplayNextFlow() }
+        .collectAsState(initial = false)
+    val historyPaused by remember { app.store.historyPausedFlow() }
+        .collectAsState(initial = false)
+    val themeKey by remember { app.store.themeFlow() }
+        .collectAsState(initial = HikariThemeMode.DEFAULT_KEY)
+    val theme = HikariThemeMode.fromKey(themeKey)
+    val nextTheme = HikariThemeMode.entries[
+        (HikariThemeMode.entries.indexOf(theme) + 1) % HikariThemeMode.entries.size
+    ]
+    SettingsCard(top = 2.dp) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    tr("Quick controls"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            SettingsToggle(
+                label = tr("Autoplay next episode"),
+                checked = autoplay,
+                onCheckedChange = { on ->
+                    scope.launch { runCatching { app.store.setAutoplayNext(on) } }
+                },
+            )
+            SettingsToggle(
+                label = tr("Pause watch history"),
+                supporting = tr("Nothing new is recorded while this is on"),
+                checked = historyPaused,
+                onCheckedChange = { on ->
+                    scope.launch { runCatching { app.store.setHistoryPaused(on) } }
+                },
+            )
+            SettingsChoiceRow(
+                label = tr("Theme"),
+                supporting = tr("Tap to cycle the app theme"),
+                value = tr(theme.label),
+                onClick = {
+                    scope.launch { runCatching { app.store.setTheme(nextTheme.key) } }
+                },
+            )
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -9424,24 +9486,9 @@ private fun VideoEnhanceCard(app: HikariApp) {
         }
         if (customs.size < 12 || activeCustom != null) Spacer(Modifier.height(8.dp))
         Spacer(Modifier.height(4.dp))
-        SettingsChoiceRow(
-            label = tr("Upscaling"),
-            supporting = tr("GPU upscale + cinematic colour grade — off by default"),
-            value = when (upscaleMode) {
-                FsrMode.OFF -> tr("Off")
-                FsrMode.AUTO -> tr("Auto")
-                FsrMode.ALWAYS -> tr("Always")
-            },
-            onClick = { upscaleMenuOpen = true },
-        )
-        if (upscaleMode != FsrMode.OFF) {
-            SettingsChoiceRow(
-                label = tr("Upscale strength"),
-                supporting = tr("Stronger sharpening; heavier on the GPU"),
-                value = tr(upscaleStrength.label),
-                onClick = { strengthMenuOpen = true },
-            )
-        }
+        // Upscaling was removed: it rebuilt the surface and broke pause/resume
+        // (Detaching surface timed out). Video enhance presets above still do
+        // real-time colour grading at the decoded size.
         SettingsChoiceRow(
             label = tr("Playback quality"),
             supporting = tr(
@@ -9451,45 +9498,6 @@ private fun VideoEnhanceCard(app: HikariApp) {
             ),
             value = if (qualityKey == "original") tr("Force original") else tr("Auto (smooth)"),
             onClick = { qualityMenuOpen = true },
-        )
-    }
-
-    if (upscaleMenuOpen) {
-        ChoiceDialog(
-            title = tr("Upscaling"),
-            items = listOf(
-                ChoiceItem(FsrMode.OFF.key, tr("Off"), tr("No upscaling or sharpening")),
-                ChoiceItem(
-                    FsrMode.AUTO.key,
-                    tr("Auto"),
-                    tr("Upscale + cinematic colour only when the source is below your screen resolution"),
-                ),
-                ChoiceItem(
-                    FsrMode.ALWAYS.key,
-                    tr("Always"),
-                    tr("Upscale + cinematic colour every video below 4K"),
-                ),
-            ),
-            selectedKey = upscaleMode.key,
-            onPick = { pick ->
-                scope.launch { runCatching { app.store.setPlayerUpscaleMode(pick) } }
-            },
-            onDismiss = { upscaleMenuOpen = false },
-        )
-    }
-
-    if (strengthMenuOpen) {
-        ChoiceDialog(
-            title = tr("Upscale strength"),
-            items = FsrStrength.entries.map {
-                ChoiceItem(it.key, tr(it.label), tr("Sharpening amount"))
-            },
-            selectedKey = upscaleStrength.key,
-            onPick = { pick ->
-                val index = FsrStrength.fromKey(pick).ordinal
-                scope.launch { runCatching { app.store.setPlayerUpscaleStrength(index) } }
-            },
-            onDismiss = { strengthMenuOpen = false },
         )
     }
 
@@ -9829,11 +9837,45 @@ private fun AccentSwatches(selected: HikariAccent, onPick: (HikariAccent) -> Uni
                         Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(
-                                Brush.linearGradient(listOf(accent.start, accent.end))
+                            .then(
+                                if (accent == HikariAccent.SPECTRUM) {
+                                    Modifier.background(Color.Black.copy(alpha = 0.35f))
+                                } else {
+                                    Modifier.background(
+                                        Brush.linearGradient(listOf(accent.start, accent.end))
+                                    )
+                                }
                             ),
                         contentAlignment = Alignment.Center
                     ) {
+                        if (accent == HikariAccent.SPECTRUM) {
+                            // Four curated roles, not one tint: the swatch has to
+                            // show what "Spectrum" actually means.
+                            val roles = listOf(
+                                accent.start, accent.secondary,
+                                accent.tertiary, accent.highlight,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    roles.take(2).forEach { c ->
+                                        Box(
+                                            Modifier.size(10.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(c)
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    roles.drop(2).forEach { c ->
+                                        Box(
+                                            Modifier.size(10.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(c)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (isSelected) {
                             Icon(
                                 Icons.Filled.CheckCircle,

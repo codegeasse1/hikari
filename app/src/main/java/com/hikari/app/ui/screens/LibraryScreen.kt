@@ -482,9 +482,16 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             item(key = "library-empty", span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     title = tr("Your library is empty"),
-                    subtitle = tr("Tap the heart in the player while watching a movie or series " + "and it will be saved here for later."),
+                    subtitle = tr(
+                        "Tap the heart in the player while watching a movie or series " +
+                            "and it will be saved here for later."
+                    ),
                     actionLabel = tr("Browse"),
                     action = { Routes.navigateTab(nav, Routes.HOME) },
+                    // The other half of the empty library: followed manga and
+                    // novels. One tap straight into the manga tab.
+                    action2Label = tr("Open manga"),
+                    action2 = { Routes.navigateTab(nav, Routes.MANGA) },
                 )
             }
         } else if (visibleSaved.isEmpty()) {

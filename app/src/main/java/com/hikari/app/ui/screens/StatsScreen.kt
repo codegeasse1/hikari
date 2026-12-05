@@ -67,6 +67,7 @@ import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumSectionHeader
 import com.hikari.app.ui.premium.isPremiumUi
+import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.premium.premiumAppear
 import kotlinx.coroutines.launch
 
@@ -87,7 +88,9 @@ private fun StatCard(
 /** Circular level-progress gauge — the rank block's premium centrepiece. */
 @Composable
 private fun RankRing(progress: Float, label: String, size: Dp = 62.dp) {
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = if (isPremiumUi()) {
+        rememberPremiumPalette().roleFor("rank")
+    } else MaterialTheme.colorScheme.primary
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = this.size.minDimension * 0.10f

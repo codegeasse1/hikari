@@ -3990,13 +3990,27 @@ class ContentRepository(private val manager: ProviderManager) {
         // Found here: clear this repo's diagnostic, and tag each server with the
         // repo it came from so the player's server list shows its origin.
         recordStreamMessage(p, null)
-        return tagGroup(
-            got.map { s ->
-                if (p.config.name.isBlank() || s.name.startsWith(p.config.name)) s
-                else s.copy(name = "${p.config.name} · ${s.name}")
-            },
-            p,
-        ) to null
+        // Stamp the exact request and the provider's own entry. The player's
+        // mismatch gate refuses a row whose provider entry is a different film
+        // or show — the "opened Renegade Immortal, a server played a live-action
+        // movie" report. The stamp also pins the requested episode so a late
+        // server from an older extraction cannot be adopted.
+        val stamped = got.map { s ->
+            val named = if (p.config.name.isBlank() || s.name.startsWith(p.config.name)) s
+            else s.copy(name = "${p.config.name} · ${s.name}")
+            named.copy(
+                mediaId = item.id,
+                mediaType = item.type.name,
+                season = ep?.season ?: 0,
+                episode = ep?.number ?: 0,
+                episodeId = ep?.id.orEmpty(),
+                requestedTitle = item.title,
+                requestedYear = item.year ?: 0,
+                matchedTitle = meta.title,
+                matchedYear = meta.year ?: 0,
+            )
+        }
+        return tagGroup(stamped, p) to null
     }
 
     private fun matchCrossEpisode(
@@ -4033,14 +4047,9 @@ class ContentRepository(private val manager: ProviderManager) {
             before += eps.count { it.season == season }
         }
         eps.getOrNull(before + wanted.number - 1)?.let { return it }
-        // Last resort: that number in whatever season carries it, rather than
-        // telling the user this repo has nothing for the episode.
-        eps.firstOrNull { it.number == wanted.number }?.let { return it }
-        eps.firstOrNull { episodicNumber(it.name) == wanted.number }?.let { return it }
-        val wantedInName = episodicNumber(wanted.name)
-        if (wantedInName != null && wantedInName != wanted.number) {
-            eps.firstOrNull { episodicNumber(it.name) == wantedInName }?.let { return it }
-        }
+        // No "any season carrying that number" guess: with more than one
+        // season that is exactly how S2E34 gets played for S1E44. A repo that
+        // cannot be mapped confidently is treated as not having the episode.
         return null
     }
 
@@ -4756,8 +4765,11 @@ class ContentRepository(private val manager: ProviderManager) {
             val own = withTimeoutOrNull(20_000L) { p.getEpisodes(item) }.orEmpty()
             if (own.isEmpty()) return episode
             if (isTmdbSyntheticList(item, own)) return episode
+            val oneSeason = own.map { it.season }.distinct().size <= 1
             val match = own.firstOrNull { it.season == episode.season && it.number == episode.number }
-                ?: own.firstOrNull { it.number == episode.number }
+                ?: own.firstOrNull {
+                    it.number == episode.number && (oneSeason || episode.season <= 1)
+                }
                 ?: return episode
             if (match.id == episode.id) {
                 episode

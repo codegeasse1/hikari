@@ -199,7 +199,15 @@ fun HikariTheme(
     val premium = com.hikari.app.ui.premium.PremiumUi.enabled &&
         !com.hikari.app.tv.TvMode.current()
     val baseScheme = if (premium) {
-        com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid, mode)
+        val premiumBase = com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid, mode)
+        // Spectrum feeds Material's secondary/tertiary too, so components that
+        // use those roles join the curated mix instead of staying neutral.
+        if (accent == HikariAccent.SPECTRUM) {
+            premiumBase.copy(
+                secondary = accent.secondary,
+                tertiary = accent.tertiary,
+            )
+        } else premiumBase
     } else {
         scheme
     }

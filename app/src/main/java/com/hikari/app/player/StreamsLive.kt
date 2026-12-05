@@ -11,6 +11,11 @@ import java.util.concurrent.ConcurrentHashMap
 object StreamsLive {
     private val sessions = ConcurrentHashMap<String, MutableStateFlow<List<StreamSource>>>()
     private val episodes = ConcurrentHashMap<String, MutableStateFlow<Episode?>>()
+    /** The exact title + episode a session was opened for. [append] stamps
+     *  every late server with it, and the player drops anything that does not
+     *  match — the hard stop for "tap E44, play E34". */
+    private data class SessionIdentity(val item: MediaItem, val episode: Episode?)
+    private val identities = ConcurrentHashMap<String, SessionIdentity>()
     private val dones = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val refreshes = ConcurrentHashMap<String, MutableStateFlow<Int>>()
 
@@ -51,6 +56,34 @@ object StreamsLive {
         sessions.computeIfAbsent(id) { MutableStateFlow(emptyList()) }
     }
 
+    /** Open the session with the exact title/episode every server must belong
+     *  to. Kept as a separate overload so existing callers keep working. */
+    fun begin(id: String, item: MediaItem, episode: Episode?) {
+        begin(id)
+        identities[id] = SessionIdentity(item, episode)
+        if (episode != null) setEpisode(id, episode)
+    }
+
+    /** The identity this session was opened for, if any. */
+    fun identityOf(id: String): Pair<MediaItem, Episode?>? =
+        identities[id]?.let { it.item to it.episode }
+
+    /** Stamp a server row with this session's exact title/episode. */
+    private fun stamp(id: String, s: StreamSource): StreamSource {
+        val meta = identities[id] ?: return s
+        val ep = meta.episode
+        return s.copy(
+            mediaId = s.mediaId.ifBlank { meta.item.id },
+            mediaType = s.mediaType.ifBlank { meta.item.type.name },
+            season = if (s.season > 0) s.season else (ep?.season ?: 0),
+            episode = if (s.episode > 0) s.episode else (ep?.number ?: 0),
+            episodeId = s.episodeId.ifBlank { ep?.id.orEmpty() },
+            requestedTitle = s.requestedTitle.ifBlank { meta.item.title },
+            requestedYear = if (s.requestedYear > 0) s.requestedYear else (meta.item.year ?: 0),
+            extractionId = s.extractionId.ifBlank { id },
+        )
+    }
+
     /** Read the session WITHOUT creating it (unlike [flow]): after [abandon]
      *  there is nothing to read, and a read must not bring it back. */
     fun peek(id: String): List<StreamSource> = sessions[id]?.value.orEmpty()
@@ -71,7 +104,8 @@ object StreamsLive {
         // session (which would wedge serverPageOpen on forever). The tap
         // creates its session up front via [begin].
         val flow = sessions[id] ?: return
-        flow.update { (it + sources).distinctBy { s -> s.infoHash ?: s.url }.take(SESSION_SERVER_CAP) }
+        val stamped = sources.map { stamp(id, it) }
+        flow.update { (it + stamped).distinctBy { s -> s.infoHash ?: s.url }.take(SESSION_SERVER_CAP) }
     }
 
     /** The episode the detail screen settled on for this session. Sent when a
@@ -83,6 +117,7 @@ object StreamsLive {
 
     fun setEpisode(id: String, episode: Episode) {
         episodeFlow(id).value = episode
+        identities[id]?.let { identities[id] = it.copy(episode = episode) }
     }
 
     /** True once the detail screen's source search has finished (whether or not
@@ -130,6 +165,7 @@ object StreamsLive {
         }
         sessions.remove(id)
         episodes.remove(id)
+        identities.remove(id)
         dones.remove(id)
         refreshes.remove(id)
         statuses.remove(id)
@@ -153,6 +189,7 @@ object StreamsLive {
         }
         sessions.remove(id)
         episodes.remove(id)
+        identities.remove(id)
         dones.remove(id)
         refreshes.remove(id)
         statuses.remove(id)

@@ -568,7 +568,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 GlassSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = if (wantNovel) tr("Search every novel engine") else tr("Search every manga engine"),
+                    // Titles across engines — separate from the engine-name
+                    // filter below, so the two fields cannot read as duplicates.
+                    placeholder = if (wantNovel) tr("Search novel titles across engines")
+                    else tr("Search manga titles across engines"),
                     trailing = {
                         // A walled engine answers searches with nothing — the
                         // same Cloudflare check the catalog header's globe
@@ -817,7 +820,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 GlassSearchField(
                     value = engineFilter,
                     onValueChange = { engineFilter = it },
-                    placeholder = tr("Search %s installed engines…")
+                    placeholder = tr("Filter %s installed engines…")
                         .replace("%s", engines.size.toString()),
                     height = 44.dp,
                 )

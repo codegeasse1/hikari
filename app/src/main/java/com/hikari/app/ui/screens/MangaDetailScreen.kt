@@ -626,6 +626,9 @@ fun MangaDetailScreen(
                     LazyRow(
                         Modifier.padding(top = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        // A trailing gutter so the last genre chip is not clipped
+                        // at the screen edge (the "A..." chip in the report).
+                        contentPadding = PaddingValues(end = 20.dp),
                     ) {
                         items(genres.size, key = { i -> "g-" + genres[i] + "#" + i }) { i ->
                             val g = genres[i]

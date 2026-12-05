@@ -295,9 +295,55 @@ private fun AnimePage(nav: NavHostController) {
                 if (premAnime) PremiumSectionHeader("Upcoming")
                 else Text("Upcoming", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            items(upcoming, key = { it.simklId.toString() + ":" + it.airAt + ":" + it.episode }) { release ->
-                ReleaseCard(release, formatter) {
-                    nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
+            // Date groups: a flat 80-item "Upcoming" list gave no sense of
+            // when anything airs. Today / Tomorrow / weekday headers make the
+            // schedule scannable and give every card a place.
+            val dayFmt = remember {
+                java.time.format.DateTimeFormatter.ofPattern("EEE, dd MMM")
+                    .withZone(java.time.ZoneId.systemDefault())
+            }
+            val today = remember(now) {
+                java.time.Instant.ofEpochMilli(now)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            }
+            val groupedUpcoming = remember(upcoming, today) {
+                upcoming.groupBy { r ->
+                    java.time.Instant.ofEpochMilli(r.airAt)
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                }
+            }
+            groupedUpcoming.forEach { (day, releasesOnDay) ->
+                item(key = "day:" + day) {
+                    val label = when (day) {
+                        today -> "Today"
+                        today.plusDays(1) -> "Tomorrow"
+                        else -> dayFmt.format(
+                            java.time.Instant.ofEpochMilli(releasesOnDay.first().airAt)
+                        )
+                    }
+                    if (premAnime) {
+                        PremiumSectionHeader(
+                            title = label,
+                            count = releasesOnDay.size,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
+                items(
+                    releasesOnDay,
+                    key = { it.simklId.toString() + ":" + it.airAt + ":" + it.episode },
+                ) { release ->
+                    ReleaseCard(release, formatter) {
+                        nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
+                    }
                 }
             }
             item {

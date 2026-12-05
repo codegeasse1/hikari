@@ -366,7 +366,71 @@ data class StreamSource(
      *  here instead of as images — the novel reader joins them. Blank for
      *  every video/image source. */
     val text: String = "",
+    /** ---- Playback identity -------------------------------------------------
+     *  The exact request this server was extracted for. The player refuses a
+     *  source whose identity does not match the tap, which is what stops a
+     *  stale session / warm start from playing the previous episode or another
+     *  title. All fields default to blank/0 so every existing provider
+     *  constructor keeps working. */
+    val mediaId: String = "",
+    val mediaType: String = "",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val episodeId: String = "",
+    /** Title/year the caller asked for, and the title/year the provider's own
+     *  entry actually carries. Used by the mismatch gate: a cross-repo entry
+     *  that is a different film/show is kept out of the normal server list. */
+    val requestedTitle: String = "",
+    val requestedYear: Int = 0,
+    val matchedTitle: String = "",
+    val matchedYear: Int = 0,
+    /** One id per extraction pass, so late servers from an older pass can be
+     *  rejected by the player. */
+    val extractionId: String = "",
 ) {
+    /** True when this row was extracted for the exact title/episode in
+     *  [mediaId]/[episodeId] etc. Unstamped rows (blank id) are legacy rows and
+     *  are accepted, so older intents/providers still play. */
+    fun matchesRequest(
+        wantMediaId: String,
+        wantType: String,
+        wantSeason: Int,
+        wantEpisode: Int,
+        wantEpisodeId: String,
+    ): Boolean {
+        if (mediaId.isNotBlank() && wantMediaId.isNotBlank() && mediaId != wantMediaId) return false
+        if (mediaType.isNotBlank() && wantType.isNotBlank()) {
+            val a = mediaType.uppercase()
+            val b = wantType.uppercase()
+            if (a != b && a != "UNKNOWN" && b != "UNKNOWN") return false
+        }
+        if (wantEpisodeId.isNotBlank() && episodeId.isNotBlank() && episodeId != wantEpisodeId) {
+            return false
+        }
+        if (season > 0 && wantSeason > 0 && season != wantSeason) return false
+        if (episode > 0 && wantEpisode > 0 && episode != wantEpisode) return false
+        return true
+    }
+
+    /** True when the provider's own entry is a different title/show, not just a
+     *  different wording. Unstamped rows pass (legacy). The comparison is
+     *  deliberately conservative: it rejects only clearly unrelated titles. */
+    fun mismatchesRequestedTitle(): Boolean {
+        if (matchedTitle.isBlank() || requestedTitle.isBlank()) return false
+        if (matchedYear > 0 && requestedYear > 0 &&
+            kotlin.math.abs(matchedYear - requestedYear) > 1
+        ) return true
+        val a = normalizeTitle(requestedTitle)
+        val b = normalizeTitle(matchedTitle)
+        if (a.isBlank() || b.isBlank() || a == b) return false
+        val ta = a.split(' ').filter { it.length > 2 }.toSet()
+        val tb = b.split(' ').filter { it.length > 2 }.toSet()
+        if (ta.isEmpty() || tb.isEmpty()) return false
+        val overlap = ta.intersect(tb).size.toFloat() /
+            maxOf(1, minOf(ta.size, tb.size)).toFloat()
+        return overlap < 0.34f
+    }
+
     fun identityKey(): String =
         infoHash?.takeIf { it.isNotBlank() }?.let { h ->
             val idx = fileIdx?.let { "i$it" }

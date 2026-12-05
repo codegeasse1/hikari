@@ -220,6 +220,14 @@ class PlayerActivity : ComponentActivity() {
         val torrentFileHint: String? = null,
         /** Same row's declared byte size (see StreamSource.torrentFileSize). */
         val torrentFileSize: Long = 0L,
+        /** Exact playback identity (see StreamSource). Used to reject a stale
+         *  session's servers before they can be played. */
+        val mediaId: String = "",
+        val mediaType: String = "",
+        val season: Int = 0,
+        val episode: Int = 0,
+        val episodeId: String = "",
+        val extractionId: String = "",
     ) {
         /** Identity across every merge/dedup in the player (see
          *  [StreamSource.identityKey]): hash + file index for torrents, and
@@ -1122,10 +1130,64 @@ class PlayerActivity : ComponentActivity() {
     private var originProviderId: String = ""
     private var originProviderName: String = ""
 
+    /** The exact title/episode this player was opened for (from the detail
+     *  screen's history extras). Every incoming server is checked against it,
+     *  so a stale session or a late batch can never play the previous episode. */
+    private var requestMediaId: String = ""
+    private var requestEpisodeId: String = ""
+    private var requestSeason: Int = 0
+    private var requestEpisode: Int = 0
+    private var requestType: String = ""
+
+    /** Re-read the identity after the detail screen adopts a corrected episode
+     *  mid-session (see [applyLiveEpisode]). Without this, the gate kept
+     *  comparing late servers against the OLD episode id and could drop the
+     *  very servers the newly adopted episode needs. */
+    private fun refreshRequestIdentityFromIntent() {
+        requestMediaId = intent.getStringExtra("histMediaId").orEmpty()
+        requestEpisodeId = intent.getStringExtra("histEpisodeId").orEmpty()
+        requestSeason = intent.getIntExtra("histEpisodeSeason", 0)
+        requestEpisode = intent.getIntExtra("histEpisodeNumber", 0)
+        requestType = intent.getStringExtra("histType").orEmpty()
+    }
+
+    /** True when an incoming server was extracted for this exact title/episode.
+     *  Unstamped legacy rows (blank identity) pass, so older payloads keep
+     *  playing; a stamped row that names a different episode/title is dropped. */
+    private fun PlayerSource.acceptedForRequest(): Boolean {
+        if (mediaId.isNotBlank() && requestMediaId.isNotBlank() &&
+            mediaId != requestMediaId
+        ) return false
+        if (mediaType.isNotBlank() && requestType.isNotBlank()) {
+            val a = mediaType.uppercase()
+            val b = requestType.uppercase()
+            if (a != b && a != "UNKNOWN" && b != "UNKNOWN") return false
+        }
+        if (requestEpisodeId.isNotBlank() && episodeId.isNotBlank() &&
+            episodeId != requestEpisodeId
+        ) return false
+        if (season > 0 && requestSeason > 0 && season != requestSeason) return false
+        if (episode > 0 && requestEpisode > 0 && episode != requestEpisode) return false
+        return true
+    }
+
+    private fun rejectWrongIdentity(src: PlayerSource) {
+        com.hikari.app.data.Logs.log(
+            "Player",
+            "dropped server \"${src.name}\" — identity ${src.mediaId}/S${src.season}E${src.episode} " +
+                "does not match request $requestMediaId/S${requestSeason}E${requestEpisode}",
+        )
+    }
+
     /** Every URL this player has already tried this session. A re-extraction
      *  usually returns the same links (same mirror) plus a few new ones, so
      *  [freshIndex] uses this to avoid handing back a URL we know is dead. */
     private val triedUrls = HashSet<String>()
+
+    /** URLs already given one fresh-extraction recovery this session. Keyed by
+     *  URL (not a single global counter), so one dead server cannot consume the
+     *  recovery budget of every other server on the list. */
+    private val refreshedUrls = HashSet<String>()
 
     /** Hosts that answered a terminal failure (an HTTP 5xx, a refused
      *  connection, a DNS failure) this session. Providers hand out several
@@ -1238,6 +1300,12 @@ class PlayerActivity : ComponentActivity() {
         details = details,
         torrentFileHint = torrentFileHint,
         torrentFileSize = torrentFileSize,
+        mediaId = mediaId,
+        mediaType = mediaType,
+        season = season,
+        episode = episode,
+        episodeId = episodeId,
+        extractionId = extractionId,
     )
 
     /** The inverse of [toPlayerSource]: a player source as a data-layer source,
@@ -1261,6 +1329,12 @@ class PlayerActivity : ComponentActivity() {
         details = details,
         torrentFileHint = torrentFileHint,
         torrentFileSize = torrentFileSize,
+        mediaId = mediaId,
+        mediaType = mediaType,
+        season = season,
+        episode = episode,
+        episodeId = episodeId,
+        extractionId = extractionId,
     )
 
     /** Which header set the CURRENT source is being tried with, when a CDN
@@ -3498,6 +3572,12 @@ class PlayerActivity : ComponentActivity() {
                     details = o.optString("details"),
                     torrentFileHint = o.optString("torrentFileHint").ifBlank { null },
                     torrentFileSize = o.optLong("torrentFileSize", 0L),
+                    mediaId = o.optString("mediaId"),
+                    mediaType = o.optString("mediaType"),
+                    season = o.optInt("season", 0),
+                    episode = o.optInt("episode", 0),
+                    episodeId = o.optString("episodeId"),
+                    extractionId = o.optString("extractionId"),
                 )
                 }.getOrNull()
             }
@@ -3513,9 +3593,18 @@ class PlayerActivity : ComponentActivity() {
             // one it actually came from — "on MovieBox, play MovieBox". Stable
             // sort, so every other engine keeps the order the repo sent.
             .sortedBy { if (it.isFromOrigin()) 0 else 1 }
+            // The identity gate also covers a hand-built payload: a row for a
+            // different episode/title is dropped before playback or the chooser
+            // can see it. Unstamped legacy rows pass.
+            .filter {
+                val ok = it.acceptedForRequest()
+                if (!ok) rejectWrongIdentity(it)
+                ok
+            }
 
         val liveId = intent.getStringExtra("streamsLiveId")
         liveSessionId = liveId
+        refreshRequestIdentityFromIntent()
         // One line per playback in the on-device log: which title, from which
         // provider, with how many servers — the starting point of every "why
         // didn't it play / why was this server missing" report.
@@ -3792,6 +3881,11 @@ class PlayerActivity : ComponentActivity() {
                     val have = sources.map { it.identityKey() }.toHashSet()
                     val fresh = incoming
                         .mapNotNull { runCatching { it.toPlayerSource() }.getOrNull() }
+                        .filter {
+                            val ok = it.acceptedForRequest()
+                            if (!ok) rejectWrongIdentity(it)
+                            ok
+                        }
                         .filter { it.identityKey() !in have }
                     if (fresh.isEmpty()) return@collect
                     sources = sources + fresh
@@ -6415,34 +6509,13 @@ class PlayerActivity : ComponentActivity() {
      *  severe thermal throttling, an unsupported effects pipeline, or after the
      *  dropped-frame watchdog has already fired this session. */
     private fun fsrConfig(): FsrConfig? {
-        // Only the user's own Off choice or a failure on THIS source stands the
-        // effect down. No battery-saver / thermal / dropped-frame gating: the
-        // user asked for it, so it runs.
-        if (upscaleMode == FsrMode.OFF || effectsFailedForCurrentVideo) return null
-        // Shield TV only (in-memory session guard, never persisted).
-        if (enhanceUnsupported) return null
-        val w = currentVideoW
-        val h = currentVideoH
-        if (w <= 0 || h <= 0) return null
-        // Nothing above 4K to fill.
-        if (h >= 2160) return null
-        val dm = resources.displayMetrics
-        val screenShort = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
-        val targetH = when (upscaleMode) {
-            FsrMode.OFF -> return null
-            // Auto: only when the source is below the screen's short side.
-            // Always: every source below 4K. Both render at 2× (capped 4K) so
-            // the sharpen pass is visible instead of being lost at 1:1.
-            FsrMode.AUTO ->
-                if (h >= screenShort) h else minOf(2160, maxOf(h * 2, screenShort))
-            FsrMode.ALWAYS -> minOf(2160, maxOf(h * 2, screenShort))
-        }.coerceAtLeast(h)
-        if (targetH <= 0) return null
-        val targetW = ((w.toLong() * targetH) / h).toInt().coerceAtLeast(w)
-        // Even dimensions keep every decoder/encoder path happy.
-        val evenW = if (targetW % 2 == 0) targetW else targetW + 1
-        val evenH = if (targetH % 2 == 0) targetH else targetH + 1
-        return FsrConfig(evenW, evenH, upscaleStrength)
+        // REMOVED. The FSR pass rendered a 2×/4K target and called
+        // setVideoEffects() on every mode change, which detaches the decoder
+        // surface. On this device that produced
+        // "ERROR_CODE_TIMEOUT | Detaching surface timed out" on pause/resume.
+        // No upscaling pass is attached any more; the optional colour presets
+        // below run at the decoded size and never change the output surface.
+        return null
     }
 
     /** Applies the Auto/Force-original quality rule to the live player. Safe to
@@ -6683,14 +6756,6 @@ class PlayerActivity : ComponentActivity() {
                 selected = c.key() == current,
             )
         }
-        keys += ENHANCE_UPSCALE_KEY
-        options += GlassOption(
-            label = I18n.t("Upscaling"),
-            sub = upscaleSummary(),
-            iconRes = R.drawable.ic_enhance,
-            marker = RowMarker.ICON,
-            chevron = true,
-        )
         keys += ENHANCE_CREATE_KEY
         options += GlassOption(
             label = I18n.t("Create custom preset"),
@@ -6713,10 +6778,6 @@ class PlayerActivity : ComponentActivity() {
             iconRes = R.drawable.ic_enhance,
         ) { which ->
             val key = keys.getOrNull(which) ?: return@showGlassMenu
-            if (key == ENHANCE_UPSCALE_KEY) {
-                showUpscaleMenu()
-                return@showGlassMenu
-            }
             if (key == ENHANCE_CREATE_KEY) {
                 showCustomEnhanceEditor(null)
                 return@showGlassMenu
@@ -10341,7 +10402,12 @@ class PlayerActivity : ComponentActivity() {
             val out = sources.toMutableList()
             for (s in current) {
                 if (!have.add(s.identityKey())) continue
-                out += runCatching { s.toPlayerSource() }.getOrNull() ?: continue
+                val ps = runCatching { s.toPlayerSource() }.getOrNull() ?: continue
+                if (!ps.acceptedForRequest()) {
+                    rejectWrongIdentity(ps)
+                    continue
+                }
+                out += ps
                 added = true
             }
             if (added) {
@@ -11753,7 +11819,12 @@ class PlayerActivity : ComponentActivity() {
             val out = sources.toMutableList()
             for (s in current) {
                 if (!have.add(s.identityKey())) continue
-                out += runCatching { s.toPlayerSource() }.getOrNull() ?: continue
+                val ps = runCatching { s.toPlayerSource() }.getOrNull() ?: continue
+                if (!ps.acceptedForRequest()) {
+                    rejectWrongIdentity(ps)
+                    continue
+                }
+                out += ps
                 added = true
             }
             if (added) sources = out
@@ -17471,37 +17542,6 @@ class PlayerActivity : ComponentActivity() {
                 )
             )
         }
-        for (m in listOf(FsrMode.OFF, FsrMode.AUTO, FsrMode.ALWAYS)) {
-            testingEnhanceKeys.add("__up_mode__:${m.key}")
-            enhance.add(
-                TOption(
-                    label = I18n.t("Upscaling: %s").replace(
-                        "%s",
-                        when (m) {
-                            FsrMode.OFF -> I18n.t("Off")
-                            FsrMode.AUTO -> I18n.t("Auto")
-                            FsrMode.ALWAYS -> I18n.t("Always")
-                        },
-                    ),
-                    sub = null,
-                    badge = null,
-                    selected = upscaleMode == m,
-                    key = enhance.size,
-                )
-            )
-        }
-        for (s in FsrStrength.entries) {
-            testingEnhanceKeys.add("__up_strength__:${s.key}")
-            enhance.add(
-                TOption(
-                    label = I18n.t("Upscale strength: %s").replace("%s", I18n.t(s.label)),
-                    sub = null,
-                    badge = null,
-                    selected = upscaleStrength == s,
-                    key = enhance.size,
-                )
-            )
-        }
         enhance.add(
             TOption(
                 label = I18n.t("Create custom preset"),
@@ -17895,26 +17935,7 @@ class PlayerActivity : ComponentActivity() {
                 showCustomEnhanceEditor(null)
             } else {
                 testingEnhanceKeys.getOrNull(key)?.let { ekey ->
-                    if (ekey.startsWith("__up_mode__:")) {
-                        upscaleMode = FsrMode.fromKey(ekey.substringAfter("__up_mode__:"))
-                        upscaleAutoDisabled = false
-                        lifecycleScope.launch {
-                            runCatching {
-                                (applicationContext as HikariApp).store
-                                    .setPlayerUpscaleMode(upscaleMode.key)
-                            }
-                        }
-                        applyVideoEnhance(force = true)
-                    } else if (ekey.startsWith("__up_strength__:")) {
-                        upscaleStrength = FsrStrength.fromKey(ekey.substringAfter("__up_strength__:"))
-                        lifecycleScope.launch {
-                            runCatching {
-                                (applicationContext as HikariApp).store
-                                    .setPlayerUpscaleStrength(upscaleStrength.ordinal)
-                            }
-                        }
-                        applyVideoEnhance(force = true)
-                    } else if (CustomEnhancePreset.isCustomKey(ekey)) {
+                    if (CustomEnhancePreset.isCustomKey(ekey)) {
                         if (ekey == enhancePresetKey) {
                             showCustomEnhanceEditor(customEnhanceList.firstOrNull { it.key() == ekey })
                         } else {
@@ -19876,8 +19897,11 @@ class PlayerActivity : ComponentActivity() {
             // and no header set can fix it. Remember the host so the failover
             // below skips its siblings instead of grinding through them one
             // 13-second error at a time.
+            // A 404/410/428 is a dead LINK, not a dead host: the same mirror
+            // normally serves a fresh signed URL a moment later. Do NOT put it
+            // in the terminal class — that blacklisted the whole host before
+            // the re-extraction could hand back a working link.
             val terminalHostFailure = (httpStatus != null && httpStatus >= 500) ||
-                httpStatus == 404 || httpStatus == 410 || httpStatus == 428 ||
                 code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                 code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
@@ -19898,7 +19922,14 @@ class PlayerActivity : ComponentActivity() {
             // re-open the SAME source clean.
             val effectsIssue =
                 code == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
-                    code == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+                    code == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                    // The FSR pass used to detach the decoder surface while the
+                    // player was paused, surfacing as ERROR_CODE_TIMEOUT with
+                    // "Detaching surface timed out" — a video-pipeline failure,
+                    // NOT the server's. Retry the SAME source plain; never walk
+                    // away from a working stream because an effect died.
+                    (code == PlaybackException.ERROR_CODE_TIMEOUT &&
+                        details.contains("surface", ignoreCase = true))
             if (effectsIssue && videoSinkArmed) {
                 videoSinkArmed = false
                 // Stand down THIS source only. The user's chosen mode is kept,
@@ -20040,13 +20071,20 @@ class PlayerActivity : ComponentActivity() {
             // 403 — instead of grinding sibling rows of the same dead file.
             val staleGoneRefresh = httpStatus == 404 || httpStatus == 410
             val preconditionRefresh = httpStatus == 428
+            val failedUrlNow = sources.getOrNull(currentIndex)?.url.orEmpty()
+            val urlNeedsRecovery = failedUrlNow.isNotBlank() &&
+                refreshedUrls.add(failedUrlNow)
             if ((httpStatus == 403 || loopback400Refresh || stale5xxRefresh ||
                     staleGoneRefresh || preconditionRefresh) &&
                 liveSessionId != null &&
-                signedLinkRefreshes < 1 &&
+                urlNeedsRecovery &&
                 !isLiveSource(sources.getOrNull(currentIndex))
             ) {
                 signedLinkRefreshes++
+                // The title's cached server list still holds this signed URL.
+                // Drop it first, or the re-extraction can hand the same dead
+                // link straight back.
+                invalidateStreamCacheForRequest()
                 // Resume at the exact position the user was on. A fresh link
                 // otherwise restarts the film from the beginning.
                 val keepOnRelink = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
@@ -20922,6 +20960,11 @@ class PlayerActivity : ComponentActivity() {
             )
             historyEntry?.let { historyKey = it.uniqueKey }
         }
+        // The session adopted this episode: the identity gate must follow it.
+        intent.putExtra("histEpisodeId", ep.id)
+        intent.putExtra("histEpisodeSeason", ep.season)
+        intent.putExtra("histEpisodeNumber", ep.number)
+        refreshRequestIdentityFromIntent()
     }
 
     /** Every server the player was handed has died — typically because the
@@ -20931,6 +20974,24 @@ class PlayerActivity : ComponentActivity() {
      *  haven't tried yet. Returns true when a re-fetch was kicked off (the
      *  caller must then do nothing else), false when refreshing isn't possible
      *  or has already been exhausted. */
+    /** Drops the cached server list for this exact title/episode so the next
+     *  extraction cannot replay the signed URL that just 404'd/428'd. The key
+     *  matches DetailScreen.cacheKey. */
+    private fun invalidateStreamCacheForRequest() {
+        val mid = requestMediaId
+        if (mid.isBlank()) return
+        val pid = originProviderId
+        val suffix = "S${requestSeason}E${requestEpisode}"
+        runCatching {
+            com.hikari.app.data.StreamCache.invalidate(
+                "$pid|$mid|$requestEpisodeId|$suffix|a"
+            )
+            com.hikari.app.data.StreamCache.invalidate(
+                "$pid|$mid|$requestEpisodeId|$suffix|o"
+            )
+        }
+    }
+
     private fun refreshSources(failedIndex: Int, originalError: String? = null): Boolean {
         val session = liveSessionId ?: return false
         if (refreshAttempts >= MAX_REFRESH_ATTEMPTS) return false
@@ -20990,14 +21051,18 @@ class PlayerActivity : ComponentActivity() {
             // replacement automatically and only reports failure once the
             // search has genuinely ended. A TAPPED server never takes that
             // automatic road: it stops on the error instead (see above).
-            if (pickedByUser) {
+            // While the live search is still adding servers, wait for a
+            // replacement — including for a server the user tapped. Showing
+            // "Playback failed" here was the report of an error on screen while
+            // the server list was still growing from 16 to 55 servers.
+            if (liveSessionId != null && !liveSearchDone) {
+                awaitReplacementForStalledServer(sources.getOrNull(currentIndex))
+            } else if (pickedByUser) {
                 showError(
                     originalError
                         ?: I18n.t("That server failed. Pick another server."),
                     sources.indices.any { it != currentIndex },
                 )
-            } else if (liveSessionId != null && !liveSearchDone) {
-                awaitReplacementForStalledServer(sources.getOrNull(currentIndex))
             } else {
                 showError(
                     originalError
@@ -22056,7 +22121,10 @@ class PlayerActivity : ComponentActivity() {
         /** How many times a player whose every server died may ask the detail
          *  screen for a fresh extraction before finally reporting failure.
          *  Bounded so a genuinely dead video can't loop forever. */
-        private const val MAX_REFRESH_ATTEMPTS = 2
+        // Per-URL recovery is tracked by refreshedUrls; this is the whole
+        // session's safety ceiling, not a two-server budget. Two was the
+        // reason a third dead signed link showed an error without a refresh.
+        private const val MAX_REFRESH_ATTEMPTS = 8
 
         /** How long to wait for re-extracted servers to arrive on the live
          *  session before giving up and showing the error panel. Generous

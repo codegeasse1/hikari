@@ -2297,7 +2297,23 @@ fun DetailScreen(
     }
     val launchPlayer: (List<StreamSource>, Episode?, String, Long, Boolean) -> Boolean = launchPlayer@{ playable, ep, liveId, startPos, wantsDownload ->
         if (playerLaunched) return@launchPlayer false
-        val payload = playerPayload(playable)
+        // Stamp the exact title/episode on the initial batch too (the live
+        // session stamps its own appends). The player then has one identity
+        // gate for both paths, so a prefetched first-episode row cannot play
+        // when the user tapped a later episode.
+        val stamped = playable.map { s ->
+            s.copy(
+                mediaId = if (s.mediaId.isBlank()) mediaId else s.mediaId,
+                mediaType = s.mediaType.ifBlank { (m?.type ?: type).name },
+                season = if (s.season > 0) s.season else (ep?.season ?: 0),
+                episode = if (s.episode > 0) s.episode else (ep?.number ?: 0),
+                episodeId = s.episodeId.ifBlank { ep?.id.orEmpty() },
+                requestedTitle = s.requestedTitle.ifBlank { m?.title ?: title },
+                requestedYear = if (s.requestedYear > 0) s.requestedYear else (m?.year ?: 0),
+                extractionId = s.extractionId.ifBlank { liveId },
+            )
+        }
+        val payload = playerPayload(stamped)
         if (payload == null) return@launchPlayer false
         playerLaunched = true
         m?.let { StreamsLive.holdSweep(liveId, it, ep) }
@@ -2444,7 +2460,8 @@ fun DetailScreen(
         com.hikari.app.data.SearchScope.serverPageOpen = true
         // The session exists from the tap: late servers land in it, and a
         // closed page's session is never recreated (see StreamsLive.append).
-        StreamsLive.begin(sid)
+        val idItem = vm.meta.value ?: m
+        if (idItem != null) StreamsLive.begin(sid, idItem, ep) else StreamsLive.begin(sid)
         // Pin the EXACT episode this tap asked for on the session before any
         // provider runs. The player reads this for its title card, resume key
         // and history; leaving it null until the search settles was the window
@@ -2525,6 +2542,9 @@ fun DetailScreen(
         val playableEvery = { list: List<StreamSource> ->
             val basic = list.filter { s ->
                 s.ytId == null && !s.externalUrl && (s.url.isNotBlank() || s.isTorrent) &&
+                    // A cross-repo entry that is a different film/show never
+                    // reaches the player. Unstamped rows pass (older providers).
+                    !s.mismatchesRequestedTitle() &&
                     (narrowTo == null || s.providerId.isBlank() || s.providerId == narrowTo)
             }
                 basic.sortedBy { if (!it.isTorrent && StreamProbe.isArchive(it.url)) 1 else 0 }
@@ -7561,6 +7581,12 @@ private fun playerPayload(streams: List<StreamSource>): String? = runCatching {
                     .put("providerId", s.providerId)
                     .put("providerName", s.providerName)
                     .put("details", s.details)
+                    .put("mediaId", s.mediaId)
+                    .put("mediaType", s.mediaType)
+                    .put("season", s.season)
+                    .put("episode", s.episode)
+                    .put("episodeId", s.episodeId)
+                    .put("extractionId", s.extractionId)
                     .put("infoHash", s.infoHash ?: "")
                     .put("fileIdx", s.fileIdx ?: -1)
                     .put("torrentFileHint", s.torrentFileHint ?: "")
