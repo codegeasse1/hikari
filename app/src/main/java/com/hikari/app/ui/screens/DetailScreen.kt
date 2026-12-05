@@ -496,7 +496,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     /** The page's own "retry the episode list" tap (see [retryEpisodes]). */
     private var episodeRetryJob: Job? = null
 
-    private var prefetchJob: Job? = null
+    var prefetchJob: Job? = null
 
     /** What the last prefetch warmed, so leaving the screen can stop its
      *  sweep when no player took it (see [onCleared]). */
