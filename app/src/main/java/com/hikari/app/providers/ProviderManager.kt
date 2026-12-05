@@ -43,6 +43,28 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      *  filter applied). The instantiated [providers] list fills in behind it. */
     fun configCount(): Int = lastConfigs.size
 
+    /** Startup warm ceiling. Instantiating all 791 at boot was the 25-second
+     *  startup and the 413/512 MB spike. The rest load on demand (byId) or
+     *  just before a search pass (ensureLoaded) — never all at boot. */
+    private val MAX_WARMED = 220
+
+    /** Installed configs, without instantiating their providers. */
+    fun configs(): List<ProviderConfig> = lastConfigs
+
+    /** Load only these ids (the current search scope). Never loads the whole
+     *  library unless the caller explicitly passes every id. */
+    suspend fun ensureLoaded(ids: Set<String>, limit: Int = Int.MAX_VALUE) {
+        if (ids.isEmpty()) return
+        var loaded = 0
+        for (c in lastConfigs) {
+            if (c.id !in ids) continue
+            if (_providers.value.any { it.config.id == c.id }) continue
+            byId(c.id)
+            loaded++
+            if (loaded >= limit) return
+        }
+    }
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         if (!refreshLock.tryLock()) {
             refreshQueued = true
@@ -200,7 +222,14 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                 }
                 batch.clear()
             }
-            for (config in configs) {
+            val warmList = configs.take(MAX_WARMED)
+            if (warmList.size < configs.size) {
+                com.hikari.app.data.Logs.log(
+                    "Providers",
+                    "warmer limited to ${warmList.size} of ${configs.size} — rest on demand",
+                )
+            }
+            for (config in warmList) {
                 if (!isActive) {
                     flush()
                     return@launch

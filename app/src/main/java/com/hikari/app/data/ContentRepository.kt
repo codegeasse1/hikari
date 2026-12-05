@@ -573,6 +573,12 @@ class ContentRepository(private val manager: ProviderManager) {
          *  [streamsRememberedKey] (title+episode). See [startSweepIfNeeded]. */
         val sweeps = ConcurrentHashMap<String, Sweep>()
 
+        /** Every foreground pass scope currently running. Cancel-all is the
+         *  hard stop behind "player/server page closed" — sweeps are only one
+         *  part of the work. */
+        private val livePassScopes: MutableSet<CoroutineScope> =
+            java.util.concurrent.ConcurrentHashMap.newKeySet()
+
         /** Full stop for every background sweep. Called when the player/server
          *  page is gone: no title's sweep may keep booting providers after the
          *  user left. The next Play starts a fresh lookup. */
@@ -586,6 +592,21 @@ class ContentRepository(private val manager: ProviderManager) {
             heldSweepKeys.clear()
             heldSweeps.clear()
             Logs.log("Search", "all background sweeps cancelled — player/server page closed")
+        }
+
+        /** Cancel every foreground/cross pass too, not only the sweeps. A
+         *  cross pass that was still extracting providers was exactly the
+         *  "it keeps searching after I closed the page" load. */
+        fun cancelAllSearches() {
+            val scopes = livePassScopes.toList()
+            livePassScopes.clear()
+            scopes.forEach { runCatching { it.cancel() } }
+            if (scopes.isNotEmpty()) {
+                Logs.log(
+                    "Search",
+                    "cancelled ${scopes.size} live search pass(es) — page closed",
+                )
+            }
         }
 
         val sweepOwned: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -2304,8 +2325,30 @@ class ContentRepository(private val manager: ProviderManager) {
         originOnly: Boolean = false,
     ): List<StreamSource> =
         withContext(Dispatchers.IO) {
-            val all = manager.providers.value.filter { it.config.enabled }
+            // Load only the providers this pass will ask. Startup warmed only
+            // MAX_WARMED; without this, a search scope (e.g. the 102 Nuvio
+            // engines) would silently miss the ones not warmed yet.
+            // The origin must be loaded before the target list is read.
             val origin = manager.byId(item.providerId)
+            val passScope = if (originOnly) setOf(item.providerId) else scopeAllowedIds(item)
+            if (passScope != null) {
+                // While the player/server page is open, load only the first
+                // wave. Loading all 102 Nuvio engines before any job starts was
+                // the other half of the 102+102 burst.
+                val loadLimit = if (SearchScope.serverPageOpen && !originOnly) {
+                    24
+                } else {
+                    Int.MAX_VALUE
+                }
+                manager.ensureLoaded(passScope, loadLimit)
+            } else {
+                Logs.log(
+                    "Search",
+                    "unscoped pass — using ${manager.providers.value.size} loaded provider(s); " +
+                        "the rest stay on demand",
+                )
+            }
+            val all = manager.providers.value.filter { it.config.enabled }
             val trackerBacked = item.providerId.lowercase() in setOf(
                 "anilist", "simkl", "mal", "kitsu", "shikimori", "trakt"
             )
@@ -2459,7 +2502,24 @@ class ContentRepository(private val manager: ProviderManager) {
             } else {
                 emptyList()
             }
-            val targets = (primaryTargets + nuvioTargets + stremioTargets).distinctBy { it.config.id }
+            // Player open: do not launch the whole family (102 Nuvio engines
+            // in the report) at once. The origin is first; the first wave is
+            // capped, and the background sweep can add the rest only if the
+            // user asks for more. This is the 102+102 burst.
+            val primaryCap = if (SearchScope.serverPageOpen && !originOnly) 24 else Int.MAX_VALUE
+            val targets = (primaryTargets + nuvioTargets + stremioTargets)
+                .distinctBy { it.config.id }
+                .let { list ->
+                    if (list.size <= primaryCap) list
+                    else {
+                        Logs.log(
+                            "Search",
+                            "primary capped to $primaryCap of ${list.size} provider(s) " +
+                                "while the player/server page is open — rest on demand",
+                        )
+                        list.take(primaryCap)
+                    }
+                }
             val stremioPrimaryIds = (if (originless) primaryTargets else stremioTargets)
                 .filter { it.config.type == ProviderType.STREMIO }
                 .mapTo(HashSet()) { it.config.id }
@@ -2565,6 +2625,7 @@ class ContentRepository(private val manager: ProviderManager) {
             com.hikari.app.skystream.SkyStreamRuntime.resetFetchLog()
 
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            livePassScopes.add(scope)
             var result: List<StreamSource> = emptyList()
             var passStartedAt = 0L
             var passDeadlineAt = 0L
@@ -2969,6 +3030,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 )
                 passCompleted = true
             } finally {
+                livePassScopes.remove(scope)
                 scope.cancel()
                 exitForegroundPass()
                 val tail = sweepableTail(crossTargets, crossFound, crossVerdict)

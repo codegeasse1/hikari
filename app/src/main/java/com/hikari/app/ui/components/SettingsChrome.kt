@@ -309,28 +309,25 @@ fun SettingsPageHeader(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 if (premium) {
-                    // One-line masthead: title and subtitle share the row.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Two-line masthead: the title gets the full width, the
+                    // subtitle truncates underneath. Sharing one row produced
+                    // "Stats What you w..." and every other cut-off header.
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (helpShown()) {
                         Text(
-                            title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
+                            subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (helpShown()) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
                     }
                 } else {
                     Text(

@@ -3758,6 +3758,20 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             (pluginsByRepo[repo.url] ?: emptyList()).map { repo.kind to it }
         }.filter { (_, p) -> SourceUrls.anyKeyIn(p.url, outdated) }
     }
+    // Auto-update, applied to the extension list the user is looking at. The
+    // launch-time updaters cover CS3/Nuvio/Aniyomi only; Hikari repo
+    // extensions had no silent updater, which is why 205 rows still said
+    // "Update" with the switch on. This runs the exact manual pipeline once
+    // per visit when the switch is on.
+    val extStore = (activity.application as com.hikari.app.HikariApp).store
+    val autoUpdateOn by remember { extStore.autoUpdateExtensionsFlow() }
+        .collectAsState(initial = true)
+    var autoUpdateRan by remember { mutableStateOf(false) }
+    LaunchedEffect(autoUpdateOn, outdatedItems) {
+        if (!autoUpdateOn || outdatedItems.isEmpty() || autoUpdateRan) return@LaunchedEffect
+        autoUpdateRan = true
+        vm.updatePlugins(outdatedItems.map { (kind, p) -> p to kind })
+    }
     val repoState by vm.repoState.collectAsState()
     val bundleRepos by vm.bundleRepos.collectAsState()
     // Background grouping shared by the landing and every page (see the
@@ -4353,6 +4367,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             installedUrls = installed,
             outdatedUrls = outdated,
             outdatedItems = outdatedItems,
+            autoUpdateOn = autoUpdateOn,
             onUpdateAll = { vm.updatePlugins(outdatedItems.map { (kind, p) -> p to kind }) },
             onUpdateSelected = { items -> vm.updatePlugins(items) },
             onInstallPlugin = { p, kind -> installPlugin(p, kind) },
@@ -5522,6 +5537,7 @@ private fun RepoBrowserView(
     providers: List<ContentProvider>,
     /** Language groups shared from the ViewModel (see [ExtensionsViewModel.langGroups]). */
     langGroups: List<SourceLangs.LangGroup> = emptyList(),
+    autoUpdateOn: Boolean = false,
     sites: List<Site>,
     busy: Boolean,
     busyMsg: String,
@@ -5753,9 +5769,9 @@ private fun RepoBrowserView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                PremiumExtStatChip("${providers.size} " + tr("installed"), pal.accentStart)
-                                PremiumExtStatChip("$enabledCount " + tr("active"), pal.accentEnd)
-                                PremiumExtStatChip("${repos.size} " + tr("repos"), MaterialTheme.colorScheme.onSurfaceVariant)
+                                PremiumExtStatChip("${providers.size} " + tr("installed"), pal.roleFor("ext-installed"))
+                                PremiumExtStatChip("$enabledCount " + tr("active"), pal.roleFor("ext-active"))
+                                PremiumExtStatChip("${repos.size} " + tr("repos"), pal.roleFor("ext-repos"))
                             }
                         }
                         Row(
@@ -5852,7 +5868,11 @@ private fun RepoBrowserView(
                             // one-tap path for updating everything.
                             if (updatable.isNotEmpty()) {
                                 Text(
-                                    tr("Tap to update one at a time"),
+                                    if (autoUpdateOn) {
+                                        tr("Auto-update is on — updating automatically")
+                                    } else {
+                                        tr("Tap to update one at a time")
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -8179,6 +8199,7 @@ private fun RepoCard(
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val premRepo = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     // Keep the row and its three trailing actions as one explicit TV focus
     // chain. The row remains the "open repo" target; Right then walks Copy →
     // Refresh → Remove instead of the spatial focus algorithm choosing another
@@ -8193,7 +8214,7 @@ private fun RepoCard(
             .fillMaxWidth()
             .padding(
                 horizontal = if (com.hikari.app.tv.TvMode.current()) 20.dp else 16.dp,
-                vertical = if (com.hikari.app.tv.TvMode.current()) 8.dp else 6.dp
+                vertical = if (com.hikari.app.tv.TvMode.current()) 8.dp else if (premRepo) 3.dp else 6.dp
             )
     ) {
         Column(
@@ -8207,7 +8228,7 @@ private fun RepoCard(
                 }
                 .padding(
                     horizontal = if (com.hikari.app.tv.TvMode.current()) 16.dp else 12.dp,
-                    vertical = if (com.hikari.app.tv.TvMode.current()) 14.dp else 8.dp
+                    vertical = if (com.hikari.app.tv.TvMode.current()) 14.dp else if (premRepo) 6.dp else 8.dp
                 )
                 .tvPress(previewPass = false, onClick = onClick),
         ) {
@@ -8223,7 +8244,7 @@ private fun RepoCard(
             val repoTile = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 8.dp else 10.dp)
             Box(
                 Modifier
-                    .size(if (com.hikari.app.tv.TvMode.current()) 52.dp else 40.dp)
+                    .size(if (com.hikari.app.tv.TvMode.current()) 52.dp else if (premRepo) 34.dp else 40.dp)
                     .clip(repoTile)
                     .then(
                         if (com.hikari.app.tv.TvMode.current()) Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
@@ -8261,7 +8282,7 @@ private fun RepoCard(
                     fontWeight = if (com.hikari.app.tv.TvMode.current()) FontWeight.Bold else FontWeight.Medium,
                     color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.TextPrimary
                     else Color.Unspecified,
-                    maxLines = 2,
+                    maxLines = if (premRepo) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -8655,36 +8676,9 @@ private fun PluginRow(
                 )
             }
         }
-        // State badge: installed / update / not installed, readable without
-        // reading the button labels. Spectrum colours it by state too.
-        if (isPremiumUi()) {
-            val stateLabel = when {
-                !installed -> tr("Not installed")
-                updateAvailable -> tr("Update")
-                else -> tr("Installed")
-            }
-            val stateColor = when {
-                !installed -> MaterialTheme.colorScheme.onSurfaceVariant
-                updateAvailable -> MaterialTheme.colorScheme.tertiary
-                else -> MaterialTheme.colorScheme.primary
-            }
-            Box(
-                Modifier
-                    .padding(start = 8.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(stateColor.copy(alpha = 0.16f))
-                    .border(0.8.dp, stateColor.copy(alpha = 0.5f), RoundedCornerShape(50))
-                    .padding(horizontal = 9.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    stateLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = stateColor,
-                    maxLines = 1,
-                )
-            }
-        }
+        // No Installed/Not installed badge: the Install/Uninstall/Update button
+        // underneath already states it. The filter pills at the top carry the
+        // state when browsing, so the row stays quiet.
         if (installed && onSettings != null) {
             IconButton(
                 onClick = onSettings,

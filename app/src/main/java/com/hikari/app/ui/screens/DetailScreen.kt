@@ -2292,6 +2292,7 @@ fun DetailScreen(
         // player): nothing of it may keep running behind the screen.
         vm.liveSearchJob?.cancel()
         vm.liveSearchJob = null
+        runCatching { com.hikari.app.data.ContentRepository.cancelAllSearches() }
         playerLaunched = false
         showLoadingBanner = false
     }
@@ -2480,6 +2481,11 @@ fun DetailScreen(
         // and sweep, and its return cancels this job (see playerLauncher).
         vm.liveSearchJob?.cancel()
         vm.liveSearchJob = null
+        // The poster prefetch is only useful before the Play tap. Leaving it
+        // running alongside the Play pass was the second duplicate
+        // "Search: start" for the same title (prefetch + full pass).
+        vm.prefetchJob?.cancel()
+        vm.prefetchJob = null
         vm.resetLiveStreams()
         // Local once-only flag: playback launches exactly ONCE per tap (here —
         // the immediate launch below — or later from the feed as the first
@@ -2653,7 +2659,7 @@ fun DetailScreen(
                                 found = originFirst
                                 onUi { streams = originFirst }
                                 val originPlayable = playableEvery(originFirst)
-                                StreamProbe.warmAsync(originPlayable)
+                                StreamProbe.warmAsync(originPlayable.take(8))
                                 StreamsLive.setStatus(
                                     sid,
                                     "Found " + originPlayable.size + " fresh server" +
@@ -2667,7 +2673,7 @@ fun DetailScreen(
                             found = fresh
                             onUi { streams = fresh }
                             val freshPlayable = playableEvery(fresh)
-                            StreamProbe.warmAsync(freshPlayable)
+                            StreamProbe.warmAsync(freshPlayable.take(8))
                             StreamsLive.setStatus(
                                 sid,
                                 "Found " + freshPlayable.size + " fresh server" +
@@ -2712,7 +2718,7 @@ fun DetailScreen(
                         onUi { streams = current }
                         // Resolve wrapper URLs ahead of playback so "Select server"
                         // and any failover are instant.
-                        StreamProbe.warmAsync(playable)
+                        StreamProbe.warmAsync(playable.take(8))
                         StreamsLive.setStatus(
                             sid,
                             if (launched.get() || playerLaunched) {
@@ -8253,7 +8259,7 @@ private fun ShelfRow(
             Spacer(Modifier.height(10.dp))
             LazyRow(
                 state = rowState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(218.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // The shelf arrives from an extension; a repeated title would repeat
@@ -8310,7 +8316,8 @@ private fun ShelfRow(
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.height(218.dp),
         ) {
             // The shelf arrives from an extension; a repeated title would repeat
             // its Lazy key, which Compose treats as a crash rather than a
@@ -8337,7 +8344,10 @@ private fun ShelfCell(
     val style = rememberPosterStyle()
     val badge = rememberPosterScore(item, style)
     var menuOpen by remember(item.uniqueId) { mutableStateOf(false) }
-    Column(Modifier.width(112.dp)) {
+    // Fixed cell height: a title that wraps to two lines (or a late artwork
+    // load) used to make the whole Related/Similar row grow, which reads as
+    // the row "moving up and down" while the detail page scrolls.
+    Column(Modifier.width(112.dp).height(214.dp)) {
         PosterArt(
             model = Artwork.model(item),
             contentDescription = item.title,

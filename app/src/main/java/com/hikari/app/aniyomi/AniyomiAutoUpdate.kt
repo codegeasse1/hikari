@@ -34,10 +34,10 @@ object AniyomiAutoUpdate {
     private const val TAG = "AniyomiAutoUpdate"
 
     /** Check at most twice a day. A manual Update is never rate-limited. */
-    private const val INTERVAL_MS = 12L * 60 * 60 * 1000
+    private const val INTERVAL_MS = 4L * 60 * 60 * 1000
 
     /** Do not rewrite the whole extension library in one launch. */
-    private const val MAX_UPDATES_PER_RUN = 6
+    private const val MAX_UPDATES_PER_RUN = 30
 
     /** Same ceiling as the installer. */
     private const val MAX_BYTES = 60 * 1024 * 1024

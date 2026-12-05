@@ -495,23 +495,29 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             Icon(
                                 Icons.Filled.AutoStories,
                                 contentDescription = null,
-                                tint = palHead.accentStart,
+                                tint = palHead.roleFor(if (wantNovel) "Novel" else "Manga"),
                                 modifier = Modifier.size(21.dp),
                             )
                         }
                         Column(Modifier.weight(1f)) {
-                            // One-line masthead: the big "Manga" headline
-                            // repeated the tab right underneath it, so the
-                            // subtitle alone now names the page.
+                            // Real page title first (the hint alone was being
+                            // truncated into a random line). The hint wraps to
+                            // two lines underneath.
+                            Text(
+                                if (wantNovel) tr("Novel") else tr("Manga"),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                            )
                             Text(
                                 if (engines.isEmpty()) tr("No manga engines installed yet.")
                                 else if (progress.isEmpty() && library.isEmpty())
                                     tr("Follow a title to keep it here, and pick up where you left off.")
                                 else tr("Continue reading, your library, and your engines' own lists."),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }

@@ -3893,7 +3893,13 @@ class PlayerActivity : ComponentActivity() {
                     // Resolve the new servers in the background too, so picking
                     // one from "Select server" doesn't fall back to a probe wait.
                     lifecycleScope.launch(Dispatchers.IO) {
-                        runCatching { StreamProbe.warm(fresh.map { it.toStreamSource() }) }
+                        // Probe only the arrivals near the top of the list. The
+                        // old call warmed every appended server; on a 93-server
+                        // title that was dozens of concurrent probes during
+                        // playback, which is a large part of the HUD lag.
+                        runCatching {
+                            StreamProbe.warm(fresh.take(4).map { it.toStreamSource() })
+                        }
                     }
                     // A stalled server (see [awaitReplacementForStalledServer])
                     // is replaced by the first thing that lands here, so a
@@ -3973,7 +3979,9 @@ class PlayerActivity : ComponentActivity() {
         // holding network bandwidth) while the user chooses a server is pure
         // waste.
         if (!downloadPickMode) lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { StreamProbe.warm(sources.map { it.toStreamSource() }) }
+            // The server page gets one bounded probe batch, not all 93. Every
+            // other row is probed when it is actually tapped.
+            runCatching { StreamProbe.warm(sources.take(8).map { it.toStreamSource() }) }
         }
 
         // If servers are already here (e.g. WebView playback or a source list

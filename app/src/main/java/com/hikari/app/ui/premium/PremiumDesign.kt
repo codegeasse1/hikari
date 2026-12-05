@@ -478,6 +478,9 @@ fun PremiumSegmentedBar(
     if (labels.isEmpty()) return
     val pal = rememberPremiumPalette()
     val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    // Spectrum: each segmented bar gets its own stable role colour instead of
+    // every tab in the app being rose. Solid accents keep accentStart.
+    val pillColor = pal.roleFor(labels.joinToString("|"))
     val slideIdx by animateFloatAsState(
         targetValue = safeIndex.toFloat(),
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
@@ -506,14 +509,17 @@ fun PremiumSegmentedBar(
                     .width(slotW)
                     .fillMaxHeight()
                     .clip(pillShape)
-                    .background(pal.accentStart)
-                    .border(0.8.dp, pal.accentEnd.copy(alpha = 0.5f), pillShape)
+                    .background(pillColor)
+                    .border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { idx, label ->
                     val selected = idx == safeIndex
                     val fg by animateColorAsState(
-                        targetValue = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        targetValue = if (selected) {
+                            if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
+                            else pal.onAccent
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(200),
                         label = "seg-fg",
                     )
@@ -704,49 +710,48 @@ fun PremiumSubPageHeader(
                 size = 42.dp,
             )
             Spacer(Modifier.width(12.dp))
-            // One-line masthead: title, subtitle and badge share a single row
-            // instead of stacking a second caption line under every sub-page.
-            Row(
-                Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+            // Two-line masthead. Putting title + subtitle + badge on ONE row
+            // squeezed every long header to "SkyS...", "Code...", "Network
+            // a..." — the title now owns the width and the subtitle sits
+            // underneath, so it truncates instead of the title.
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pal.roleFor(title).copy(alpha = 0.15f))
+                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pal.roleFor(title),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 if (!subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
-                }
-                if (!badge.isNullOrBlank()) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(pal.roleFor(title).copy(alpha = 0.15f))
-                            .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = pal.roleFor(title),
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
             if (trailing != null) {

@@ -73,6 +73,7 @@ import com.hikari.app.ui.components.RevealAxis
 import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.navigation.Routes
+import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumIconPill
 import com.hikari.app.ui.premium.PremiumSectionHeader
@@ -302,6 +303,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                         .fillMaxWidth()
                         .padding(bottom = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 16.dp),
                 ) {
                     item(key = "type-all") {
                         LibraryChip(
@@ -337,9 +339,16 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
         if (activeTab == "trackers" && trackerSource != "nuvio") {
             item(key = "tracker-library-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
-                    Text(tr("Tracker library"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(tr("Watchlists and personal lists from your connected tracker"),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        PremiumSectionHeader(
+                            title = tr("Tracker library"),
+                            subtitle = tr("Watchlists and personal lists from your connected tracker"),
+                        )
+                    } else {
+                        Text(tr("Tracker library"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(tr("Watchlists and personal lists from your connected tracker"),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (remoteLoading) Text(tr("Loading…"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     else if (remoteUpdating) Text(tr("Updating…"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else if (!remoteError.isNullOrBlank()) Text(
@@ -353,32 +362,47 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             visibleShelves.forEachIndexed { shelfIndex, shelf ->
                 item(key = "tracker-shelf-${shelf.key}-$shelfIndex", span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                shelf.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        val showAll = {
+                            Routes.safeNavigate(
+                                nav,
+                                Routes.trackerShelf(trackerSource, shelf.key, shelf.title, activeType.orEmpty()),
                             )
-                            Text(
-                                shelf.items.size.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        }
+                        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                            PremiumSectionHeader(
+                                title = shelf.title,
+                                count = shelf.items.size,
+                                modifier = Modifier.padding(top = 6.dp),
+                                trailing = {
+                                    PremiumActionPill(
+                                        label = tr("Show all"),
+                                        onClick = showAll,
+                                        primary = false,
+                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                                    )
+                                },
                             )
-                            Spacer(Modifier.width(4.dp))
-                            TextButton(onClick = {
-                                Routes.safeNavigate(
-                                    nav,
-                                    Routes.trackerShelf(trackerSource, shelf.key, shelf.title, activeType.orEmpty()),
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    shelf.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            }) {
-                                Text(tr("Show all"))
+                                Text(
+                                    shelf.items.size.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                TextButton(onClick = showAll) { Text(tr("Show all")) }
                             }
                         }
                         LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(214.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(shelf.items.take(12), key = { it.uniqueId }) { item ->
@@ -575,11 +599,15 @@ private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: (
     if (prem) {
         val pal = rememberPremiumPalette()
         val shape = RoundedCornerShape(50)
+        // Spectrum: each filter pill keeps its own role colour instead of all
+        // selected states being the same rose.
+        val selColor = pal.roleFor(label)
+        val selInk = if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(selColor) else pal.onAccent
         Box(
             Modifier
                 .clip(shape)
                 .then(
-                    if (selected) Modifier.background(pal.accentBrush)
+                    if (selected) Modifier.background(selColor)
                     else Modifier
                         .background(pal.pillBg)
                         .border(1.dp, pal.pillBorder, shape)
@@ -595,7 +623,7 @@ private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: (
                     label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) pal.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) selInk else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -605,7 +633,7 @@ private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: (
                         count.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) pal.onAccent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
+                        color = if (selected) selInk.copy(alpha = 0.85f) else pal.roleFor(label),
                     )
                 }
             }

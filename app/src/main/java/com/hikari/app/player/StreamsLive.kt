@@ -202,6 +202,8 @@ object StreamsLive {
             // background sweep, not just this session's. This is the
             // "player closed but it kept searching" leak.
             runCatching { ContentRepository.cancelAllSweeps() }
+            // …and the foreground/cross passes, not just the sweeps.
+            runCatching { ContentRepository.cancelAllSearches() }
         }
     }
 }
