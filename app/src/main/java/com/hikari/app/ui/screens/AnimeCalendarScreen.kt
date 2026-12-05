@@ -209,6 +209,26 @@ private fun AnimePage(nav: NavHostController) {
     val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM · hh:mm a").withZone(ZoneId.systemDefault())
 
     val premAnime = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    // Date groups: hoisted out of the LazyListScope below, which is not a
+    // @Composable context (remember() cannot run inside it).
+    // Date groups: a flat 80-item "Upcoming" list gave no sense of
+    // when anything airs. Today / Tomorrow / weekday headers make the
+    // schedule scannable and give every card a place.
+    val dayFmt = remember {
+        java.time.format.DateTimeFormatter.ofPattern("EEE, dd MMM")
+            .withZone(java.time.ZoneId.systemDefault())
+    }
+    val today = remember(now) {
+        java.time.Instant.ofEpochMilli(now)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    }
+    val groupedUpcoming = remember(upcoming, today) {
+        upcoming.groupBy { r ->
+            java.time.Instant.ofEpochMilli(r.airAt)
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        }
+    }
+
     LazyColumn(
         // Calendar position held per query (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("animeCal:$q"),
@@ -294,23 +314,6 @@ private fun AnimePage(nav: NavHostController) {
             item {
                 if (premAnime) PremiumSectionHeader("Upcoming")
                 else Text("Upcoming", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
-            // Date groups: a flat 80-item "Upcoming" list gave no sense of
-            // when anything airs. Today / Tomorrow / weekday headers make the
-            // schedule scannable and give every card a place.
-            val dayFmt = remember {
-                java.time.format.DateTimeFormatter.ofPattern("EEE, dd MMM")
-                    .withZone(java.time.ZoneId.systemDefault())
-            }
-            val today = remember(now) {
-                java.time.Instant.ofEpochMilli(now)
-                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            }
-            val groupedUpcoming = remember(upcoming, today) {
-                upcoming.groupBy { r ->
-                    java.time.Instant.ofEpochMilli(r.airAt)
-                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                }
             }
             groupedUpcoming.forEach { (day, releasesOnDay) ->
                 item(key = "day:" + day) {
