@@ -91,6 +91,18 @@ import kotlin.math.roundToInt
  * Shared design tokens for Premium UI that automatically adapt to the user's
  * selected theme (AMOLED true black vs Glass frosted vs Dark obsidian vs Light porcelain).
  */
+/** Spectrum's own fixed role palette — independent of the chosen accent. */
+private val SPECTRUM_ROLES = listOf(
+    Color(0xFFFF6B6B), // coral
+    Color(0xFFB98CFF), // violet
+    Color(0xFF2FE0B0), // teal
+    Color(0xFFF5C569), // amber
+    Color(0xFF3BB2FF), // sky
+    Color(0xFFFF7BC5), // pink
+    Color(0xFF7BE86B), // green
+    Color(0xFFFFB056), // orange
+)
+
 @Immutable
 data class PremiumPalette(
     val mode: HikariThemeMode,
@@ -127,7 +139,10 @@ data class PremiumPalette(
      *  screen always gets the same colour (never random). */
     fun roleFor(seed: String): Color {
         if (!isSpectrum) return accentStart
-        val roles = listOf(accentStart, accentSecondary, accentTertiary, accentHighlight)
+        // Spectrum is its own designed palette, NOT a re-tint of whatever
+        // accent swatch is selected. These are fixed, contrast-checked hues;
+        // the accent only owns the primary CTA / active item.
+        val roles = SPECTRUM_ROLES
         val i = (seed.hashCode() and Int.MAX_VALUE) % roles.size
         return roles[i]
     }

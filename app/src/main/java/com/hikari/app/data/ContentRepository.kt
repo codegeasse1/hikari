@@ -2331,16 +2331,34 @@ class ContentRepository(private val manager: ProviderManager) {
             // The origin must be loaded before the target list is read.
             val origin = manager.byId(item.providerId)
             val passScope = if (originOnly) setOf(item.providerId) else scopeAllowedIds(item)
+            // No preload before the pass. Everything already warm starts
+            // immediately; the rest load inside the late wave below. That is
+            // what makes the first extension paint without waiting for 24
+            // serial provider constructions.
+            val all = manager.providers.value.filter { it.config.enabled }
             if (passScope != null) {
-                // While the player/server page is open, load only the first
-                // wave. Loading all 102 Nuvio engines before any job starts was
-                // the other half of the 102+102 burst.
-                val loadLimit = if (SearchScope.serverPageOpen && !originOnly) {
-                    24
-                } else {
-                    Int.MAX_VALUE
+                val have = all.mapTo(HashSet()) { it.config.id }
+                val late = passScope.filter { it !in have }.take(24)
+                if (late.isNotEmpty() && onProgress != null) {
+                    HikariApp.instance.appScope.launch(Dispatchers.IO) {
+                        val sem = kotlinx.coroutines.sync.Semaphore(8)
+                        kotlinx.coroutines.coroutineScope {
+                            late.map { id ->
+                                kotlinx.coroutines.async {
+                                    sem.withPermit {
+                                        val p = manager.byId(id) ?: return@withPermit emptyList()
+                                        runCatching {
+                                            fetchStreams(p, item, episode, -1L)
+                                        }.getOrDefault(emptyList())
+                                    }
+                                }
+                            }.forEach { d ->
+                                val got = runCatching { d.await() }.getOrDefault(emptyList())
+                                if (got.isNotEmpty()) runCatching { onProgress(got) }
+                            }
+                        }
+                    }
                 }
-                manager.ensureLoaded(passScope, loadLimit)
             } else {
                 Logs.log(
                     "Search",
@@ -2348,7 +2366,6 @@ class ContentRepository(private val manager: ProviderManager) {
                         "the rest stay on demand",
                 )
             }
-            val all = manager.providers.value.filter { it.config.enabled }
             val trackerBacked = item.providerId.lowercase() in setOf(
                 "anilist", "simkl", "mal", "kitsu", "shikimori", "trakt"
             )

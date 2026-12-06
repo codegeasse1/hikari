@@ -36,10 +36,12 @@ enum class HikariAccent(
      */
     SPECTRUM(
         "spectrum", "Spectrum",
-        Color(0xFFFF6B6B), Color(0xFFD90429), Color(0xFFB3202A),
-        secondary = Color(0xFFB98CFF),
-        tertiary = Color(0xFF2FE0B0),
-        highlight = Color(0xFFF5C569),
+        // Primary CTA: violet → blue (never the "everything is red" problem).
+        // The role palette in PremiumDesign supplies the rest of the spectrum.
+        Color(0xFFB98CFF), Color(0xFF3BB2FF), Color(0xFF6A2BB0),
+        secondary = Color(0xFF2FE0B0),
+        tertiary = Color(0xFFF5C569),
+        highlight = Color(0xFFFF7BC5),
     ),
     MONO("mono", "Mono", Color(0xFFE6E8F0), Color(0xFF8A90A8), Color(0xFF4A4F63));
 

@@ -729,8 +729,11 @@ private fun AppBottomBar(
                     // Accent-tinted lens: the active tab is a soft glowing pill
                     // of the app accent, not a grey smudge.
                     val lensSheen = primary
-                    val lensFillTop = lensSheen.copy(alpha = 0.26f + 0.12f * press)
-                    val lensFillBottom = primary.copy(alpha = 0.12f + 0.10f * press)
+                    // Filled, not just outlined: the selected tab's lens is the
+                    // accent surface itself. The old 0.26/0.12 alpha read as a
+                    // black circle with a coloured rim.
+                    val lensFillTop = lensSheen.copy(alpha = 0.96f - 0.04f * press)
+                    val lensFillBottom = primary.copy(alpha = 0.88f - 0.04f * press)
                     val lensEdgeTop = lensSheen.copy(alpha = 0.55f)
                     val lensEdgeBottom = lensSheen.copy(alpha = 0.10f)
                     Box(
@@ -802,7 +805,10 @@ private fun AppBottomBar(
                             // is a whole slot away. Drives colour and magnify.
                             val near = (1f - abs(lensIdx - index)).coerceIn(0f, 1f) * lensAlpha
                             val selected = near > 0.5f
-                            val tabTint = androidx.compose.ui.graphics.lerp(muted, primary, near)
+                            // Ink, not accent, on the filled lens: a yellow
+                            // icon on a yellow fill would disappear.
+                            val activeInk = com.hikari.app.ui.theme.inkOn(primary)
+                            val tabTint = androidx.compose.ui.graphics.lerp(muted, activeInk, near)
                             val iconZoom = 1f + near * (0.06f + 0.22f * press)
                             val textZoom = 1f + near * (0.03f + 0.10f * press)
                             Column(

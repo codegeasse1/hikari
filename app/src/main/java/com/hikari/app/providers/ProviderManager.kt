@@ -34,6 +34,25 @@ class ProviderManager(private val store: AppStore, private val context: Context)
     /** Guards [_providers] appends from the demand path (see [byId]). */
     private val demandLock = Any()
 
+    /** Hard ceiling on live provider objects. LRU: when the list crosses it,
+     *  the least-recently-accessed provider that is not pinned is dropped. The
+     *  search scope is far below this (24 first wave / 102 Nuvio family), so a
+     *  running search is never evicted; this only stops a long session from
+     *  accumulating every provider in the library. */
+    private val MAX_LIVE = 300
+    private val liveAccess = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun trimLiveLocked() {
+        while (_providers.value.size > MAX_LIVE) {
+            val victim = _providers.value.minByOrNull {
+                liveAccess[it.config.id] ?: 0L
+            }?.config?.id ?: return
+            _providers.value = _providers.value.filterNot { it.config.id == victim }
+            liveAccess.remove(victim)
+            com.hikari.app.data.Logs.log("Providers", "LRU evicted $victim")
+        }
+    }
+
     /** The background warmer (see [refresh]): cancelled + replaced whenever a
      *  new refresh arrives, so a post-install list never warms twice. */
     @Volatile
@@ -55,13 +74,24 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      *  library unless the caller explicitly passes every id. */
     suspend fun ensureLoaded(ids: Set<String>, limit: Int = Int.MAX_VALUE) {
         if (ids.isEmpty()) return
-        var loaded = 0
+        val todo = ArrayList<ProviderConfig>(minOf(ids.size, limit))
         for (c in lastConfigs) {
             if (c.id !in ids) continue
             if (_providers.value.any { it.config.id == c.id }) continue
-            byId(c.id)
-            loaded++
-            if (loaded >= limit) return
+            todo += c
+            if (todo.size >= limit) break
+        }
+        if (todo.isEmpty()) return
+        // Parallel, never serial: the old one-by-one loop was the 1-minute
+        // server-page stall (24 providers × ~2s each). Each byId is thread
+        // safe and independent, so all of them instantiate at once and the
+        // pass starts when the batch is ready.
+        kotlinx.coroutines.coroutineScope {
+            todo.map { c ->
+                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { byId(c.id) }
+                }
+            }.forEach { runCatching { it.await() } }
         }
     }
 
@@ -335,8 +365,13 @@ class ProviderManager(private val store: AppStore, private val context: Context)
             }
             .getOrNull() ?: return null
         synchronized(demandLock) {
-            _providers.value.firstOrNull { it.config.id == id }?.let { return it }
+            _providers.value.firstOrNull { it.config.id == id }?.let {
+                liveAccess[id] = System.currentTimeMillis()
+                return it
+            }
+            liveAccess[id] = System.currentTimeMillis()
             _providers.value = _providers.value + loaded
+            trimLiveLocked()
         }
         return loaded
     }

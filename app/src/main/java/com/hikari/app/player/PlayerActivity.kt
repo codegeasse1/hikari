@@ -3298,6 +3298,15 @@ class PlayerActivity : ComponentActivity() {
                 }
                 true
             } else {
+            // System-owned edges: a pull-down from the status bar must open
+            // the shade, a bottom swipe must go home, and a left/right edge
+            // swipe must go back. Do not consume those touches, or they turn
+            // into brightness / volume / seek.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                isInSystemGestureZone(event.x, event.y)
+            ) {
+                return@setOnTouchListener false
+            }
             gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -4984,6 +4993,21 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         Toast.makeText(this, if (next) I18n.t("Added to library") else I18n.t("Removed from library"), Toast.LENGTH_SHORT).show()
+    }
+
+    /** True on the top status-bar strip, the bottom home strip and the
+     *  left/right back-gesture edges. System gestures own those pixels. */
+    private fun isInSystemGestureZone(x: Float, y: Float): Boolean {
+        val root = window?.decorView ?: return false
+        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(root) ?: return false
+        val sys = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
+        val mand = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+        val edge = (24f * resources.displayMetrics.density).toInt()
+        val left = maxOf(sys.left, mand.left) + edge
+        val right = maxOf(sys.right, mand.right) + edge
+        val top = maxOf(sys.top, mand.top) + edge
+        val bottom = maxOf(sys.bottom, mand.bottom) + edge
+        return x < left || x > root.width - right || y < top || y > root.height - bottom
     }
 
     private fun toggleController() {
@@ -14866,6 +14890,19 @@ class PlayerActivity : ComponentActivity() {
         bufferingWatchdog.postDelayed(task, 1000L)
     }
 
+    /** Last time the donor player was seeked for a sync. A single user seek
+     *  used to reach it up to three times (seekBoth, onPositionDiscontinuity,
+     *  syncDualAudio), which is real main-thread work on every scrub. */
+    private var lastDualSeekAt = 0L
+
+    private fun seekDualCoalesced(positionMs: Long, force: Boolean = false) {
+        val d = dualPlayer ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastDualSeekAt < 140L) return
+        lastDualSeekAt = now
+        runCatching { d.seekTo(positionMs) }
+    }
+
     private fun syncDualAudio() {
         val primary = player ?: return
         val dual = dualPlayer ?: return
@@ -14875,10 +14912,10 @@ class PlayerActivity : ComponentActivity() {
             }
             val diff = primary.currentPosition - dual.currentPosition
             if (primary.isPlaying) {
-                if (diff > 800L || diff < -800L) dual.seekTo(primary.currentPosition)
+                if (diff > 800L || diff < -800L) seekDualCoalesced(primary.currentPosition)
             } else {
                 if (dual.isPlaying) dual.pause()
-                if (diff > 1500L || diff < -1500L) dual.seekTo(primary.currentPosition)
+                if (diff > 1500L || diff < -1500L) seekDualCoalesced(primary.currentPosition)
             }
         } catch (_: Throwable) {
         }
@@ -14944,7 +14981,10 @@ class PlayerActivity : ComponentActivity() {
                     heldSeekMs = targetMs.coerceAtLeast(0L)
                     if (holdSinceMs == 0L) holdSinceMs = android.os.SystemClock.elapsedRealtime()
                 } else {
-                    d.seekTo(if (!live && d.duration > 0L) targetMs.coerceIn(0L, d.duration) else targetMs)
+                    seekDualCoalesced(
+                        if (!live && d.duration > 0L) targetMs.coerceIn(0L, d.duration) else targetMs,
+                        force = true,
+                    )
                 }
             }
         } catch (_: Throwable) { }
@@ -19714,10 +19754,8 @@ class PlayerActivity : ComponentActivity() {
             reason: Int,
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK && dualPlayer != null) {
-                runCatching {
-                    val target = player?.currentPosition ?: return@runCatching
-                    dualPlayer?.seekTo(target)
-                }
+                val target = player?.currentPosition ?: 0L
+                if (target > 0L) seekDualCoalesced(target)
             }
         }
 
