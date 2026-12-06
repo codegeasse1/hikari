@@ -2344,7 +2344,7 @@ class ContentRepository(private val manager: ProviderManager) {
                         val sem = kotlinx.coroutines.sync.Semaphore(8)
                         kotlinx.coroutines.coroutineScope {
                             late.map { id ->
-                                kotlinx.coroutines.async {
+                                async {
                                     sem.withPermit {
                                         val p = manager.byId(id) ?: return@withPermit emptyList()
                                         runCatching {

@@ -7,6 +7,7 @@ import com.hikari.app.data.ExtensionNsfw
 import com.hikari.app.data.ProviderConfig
 import com.hikari.app.data.ProviderType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,7 +89,7 @@ class ProviderManager(private val store: AppStore, private val context: Context)
         // pass starts when the batch is ready.
         kotlinx.coroutines.coroutineScope {
             todo.map { c ->
-                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                async(Dispatchers.IO) {
                     runCatching { byId(c.id) }
                 }
             }.forEach { runCatching { it.await() } }
