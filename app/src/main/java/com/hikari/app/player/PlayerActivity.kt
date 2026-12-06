@@ -87,6 +87,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
@@ -2557,6 +2558,10 @@ class PlayerActivity : ComponentActivity() {
     private var verticalMode = 0
     /** True while a horizontal drag is scrubbing the timeline (see below). */
     private var horizontalMode = false
+    /** True once ACTION_DOWN landed in a system gesture/status-bar zone, so
+     *  the entire pointer gesture up to UP/CANCEL is ignored by player swipes. */
+    private var ignoreSurfaceGesture = false
+    private var lastSyncedRefreshGen = -1
     private var scrubBaseMs = 0L
     private var scrubTargetMs = 0L
     private var downX = 0f
@@ -3281,6 +3286,36 @@ class PlayerActivity : ComponentActivity() {
         }
 
         playerView?.setOnTouchListener { _, event ->
+            // System-owned edges: a pull-down from the status bar (to peek at
+            // the clock/notifications), a bottom swipe home, or a side back
+            // swipe must NEVER trigger brightness, volume, or seek scrubbing.
+            // Because PlayerView consumes ACTION_DOWN if we return false, Android
+            // keeps delivering subsequent MOVE/UP events of that touch to this
+            // listener; tracking [ignoreSurfaceGesture] until UP/CANCEL ensures
+            // none of those move events ever leak into player gestures.
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (isInSystemGestureZone(event.rawX, event.rawY)) {
+                        ignoreSurfaceGesture = true
+                        holdingFast = false
+                        verticalMode = 0
+                        horizontalMode = false
+                        holdSpeedTimer?.let { speedHandler.removeCallbacks(it) }
+                        holdSpeedTimer = null
+                        return@setOnTouchListener false
+                    }
+                    ignoreSurfaceGesture = false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (ignoreSurfaceGesture) {
+                        ignoreSurfaceGesture = false
+                        return@setOnTouchListener false
+                    }
+                }
+                else -> {
+                    if (ignoreSurfaceGesture) return@setOnTouchListener false
+                }
+            }
             // Consume every touch on the video surface so the YouTube-style
             // gestures below own the interaction (media3's built-in click-to-
             // toggle never fires). Touches on the controller's own buttons /
@@ -3298,15 +3333,6 @@ class PlayerActivity : ComponentActivity() {
                 }
                 true
             } else {
-            // System-owned edges: a pull-down from the status bar must open
-            // the shade, a bottom swipe must go home, and a left/right edge
-            // swipe must go back. Do not consume those touches, or they turn
-            // into brightness / volume / seek.
-            if (event.actionMasked == MotionEvent.ACTION_DOWN &&
-                isInSystemGestureZone(event.x, event.y)
-            ) {
-                return@setOnTouchListener false
-            }
             gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -3886,6 +3912,17 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
                 StreamsLive.flow(liveId).collect { incoming ->
+                    val gen = StreamsLive.refreshGeneration(liveId)
+                    if (gen != lastSyncedRefreshGen) {
+                        lastSyncedRefreshGen = gen
+                        triedUrls.clear()
+                        deadHosts.clear()
+                        refreshedUrls.clear()
+                        if (incoming.isEmpty() && (player == null || errorPanel?.visibility == View.VISIBLE)) {
+                            sources = emptyList()
+                            notifySourcesChanged()
+                        }
+                    }
                     if (incoming.isEmpty()) return@collect
                     val have = sources.map { it.identityKey() }.toHashSet()
                     val fresh = incoming
@@ -4997,16 +5034,27 @@ class PlayerActivity : ComponentActivity() {
 
     /** True on the top status-bar strip, the bottom home strip and the
      *  left/right back-gesture edges. System gestures own those pixels. */
-    private fun isInSystemGestureZone(x: Float, y: Float): Boolean {
+    private fun isInSystemGestureZone(rawX: Float, rawY: Float): Boolean {
         val root = window?.decorView ?: return false
-        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(root) ?: return false
-        val sys = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
-        val mand = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
-        val edge = (24f * resources.displayMetrics.density).toInt()
-        val left = maxOf(sys.left, mand.left) + edge
-        val right = maxOf(sys.right, mand.right) + edge
-        val top = maxOf(sys.top, mand.top) + edge
-        val bottom = maxOf(sys.bottom, mand.bottom) + edge
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        val x = rawX - loc[0]
+        val y = rawY - loc[1]
+        val density = resources.displayMetrics.density
+        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(root)
+        val barAndSys = insets?.getInsetsIgnoringVisibility(
+            WindowInsetsCompat.Type.systemGestures() or
+                WindowInsetsCompat.Type.mandatorySystemGestures() or
+                WindowInsetsCompat.Type.statusBars() or
+                WindowInsetsCompat.Type.displayCutout()
+        )
+        // Minimum top guard (48dp) ensures pulling down the status bar in
+        // immersive fullscreen mode never bleeds into brightness/volume/seek.
+        val top = maxOf((barAndSys?.top ?: 0) + (16f * density).toInt(), (48f * density).toInt())
+        val bottom = maxOf((barAndSys?.bottom ?: 0) + (12f * density).toInt(), (32f * density).toInt())
+        val sideEdge = (24f * density).toInt()
+        val left = (barAndSys?.left ?: 0) + sideEdge
+        val right = (barAndSys?.right ?: 0) + sideEdge
         return x < left || x > root.width - right || y < top || y > root.height - bottom
     }
 
@@ -11236,14 +11284,14 @@ class PlayerActivity : ComponentActivity() {
                         if (dialog.isShowing) paintChooser()
                     }, 600)
                 }
-            } else if (now - lastChooserPaintMs < 350) {
+            } else if (now - lastChooserPaintMs < 180) {
                 if (!chooserTrailingQueued) {
                     chooserTrailingQueued = true
                     list.postDelayed({
                         chooserTrailingQueued = false
                         lastChooserPaintMs = android.os.SystemClock.uptimeMillis()
                         if (dialog.isShowing) paintChooser()
-                    }, 400)
+                    }, 200)
                 }
             } else {
                 lastChooserPaintMs = now
@@ -12033,7 +12081,21 @@ class PlayerActivity : ComponentActivity() {
             onBack = { dialog.dismiss() },
             onRefresh = {
                 chooserEmptyNote = null
-                liveSessionId?.let { runCatching { StreamsLive.requestRefresh(it) } }
+                com.hikari.app.net.StreamProbe.invalidateAll(sources.map { it.url })
+                com.hikari.app.cs3.PlayableResolver.clearCache()
+                invalidateStreamCacheForRequest()
+                triedUrls.clear()
+                deadHosts.clear()
+                refreshedUrls.clear()
+                if (startMode || player == null || errorPanel?.visibility == View.VISIBLE) {
+                    sources = emptyList()
+                    currentIndex = 0
+                } else {
+                    val active = sources.getOrNull(currentIndex)
+                    sources = if (active != null) listOf(active) else emptyList()
+                    currentIndex = 0
+                }
+                liveSessionId?.let { runCatching { StreamsLive.resetForRefresh(it) } }
                 refresh()
             },
             onPick = onPlay,
@@ -12043,7 +12105,7 @@ class PlayerActivity : ComponentActivity() {
         )
         pageRef = page
 
-        // Servers that land while the page is open repaint it (coalesced).
+        // Servers that land while the page is open repaint immediately (light coalesce).
         val uiHandler = Handler(Looper.getMainLooper())
         val repaint = Runnable {
             if (dialog.isShowing) {
@@ -12053,7 +12115,7 @@ class PlayerActivity : ComponentActivity() {
         }
         val watcher: () -> Unit = {
             uiHandler.removeCallbacks(repaint)
-            uiHandler.postDelayed(repaint, 250L)
+            uiHandler.postDelayed(repaint, 120L)
         }
         sourcesWatchers.add(watcher)
         var ticker: Job? = null
@@ -15790,19 +15852,17 @@ class PlayerActivity : ComponentActivity() {
     private fun buildLoadControl(isTd: Boolean = false): DefaultLoadControl =
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isTd) 90_000 else 60_000,   // minBufferMs — the steady-state bank to keep topped up
-                if (isTd) 180_000 else 150_000, // maxBufferMs — ceiling when the link can outrun playback
-                1_000,    // bufferForPlaybackMs — how little we need to start
-                if (isTd) 8_000 else 2_000,     // bufferForPlaybackAfterRebufferMs — how little to resume
+                if (isTd) 90_000 else 50_000,   // minBufferMs — steady-state bank for smooth playback
+                if (isTd) 180_000 else 120_000, // maxBufferMs — generous lookahead without heap pressure
+                800,      // bufferForPlaybackMs — snappy start & seek resume
+                if (isTd) 6_000 else 1_500,     // bufferForPlaybackAfterRebufferMs — fast resume after rebuffer
             )
+            .setBackBuffer(20_000, true)
             .setTargetBufferBytes(
-                // media3's own byte target defaults to off, so without this a
-                // fast link banks the whole time ceiling: 150 s of a 25 Mbps
-                // stream is ~470 MB on the Java heap. Scale it like Coil's
-                // memory cache (see setupImageLoader) so small heaps stay
-                // alive and big heaps keep their depth.
-                (Runtime.getRuntime().maxMemory() / 8)
-                    .coerceIn(24L * 1024 * 1024, 64L * 1024 * 1024)
+                // Scale media buffer to device heap cleanly so high-bitrate 4K/HEVC
+                // streams avoid RUNNING_CRITICAL memory trim stalls during playback.
+                (Runtime.getRuntime().maxMemory() / 10)
+                    .coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024)
                     .toInt()
             )
             .build()
@@ -16350,6 +16410,7 @@ class PlayerActivity : ComponentActivity() {
         val boostProcessor = VolumeBoostProcessor()
         boostProcessor.gain = if (volumeBoostOn) 2f else 1f
         volumeBoostProcessor = boostProcessor
+        runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(
                 // nextlib's NextRenderersFactory is a drop-in for
@@ -16415,6 +16476,9 @@ class PlayerActivity : ComponentActivity() {
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
         this.player = player
+        // Fast sync-frame snapping makes interactive seeking smooth and
+        // avoids heavy P/B-frame catchup stalls on large 4K/MKV streams.
+        player.setSeekParameters(SeekParameters(2_000_000L, 2_000_000L))
         lastPlayedUrl = src.url
         player.addAnalyticsListener(dropWatcher)
         // Battery saver on the device: video effects stay off for the session
@@ -21024,6 +21088,10 @@ class PlayerActivity : ComponentActivity() {
      *  extraction cannot replay the signed URL that just 404'd/428'd. The key
      *  matches DetailScreen.cacheKey. */
     private fun invalidateStreamCacheForRequest() {
+        runCatching {
+            com.hikari.app.net.StreamProbe.invalidateAll(sources.map { it.url })
+            com.hikari.app.cs3.PlayableResolver.clearCache()
+        }
         val mid = requestMediaId
         if (mid.isBlank()) return
         val pid = originProviderId
@@ -21044,7 +21112,11 @@ class PlayerActivity : ComponentActivity() {
         refreshAttempts++
         resetHeaderWalk()
         noSubsRetry = false
-        val failedName = sources.getOrNull(failedIndex)?.name.orEmpty()
+        val wasPickedByUser = pickedByUser
+        val failedSrc = sources.getOrNull(failedIndex)
+        val failedName = failedSrc?.name.orEmpty()
+        val prevUrls = sources.mapTo(HashSet()) { it.url }
+        invalidateStreamCacheForRequest()
         // Seek-aware recovery: a fresh link continues where the old one died,
         // not at 0:00. Capture the position before the player is replaced.
         val keepOnRecovery = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
@@ -21067,43 +21139,53 @@ class PlayerActivity : ComponentActivity() {
         // servers), so a held sweep must not be kept back by it.
         StreamsLive.releaseSweep(session)
         StreamsLive.requestRefresh(session)
+        val askedAt = System.currentTimeMillis()
         lifecycleScope.launch {
-            val deadline = System.currentTimeMillis() + REFRESH_WAIT_MS
+            val deadline = askedAt + minOf(REFRESH_WAIT_MS, 20_000L)
             while (System.currentTimeMillis() < deadline) {
                 delay(300)
-                val idx = freshIndex(failedName)
-                if (idx < 0) continue
-                // A tapped server that failed comes back ONLY as itself (a
-                // re-extracted signed link): sliding onto a different mirror
-                // here is the reported "it auto-played Reanime". Anything
-                // else stops on the error instead (see below).
-                if (!pickedByUser ||
-                    sources.getOrNull(idx)?.name.equals(failedName, ignoreCase = true)
-                ) {
-                    playSource(idx)
+                // Always prefer a genuinely NEW URL from the refresh wave matching
+                // the failed server; never abort at 300ms just because unrelated
+                // pre-existing rows sit in `sources`.
+                val newSame = if (failedName.isNotBlank()) {
+                    sources.indexOfFirst { s ->
+                        s.url.isNotBlank() &&
+                            s.url !in triedUrls &&
+                            s.url !in prevUrls &&
+                            s.name.equals(failedName, ignoreCase = true)
+                    }
+                } else -1
+                if (newSame >= 0) {
+                    playSource(newSame)
+                    pickedByUser = wasPickedByUser
                     return@launch
                 }
-                break
+                if (!wasPickedByUser) {
+                    val idx = freshIndex(failedName)
+                    if (idx >= 0) {
+                        playSource(idx)
+                        return@launch
+                    }
+                }
+                if (System.currentTimeMillis() - askedAt >= 1_500L &&
+                    StreamsLive.doneFlow(session).value
+                ) {
+                    break
+                }
             }
-            // Nothing new arrived — but the detail screen's own search may still
-            // be running: the cross pass and its background sweep keep finding
-            // servers for MINUTES after the first one lands (see
-            // ContentRepository's sweep), and every one of them is streamed into
-            // this player. Declaring failure here is what stopped the user on a
-            // server that was merely early ("it says the server is not
-            // responding and gives up while other servers were still being
-            // searched"). So when the search is not finished, wait for it with
-            // [awaitReplacementForStalledServer] — which starts the first
-            // replacement automatically and only reports failure once the
-            // search has genuinely ended. A TAPPED server never takes that
-            // automatic road: it stops on the error instead (see above).
-            // While the live search is still adding servers, wait for a
-            // replacement — including for a server the user tapped. Showing
-            // "Playback failed" here was the report of an error on screen while
-            // the server list was still growing from 16 to 55 servers.
-            if (liveSessionId != null && !liveSearchDone) {
-                awaitReplacementForStalledServer(sources.getOrNull(currentIndex))
-            } else if (pickedByUser) {
+            val nextIdx = nextUntriedIndex()
+            if (nextIdx >= 0) {
+                if (!wasPickedByUser || !shouldAskOnFailure()) {
+                    advanceToServer(nextIdx)
+                } else {
+                    promptServerFailed(
+                        nextIdx,
+                        originalError ?: I18n.t("That server failed. Pick another server."),
+                    )
+                }
+            } else if (liveSessionId != null && !liveSearchDone) {
+                awaitReplacementForStalledServer(failedSrc)
+            } else if (wasPickedByUser) {
                 showError(
                     originalError
                         ?: I18n.t("That server failed. Pick another server."),
@@ -22315,7 +22397,16 @@ private class RetryFriendlyLoadErrorPolicy :
     private val firstErrorAt = ConcurrentHashMap<Long, Long>()
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        if (isTerminal(loadErrorInfo.exception)) return C.TIME_UNSET
+        val ex = loadErrorInfo.exception
+        // Allow one quick retry on HTTP 404 to absorb transient CDN edge glitches
+        // during fast seeking before escalating to link refresh / server failover.
+        if (ex is HttpDataSource.InvalidResponseCodeException &&
+            ex.responseCode == 404 &&
+            loadErrorInfo.errorCount == 1
+        ) {
+            return 400L
+        }
+        if (isTerminal(ex)) return C.TIME_UNSET
         val now = android.os.SystemClock.elapsedRealtime()
         val startedAt = firstErrorAt.getOrPut(loadErrorInfo.loadEventInfo.loadTaskId) { now }
         if (now - startedAt > MAX_RETRY_WINDOW_MS) {

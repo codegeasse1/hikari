@@ -18,6 +18,7 @@ object StreamsLive {
     private val identities = ConcurrentHashMap<String, SessionIdentity>()
     private val dones = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val refreshes = ConcurrentHashMap<String, MutableStateFlow<Int>>()
+    private val refreshGenerations = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
 
     /** The video's background-sweep hold key, per session (see
      *  [ContentRepository.holdSweepFor]). */
@@ -133,9 +134,23 @@ object StreamsLive {
     fun refreshFlow(id: String): MutableStateFlow<Int> =
         refreshes.computeIfAbsent(id) { MutableStateFlow(0) }
 
+    fun refreshGeneration(id: String): Int =
+        refreshGenerations[id]?.get() ?: 0
+
     fun requestRefresh(id: String) {
+        dones[id]?.value = false
         val flow = refreshFlow(id)
         flow.value = flow.value + 1
+    }
+
+    /** Explicit server-page refresh: clears previously emitted server links so
+     *  the server page never keeps dead/expired rows, resets completion, bumps
+     *  the generation counter, and triggers a fresh live extraction. */
+    fun resetForRefresh(id: String) {
+        refreshGenerations.computeIfAbsent(id) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+        sessions[id]?.value = emptyList()
+        dones[id]?.value = false
+        requestRefresh(id)
     }
 
     private val originSettled = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
@@ -168,6 +183,7 @@ object StreamsLive {
         identities.remove(id)
         dones.remove(id)
         refreshes.remove(id)
+        refreshGenerations.remove(id)
         statuses.remove(id)
         originSettled.remove(id)
         sweepKeys.remove(id)
@@ -192,6 +208,7 @@ object StreamsLive {
         identities.remove(id)
         dones.remove(id)
         refreshes.remove(id)
+        refreshGenerations.remove(id)
         statuses.remove(id)
         originSettled.remove(id)
         sweepKeys.remove(id)

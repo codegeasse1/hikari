@@ -431,7 +431,8 @@ object ZangetsuRuntime {
                             val payload = deferred.await()
                             if (runCatching { !JSONObject(payload).optBoolean("ok", false) }.getOrDefault(false)) {
                                 val err = runCatching { JSONObject(payload).optString("error").take(150) }.getOrDefault("")
-                                Logs.log("Zangetsu", "$sourceId $fnName: $err")
+                                val optionalMissing = fnName == "popular" && err.startsWith("no such function")
+                                if (!optionalMissing) Logs.log("Zangetsu", "$sourceId $fnName: $err")
                             }
                             payload
                         }

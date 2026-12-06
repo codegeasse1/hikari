@@ -70,13 +70,18 @@ class ZangetsuProvider(override val config: ProviderConfig) : ContentProvider {
             catalogErrors.remove(config.id)
             return data
         }
-        // Fall back to the flattened popular list as one row.
-        val pop = ZangetsuRuntime.call(dir, sourceId, "popular", "[{}]", catalogBudget = true)
-        val pdata = dataOf(pop)
-        if (pdata is JSONArray && pdata.length() > 0) {
-            catalogErrors.remove(config.id)
-            val row = JSONObject().put("title", "Popular").put("items", pdata)
-            return JSONArray().put(row)
+        // Fall back to the flattened popular list only when the script actually defines it.
+        val hasPopular = runCatching {
+            File(dir, "provider.js").takeIf { it.isFile }?.readText()?.contains("popular") == true
+        }.getOrDefault(false)
+        if (hasPopular) {
+            val pop = ZangetsuRuntime.call(dir, sourceId, "popular", "[{}]", catalogBudget = true)
+            val pdata = dataOf(pop)
+            if (pdata is JSONArray && pdata.length() > 0) {
+                catalogErrors.remove(config.id)
+                val row = JSONObject().put("title", "Popular").put("items", pdata)
+                return JSONArray().put(row)
+            }
         }
         noteCatalogFailure(payload, "Catalogue")
         return null

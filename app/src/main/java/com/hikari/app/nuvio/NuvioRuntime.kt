@@ -33,14 +33,14 @@ import kotlin.coroutines.resume
 
 object NuvioRuntime {
 
-    private const val MAX_CONCURRENT = 12
+    private const val MAX_CONCURRENT = 20
     /** [MAX_CONCURRENT] with the performance booster on (Settings →
-     *  Performance): half as many engines at once, for a device that cannot
-     *  afford twelve QuickJS VMs while it also draws the UI. */
-    private const val PERF_CONCURRENT = 5
-    private const val TV_CONCURRENT = 4
-    private const val FETCH_TIMEOUT_MS = 60_000L
-    private const val CALL_TIMEOUT_MS = 60_000L
+     *  Performance): keeps plenty of engines flying in parallel while still
+     *  capping peak QuickJS memory. */
+    private const val PERF_CONCURRENT = 8
+    private const val TV_CONCURRENT = 5
+    private const val FETCH_TIMEOUT_MS = 20_000L
+    private const val CALL_TIMEOUT_MS = 35_000L
     private const val VALIDATE_TIMEOUT_MS = 20_000L
 
     private const val ENGINE_MEMORY_LIMIT = 256L * 1024 * 1024
@@ -207,8 +207,8 @@ object NuvioRuntime {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             // Every provider fetch in the whole app used to be submitted to a
             // fixed pool of FOUR threads and BLOCKED on, so only four nuvio
             // requests could ever be in flight —
@@ -222,10 +222,10 @@ object NuvioRuntime {
             // class (see [executeFetch]).
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 64
+                    maxRequests = 96
                     // The default of 5 per host throttles the many providers
                     // that hammer one API with a dozen parallel calls.
-                    maxRequestsPerHost = 12
+                    maxRequestsPerHost = 16
                 }
             )
             // Plain OkHttp, mirroring NuvioMobile's own httpRequestRaw: no

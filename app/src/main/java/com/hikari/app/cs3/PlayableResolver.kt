@@ -7,6 +7,9 @@ import com.hikari.app.net.Http
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -160,25 +163,47 @@ object YouTubePlayables {
 
 object PlayableResolver {
 
-    private const val MAX_ROWS = 6
+    private const val MAX_ROWS = 16
 
-    private const val PER_ROW_MS = 12_000L
+    private const val PER_ROW_MS = 10_000L
 
-    private const val BUDGET_MS = 20_000L
+    private const val BUDGET_MS = 16_000L
+
+    private const val RESOLVED_TTL_MS = 90_000L
 
     /** How many link rows may be resolved at once in the background. An addon
      *  answers with a handful, so this is generous; the cap is only there so a
      *  pathological list cannot fire hundreds of network walks at the phone. */
-    private const val BG_PARALLEL = 6
+    private const val BG_PARALLEL = 8
 
     private val resolvedOk = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** Successful generic extractions, so a page opened again (or warmed and
-     *  then tapped) does not re-walk the network. Keyed by page URL. */
+    private data class CachedResolution(val list: List<StreamSource>, val at: Long)
+
+    /** Short-lived generic extractions within a live search pass; invalidated
+     *  immediately on server refresh or link failure. */
     private val resolvedCache =
-        java.util.concurrent.ConcurrentHashMap<String, List<StreamSource>>()
+        java.util.concurrent.ConcurrentHashMap<String, CachedResolution>()
+
+    fun invalidate(url: String) {
+        if (url.isBlank()) return
+        resolvedCache.remove(url)
+        val key = "ext:" + url.trim().lowercase()
+        resolvedOk.remove(key)
+        claimed.remove(key)
+    }
+
+    fun invalidateAll(urls: Iterable<String>) {
+        for (u in urls) invalidate(u)
+    }
+
+    fun clearCache() {
+        resolvedCache.clear()
+        resolvedOk.clear()
+        claimed.clear()
+    }
 
     private val MEDIA_CAPTURE = Regex(
         """(?i)(\.m3u8|\.mpd|master\.txt|\.mp4)(\?|#|$)"""
@@ -286,44 +311,49 @@ object PlayableResolver {
             Logs.log("PlayableResolver", "No link rows found, returning original")
             return sources
         }
-        val deadline = System.currentTimeMillis() + BUDGET_MS
-        val out = ArrayList<StreamSource>(sources.size)
-        var tried = 0
-        for (s in sources) {
-            if (!isLinkRow(s)) {
-                Logs.log("PlayableResolver", "Skipping non-link row: ${s.name.take(30)}")
-                out += s
-                continue
-            }
-            // Not an embed page: it is a direct/CDN URL the player's own probe
-            // handles. Do not spend a resolution slot on it.
-            if (s.ytId == null && !s.externalUrl && !looksEmbedish(s.url)) {
-                Logs.log("PlayableResolver", "Not embedish: ${s.url.take(80)}")
-                out += s
-                continue
-            }
-            if (tried >= MAX_ROWS || System.currentTimeMillis() >= deadline) {
-                Logs.log("PlayableResolver", "Budget exceeded, skipping rest")
-                out += s
-                continue
-            }
-            tried++
-            Logs.log("PlayableResolver", "Resolving: ${s.name.take(30)} url=${s.url.take(80)}")
-            val resolved = withTimeoutOrNull(PER_ROW_MS) { resolveOne(s) }.orEmpty()
-            if (resolved.isEmpty()) {
-                Logs.log("PlayableResolver", "No resolved sources")
-                out += s
-                continue
-            }
-            resolvedOk.add(linkKey(s))
-            Logs.log(
-                "Search",
-                "\"${s.name}\" → ${resolved.size} playable source(s) " +
-                    "(resolved from a ${if (s.ytId != null) "YouTube" else "external"} link)",
-            )
-            out += relabel(s, resolved)
+        val toResolveIndices = ArrayList<Int>(sources.size)
+        for ((i, s) in sources.withIndex()) {
+            if (!isLinkRow(s)) continue
+            if (s.ytId == null && !s.externalUrl && !looksEmbedish(s.url)) continue
+            if (toResolveIndices.size >= MAX_ROWS) break
+            toResolveIndices.add(i)
         }
-        Logs.log("PlayableResolver", "Returning ${out.size} sources (${tried} resolved)")
+        if (toResolveIndices.isEmpty()) return sources
+
+        val resolvedMap = java.util.concurrent.ConcurrentHashMap<Int, List<StreamSource>>()
+        val sem = Semaphore(BG_PARALLEL)
+        withTimeoutOrNull(BUDGET_MS) {
+            coroutineScope {
+                toResolveIndices.map { idx ->
+                    async {
+                        val s = sources[idx]
+                        sem.withPermit {
+                            Logs.log("PlayableResolver", "Resolving: ${s.name.take(30)} url=${s.url.take(80)}")
+                            val found = runCatching {
+                                withTimeoutOrNull(PER_ROW_MS) { resolveOne(s) }
+                            }.getOrNull().orEmpty()
+                            if (found.isNotEmpty()) {
+                                resolvedOk.add(linkKey(s))
+                                Logs.log(
+                                    "Search",
+                                    "\"${s.name}\" → ${found.size} playable source(s) " +
+                                        "(resolved from a ${if (s.ytId != null) "YouTube" else "external"} link)",
+                                )
+                                resolvedMap[idx] = relabel(s, found)
+                            } else {
+                                Logs.log("PlayableResolver", "No resolved sources for ${s.name.take(30)}")
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        val out = ArrayList<StreamSource>(sources.size)
+        for ((idx, s) in sources.withIndex()) {
+            val rep = resolvedMap[idx]
+            if (rep != null) out += rep else out += s
+        }
+        Logs.log("PlayableResolver", "Returning ${out.size} sources (${resolvedMap.size}/${toResolveIndices.size} resolved)")
         return out
     }
 
@@ -333,14 +363,17 @@ object PlayableResolver {
         // Unmarked rows are only walked when the URL really looks like a player
         // page; a bare CDN/file endpoint is left to the player's own probe.
         if (!s.externalUrl && !looksEmbedish(s.url)) return emptyList()
-        resolvedCache[s.url]?.let { return it }
+        resolvedCache[s.url]?.let { entry ->
+            if (System.currentTimeMillis() - entry.at < RESOLVED_TTL_MS) return entry.list
+            resolvedCache.remove(s.url)
+        }
         if (!looksLikeHtmlPage(s.url, s.headers)) return emptyList()
         val referer = s.headers.entries
             .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
         var found = FallbackResolver.resolveEmbedUrl(s.url, referer = referer)
         if (found.isEmpty()) found = webViewFallback(s)
         if (found.isNotEmpty()) {
-            resolvedCache[s.url] = found
+            resolvedCache[s.url] = CachedResolution(found, System.currentTimeMillis())
             com.hikari.app.data.Logs.log(
                 "Search",
                 "universal extractor: \"${s.name}\" ${s.url.take(80)} → ${found.size} source(s)",
