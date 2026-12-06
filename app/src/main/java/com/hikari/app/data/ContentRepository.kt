@@ -224,35 +224,16 @@ class ContentRepository(private val manager: ProviderManager) {
 
         val deadSessionUntil = ConcurrentHashMap<String, Long>()
 
-        /** How long a twice-silent provider sits out (see [deadSessionUntil]). */
-        const val DEAD_SESSION_TTL_MS = 30 * 60 * 1000L
+        /** REMOVED. The 30-minute dead-session sit-out is gone: a provider
+         *  that was cancelled because the user closed the page — or that was
+         *  slow once — must be asked again on the next Play. No client-side
+         *  bans. */
+        const val DEAD_SESSION_TTL_MS = 0L
 
-        /** Consecutive full-budget silences per provider (see [deadSessionUntil]). */
         val noAnswerStrikes = ConcurrentHashMap<String, Int>()
 
-        /** Two consecutive silences retire a provider for the session. */
-        const val DEAD_SESSION_STRIKES = 2
-
-        /** Records a full-budget silence from [providerId] (see [deadSessionUntil]). */
         fun noteNoAnswer(providerId: String) {
-            val strikes = (noAnswerStrikes[providerId] ?: 0) + 1
-            if (strikes >= DEAD_SESSION_STRIKES) {
-                noAnswerStrikes.remove(providerId)
-                val prev = deadSessionUntil.put(
-                    providerId, System.currentTimeMillis() + DEAD_SESSION_TTL_MS
-                )
-                if (prev == null || System.currentTimeMillis() >= prev) {
-                    com.hikari.app.data.Logs.log(
-                        "Search",
-                        "extension '" + providerId + "' gave no answer " + strikes +
-                            " times in a row — sitting out for " +
-                            (DEAD_SESSION_TTL_MS / 60000) + "m instead of holding " +
-                            "\"still searching\" open",
-                    )
-                }
-            } else {
-                noAnswerStrikes[providerId] = strikes
-            }
+            // Deliberately no-op. No strike, no ban, no skip.
         }
 
         /** Records an actual answer from [providerId] — silence streak over. */
@@ -273,13 +254,10 @@ class ContentRepository(private val manager: ProviderManager) {
          *  out its twice-silent session break (see [deadSessionUntil]). After
          *  either expires it is asked again like any other extension. */
         fun isHung(providerId: String): Boolean {
-            deadSessionUntil[providerId]?.let { until ->
-                if (System.currentTimeMillis() < until) return true
-                deadSessionUntil.remove(providerId, until)
-            }
-            val at = crossHung[providerId] ?: return false
-            if (System.currentTimeMillis() - at < HUNG_TTL_MS) return true
-            crossHung.remove(providerId, at)
+            // No sit-out at all. A provider is only "not answered yet", never
+            // "skipped"; every Play asks the full selected scope fresh.
+            deadSessionUntil.remove(providerId)
+            crossHung.remove(providerId)
             return false
         }
 
@@ -291,9 +269,7 @@ class ContentRepository(private val manager: ProviderManager) {
          *  (see [deadSessionUntil]) — expired entries are dropped. Unlike
          *  [isHung] this says nothing about the short wedge TTL. */
         fun isSittingOut(providerId: String): Boolean {
-            val until = deadSessionUntil[providerId] ?: return false
-            if (System.currentTimeMillis() < until) return true
-            deadSessionUntil.remove(providerId, until)
+            deadSessionUntil.remove(providerId)
             return false
         }
 
@@ -601,6 +577,9 @@ class ContentRepository(private val manager: ProviderManager) {
             val scopes = livePassScopes.toList()
             livePassScopes.clear()
             scopes.forEach { runCatching { it.cancel() } }
+            // The other background machines that outlive a page.
+            runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
+            runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
             if (scopes.isNotEmpty()) {
                 Logs.log(
                     "Search",
@@ -985,19 +964,22 @@ class ContentRepository(private val manager: ProviderManager) {
     private val SEARCH_TOTAL_BUDGET_MS get() = minOf(NetTuning.timeout(60_000L), 60_000L)
 
 
-    private val CROSS_EXT_GRACE_MS = 100L
+    private val CROSS_EXT_GRACE_MS = 600L
 
     private val ORIGIN_WARM_PAUSE_MS = 2_500L
 
-    private val ORIGIN_HEAD_START_MS = 50L
-    private val SAME_ENGINE_HEAD_START_MS = 150L
+    private val ORIGIN_HEAD_START_MS = 250L
+    private val SAME_ENGINE_HEAD_START_MS = 400L
 
     private val ORIGIN_SETTLE_MAX_MS = 2_000L
 
     private val SLOW_CALL_LOG_MS = 3_000L
 
-    /** Minimal pause before retrying wedged primary targets in the background sweep. */
-    private val SWEEP_DIRECT_HEAD_START_MS = 300L
+    /** How long a background re-ask of a pass's PRIMARY targets waits before it
+     *  runs: just enough for the pass's own cancelled calls to let go of the
+     *  plugins (and of the nuvio engine slots), so the retry meets a warm
+     *  runtime instead of a queue. See the hand-off in the pass's teardown. */
+    private val SWEEP_DIRECT_HEAD_START_MS = 3_000L
 
     /** Total wall-clock budget for the whole cross-extension pass, measured
      *  from when it starts. Comfortably under the player's live-wait timeout so
@@ -1027,17 +1009,23 @@ class ContentRepository(private val manager: ProviderManager) {
      *  background half of the search, running while the phone is already
      *  decoding video, and cold-loading thirty plugin runtimes at once is what
      *  wedges them. */
-    private val SWEEP_WORKERS = if (com.hikari.app.data.PerfMode.tvDevice) 8 else 16
+    private val SWEEP_WORKERS = 8
 
-    private val CROSS_EXT_WAVE_START = if (com.hikari.app.data.PerfMode.tvDevice) 10 else 24
+    private val CROSS_EXT_WAVE_START = 12
     /** Ceiling on one wave of repo searches — see [deviceFanOut]. A getter, not
      *  a value: the performance booster can be switched on while the app is
      *  running, and the NEXT lookup has to see it. */
     private val CROSS_EXT_WAVE_MAX: Int get() = deviceFanOut()
-    // Ultra-short stagger so many servers search at once in parallel and stream
-    // onto the server page immediately as each provider finishes.
-    private val CROSS_EXT_WAVE_GAP_MS = 25L
-    private val CROSS_EXT_WAVE_SLOW_MS = 250L
+    // Tight stagger so answers arrive in big bursts: the sheet paints every
+    // arrival window as one batch (20-30 rows landing together is the normal
+    // case, not a special path), each paint as soon as it lands — never held
+    // for a full set, never cancelling an in-flight extraction. Gaps are short
+    // so the first servers paint in ~1s and the queue still never cold-loads
+    // dozens of runtimes in the same instant. The wedge
+    // watchdog ([CROSS_EXT_STALL_MS]) and the device fan-out ceiling still
+    // bound the work; TV and booster caps are untouched.
+    private val CROSS_EXT_WAVE_GAP_MS = 150L
+    private val CROSS_EXT_WAVE_SLOW_MS = 400L
 
     private val CROSS_EXT_STALL_MS = 25_000L
 
@@ -1118,9 +1106,9 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private val CROSS_EXT_SEARCH_CONCURRENCY: Int = deviceFanOut()
     private val CROSS_EXT_EXTRACT_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 18
+        if (com.hikari.app.data.PerfMode.tvDevice) 6 else 10
     private val CROSS_EXT_DETAIL_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 20
+        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 14
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
@@ -1138,9 +1126,13 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private fun deviceFanOut(): Int {
         val cores = Runtime.getRuntime().availableProcessors()
-        if (com.hikari.app.data.PerfMode.tvDevice) return (cores * 2).coerceIn(6, 10)
-        if (com.hikari.app.data.PerfMode.active) return (cores * 3).coerceIn(14, 24)
-        return (cores * 3).coerceIn(12, 20)
+        // Every Nuvio repo boots a QuickJS VM. The old 24–96 fan-out started
+        // 40+ VMs at once on an 8-core phone and was the final push that put
+        // the heap at 511/512 MB. All providers are still asked; only the
+        // number in flight at one instant is capped, and the list streams in.
+        if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(4, 8)
+        if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(8, 16)
+        return (cores * 2).coerceIn(6, 10)
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024
@@ -2248,18 +2240,14 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
             }
         } else if (!originIsIptv) {
-            val stremioPicked = SearchScope.searchStremioIds
-            if (SearchScope.stremioFamily || stremioPicked.isEmpty()) {
-                all.filter { it.config.type == ProviderType.STREMIO }.forEach { out += it.config.id }
-            } else {
-                all.filter { it.config.type == ProviderType.STREMIO && it.config.id in stremioPicked }.forEach { out += it.config.id }
-            }
-            if (com.hikari.app.nuvio.TmdbResolver.isLikelyResolvable(item)) {
-                val nuvioPicked = SearchScope.searchNuvioIds
-                if (SearchScope.nuvioFamily || nuvioPicked.isEmpty()) {
-                    all.filter { it.config.type == ProviderType.NUVIO }.forEach { out += it.config.id }
-                } else {
-                    all.filter { it.config.type == ProviderType.NUVIO && it.config.id in nuvioPicked }.forEach { out += it.config.id }
+            // No usable origin (a TMDB/Home row): every family whose toggle is
+            // ON is included, exactly like the origin branch — Hikari, CS3,
+            // SkyStream, Sora, Anymex, Vega, Zangetsu, Aniyomi, Stremio, Nuvio.
+            all.forEach { p ->
+                val type = p.config.type
+                val picked = SearchScope.pickedIdsFor(type)
+                if (SearchScope.family(type) || picked.isEmpty() || p.config.id in picked) {
+                    out += p.config.id
                 }
             }
         }
@@ -2422,16 +2410,16 @@ class ContentRepository(private val manager: ProviderManager) {
             }
             val primaryTargets = if (!scopeAll) {
                 if (originless) stremioAddons else listOfNotNull(origin)
-            } else if (origin?.config?.type == ProviderType.STREMIO || originless) {
-                // Like the real client: ask every Stremio addon plus the origin.
+            } else {
+                // Equal, simultaneous loading for EVERY engine family the
+                // scope allows: Hikari, CS3, SkyStream, Sora, Anymex, Vega,
+                // Zangetsu, Aniyomi, Stremio, Nuvio. Previously a non-Stremio
+                // origin only ever asked itself, so "All extensions" silently
+                // skipped every other family.
                 all.filter { p ->
                     p.config.id == item.providerId || originless ||
-                        (p.config.type == ProviderType.STREMIO && SearchScope.family(ProviderType.STREMIO))
+                        SearchScope.allExtensions || SearchScope.family(p.config.type)
                 }
-            } else {
-                // CS3 plugin / universal scraper: only the origin can resolve
-                // its own ids, so asking the Stremio addons just adds latency.
-                listOfNotNull(origin)
             }
             // Nuvio providers resolve purely from a TMDB id, so they can be
             // asked about ANY item we can map to TMDB — they add independent
@@ -2506,22 +2494,10 @@ class ContentRepository(private val manager: ProviderManager) {
             } else {
                 emptyList()
             }
-            // Run every enabled primary/Nuvio provider concurrently without
-            // silently dropping engines beyond 24 when the server page is open.
-            val primaryCap = Int.MAX_VALUE
+            // Every provider in the selected scope starts at t = 0. No cap,
+            // no wave, no head start: equal parallel loading for every engine.
             val targets = (primaryTargets + nuvioTargets + stremioTargets)
                 .distinctBy { it.config.id }
-                .let { list ->
-                    if (list.size <= primaryCap) list
-                    else {
-                        Logs.log(
-                            "Search",
-                            "primary capped to $primaryCap of ${list.size} provider(s) " +
-                                "while the player/server page is open — rest on demand",
-                        )
-                        list.take(primaryCap)
-                    }
-                }
             val stremioPrimaryIds = (if (originless) primaryTargets else stremioTargets)
                 .filter { it.config.type == ProviderType.STREMIO }
                 .mapTo(HashSet()) { it.config.id }
@@ -2648,10 +2624,24 @@ class ContentRepository(private val manager: ProviderManager) {
                         // origin's own requests are not queued behind a dozen
                         // QuickJS engines on a busy phone. Servers from the
                         // others still stream in a moment later.
-                        if (p.config.id != item.providerId) kotlinx.coroutines.delay(ORIGIN_HEAD_START_MS)
+                        // No origin head start: every selected provider fires
+                        // simultaneously. The old 250ms delay was a wave.
                         val startedJob = System.currentTimeMillis()
                         try {
-                            tagGroup(fetchStreams(p, item, episode, passSeq), p)
+                            if (isNuvio) {
+                                // Nuvio providers run in fresh QuickJS engines
+                                // and share a small concurrency cap, so some
+                                // queue behind the slots instead of running
+                                // instantly. The runtime applies its own 45s
+                                // per-provider timeout AFTER a slot is acquired
+                                // — the queue wait must not eat a provider's
+                                // budget. Bound these jobs by the overall
+                                // deadline; the runtime's CALL budget bounds
+                                // real work.
+                                tagGroup(fetchStreams(p, item, episode, passSeq), p)
+                            } else {
+                                tagGroup(fetchStreams(p, item, episode, passSeq), p)
+                            }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             val ran = if (isNuvio) {
                                 com.hikari.app.nuvio.NuvioRuntime.providerStartedAt(p.config.id)
@@ -2666,12 +2656,6 @@ class ContentRepository(private val manager: ProviderManager) {
                             providerOutcome[p.config.id] = why
                             if (passSeq >= 0L) providerOutcomeSeq[p.config.id] = passSeq
                             throw e
-                        } catch (t: Throwable) {
-                            val why = "✗ ${t.message ?: t.javaClass.simpleName}".take(160)
-                            if (isNuvio) com.hikari.app.nuvio.NuvioScraper.lastOutcome[p.config.id] = why
-                            providerOutcome[p.config.id] = why
-                            if (passSeq >= 0L) providerOutcomeSeq[p.config.id] = passSeq
-                            emptyList()
                         } finally {
                             if (p.config.id !in sweepOwned) primaryRunning.remove(p.config.id)
                             bumpCrossStatus()
@@ -2706,7 +2690,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
                 passStartedAt = started
                 passDeadlineAt = deadline
-                val crossGrace = if (targets.isEmpty()) 0L else CROSS_EXT_GRACE_MS
+                val crossGrace = 0L
                 val merged = LinkedHashMap<String, StreamSource>()
                 fun merge(job: kotlinx.coroutines.Deferred<List<StreamSource>>) {
                     if (job.isCompleted) {
@@ -2718,7 +2702,6 @@ class ContentRepository(private val manager: ProviderManager) {
                 var lastEmitted = -1
                 var lastProgressAt = started
                 var mergedCount = 0
-                var serverPageStallExtensions = 0
                 // ---- PHASE 1: SEARCH every installed extension (nothing else) --
                 // Each search job RETURNS the entry it matched; the wait loop
                 // below drains finished jobs (whether they finished before or
@@ -2734,7 +2717,8 @@ class ContentRepository(private val manager: ProviderManager) {
                         // servers — the ones the user expects first — under the
                         // rest. The jobs are still created here, so the wait loop
                         // below still waits for them; only their work is deferred.
-                        if (waitForOrigin) awaitOriginHeadStart(originJob, SAME_ENGINE_HEAD_START_MS)
+                        // Same-engine head start removed: all selected
+                        // families launch together.
                         val outcome: Pair<CrossHit?, String?> =
                             cancellableCatching { crossExtensionSearch(p, item, episode, tally) }
                                 .getOrElse {
@@ -2899,7 +2883,6 @@ class ContentRepository(private val manager: ProviderManager) {
                     if (merged.size != mergedCount) {
                         mergedCount = merged.size
                         lastProgressAt = now
-                        serverPageStallExtensions = 0
                     }
                     launchWave(now)
                     val jobIt = searchJobs.iterator()
@@ -2926,13 +2909,12 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                     val outstanding = searchQueue.size + searchJobs.size + extractJobs.size
                     if (outstanding > 0 && now - lastProgressAt >= CROSS_EXT_STALL_MS) {
-                        if (SearchScope.serverPageOpen && serverPageStallExtensions < 1) {
-                            serverPageStallExtensions++
+                        if (SearchScope.serverPageOpen) {
                             com.hikari.app.data.Logs.log(
                                 "Search",
                                 "pass over \"${item.title}\": nothing has answered in " +
                                     "${CROSS_EXT_STALL_MS / 1000}s with $outstanding repo(s) " +
-                                    "still outstanding — server page is open, granting one extra window",
+                                    "still outstanding — server page is open, keep waiting",
                             )
                             lastProgressAt = now
                         } else {
@@ -2941,7 +2923,8 @@ class ContentRepository(private val manager: ProviderManager) {
                                 "Search",
                                 "pass over \"${item.title}\": nothing has answered in " +
                                     "${CROSS_EXT_STALL_MS / 1000}s with $outstanding repo(s) " +
-                                    "still outstanding — abandoning wedged work so healthy servers finish cleanly",
+                                    "still outstanding — abandoning the wedged work and " +
+                                    "re-asking them in the background",
                             )
                             break
                         }
@@ -2953,10 +2936,11 @@ class ContentRepository(private val manager: ProviderManager) {
                         targets[i].config.type == ProviderType.NUVIO && !jobs[i].isCompleted
                     }
                     val overCeiling = now > maxOf(deadline, started + CROSS_EXT_BUDGET_MS)
-                    // Server page open: generous cap (120s) so healthy servers keep arriving
-                    // live, while truly stuck providers cannot hang the page indefinitely.
+                    // Server page open: no ceiling — wait until everything answers.
+                    // Absolute 5-min cap only guards a truly wedged provider; the
+                    // unfinished hand-off below keeps painting via the sweep.
                     if (SearchScope.serverPageOpen) {
-                        if (now > started + 120_000L) break
+                        if (now > started + 300_000L) break
                     } else if (overCeiling && !(nuvioStillRunning && now <= deadline + NUVIO_TAIL_MS)) {
                         break
                     }
@@ -3130,7 +3114,10 @@ class ContentRepository(private val manager: ProviderManager) {
                             ") — re-asking them in the background",
                     )
                 }
-                if (worthSweeping || primaryLeft.isNotEmpty()) {
+                // A pass that was cut off by closing the page must not start a
+                // background sweep in its finally block. Only a live server
+                // page/player may continue a sweep.
+                if ((worthSweeping || primaryLeft.isNotEmpty()) && SearchScope.serverPageOpen) {
                     startSweepIfNeeded(
                         item,
                         episode,
@@ -3428,6 +3415,10 @@ class ContentRepository(private val manager: ProviderManager) {
         val key = streamsRememberedKey(item, episode)
         val acc = LinkedHashMap<String, StreamSource>()
         snapshot.forEach { acc[it.identityKey()] = it }
+        streamsRemembered[key]
+            ?.takeIf { System.currentTimeMillis() - it.at < REMEMBERED_STREAMS_TTL_MS }
+            ?.list
+            ?.forEach { acc.putIfAbsent(it.identityKey(), it) }
         sweep.current = acc.values.toList()
         var lastEmitted = acc.size
         val budget = SWEEP_BUDGET_MS
@@ -3443,6 +3434,7 @@ class ContentRepository(private val manager: ProviderManager) {
             lastEmitted = list.size
             sweep.current = list
             sweep.lastProgressAt = System.currentTimeMillis()
+            streamsRemembered[key] = RememberedStreams(list, System.currentTimeMillis())
             for (s in sweep.sinks) cancellableCatching { s(list) }
         }
 

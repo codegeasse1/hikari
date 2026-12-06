@@ -40,6 +40,18 @@ object StreamProbe {
      *  instead of handing ExoPlayer a host we already know refuses us. */
     private val challengeHosts = ConcurrentHashMap.newKeySet<String>()
 
+    /** Hard stop when the server page/player closes: cancel every in-flight
+     *  probe call and release waiters. Nothing may keep probing behind a
+     *  closed page. */
+    fun cancelAll() {
+        activeCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
+        callsByUrl.values.forEach { set -> set.toList().forEach { runCatching { it.cancel() } } }
+        callsByUrl.clear()
+        inflight.values.toList().forEach { runCatching { it.complete(null) } }
+        inflight.clear()
+    }
+
     /** True when a probe has already reached [url] and been told it is dead. */
     fun knownBad(url: String): Boolean = url.isNotBlank() && url in badUrls
 
@@ -194,23 +206,15 @@ object StreamProbe {
      *  asks the provider/extractor for a fresh signed URL rather than replaying
      *  the same dead resolution. */
     fun invalidate(url: String) {
-        if (url.isBlank()) return
         cache.remove(url)
         cacheAt.remove(url)
         badUrls.remove(url)
     }
 
-    /** Drop multiple stale resolutions at once (used on server list refresh so
-     *  re-extracted servers never inherit dead cached wrapper targets). */
+    /** Drop multiple stale resolutions at once. Kept for the player, which
+     *  re-extracts every server on link refresh (see [invalidate]). */
     fun invalidateAll(urls: Iterable<String>) {
-        var dirty = false
-        for (u in urls) {
-            if (u.isBlank()) continue
-            if (cache.remove(u) != null) dirty = true
-            cacheAt.remove(u)
-            badUrls.remove(u)
-        }
-        if (dirty) runCatching { persist() }
+        for (u in urls) invalidate(u)
     }
 
     /** Resolves [url] to its playable form, or null when nothing was found (or
@@ -230,7 +234,8 @@ object StreamProbe {
             // (the caller just gets null → "Playback failed"). The walk below
             // already detects a real challenge for itself and records it, so
             // nothing is lost by trying.
-            cached(url)?.let { return@withContext it }
+            ensureLoaded()
+            cache[url]?.let { return@withContext it }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
@@ -427,22 +432,21 @@ object StreamProbe {
                 return Resolved(url, null)
             }
             val body = r.body ?: return null
-            // octet-stream is usually a file download (R2/CDN MKV/MP4 or archive):
-            // sniff 8KB of raw bytes so we can distinguish real media containers
-            // from zip/html without loading large bodies.
+            // octet-stream is usually a file download (R2 dead-ends in the OOM
+            // log): sniff 8KB for ftyp only, never the full head.
             val sniffLen = if ("octet-stream" in ct) OCTET_SNIFF_BYTES else HEAD_BYTES
-            val rawBuf = ByteArray(sniffLen)
-            var rawRead = 0
             val head: String = try {
+                val buf = ByteArray(sniffLen)
                 val input = body.byteStream()
-                while (rawRead < rawBuf.size) {
+                var read = 0
+                while (read < buf.size) {
                     if (System.currentTimeMillis() > deadline) break
-                    val n = input.read(rawBuf, rawRead, rawBuf.size - rawRead)
+                    val n = input.read(buf, read, buf.size - read)
                     if (n < 0) break
-                    rawRead += n
+                    read += n
                 }
                 // ISO-8859-1 keeps the raw bytes, so the sniff stays exact.
-                String(rawBuf, 0, rawRead, Charsets.ISO_8859_1)
+                String(buf, 0, read, Charsets.ISO_8859_1)
             } catch (t: Throwable) {
                 return null
             }
@@ -462,7 +466,7 @@ object StreamProbe {
                 return Resolved(url, MimeTypes.APPLICATION_MPD)
             }
             if (ct.startsWith("video/") || ct.startsWith("audio/") ||
-                looksLikeMediaBytes(rawBuf, rawRead, r, ct, trimmed)
+                trimmed.startsWith("ftyp") || trimmed.startsWith("\u0000\u0000\u0000\u0018ftyp")
             ) {
                 return Resolved(url, null)
             }
@@ -548,69 +552,5 @@ object StreamProbe {
             if (score >= 40) scored.putIfAbsent(u, score)
         }
         return scored.entries.sortedByDescending { it.value }.take(CANDIDATE_MAX).map { it.key }
-    }
-
-    /** True when the sniffed response headers or initial bytes identify a direct
-     *  audio/video container (MP4, MKV/WebM, AVI, FLV, Ogg, MPEG-TS) or a binary
-     *  `octet-stream` media payload (e.g., Cloudflare R2 direct downloads), while
-     *  excluding HTML, JSON, XML, PDF, and archive downloads. */
-    private fun looksLikeMediaBytes(
-        buf: ByteArray,
-        read: Int,
-        r: okhttp3.Response,
-        ct: String,
-        trimmed: String,
-    ): Boolean {
-        if (read >= 8 && buf[4] == 0x66.toByte() && buf[5] == 0x74.toByte() &&
-            buf[6] == 0x79.toByte() && buf[7] == 0x70.toByte()
-        ) return true
-        if (trimmed.startsWith("ftyp")) return true
-        // Matroska (.mkv) / WebM (.webm) EBML header: 1A 45 DF A3
-        if (read >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() &&
-            buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
-        ) return true
-        // AVI: RIFF....AVI
-        if (read >= 11 && buf[0] == 0x52.toByte() && buf[1] == 0x49.toByte() &&
-            buf[2] == 0x46.toByte() && buf[3] == 0x46.toByte() &&
-            buf[8] == 0x41.toByte() && buf[9] == 0x56.toByte() && buf[10] == 0x49.toByte()
-        ) return true
-        // FLV
-        if (read >= 4 && buf[0] == 0x46.toByte() && buf[1] == 0x4C.toByte() &&
-            buf[2] == 0x56.toByte() && buf[3] == 0x01.toByte()
-        ) return true
-        // Ogg
-        if (read >= 4 && buf[0] == 0x4F.toByte() && buf[1] == 0x67.toByte() &&
-            buf[2] == 0x67.toByte() && buf[3] == 0x53.toByte()
-        ) return true
-        // MPEG-TS packet sync (0x47 every 188 bytes)
-        if (read >= 189 && buf[0] == 0x47.toByte() && buf[188] == 0x47.toByte()) return true
-
-        // Reject archives / documents / markup before inspecting generic binary headers.
-        val isZip = read >= 2 && buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte()
-        val isRar = read >= 4 && buf[0] == 0x52.toByte() && buf[1] == 0x61.toByte() &&
-            buf[2] == 0x72.toByte() && buf[3] == 0x21.toByte()
-        val is7z = read >= 2 && buf[0] == 0x37.toByte() && buf[1] == 0x7A.toByte()
-        if (isZip || isRar || is7z) return false
-        val lowTrim = trimmed.take(32).lowercase()
-        if (lowTrim.startsWith("<") || lowTrim.startsWith("{") ||
-            lowTrim.startsWith("[") || lowTrim.startsWith("%pdf")
-        ) return false
-
-        val disp = (r.headers["Content-Disposition"] ?: "").lowercase()
-        if (disp.contains(".mkv") || disp.contains(".mp4") || disp.contains(".webm") ||
-            disp.contains(".mov") || disp.contains(".m4v") || disp.contains(".avi") ||
-            disp.contains(".flv") || disp.contains(".ts") || disp.contains(".m4a")
-        ) return true
-
-        if ("octet-stream" in ct || ct.isBlank()) {
-            val contentLen = r.headers["Content-Length"]?.toLongOrNull() ?: -1L
-            val rangeTotal = r.headers["Content-Range"]
-                ?.substringAfter('/', "")
-                ?.trim()
-                ?.toLongOrNull() ?: -1L
-            val knownTotal = maxOf(contentLen, rangeTotal)
-            if (knownTotal >= 256L * 1024L) return true
-        }
-        return false
     }
 }

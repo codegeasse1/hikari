@@ -1550,21 +1550,24 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         originOnly: Boolean = false,
     ): StreamLookup {
         val key = cacheKey(item, ep, originOnly)
-        // Server-page lookups (`force = true` or `!originOnly`) always fetch
-        // fresh live links from providers and never paint or fall back to stale
-        // cached server lists.
-        val cached = if (force || !originOnly) {
-            StreamCache.invalidate(key)
-            null
-        } else {
-            StreamCache.get(key)
-        }
+        val cached = StreamCache.get(key)
         if (cached != null) {
             val fresh = System.currentTimeMillis() - cached.at < STREAM_CACHE_TTL_MS
-            if (fresh && cached.list.isNotEmpty()) {
+            if (!force && fresh && cached.list.isNotEmpty()) {
+                // Expired signed links are not servers: an entry whose
+                // computable-expiry links have all lapsed falls through to
+                // a real extraction. (Opaque path-token links with no
+                // computable expiry are handled at playback — a 404 there
+                // re-extracts instead of replaying.)
                 val scoped = repo.filterToScope(item, cached.list)
                     .filterNot { com.hikari.app.data.ContentRepository.signedExpired(it) }
-                if (scoped.isNotEmpty()) {
+                if (scoped.isEmpty()) {
+                    com.hikari.app.data.Logs.log(
+                        "Search",
+                        "cache hit \"${item.title}\" (fresh) → ${cached.list.size} servers, " +
+                            "none usable (out of scope or expired signed links) — re-extracting",
+                    )
+                } else {
                     com.hikari.app.data.Logs.log(
                         "Search",
                         "cache hit \"${item.title}\" (fresh) → ${scoped.size} servers",
@@ -1572,6 +1575,29 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     _liveStreams.value = scoped
                     return StreamLookup(scoped, complete = true)
                 }
+            }
+            com.hikari.app.data.Logs.log(
+                "Search",
+                "cache " + (if (force) "forced" else if (cached.list.isEmpty()) "empty" else "stale") +
+                    " \"${item.title}\" — re-extracting",
+            )
+            if (cached.list.isNotEmpty()) {
+                // Interim paint while the fresh pass runs: live links only.
+                // Expired signed ones 404 on tap, so they stay out even here.
+                val live = cached.list.filterNot { com.hikari.app.data.ContentRepository.signedExpired(it) }
+                if (live.isNotEmpty()) onProgress?.invoke(live)
+            }
+        }
+        if (!force) {
+            val recent = repo.recentlyFoundStreams(item, ep)
+            if (recent.isNotEmpty()) {
+                com.hikari.app.data.Logs.log(
+                    "Search",
+                    "recent \"${item.title}\" → ${recent.size} server(s) that worked before, " +
+                        "starting on them while the fresh pass runs",
+                )
+                _liveStreams.value = recent
+                onProgress?.invoke(recent)
             }
         }
         val feed: (suspend (List<StreamSource>) -> Unit) = { partial ->
@@ -2164,6 +2190,26 @@ fun DetailScreen(
         if (epsNewestFirst) shownEps.asReversed() else shownEps
     }
     val app = context.applicationContext as HikariApp
+    // Warm the family this title belongs to while the user is still on the
+    // detail page. By the time Play/server page opens, the engines already
+    // exist, so every selected provider can be queried at t = 0. This is the
+    // "already warm, instant" half of the server loading fix.
+    LaunchedEffect(providerId, type) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val mgr = app.providers
+                val originType = mgr.byId(providerId)?.config?.type ?: type
+                val ids = mgr.configs()
+                    .filter { c ->
+                        c.enabled && (c.type == originType ||
+                            com.hikari.app.data.SearchScope.family(c.type))
+                    }
+                    .map { it.id }
+                    .toSet()
+                if (ids.isNotEmpty()) mgr.ensureLoaded(ids, Int.MAX_VALUE)
+            }
+        }
+    }
     val rangeStyle by remember { app.store.episodeRangeStyleFlow() }.collectAsState(initial = 0)
     val epPageSize = 30
     // Every range block is 30 episodes: horizontal chips, the dropdown and
@@ -2482,8 +2528,39 @@ fun DetailScreen(
         if (launchPlayer(emptyList<StreamSource>(), ep, sid, startPos, wantsDownload)) {
             launched.set(true)
         }
-        // Never inject cached `lastSource` links into StreamsLive: the server
-        // page must always populate purely from live provider extractions.
+        app.appScope.launch {
+            // "This extension only" is a demand for a FRESH search of that
+            // extension: warming the new session with the last successful URL
+            // (saved by an earlier "My selected servers" play under the same
+            // key) made the player start on the old server instead of the
+            // extension's own results. Skip the warm start for a narrowed
+            // search; the unscoped path below keeps it.
+            if (narrowTo != null) return@launch
+            runCatching {
+                val warmType = (vm.meta.value ?: m)?.type?.name ?: type.name
+                val warmKey = "${livePid}|$warmType|${mediaId}|${ep?.id.orEmpty()}"
+                val last = app.store.lastSource(warmKey)
+                val warmUrl = last?.url.orEmpty()
+                // Never warm-start on a link already proven dead or expired:
+                // yesterday's signed URL is today's 404.
+                if (warmUrl.isNotBlank() && !warmUrl.startsWith("javascript:", true) &&
+                    !com.hikari.app.net.StreamProbe.knownBad(warmUrl) &&
+                    !com.hikari.app.data.ContentRepository.signedExpired(warmUrl)
+                ) {
+                    StreamsLive.append(
+                        sid,
+                        listOf(
+                            StreamSource(
+                                name = last?.name?.ifBlank { "Last used server" } ?: "Last used server",
+                                url = warmUrl,
+                                providerId = livePid,
+                                providerName = providers.firstOrNull { it.config.id == livePid }?.config?.name.orEmpty(),
+                            )
+                        )
+                    )
+                }
+            }
+        }
         var found: List<StreamSource> = emptyList()
         var lookupComplete = false
         // Set when the search threw: shown instead of a false "found nothing".
@@ -2594,12 +2671,7 @@ fun DetailScreen(
                     StreamsLive.refreshFlow(sid).collect { n ->
                         if (n == lastRefresh) return@collect
                         lastRefresh = n
-                        com.hikari.app.net.StreamProbe.invalidateAll(found.map { it.url })
-                        com.hikari.app.cs3.PlayableResolver.clearCache()
-                        vm.resetLiveStreams()
-                        found = emptyList()
-                        onUi { streams = emptyList() }
-                        StreamsLive.setStatus(sid, "Refreshing live links…")
+                        StreamsLive.setStatus(sid, "Re-extracting expired links…")
                         val mm = m
                         if (mm != null) {
                             val originFirst = vm.originStreamsFast(mm, epForSearch)
@@ -2616,24 +2688,7 @@ fun DetailScreen(
                                 StreamsLive.append(sid, originPlayable)
                             }
                         }
-                        val fresh = vm.getStreams(
-                            episode = epForSearch,
-                            onProgress = { partial ->
-                                val partPlayable = playableEvery(partial)
-                                if (partPlayable.isNotEmpty()) {
-                                    found = partial
-                                    onUi { streams = partial }
-                                    StreamProbe.warmAsync(partPlayable.take(8))
-                                    StreamsLive.setStatus(
-                                        sid,
-                                        "Found " + partPlayable.size + " fresh server" +
-                                            (if (partPlayable.size == 1) "" else "s") + " — still searching…",
-                                    )
-                                    StreamsLive.append(sid, partPlayable)
-                                }
-                            },
-                            force = true,
-                        )
+                        val fresh = vm.getStreams(epForSearch, force = true)
                         if (fresh.isNotEmpty()) {
                             found = fresh
                             onUi { streams = fresh }
@@ -2646,7 +2701,6 @@ fun DetailScreen(
                             )
                             StreamsLive.append(sid, freshPlayable)
                         }
-                        StreamsLive.markDone(sid)
                     }
                 }
                 val startNow: suspend () -> Unit = startNow@{
@@ -2726,7 +2780,6 @@ fun DetailScreen(
                     val lookup = withTimeoutOrNull(left) {
                         vm.getStreamsLookup(
                             episode = epForSearch,
-                            force = true,
                             onOriginSettled = { StreamsLive.settleOrigin(sid) },
                         )
                     } ?: break
