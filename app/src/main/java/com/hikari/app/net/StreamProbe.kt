@@ -210,7 +210,7 @@ object StreamProbe {
             cacheAt.remove(u)
             badUrls.remove(u)
         }
-        if (dirty) runCatching { save() }
+        if (dirty) runCatching { persist() }
     }
 
     /** Resolves [url] to its playable form, or null when nothing was found (or
