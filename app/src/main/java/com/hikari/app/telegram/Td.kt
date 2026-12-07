@@ -1233,9 +1233,10 @@ object Td {
     /** How many messages one index build walks at most (300 pages of 100). */
     private const val MEDIA_INDEX_MAX_PAGES = 300
 
-    /** A running label only reaches this many messages further down: far-away
-     *  text is not the post's label. */
-    private const val MEDIA_LABEL_WINDOW = 500L
+    // A label (a standalone text post) covers every video under it until the
+    // next standalone text post. It must NOT be limited by message-id distance:
+    // TDLib message ids are server ids shifted left by 20 bits, so two
+    // neighbouring messages already differ by 1 048 576 or more.
 
     /** TDLib groups an album through `mediaAlbumId`; read reflectively so an
      *  older client without the field still compiles and runs (no albums). */
@@ -1257,7 +1258,6 @@ object Td {
         val out = mutableListOf<MediaIndexEntry>()
         var label = seed
         var albumId = 0L
-        var albumFirstId = 0L
         val albumMembers = mutableListOf<ChatVideo>()
         fun entryOf(v: ChatVideo, near: String) = MediaIndexEntry(
             messageId = v.messageId,
@@ -1274,18 +1274,13 @@ object Td {
         )
         fun flushAlbum() {
             if (albumMembers.isNotEmpty()) {
-                val (lid, ltext) = label ?: (0L to "")
-                val cap = if (lid > 0 && albumFirstId - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+                val cap = label?.second.orEmpty()
                 for (v in albumMembers) out += entryOf(v, cap)
             }
             albumId = 0L
-            albumFirstId = 0L
             albumMembers.clear()
         }
-        fun windowedLabel(id: Long): String {
-            val (lid, ltext) = label ?: return ""
-            return if (lid > 0 && id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
-        }
+        fun currentLabel(): String = label?.second.orEmpty()
         for (m in oldestFirst) {
             val aid = albumOf(m)
             if (aid != albumId) flushAlbum()
@@ -1296,12 +1291,11 @@ object Td {
             }
             val v = runCatching { videoOf(chatId, m) }.getOrNull() ?: continue
             if (aid != 0L) {
-                if (albumId == 0L) albumFirstId = m.id
                 albumId = aid
                 albumMembers += v
                 continue
             }
-            out += entryOf(v, windowedLabel(m.id))
+            out += entryOf(v, currentLabel())
         }
         flushAlbum()
         return out to label
@@ -1454,8 +1448,7 @@ object Td {
             return
         }
         val v = runCatching { videoOf(chatId, message) }.getOrNull() ?: return
-        val (lid, ltext) = mediaLabels[chatId] ?: (0L to "")
-        val near = if (lid > 0 && message.id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+        val near = mediaLabels[chatId]?.second.orEmpty()
         val e = MediaIndexEntry(
             messageId = message.id,
             fileId = v.fileId,
