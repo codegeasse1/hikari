@@ -2213,6 +2213,9 @@ private fun ChatVideoSearchResults(
     onPlay: (Td.ChatVideo) -> Unit,
 ) {
     var results by remember(chatId, query, searchIn) { mutableStateOf<List<Td.ChatVideo>?>(null) }
+    var hits by remember(chatId, query, searchIn) { mutableStateOf<List<Td.MediaHit>?>(null) }
+    var indexPosts by remember(chatId, query, searchIn) { mutableIntStateOf(0) }
+    var labelFilter by remember(chatId, query, searchIn) { mutableStateOf<String?>(null) }
     var cursor by remember(chatId, query, searchIn) { mutableStateOf(0L) }
     var scanned by remember(chatId, query, searchIn) { mutableIntStateOf(0) }
     var done by remember(chatId, query, searchIn) { mutableStateOf(false) }
@@ -2228,9 +2231,32 @@ private fun ChatVideoSearchResults(
     // cannot spin forever (and if it IS hit, the footer still offers the button).
     LaunchedEffect(chatId, query, searchIn) {
         results = null
+        hits = null
+        indexPosts = 0
+        labelFilter = null
         scanned = 0
         done = false
         cursor = 0L
+        // The local index answers first: one disk read plus only the posts
+        // newer than the saved frontier, matched on the phone — instant on
+        // every search after the first build, and the only path that knows
+        // a label text written ABOVE a batch of uploads. When the index is
+        // authoritative the slow live walk below is skipped entirely.
+        var indexOk = false
+        val indexed = runCatching {
+            val index = Td.ensureMediaIndex(chatId) { n -> scope.launch { scanned = n } }
+            indexPosts = index.entries.size
+            val found = withContext(Dispatchers.IO) { Td.searchMediaIndex(index, query, searchIn) }
+            indexOk = index.complete
+            found
+        }.getOrNull().orEmpty()
+        if (indexOk) {
+            hits = indexed
+            results = indexed.map { it.entry.toVideo(chatId) }
+            scanned = indexPosts
+            done = true
+            return@LaunchedEffect
+        }
         val acc = ArrayList<Td.ChatVideo>()
         val seen = HashSet<Long>()
         var cur = 0L
@@ -2265,7 +2291,18 @@ private fun ChatVideoSearchResults(
         if (acc.isEmpty()) done = true
     }
 
-    val found = results
+    val base = results
+    val hitList = hits
+    // A label chip narrows the index hits to that label's own videos — the
+    // jump-to-position: the grid becomes just that section of the chat.
+    val found: List<Td.ChatVideo>? = when {
+        hitList != null && labelFilter != null ->
+            hitList.filter {
+                it.entry.nearby == labelFilter ||
+                    (it.entry.caption.isNotBlank() && it.entry.caption == labelFilter)
+            }.map { it.entry.toVideo(chatId) }
+        else -> base
+    }
     if (found == null || (found.isEmpty() && !done)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2298,11 +2335,31 @@ private fun ChatVideoSearchResults(
         )
         return
     }
-    ChatVideoCollection(videos = found, view = view, onPlay = onPlay, keeperKey = "tgChatSearch:$chatId:$query") {
+    val chips = remember(hitList) {
+        hitList.orEmpty().mapNotNull { it.entry.nearby.ifBlank { null } }
+            .groupingBy { it }.eachCount().toList()
+            .sortedByDescending { it.second }.take(8)
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (hitList != null && chips.size > 1) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(chips, key = { it.first }) { (label, count) ->
+                    val sel = labelFilter == label
+                    TextButton(onClick = { labelFilter = if (sel) null else label }) {
+                        Text((if (sel) "✓ " else "") + label + " · " + count)
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            ChatVideoCollection(videos = found, view = view, onPlay = onPlay, keeperKey = "tgChatSearch:$chatId:$query") {
         item(key = "telegram-td-search-footer") {
             Column(Modifier.fillMaxWidth().padding(10.dp)) {
                 Text(
-                    tr("Looked at %s post(s) here.").replace("%s", scanned.toString()) +
+                    (if (hitList != null) tr("Indexed %s post(s) here.") else tr("Looked at %s post(s) here.")).replace("%s", scanned.toString()) +
                         "  ·  " + tr("%s video(s) found.").replace("%s", found.size.toString()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2341,6 +2398,8 @@ private fun ChatVideoSearchResults(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
             }
         }
     }

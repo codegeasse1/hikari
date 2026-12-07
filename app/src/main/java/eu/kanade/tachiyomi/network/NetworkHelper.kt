@@ -40,6 +40,18 @@ import java.util.concurrent.TimeUnit
  */
 class NetworkHelper(private val context: Context) {
 
+    /**
+     * Old Aniyomi extensions were built against upstream's two-argument
+     * `NetworkHelper(Context, NetworkPreferences)` and die with
+     * `NoSuchMethodError` on first request without it. The preferences only
+     * ever toggled verbose logging (always off here), so this delegates
+     * straight to the shared client.
+     */
+    constructor(
+        context: Context,
+        @Suppress("UNUSED_PARAMETER") preferences: NetworkPreferences,
+    ) : this(context)
+
     val cookieJar = AndroidCookieJar()
 
     private val clientBuilder: OkHttpClient.Builder = OkHttpClient.Builder()

@@ -13,8 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -555,6 +558,7 @@ object Td {
                 fileValues[update.file.id] = update.file
                 _revision.value = _revision.value + 1
             }
+            is TdApi.UpdateNewMessage -> noteMediaMessage(update.message)
             is TdApi.UpdateConnectionState ->
                 _online.value = update.state is TdApi.ConnectionStateReady
         }
@@ -1146,6 +1150,400 @@ object Td {
             scanned = scanned,
             exhausted = exhausted,
         )
+    }
+
+    // ---- Local media search index ------------------------------------------
+
+    /** One searchable video in a chat's local index. Everything is text
+     *  except ids: the index never holds bitmaps, so even thousands of posts
+     *  stay small enough for a low-end phone. */
+    data class MediaIndexEntry(
+        val messageId: Long,
+        val fileId: Int,
+        val fileName: String,
+        val caption: String,
+        /** Nearest label text: the album's caption, or the closest standalone
+         *  text above the post. "" when the post carries none. */
+        val nearby: String,
+        val date: Int,
+        val title: String,
+        val duration: Int,
+        val size: Long,
+        val thumb: String?,
+        val thumbFileId: Int,
+    ) {
+        fun toVideo(chatId: Long): ChatVideo = ChatVideo(
+            chatId = chatId,
+            messageId = messageId,
+            fileId = fileId,
+            title = title,
+            duration = duration,
+            date = date,
+            size = size,
+            thumb = thumb,
+            // The label shows where the video's own caption is blank — the
+            // same look as a tagged post, so a label search reads naturally.
+            caption = caption.ifBlank { nearby },
+            fileName = fileName,
+            thumbFileId = thumbFileId,
+        )
+    }
+
+    /** A chat's whole local index: newest message id seen plus every entry,
+     *  oldest-first. [complete] is false when the build hit its message cap —
+     *  callers must fall back to the live walk then. */
+    data class MediaIndex(val maxId: Long, val entries: List<MediaIndexEntry>, val complete: Boolean)
+
+    /** One hit of [searchMediaIndex]: the entry, its score, and whether only
+     *  the nearby label matched (the video's own words did not). */
+    data class MediaHit(val entry: MediaIndexEntry, val score: Int, val viaLabel: Boolean)
+
+    /** A label's neighbourhood for the jump-to-position view: the anchor text
+     *  plus the videos around it, oldest-first. */
+    data class MediaContext(val anchorId: Long, val anchorText: String, val videos: List<ChatVideo>)
+
+    private val mediaIndexes = ConcurrentHashMap<Long, MediaIndex>()
+
+    /** Newest running label per chat (message id + text): live uploads inherit
+     *  the same context indexed posts get. */
+    private val mediaLabels = ConcurrentHashMap<Long, Pair<Long, String>>()
+
+    private val mediaIndexSaveAt = ConcurrentHashMap<Long, Long>()
+
+    /** Drop every in-memory media index (disk copies are untouched). */
+    fun dropMediaIndexes() {
+        mediaIndexes.clear()
+    }
+
+    private fun mediaIndexDir(): File =
+        File(HikariApp.instance.filesDir, "telegram-index").apply { runCatching { mkdirs() } }
+
+    /** How many messages one index build walks at most (300 pages of 100). */
+    private const val MEDIA_INDEX_MAX_PAGES = 300
+
+    /** A running label only reaches this many messages further down: far-away
+     *  text is not the post's label. */
+    private const val MEDIA_LABEL_WINDOW = 500L
+
+    /** TDLib groups an album through `mediaAlbumId`; read reflectively so an
+     *  older client without the field still compiles and runs (no albums). */
+    private val mediaAlbumField: java.lang.reflect.Field? by lazy {
+        runCatching { TdApi.Message::class.java.getField("mediaAlbumId") }.getOrNull()
+    }
+
+    private fun albumOf(m: TdApi.Message): Long =
+        runCatching { mediaAlbumField?.getLong(m) ?: 0L }.getOrDefault(0L)
+
+    private fun readMediaIndex(chatId: Long): Triple<Long, Pair<Long, String>?, List<MediaIndexEntry>>? = runCatching {
+        val f = File(mediaIndexDir(), "$chatId.json")
+        if (!f.exists()) return null
+        val o = JSONObject(f.readText())
+        val maxId = o.optLong("maxId")
+        val labelId = o.optLong("labelId")
+        val label = o.optString("label")
+        val seed = if (label.isNotEmpty() && labelId > 0) labelId to label else null
+        val arr = o.optJSONArray("entries") ?: JSONArray()
+        val out = ArrayList<MediaIndexEntry>(arr.length())
+        var i = 0
+        while (i < arr.length()) {
+            val e = arr.optJSONObject(i)
+            i++
+            if (e == null) continue
+            out += MediaIndexEntry(
+                messageId = e.optLong("id"),
+                fileId = e.optInt("file"),
+                fileName = e.optString("name"),
+                caption = e.optString("cap"),
+                nearby = e.optString("near"),
+                date = e.optInt("date"),
+                title = e.optString("title").ifBlank { "Video" },
+                duration = e.optInt("dur"),
+                size = e.optLong("size"),
+                thumb = e.optString("thumb").ifEmpty { null },
+                thumbFileId = e.optInt("thumbFile"),
+            )
+        }
+        Triple(maxId, seed, out)
+    }.getOrNull()
+
+    private fun writeMediaIndex(chatId: Long, maxId: Long, label: Pair<Long, String>?, entries: List<MediaIndexEntry>) = runCatching {
+        val o = JSONObject()
+        o.put("maxId", maxId)
+        o.put("labelId", label?.first ?: 0L)
+        o.put("label", label?.second.orEmpty())
+        o.put("complete", true)
+        val arr = JSONArray()
+        for (e in entries) {
+            val je = JSONObject()
+            je.put("id", e.messageId)
+            je.put("file", e.fileId)
+            je.put("name", e.fileName)
+            je.put("cap", e.caption)
+            je.put("near", e.nearby)
+            je.put("date", e.date)
+            je.put("title", e.title)
+            je.put("dur", e.duration)
+            je.put("size", e.size)
+            je.put("thumb", e.thumb.orEmpty())
+            je.put("thumbFile", e.thumbFileId)
+            arr.put(je)
+        }
+        o.put("entries", arr)
+        val dir = mediaIndexDir()
+        val tmp = File(dir, "$chatId.json.tmp")
+        tmp.writeText(o.toString())
+        runCatching { File(dir, "$chatId.json").delete() }
+        tmp.renameTo(File(dir, "$chatId.json"))
+    }
+
+    /** Oldest-first pass: standalone texts (and captioned posts) become the
+     *  running label; every video inherits the label nearest above it. */
+    private fun buildMediaEntries(
+        chatId: Long,
+        oldestFirst: List<TdApi.Message>,
+        seed: Pair<Long, String>?,
+    ): Pair<List<MediaIndexEntry>, Pair<Long, String>?> {
+        val out = mutableListOf<MediaIndexEntry>()
+        var label = seed
+        var albumId = 0L
+        var albumCap = ""
+        var albumFirstId = 0L
+        val albumMembers = mutableListOf<ChatVideo>()
+        fun entryOf(v: ChatVideo, near: String) = MediaIndexEntry(
+            messageId = v.messageId,
+            fileId = v.fileId,
+            fileName = v.fileName,
+            caption = v.caption,
+            nearby = near,
+            date = v.date,
+            title = v.title,
+            duration = v.duration,
+            size = v.size,
+            thumb = v.thumb,
+            thumbFileId = v.thumbFileId,
+        )
+        fun flushAlbum() {
+            if (albumMembers.isNotEmpty()) {
+                val (lid, ltext) = label ?: (0L to "")
+                val cap = albumCap.ifBlank {
+                    if (lid > 0 && albumFirstId - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+                }
+                if (albumCap.isNotBlank()) label = albumFirstId to albumCap
+                for (v in albumMembers) out += entryOf(v, if (v.caption.isBlank()) cap else "")
+            }
+            albumId = 0L
+            albumCap = ""
+            albumFirstId = 0L
+            albumMembers.clear()
+        }
+        fun windowedLabel(id: Long): String {
+            val (lid, ltext) = label ?: return ""
+            return if (lid > 0 && id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+        }
+        for (m in oldestFirst) {
+            val aid = albumOf(m)
+            if (aid != albumId) flushAlbum()
+            if (m.content is TdApi.MessageText) {
+                val t = textOf(m).trim()
+                if (t.isNotEmpty()) label = m.id to t
+                continue
+            }
+            val v = runCatching { videoOf(chatId, m) }.getOrNull() ?: continue
+            if (aid != 0L) {
+                if (albumId == 0L) albumFirstId = m.id
+                albumId = aid
+                if (v.caption.isNotBlank() && albumCap.isBlank()) albumCap = v.caption.trim()
+                albumMembers += v
+                continue
+            }
+            val own = v.caption.trim()
+            if (own.isNotEmpty()) {
+                label = m.id to own
+                out += entryOf(v, "")
+            } else {
+                out += entryOf(v, windowedLabel(m.id))
+            }
+        }
+        flushAlbum()
+        return out to label
+    }
+
+    /**
+     * The chat's local search index, built once and refreshed incrementally:
+     * the saved frontier is reloaded and only newer messages are walked, so
+     * every search after the first build is instant. The first build over
+     * thousands of posts reports progress as it goes.
+     */
+    suspend fun ensureMediaIndex(
+        chatId: Long,
+        onProgress: ((scanned: Int) -> Unit)? = null,
+    ): MediaIndex = withContext(Dispatchers.IO) {
+        mediaIndexes[chatId]?.let { if (it.complete) return@withContext it }
+        val disk = readMediaIndex(chatId)
+        val frontier = disk?.first ?: 0L
+        var label = disk?.second
+        val kept = disk?.third?.toMutableList() ?: mutableListOf()
+        val have = kept.mapTo(HashSet()) { it.messageId }
+        val fresh = mutableListOf<TdApi.Message>()
+        var from = 0L
+        var pages = 0
+        var scanned = 0
+        var complete = true
+        while (pages < MEDIA_INDEX_MAX_PAGES) {
+            pages++
+            val page = query(TdApi.GetChatHistory(chatId, from, 0, HISTORY_PAGE, false)) as? TdApi.Messages ?: break
+            if (page.messages.isEmpty()) break
+            var stop = false
+            for (m in page.messages) {
+                scanned++
+                if (m.id <= frontier) { stop = true; break }
+                fresh += m
+            }
+            onProgress?.invoke(scanned)
+            from = page.messages.last().id
+            if (stop) break
+        }
+        if (pages >= MEDIA_INDEX_MAX_PAGES) complete = false
+        if (fresh.isNotEmpty()) {
+            // Oldest-first, so labels inherit downwards like the chat reads.
+            val (built, endLabel) = buildMediaEntries(chatId, fresh.reversed(), label)
+            for (e in built) if (have.add(e.messageId)) kept += e
+            kept.sortBy { it.messageId }
+            label = endLabel
+            if (label != null) mediaLabels[chatId] = label
+            // When capped, the frontier stays at the oldest message actually
+            // included, so the next build continues downward instead of
+            // believing the whole history is indexed.
+            val floor = if (complete) kept.maxOfOrNull { it.messageId } ?: frontier
+            else fresh.minOfOrNull { it.id } ?: frontier
+            val index = MediaIndex(floor, kept.toList(), complete)
+            writeMediaIndex(chatId, floor, label, kept)
+            mediaIndexes[chatId] = index
+            return@withContext index
+        }
+        if (label != null) mediaLabels[chatId] = label
+        val index = MediaIndex(frontier, kept.sortedBy { it.messageId }, complete)
+        mediaIndexes[chatId] = index
+        return@withContext index
+    }
+
+    /**
+     * Pure local search over a built index: filename, caption and nearby
+     * label, with word-prefix and one-typo tolerance. Fast enough per
+     * keystroke; still call it off the main thread like the UI does.
+     */
+    fun searchMediaIndex(index: MediaIndex, raw: String, inText: SearchIn): List<MediaHit> {
+        val q = raw.trim().lowercase()
+        if (q.length < 2) return emptyList()
+        val out = mutableListOf<MediaHit>()
+        for (e in index.entries) {
+            val own = maxOf(fieldScore(e.fileName, q), fieldScore(e.caption, q))
+            val near = fieldScore(e.nearby, q)
+            if (maxOf(own, near) == 0) continue
+            val keep = when (inText) {
+                SearchIn.VIDEO -> own > 0
+                SearchIn.CHAT -> maxOf(fieldScore(e.caption, q), near) > 0
+                SearchIn.BOTH -> true
+            }
+            if (!keep) continue
+            out += MediaHit(e, maxOf(own, near), viaLabel = own == 0)
+        }
+        out.sortWith(compareByDescending<MediaHit> { it.score }.thenByDescending { it.entry.date })
+        return out
+    }
+
+    private fun fieldScore(hay: String, q: String): Int {
+        if (hay.isEmpty()) return 0
+        val h = hay.lowercase()
+        if (h == q) return 100
+        if (h.contains(q)) {
+            if (wordStarts(h, q)) return 85
+            return 65
+        }
+        // One-typo tolerance on word prefixes: "iviros" still finds "iviroses".
+        if (q.length >= 3 && wordTypoStarts(h, q)) return 30
+        return 0
+    }
+
+    private fun wordsOf(h: String): List<String> =
+        h.split(' ', '_', '-', '.', '/', '(', ')', '[', ']', ',', '\n', '\t').filter { it.isNotEmpty() }
+
+    private fun wordStarts(h: String, q: String): Boolean {
+        if (h.startsWith(q)) return true
+        for (w in wordsOf(h)) if (w.startsWith(q)) return true
+        return false
+    }
+
+    private fun wordTypoStarts(h: String, q: String): Boolean {
+        val stem = q.dropLast(1)
+        if (stem.length < 2) return false
+        for (w in wordsOf(h)) {
+            if (w.startsWith(stem) && kotlin.math.abs(w.length - q.length) <= 2) return true
+        }
+        return false
+    }
+
+    /** A label's neighbourhood for the jump-to-position view: the anchor text
+     *  plus the videos around it, oldest-first. */
+    suspend fun mediaContext(chatId: Long, messageId: Long, radius: Int = 8): MediaContext? =
+        withContext(Dispatchers.IO) {
+            val page = query(
+                TdApi.GetChatHistory(chatId, messageId, -radius, radius * 2 + 1, false),
+            ) as? TdApi.Messages ?: return@withContext null
+            var anchor = ""
+            val vids = mutableListOf<ChatVideo>()
+            var i = page.messages.size - 1
+            while (i >= 0) {
+                val m = page.messages[i]
+                i--
+                if (m.id == messageId) anchor = textOf(m).trim()
+                runCatching { videoOf(chatId, m) }.getOrNull()?.let { vids += it }
+            }
+            if (anchor.isEmpty() && vids.isEmpty()) return@withContext null
+            MediaContext(messageId, anchor, vids)
+        }
+
+    /** Fold one live message into the cached index so new uploads are
+     *  searchable without a rebuild (disk saves are debounced). */
+    private fun noteMediaMessage(message: TdApi.Message) {
+        val chatId = message.chatId
+        if (chatId == 0L) return
+        val idx = mediaIndexes[chatId] ?: return
+        if (message.id <= idx.maxId) return
+        if (message.content is TdApi.MessageText) {
+            val t = textOf(message).trim()
+            if (t.isNotEmpty()) mediaLabels[chatId] = message.id to t
+            return
+        }
+        val v = runCatching { videoOf(chatId, message) }.getOrNull() ?: return
+        val own = v.caption.trim()
+        if (own.isNotEmpty()) mediaLabels[chatId] = message.id to own
+        val (lid, ltext) = mediaLabels[chatId] ?: (0L to "")
+        val near = if (own.isNotEmpty()) "" else if (lid > 0 && message.id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+        val e = MediaIndexEntry(
+            messageId = message.id,
+            fileId = v.fileId,
+            fileName = v.fileName,
+            caption = v.caption,
+            nearby = near,
+            date = v.date,
+            title = v.title,
+            duration = v.duration,
+            size = v.size,
+            thumb = v.thumb,
+            thumbFileId = v.thumbFileId,
+        )
+        mediaIndexes[chatId] = idx.copy(maxId = message.id, entries = idx.entries + e)
+        val now = System.currentTimeMillis()
+        if (now - (mediaIndexSaveAt[chatId] ?: 0L) > 30_000L) {
+            mediaIndexSaveAt[chatId] = now
+            scope.launch {
+                val cur = mediaIndexes[chatId] ?: return@launch
+                runCatching {
+                    writeMediaIndex(chatId, cur.maxId, mediaLabels[chatId], cur.entries)
+                }
+            }
+        }
     }
 
     suspend fun thumbPath(fileId: Int, waitMs: Long = 8_000): String? {

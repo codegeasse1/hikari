@@ -832,6 +832,7 @@ class HikariApp : Application() {
         runCatching { com.hikari.app.data.ContentRepository.trimMemory(deep) }
         runCatching { com.hikari.app.data.MetaCache.clearMemory() }
         runCatching { com.hikari.app.data.DetailSnapshotCache.clearMemory() }
+        runCatching { com.hikari.app.telegram.Td.dropMediaIndexes() }
         if (deep) runCatching { com.hikari.app.ui.screens.trimHomeFeedCache() }
     }
     private val memSoftRatio: Float get() = memTiers.first
@@ -1003,6 +1004,11 @@ class HikariApp : Application() {
         registerAniyomiSingleton("NetworkHelper") {
             Injekt.addSingletonFactory(Ref(eu.kanade.tachiyomi.network.NetworkHelper::class.java)) {
                 eu.kanade.tachiyomi.network.NetworkHelper(this)
+            }
+        }
+        registerAniyomiSingleton("NetworkPreferences") {
+            Injekt.addSingletonFactory(Ref(eu.kanade.tachiyomi.network.NetworkPreferences::class.java)) {
+                eu.kanade.tachiyomi.network.NetworkPreferences()
             }
         }
         registerAniyomiSingleton("JavaScriptEngine") {

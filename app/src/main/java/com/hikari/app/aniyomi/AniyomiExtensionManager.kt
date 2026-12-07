@@ -1046,6 +1046,15 @@ object AniyomiExtensionManager {
                         return null
                     }
                 }
+                // Fire each source's lazy setup (network client, DI lookups)
+                // NOW — on this background thread and inside this guard — so
+                // a source built against an incompatible library is skipped
+                // here instead of crashing the app on first use.
+                result.forEach { src ->
+                    runCatching { src.name }.getOrNull()
+                    runCatching { src.lang }.getOrNull()
+                    (src as? AnimeHttpSource)?.let { runCatching { it.headers }.getOrNull() }
+                }
             } catch (e: LinkageError) {
                 if (index == 0) continue
                 record("$className could not be linked", e)
