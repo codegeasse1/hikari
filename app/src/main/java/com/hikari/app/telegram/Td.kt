@@ -1218,6 +1218,11 @@ object Td {
     private fun mediaIndexDir(): File =
         File(HikariApp.instance.filesDir, "telegram-index").apply { runCatching { mkdirs() } }
 
+    /** Bumped whenever the index layout/meaning changes: files stamped with an
+     *  older version are ignored and rebuilt from history (v2: labels are
+     *  text-only — captioned videos no longer erase the running label). */
+    private const val MEDIA_INDEX_VERSION = 2
+
     /** How many messages one index build walks at most (300 pages of 100). */
     private const val MEDIA_INDEX_MAX_PAGES = 300
 
@@ -1238,6 +1243,7 @@ object Td {
         val f = File(mediaIndexDir(), "$chatId.json")
         if (!f.exists()) return null
         val o = JSONObject(f.readText())
+        if (o.optInt("v", 0) != MEDIA_INDEX_VERSION) return null
         val maxId = o.optLong("maxId")
         val labelId = o.optLong("labelId")
         val label = o.optString("label")
@@ -1268,6 +1274,7 @@ object Td {
 
     private fun writeMediaIndex(chatId: Long, maxId: Long, label: Pair<Long, String>?, entries: List<MediaIndexEntry>) = runCatching {
         val o = JSONObject()
+        o.put("v", MEDIA_INDEX_VERSION)
         o.put("maxId", maxId)
         o.put("labelId", label?.first ?: 0L)
         o.put("label", label?.second.orEmpty())
