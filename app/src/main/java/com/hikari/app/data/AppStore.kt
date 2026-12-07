@@ -636,6 +636,10 @@ class AppStore(private val ctx: Context) {
          *  recommendations, Art+poster detail header. Runs once even for
          *  users who chose otherwise; they can change back after. */
         val DEFAULTS_FORCED_183 = booleanPreferencesKey("defaultsForced183")
+        /** One-time forced defaults (0.12.184): app auto-update and
+         *  extension auto-update ON. Runs once even for users who switched
+         *  them off; they can change back after. */
+        val DEFAULTS_FORCED_184 = booleanPreferencesKey("defaultsForced184")
         val TV_POSTER_SCALE = intPreferencesKey("tvPosterScale")
         val TV_DETAIL_BIG = booleanPreferencesKey("tvDetailBig")
         val TV_DETAIL_BIG_CHOSEN = booleanPreferencesKey("tvDetailBigChosen")
@@ -679,7 +683,7 @@ class AppStore(private val ctx: Context) {
             K.PLAYER_HIKARI_DEFAULTS_SEEDED.name,
             K.HERO_STYLE_SEEDED_156.name,
             K.HIKARI_PLAYER_FORCED_157.name,
-            K.DEFAULTS_FORCED_183.name,            K.TV_POSTER_SCALE.name,
+            K.DEFAULTS_FORCED_183.name,            K.DEFAULTS_FORCED_184.name,            K.TV_POSTER_SCALE.name,
             K.TV_TEXT_SCALE.name,
             K.TV_DETAIL_BIG.name,
             K.TV_BLUR_DETAIL.name,
@@ -2085,6 +2089,14 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
         write("DEFAULTS_FORCED_183") { it[K.DEFAULTS_FORCED_183] = done }
     }
 
+    /** One-time forced defaults (0.12.184). */
+    suspend fun defaultsForced184(): Boolean =
+        store.data.map { it[K.DEFAULTS_FORCED_184] ?: false }.first()
+
+    suspend fun setDefaultsForced184(done: Boolean) {
+        write("DEFAULTS_FORCED_184") { it[K.DEFAULTS_FORCED_184] = done }
+    }
+
     suspend fun setTvSeeded(seeded: Boolean) {
         write("TV_SEEDED") { it[K.TV_SEEDED] = seeded }
     }
@@ -3153,8 +3165,10 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     // ---- App (APK) auto-update ----
 
+    /** ON by default: Hikari keeps itself current with a daily check
+     *  (see AppAutoUpdate); the toggle exists so a user can stop it. */
     fun appAutoUpdateFlow(): Flow<Boolean> =
-        store.data.map { it[K.APP_AUTO_UPDATE] ?: false }
+        store.data.map { it[K.APP_AUTO_UPDATE] ?: true }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun appAutoUpdate(): Boolean = appAutoUpdateFlow().first()

@@ -135,6 +135,9 @@ class ContentRepository(private val manager: ProviderManager) {
                 runCatching { synchronized(repo.metaCache) { repo.metaCache.clear() } }
                 runCatching { synchronized(repo.episodeCache) { repo.episodeCache.clear() } }
                 runCatching { repo.directTmdbCache.clear() }
+                // Last-good Home feeds are a pure speed-up: the live pass
+                // rebuilds them, so they must never survive memory pressure.
+                runCatching { repo.homeRowCache.clear() }
             }
             if (deep) {
                 runCatching { synchronized(lastGoodCatalogPage) { lastGoodCatalogPage.clear() } }
@@ -1732,13 +1735,20 @@ class ContentRepository(private val manager: ProviderManager) {
             .distinctBy { it.type to it.id }
         val catalogs = (if (mixerOrder.isEmpty()) unordered
         else unordered.sortedBy { mixerOrder.indexOf(it.name).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE })
-            .take(24)
+            // Bounded rows per provider: every row holds up to 40 items, so
+            // an extension with dozens of catalogs cannot balloon one feed.
+            .take(12)
         val rows: List<CatalogRow> = coroutineScope {
             catalogs.map { c ->
                 async {
-                    val items = withTimeoutOrNull(homeCatalogCeilingMs(p)) {
-                        cancellableCatching { loadCatalogPage(p, c, 1) }
-                            .getOrDefault(emptyList())
+                    // Shared gate: catalog pages across ALL providers in
+                    // flight share 12 slots, so a full library never holds
+                    // hundreds of in-flight pages (buffers + parsed items).
+                    val items = homeCatalogGate.withPermit {
+                        withTimeoutOrNull(homeCatalogCeilingMs(p)) {
+                            cancellableCatching { loadCatalogPage(p, c, 1) }
+                                .getOrDefault(emptyList())
+                        }
                     }.orEmpty().distinctBy { it.uniqueId }.take(40)
                     if (items.isEmpty()) null
                     else CatalogRow(
@@ -1843,10 +1853,9 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
                 .distinctBy { it.config.id }
         )
-        val providerGate = Semaphore(5)
-        val catalogGate = Semaphore(12)
+        val providerGate = Semaphore(3)
         val rows = coroutineScope {
-            active.map { p ->
+            orderHomeProviders(active).map { p ->
                 async {
                     cancellableCatching {
                         providerGate.withPermit {
@@ -1855,6 +1864,7 @@ class ContentRepository(private val manager: ProviderManager) {
                             }
                             if (loaded == null) {
                                 noteCatalogTimeout(p, homeProviderCeilingMs(p))
+                                homeFailAt[p.config.id] = System.currentTimeMillis()
                                 emptyList()
                             } else loaded
                         }
@@ -1872,6 +1882,31 @@ class ContentRepository(private val manager: ProviderManager) {
      *  surface, not a library. */
     private val homeRowCache =
         java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<CatalogRow>>>()
+
+    /** Global cap on concurrent Home catalog page fetches. The provider gate
+     *  bounds providers in flight, but every provider fans out to its own
+     *  catalogs — with a full library that is hundreds of pages (buffers +
+     *  parsed items) alive at once, which is what tips a stock heap over.
+     *  Providers still stream in progressively; only the instant in-flight
+     *  count is capped. */
+    private val homeCatalogGate = Semaphore(12)
+
+    /** Providers whose Home pass just failed (timeout or throw), epoch
+     *  millis. Failed providers sort last for two minutes so one dead host
+     *  never holds the feed's first rows hostage; successes stream first. */
+    private val homeFailAt = ConcurrentHashMap<String, Long>()
+    private val homeFailRetryMs = 120_000L
+
+    /** Providers ordered for a Home pass: recent failures last. Stable sort
+     *  keeps the curated type-interleave inside each group. */
+    private fun orderHomeProviders(providers: List<ContentProvider>): List<ContentProvider> {
+        if (providers.size < 2) return providers
+        val now = System.currentTimeMillis()
+        return providers.sortedBy { p ->
+            val at = homeFailAt[p.config.id] ?: 0L
+            if (at > 0L && now - at < homeFailRetryMs) 1 else 0
+        }
+    }
 
     private fun homeCacheKey(providerId: String?, allowManga: Boolean, ids: Set<String>? = null): String =
         (ids?.sorted()?.joinToString(",") ?: (providerId ?: "*")) + "|" + allowManga
@@ -1944,19 +1979,19 @@ class ContentRepository(private val manager: ProviderManager) {
             emit(emptyList())
             return@flow
         }
-        val providerGate = Semaphore(5)
-        val catalogGate = Semaphore(12)
+        val providerGate = Semaphore(3)
         val placed = ConcurrentHashMap<Int, CatalogRow>()
         val version = AtomicInteger(0)
         // The engine index every emission below is deduplicated against (see
         // [feedSnapshot] and [HomeDedupe]).
+        val ordered = orderHomeProviders(active)
         val rowTypes = typeIndex(active)
         val work = com.hikari.app.work.BackgroundWork.begin(
             active.firstOrNull()?.let { "Loading " + it.config.name } ?: "Loading Home catalogs"
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
-            val jobs = active.mapIndexed { pi, p ->
+            val jobs = ordered.mapIndexed { pi, p ->
                 scope.async {
                     try {
                         providerGate.withPermit {
@@ -1972,11 +2007,15 @@ class ContentRepository(private val manager: ProviderManager) {
                                 version.incrementAndGet()
                             }
                             }
-                            if (settled == null) noteCatalogTimeout(p, homeProviderCeilingMs(p))
+                            if (settled == null) {
+                                noteCatalogTimeout(p, homeProviderCeilingMs(p))
+                                homeFailAt[p.config.id] = System.currentTimeMillis()
+                            }
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (_: Throwable) {
+                        homeFailAt[p.config.id] = System.currentTimeMillis()
                     }
                 }
             }

@@ -3810,8 +3810,11 @@ private fun HomeHeader(
  *  scroll position itself is held by ScrollKeeper ("home" key). */
 
 private object HomeFeedCache {
+    // Few keys: every key holds a whole feed (all picked providers' rows),
+    // so the cap is on feeds, not rows — each feed is re-fetchable and the
+    // memory guard clears the map under pressure (see trimHomeFeedCache).
     val rows = object : LinkedHashMap<String, List<CatalogRow>>() {
-        override fun removeEldestEntry(eldest: Map.Entry<String, List<CatalogRow>>): Boolean = size > 80
+        override fun removeEldestEntry(eldest: Map.Entry<String, List<CatalogRow>>): Boolean = size > 24
     }
 }
 

@@ -9310,7 +9310,7 @@ private fun AutoUpdateExtensionsCard(app: HikariApp) {
 @Composable
 private fun AutoUpdateAppCard(app: HikariApp) {
     val scope = rememberCoroutineScope()
-    val enabled by remember { app.store.appAutoUpdateFlow() }.collectAsState(initial = false)
+    val enabled by remember { app.store.appAutoUpdateFlow() }.collectAsState(initial = true)
     val wifiOnly by remember { app.store.appAutoUpdateWifiOnlyFlow() }.collectAsState(initial = true)
 
     SettingsSection(

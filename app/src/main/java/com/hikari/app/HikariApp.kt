@@ -386,6 +386,17 @@ class HikariApp : Application() {
                         store.setDefaultsForced183(true)
                     }
                 }
+                // 0.12.184: auto-updates ON for everyone on update — Hikari
+                // itself plus every extension updater. Runs once; both
+                // switches stay user-changeable afterwards, and fresh
+                // installs start ON (see AppStore defaults).
+                if (!store.defaultsForced184()) {
+                    runCatching {
+                        store.setAppAutoUpdate(true)
+                        store.setAutoUpdateExtensions(true)
+                        store.setDefaultsForced184(true)
+                    }
+                }
                 syncTvPerformance(store)
                 syncTvEnhance(store)
                 store.tvModeFlow().distinctUntilChanged().collect { current ->
