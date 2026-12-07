@@ -58,8 +58,8 @@ enum class HikariAccent(
     val ripple: Color get() = mid.copy(alpha = 0.20f)
 
     companion object {
-        /** Default app accent: the amber/gold the app has always used. */
-        val DEFAULT_APP = AMBER
+        /** Default app accent: Spectrum (0.12.183 forced defaults). */
+        val DEFAULT_APP = SPECTRUM
 
         /** Default player accent: the cyan→violet glow the player has always
          *  used (#00B4DB → #9D4EDD, i.e. the old hikari_accent_* resources). */

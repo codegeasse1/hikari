@@ -371,6 +371,21 @@ class HikariApp : Application() {
                         store.setHikariPlayerForced157(true)
                     }
                 }
+                // 0.12.183: forced defaults for everyone on update — even
+                // installs that chose otherwise. Runs once; every choice
+                // stays user-changeable afterwards, and fresh installs
+                // start on the same defaults (see AppStore defaults).
+                if (!store.defaultsForced183()) {
+                    runCatching {
+                        com.hikari.app.ui.premium.PremiumUi.setEnabled(this@HikariApp, true)
+                        store.setStreamingRow(false)
+                        store.setAppAccent(com.hikari.app.ui.theme.HikariAccent.SPECTRUM.key)
+                        store.setHeroStyle(com.hikari.app.ui.components.HeroStyles.CAROUSEL)
+                        store.setCs3RecommendationsSource("both")
+                        store.setDetailHeroStyle(com.hikari.app.ui.screens.DetailHeroStyles.SIDE)
+                        store.setDefaultsForced183(true)
+                    }
+                }
                 syncTvPerformance(store)
                 syncTvEnhance(store)
                 store.tvModeFlow().distinctUntilChanged().collect { current ->

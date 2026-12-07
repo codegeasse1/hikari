@@ -631,6 +631,11 @@ class AppStore(private val ctx: Context) {
         /** One-time switch of every install's player to Hikari Player
          *  (0.12.157): runs once, users can pick another skin after. */
         val HIKARI_PLAYER_FORCED_157 = booleanPreferencesKey("hikariPlayerForced157")
+        /** One-time forced defaults (0.12.183): premium ON, streaming rows
+         *  OFF, Spectrum accent, Carousel banner, TMDB+plugin
+         *  recommendations, Art+poster detail header. Runs once even for
+         *  users who chose otherwise; they can change back after. */
+        val DEFAULTS_FORCED_183 = booleanPreferencesKey("defaultsForced183")
         val TV_POSTER_SCALE = intPreferencesKey("tvPosterScale")
         val TV_DETAIL_BIG = booleanPreferencesKey("tvDetailBig")
         val TV_DETAIL_BIG_CHOSEN = booleanPreferencesKey("tvDetailBigChosen")
@@ -673,7 +678,8 @@ class AppStore(private val ctx: Context) {
             K.PLAYER_UI_DEFAULTS_SEEDED.name,
             K.PLAYER_HIKARI_DEFAULTS_SEEDED.name,
             K.HERO_STYLE_SEEDED_156.name,
-            K.HIKARI_PLAYER_FORCED_157.name,            K.TV_POSTER_SCALE.name,
+            K.HIKARI_PLAYER_FORCED_157.name,
+            K.DEFAULTS_FORCED_183.name,            K.TV_POSTER_SCALE.name,
             K.TV_TEXT_SCALE.name,
             K.TV_DETAIL_BIG.name,
             K.TV_BLUR_DETAIL.name,
@@ -941,13 +947,13 @@ class AppStore(private val ctx: Context) {
      *  title (Settings -> Customize): "plugin" = the same extension's own
      *  list, falling back to TMDB only when the extension returns none;
      *  "tmdb" = always TMDB, as before; "both" = TMDB's Related and Similar
-     *  plus a standalone Recommended row with the extension list. Default: plugin. */
+     *  plus a standalone Recommended row with the extension list. Default: both (TMDB+plugin). */
     fun cs3RecommendationsSourceFlow(): Flow<String> =
         store.data.map {
             when (it[K.CS3_RECOMMENDATIONS_SOURCE]) {
                 "tmdb" -> "tmdb"
-                "both" -> "both"
-                else -> "plugin"
+                "plugin" -> "plugin"
+                else -> "both"
             }
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -1120,7 +1126,7 @@ class AppStore(private val ctx: Context) {
         val DEFAULT_POSTER_EFFECTS: Set<String> = emptySet()
 
         /** Home's featured banner shape ([HeroStyles]). */
-        const val DEFAULT_HERO_STYLE = com.hikari.app.ui.components.HeroStyles.IMMERSIVE2
+        const val DEFAULT_HERO_STYLE = com.hikari.app.ui.components.HeroStyles.CAROUSEL
         /** 100% = the size the featured banner has always been drawn at. */
         const val DEFAULT_HERO_SCALE = 100
 
@@ -2069,6 +2075,14 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setHikariPlayerForced157(done: Boolean) {
         write("HIKARI_PLAYER_FORCED_157") { it[K.HIKARI_PLAYER_FORCED_157] = done }
+    }
+
+    /** One-time forced defaults (0.12.183). */
+    suspend fun defaultsForced183(): Boolean =
+        store.data.map { it[K.DEFAULTS_FORCED_183] ?: false }.first()
+
+    suspend fun setDefaultsForced183(done: Boolean) {
+        write("DEFAULTS_FORCED_183") { it[K.DEFAULTS_FORCED_183] = done }
     }
 
     suspend fun setTvSeeded(seeded: Boolean) {
@@ -3679,9 +3693,9 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
         write("EXPLORE_GENRES") { it[K.EXPLORE_GENRES] = enabled }
     }
 
-    /** Home Streaming services row (Netflix/Disney+/Apple TV+...). ON by default. */
+    /** Home Streaming services row (Netflix/Disney+/Apple TV+...). OFF by default (0.12.183). */
     fun streamingRowFlow(): Flow<Boolean> =
-        store.data.map { it[K.STREAMING_ROW] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data.map { it[K.STREAMING_ROW] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun setStreamingRow(enabled: Boolean) {
         write("STREAMING_ROW") { it[K.STREAMING_ROW] = enabled }

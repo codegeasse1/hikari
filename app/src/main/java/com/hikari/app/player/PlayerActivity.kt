@@ -6517,6 +6517,12 @@ class PlayerActivity : ComponentActivity() {
      */
     private var videoSinkArmed = false
 
+    /** An enhance-pipeline arm deferred while paused (see [armPipelineForKey]):
+     *  rebuilding while paused detaches a held decoder surface and trips
+     *  ERROR_CODE_TIMEOUT, so the arm waits for the next resume instead.
+     *  Cleared whenever a new player instance arms (see [playDirectInner]). */
+    private var pendingPipelineArm: String? = null
+
     /**
      * Hands the chosen preset to media3's video-effects pipeline. Idempotent:
      * it only talks to the player when the preset or the video's HDR-ness really
@@ -6737,6 +6743,8 @@ class PlayerActivity : ComponentActivity() {
             persistEnhanceKey(key)
             return
         }
+        // A Natural pick while paused cancels a deferred arm from an earlier pick.
+        pendingPipelineArm = null
         applyVideoEnhance(force = true)
         if (needsPipeline) {
             Toast.makeText(this, I18n.t("%s applied").replace("%s", label), Toast.LENGTH_SHORT).show()
@@ -6763,6 +6771,20 @@ class PlayerActivity : ComponentActivity() {
      *  [setEnhanceKey] and the custom-preset editor's live preview. */
     private fun armPipelineForKey(key: String, label: String) {
         if (player == null || currentIndex !in sources.indices) return
+        // Never rebuild while paused: detaching a held decoder surface while
+        // paused trips ERROR_CODE_TIMEOUT ("Detaching surface timed out"),
+        // which the error handler then misreads as an effects failure.
+        // Remember the key and arm it on the next resume instead.
+        val pausingPlayer = player
+        if (pausingPlayer != null && !pausingPlayer.playWhenReady) {
+            pendingPipelineArm = key
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "deferring video effects pipeline arm for $key until resume (paused)"
+            )
+            Toast.makeText(this, I18n.t("%s applies on resume").replace("%s", label), Toast.LENGTH_SHORT).show()
+            return
+        }
         com.hikari.app.data.Logs.log(
             "Player",
             "arming video effects pipeline for $key (reopening current source)"
@@ -7207,6 +7229,10 @@ class PlayerActivity : ComponentActivity() {
         if (!draft.isNeutral() && !effectsFailedForCurrentVideo && !videoSinkArmed &&
             currentIndex in sources.indices && !previewArmedOnce
         ) {
+            // Same paused-surface rule as [armPipelineForKey]: never rebuild
+            // while paused — skip this finger lift's arm (a later lift after
+            // resume retries it) instead of tripping the detach timeout.
+            if (player?.playWhenReady == false) return
             previewArmedOnce = true
             rebuildPlayerForEffects()
             return
@@ -16303,6 +16329,9 @@ class PlayerActivity : ComponentActivity() {
         // A brand-new player instance means a brand-new video renderer, which
         // starts with no effects pipeline attached (see [videoSinkArmed]).
         videoSinkArmed = false
+        // A new instance arms with the current key (see below), so a resume
+        // deferred by [armPipelineForKey] is already satisfied — drop it.
+        pendingPipelineArm = null
 
         // Send the SOURCE's own User-Agent when it declares one (extractors like
         // TamilBlasters' StreamHG set a specific Chrome UA their CDN's WAF
@@ -19806,6 +19835,19 @@ class PlayerActivity : ComponentActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playHint?.visibility = if (isPlaying) View.GONE else View.VISIBLE
             syncDualAudio()
+            // A pipeline arm deferred while paused (see [armPipelineForKey]):
+            // the renderer is live again, so arm it now.
+            if (isPlaying) {
+                val pending = pendingPipelineArm
+                if (pending != null && currentIndex in sources.indices && player != null) {
+                    pendingPipelineArm = null
+                    if (!videoSinkArmed) {
+                        armPipelineForKey(pending, enhanceLabel(pending))
+                    } else {
+                        applyVideoEnhance(force = true)
+                    }
+                }
+            }
         }
 
         // Any seek (seek bar, controller, headset) lands here — keep the
