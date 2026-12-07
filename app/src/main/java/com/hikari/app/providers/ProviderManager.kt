@@ -6,8 +6,8 @@ import com.hikari.app.data.AppStore
 import com.hikari.app.data.ExtensionNsfw
 import com.hikari.app.data.ProviderConfig
 import com.hikari.app.data.ProviderType
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +40,8 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      *  search scope is far below this (24 first wave / 102 Nuvio family), so a
      *  running search is never evicted; this only stops a long session from
      *  accumulating every provider in the library. */
-    private val MAX_LIVE = 300
+    // No LRU eviction: the full installed library stays loaded.
+    private val MAX_LIVE = Int.MAX_VALUE
     private val liveAccess = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun trimLiveLocked() {
@@ -66,7 +67,10 @@ class ProviderManager(private val store: AppStore, private val context: Context)
     /** Startup warm ceiling. Instantiating all 791 at boot was the 25-second
      *  startup and the 413/512 MB spike. The rest load on demand (byId) or
      *  just before a search pass (ensureLoaded) — never all at boot. */
-    private val MAX_WARMED = 220
+    // No cap: every installed extension is warmed at startup so every provider
+    // shows and every provider can be searched. (The earlier 220 cap is why
+    // only 3 of 206 Hikari extensions appeared.)
+    private val MAX_WARMED = Int.MAX_VALUE
 
     /** Installed configs, without instantiating their providers. */
     fun configs(): List<ProviderConfig> = lastConfigs

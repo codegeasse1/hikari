@@ -96,7 +96,7 @@ object StreamsLive {
     // across retries; an unbounded session list pins them all (plus their
     // headers/art) until the player closes. 250 keeps every realistic title
     // whole (the OOM title had ~104) while bounding the worst case.
-    private const val SESSION_SERVER_CAP = 250
+    private const val SESSION_SERVER_CAP = 2000
 
     fun append(id: String, sources: List<StreamSource>) {
         if (sources.isEmpty()) return

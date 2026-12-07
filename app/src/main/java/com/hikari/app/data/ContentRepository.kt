@@ -2615,6 +2615,11 @@ class ContentRepository(private val manager: ProviderManager) {
             var passStalled = false
             try {
                 enterForegroundPass()
+                // 15-slot pool: exactly 15 provider searches in flight. A
+                // finishing provider frees its permit and the next queued one
+                // starts; a stuck one is cancelled at 15s and its permit is
+                // returned. No provider can block the ones behind it.
+                val primaryPool = Semaphore(15)
                 val jobs = targets.mapIndexed { i, p ->
                     scope.async {
                         val isNuvio = p.config.type == ProviderType.NUVIO
@@ -2628,19 +2633,11 @@ class ContentRepository(private val manager: ProviderManager) {
                         // simultaneously. The old 250ms delay was a wave.
                         val startedJob = System.currentTimeMillis()
                         try {
-                            if (isNuvio) {
-                                // Nuvio providers run in fresh QuickJS engines
-                                // and share a small concurrency cap, so some
-                                // queue behind the slots instead of running
-                                // instantly. The runtime applies its own 45s
-                                // per-provider timeout AFTER a slot is acquired
-                                // — the queue wait must not eat a provider's
-                                // budget. Bound these jobs by the overall
-                                // deadline; the runtime's CALL budget bounds
-                                // real work.
-                                tagGroup(fetchStreams(p, item, episode, passSeq), p)
-                            } else {
-                                tagGroup(fetchStreams(p, item, episode, passSeq), p)
+                            primaryPool.withPermit {
+                                val got = withTimeoutOrNull(15_000L) {
+                                    fetchStreams(p, item, episode, passSeq)
+                                }.orEmpty()
+                                tagGroup(got, p)
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             val ran = if (isNuvio) {
