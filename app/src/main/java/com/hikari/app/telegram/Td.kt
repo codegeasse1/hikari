@@ -1215,8 +1215,8 @@ object Td {
         mediaIndexes.clear()
     }
 
-    /** Leftovers of the removed on-disk index (telegram-index/*.json): delete
-     *  them once per process so they can never be read back. */
+    /** Leftovers of the removed on-disk index: delete those JSON files once
+     *  per process so they can never be read back. */
     private val mediaIndexSweepDone = AtomicBoolean(false)
 
     private fun sweepStaleMediaIndexes() {
