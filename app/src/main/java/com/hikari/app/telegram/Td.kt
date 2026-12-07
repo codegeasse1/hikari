@@ -1208,20 +1208,27 @@ object Td {
      *  the same context indexed posts get. */
     private val mediaLabels = ConcurrentHashMap<Long, Pair<Long, String>>()
 
-    private val mediaIndexSaveAt = ConcurrentHashMap<Long, Long>()
-
-    /** Drop every in-memory media index (disk copies are untouched). */
+    /** Drop every in-memory media index. The index is intentionally never
+     *  written to disk: saved file numbers go stale across launches (wrong
+     *  thumbnails, unplayable videos), so it only ever holds this launch's. */
     fun dropMediaIndexes() {
         mediaIndexes.clear()
     }
 
-    private fun mediaIndexDir(): File =
-        File(HikariApp.instance.filesDir, "telegram-index").apply { runCatching { mkdirs() } }
+    /** Leftovers of the removed on-disk index (telegram-index/*.json): delete
+     *  them once per process so they can never be read back. */
+    private val mediaIndexSweepDone = AtomicBoolean(false)
 
-    /** Bumped whenever the index layout/meaning changes: files stamped with an
-     *  older version are ignored and rebuilt from history (v2: labels are
-     *  text-only — captioned videos no longer erase the running label). */
-    private const val MEDIA_INDEX_VERSION = 2
+    private fun sweepStaleMediaIndexes() {
+        if (!mediaIndexSweepDone.compareAndSet(false, true)) return
+        runCatching {
+            val dir = File(HikariApp.instance.filesDir, "telegram-index")
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
+                runCatching { dir.delete() }
+            }
+        }
+    }
 
     /** How many messages one index build walks at most (300 pages of 100). */
     private const val MEDIA_INDEX_MAX_PAGES = 300
@@ -1238,70 +1245,6 @@ object Td {
 
     private fun albumOf(m: TdApi.Message): Long =
         runCatching { mediaAlbumField?.getLong(m) ?: 0L }.getOrDefault(0L)
-
-    private fun readMediaIndex(chatId: Long): Triple<Long, Pair<Long, String>?, List<MediaIndexEntry>>? = runCatching {
-        val f = File(mediaIndexDir(), "$chatId.json")
-        if (!f.exists()) return null
-        val o = JSONObject(f.readText())
-        if (o.optInt("v", 0) != MEDIA_INDEX_VERSION) return null
-        val maxId = o.optLong("maxId")
-        val labelId = o.optLong("labelId")
-        val label = o.optString("label")
-        val seed = if (label.isNotEmpty() && labelId > 0) labelId to label else null
-        val arr = o.optJSONArray("entries") ?: JSONArray()
-        val out = ArrayList<MediaIndexEntry>(arr.length())
-        var i = 0
-        while (i < arr.length()) {
-            val e = arr.optJSONObject(i)
-            i++
-            if (e == null) continue
-            out += MediaIndexEntry(
-                messageId = e.optLong("id"),
-                fileId = e.optInt("file"),
-                fileName = e.optString("name"),
-                caption = e.optString("cap"),
-                nearby = e.optString("near"),
-                date = e.optInt("date"),
-                title = e.optString("title").ifBlank { "Video" },
-                duration = e.optInt("dur"),
-                size = e.optLong("size"),
-                thumb = e.optString("thumb").ifEmpty { null },
-                thumbFileId = e.optInt("thumbFile"),
-            )
-        }
-        Triple(maxId, seed, out)
-    }.getOrNull()
-
-    private fun writeMediaIndex(chatId: Long, maxId: Long, label: Pair<Long, String>?, entries: List<MediaIndexEntry>) = runCatching {
-        val o = JSONObject()
-        o.put("v", MEDIA_INDEX_VERSION)
-        o.put("maxId", maxId)
-        o.put("labelId", label?.first ?: 0L)
-        o.put("label", label?.second.orEmpty())
-        o.put("complete", true)
-        val arr = JSONArray()
-        for (e in entries) {
-            val je = JSONObject()
-            je.put("id", e.messageId)
-            je.put("file", e.fileId)
-            je.put("name", e.fileName)
-            je.put("cap", e.caption)
-            je.put("near", e.nearby)
-            je.put("date", e.date)
-            je.put("title", e.title)
-            je.put("dur", e.duration)
-            je.put("size", e.size)
-            je.put("thumb", e.thumb.orEmpty())
-            je.put("thumbFile", e.thumbFileId)
-            arr.put(je)
-        }
-        o.put("entries", arr)
-        val dir = mediaIndexDir()
-        val tmp = File(dir, "$chatId.json.tmp")
-        tmp.writeText(o.toString())
-        runCatching { File(dir, "$chatId.json").delete() }
-        tmp.renameTo(File(dir, "$chatId.json"))
-    }
 
     /** Oldest-first pass: standalone texts become the running label; every
      *  video inherits the label nearest above it — even when the video carries
@@ -1365,21 +1308,23 @@ object Td {
     }
 
     /**
-     * The chat's local search index, built once and refreshed incrementally:
-     * the saved frontier is reloaded and only newer messages are walked, so
-     * every search after the first build is instant. The first build over
-     * thousands of posts reports progress as it goes.
+     * The chat's local search index, built fresh from history once per
+     * process and kept in memory after that: every search after the first
+     * build is instant, and live uploads fold in on arrival. The first build
+     * over thousands of posts reports progress as it goes. Nothing is ever
+     * written to disk on purpose — stored file numbers go stale across
+     * launches (wrong thumbnails, unplayable videos), so the index only ever
+     * holds numbers from the running launch.
      */
     suspend fun ensureMediaIndex(
         chatId: Long,
         onProgress: ((scanned: Int) -> Unit)? = null,
     ): MediaIndex = withContext(Dispatchers.IO) {
         mediaIndexes[chatId]?.let { if (it.complete) return@withContext it }
-        val disk = readMediaIndex(chatId)
-        val frontier = disk?.first ?: 0L
-        var label = disk?.second
-        val kept = disk?.third?.toMutableList() ?: mutableListOf()
-        val have = kept.mapTo(HashSet()) { it.messageId }
+        sweepStaleMediaIndexes()
+        var label = mediaLabels[chatId]
+        val kept = mutableListOf<MediaIndexEntry>()
+        val have = HashSet<Long>()
         val fresh = mutableListOf<TdApi.Message>()
         var from = 0L
         var pages = 0
@@ -1389,15 +1334,12 @@ object Td {
             pages++
             val page = query(TdApi.GetChatHistory(chatId, from, 0, HISTORY_PAGE, false)) as? TdApi.Messages ?: break
             if (page.messages.isEmpty()) break
-            var stop = false
             for (m in page.messages) {
                 scanned++
-                if (m.id <= frontier) { stop = true; break }
                 fresh += m
             }
             onProgress?.invoke(scanned)
             from = page.messages.last().id
-            if (stop) break
         }
         if (pages >= MEDIA_INDEX_MAX_PAGES) complete = false
         if (fresh.isNotEmpty()) {
@@ -1410,15 +1352,14 @@ object Td {
             // When capped, the frontier stays at the oldest message actually
             // included, so the next build continues downward instead of
             // believing the whole history is indexed.
-            val floor = if (complete) kept.maxOfOrNull { it.messageId } ?: frontier
-            else fresh.minOfOrNull { it.id } ?: frontier
+            val floor = if (complete) kept.maxOfOrNull { it.messageId } ?: 0L
+            else fresh.minOfOrNull { it.id } ?: 0L
             val index = MediaIndex(floor, kept.toList(), complete)
-            writeMediaIndex(chatId, floor, label, kept)
             mediaIndexes[chatId] = index
             return@withContext index
         }
         if (label != null) mediaLabels[chatId] = label
-        val index = MediaIndex(frontier, kept.sortedBy { it.messageId }, complete)
+        val index = MediaIndex(0L, kept.sortedBy { it.messageId }, complete)
         mediaIndexes[chatId] = index
         return@withContext index
     }
@@ -1501,7 +1442,7 @@ object Td {
         }
 
     /** Fold one live message into the cached index so new uploads are
-     *  searchable without a rebuild (disk saves are debounced). */
+     *  searchable without a rebuild. */
     private fun noteMediaMessage(message: TdApi.Message) {
         val chatId = message.chatId
         if (chatId == 0L) return
@@ -1529,16 +1470,6 @@ object Td {
             thumbFileId = v.thumbFileId,
         )
         mediaIndexes[chatId] = idx.copy(maxId = message.id, entries = idx.entries + e)
-        val now = System.currentTimeMillis()
-        if (now - (mediaIndexSaveAt[chatId] ?: 0L) > 30_000L) {
-            mediaIndexSaveAt[chatId] = now
-            scope.launch {
-                val cur = mediaIndexes[chatId] ?: return@launch
-                runCatching {
-                    writeMediaIndex(chatId, cur.maxId, mediaLabels[chatId], cur.entries)
-                }
-            }
-        }
     }
 
     suspend fun thumbPath(fileId: Int, waitMs: Long = 8_000): String? {
