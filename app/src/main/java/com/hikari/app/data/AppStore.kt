@@ -210,6 +210,10 @@ class AppStore(private val ctx: Context) {
         /** `list` / `tile` / `poster` — how a Telegram chat's videos are drawn
          *  (see AppStore.telegramView and TgView in the Telegram screen). */
         val TELEGRAM_VIEW = stringPreferencesKey("telegramViewStyle")
+        /** Telegram search bubbles: ON shows the label text above its videos. */
+        val TELEGRAM_BUBBLES = booleanPreferencesKey("telegramBubbles")
+        /** Telegram search order: `latest` or `oldest`. */
+        val TELEGRAM_SORT = stringPreferencesKey("telegramSort")
         val HIDDEN_TABS = stringPreferencesKey("hiddenTabs")
         val SEARCH_HISTORY = stringPreferencesKey("searchHistory")
         val IPTV_TAB = booleanPreferencesKey("showIptvTab")
@@ -2345,6 +2349,26 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setTelegramView(view: String) {
         write("TELEGRAM_VIEW") { it[K.TELEGRAM_VIEW] = view }
+    }
+
+    fun telegramBubblesFlow(): Flow<Boolean> =
+        store.data.map { it[K.TELEGRAM_BUBBLES] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun telegramBubbles(): Boolean = telegramBubblesFlow().first()
+
+    suspend fun setTelegramBubbles(on: Boolean) {
+        write("TELEGRAM_BUBBLES") { it[K.TELEGRAM_BUBBLES] = on }
+    }
+
+    fun telegramSortFlow(): Flow<String> =
+        store.data.map { (it[K.TELEGRAM_SORT] ?: "latest").takeIf { s -> s == "oldest" } ?: "latest" }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun telegramSort(): String = telegramSortFlow().first()
+
+    suspend fun setTelegramSort(sort: String) {
+        val v = if (sort == "oldest") "oldest" else "latest"
+        write("TELEGRAM_SORT") { it[K.TELEGRAM_SORT] = v }
     }
 
     /** How many downloads may run simultaneously (1–10). */

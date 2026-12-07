@@ -1296,8 +1296,9 @@ object Td {
         tmp.renameTo(File(dir, "$chatId.json"))
     }
 
-    /** Oldest-first pass: standalone texts (and captioned posts) become the
-     *  running label; every video inherits the label nearest above it. */
+    /** Oldest-first pass: standalone texts become the running label; every
+     *  video inherits the label nearest above it — even when the video carries
+     *  its own caption (the caption stays searchable on its own). */
     private fun buildMediaEntries(
         chatId: Long,
         oldestFirst: List<TdApi.Message>,
@@ -1306,7 +1307,6 @@ object Td {
         val out = mutableListOf<MediaIndexEntry>()
         var label = seed
         var albumId = 0L
-        var albumCap = ""
         var albumFirstId = 0L
         val albumMembers = mutableListOf<ChatVideo>()
         fun entryOf(v: ChatVideo, near: String) = MediaIndexEntry(
@@ -1325,14 +1325,10 @@ object Td {
         fun flushAlbum() {
             if (albumMembers.isNotEmpty()) {
                 val (lid, ltext) = label ?: (0L to "")
-                val cap = albumCap.ifBlank {
-                    if (lid > 0 && albumFirstId - lid <= MEDIA_LABEL_WINDOW) ltext else ""
-                }
-                if (albumCap.isNotBlank()) label = albumFirstId to albumCap
-                for (v in albumMembers) out += entryOf(v, if (v.caption.isBlank()) cap else "")
+                val cap = if (lid > 0 && albumFirstId - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+                for (v in albumMembers) out += entryOf(v, cap)
             }
             albumId = 0L
-            albumCap = ""
             albumFirstId = 0L
             albumMembers.clear()
         }
@@ -1352,17 +1348,10 @@ object Td {
             if (aid != 0L) {
                 if (albumId == 0L) albumFirstId = m.id
                 albumId = aid
-                if (v.caption.isNotBlank() && albumCap.isBlank()) albumCap = v.caption.trim()
                 albumMembers += v
                 continue
             }
-            val own = v.caption.trim()
-            if (own.isNotEmpty()) {
-                label = m.id to own
-                out += entryOf(v, "")
-            } else {
-                out += entryOf(v, windowedLabel(m.id))
-            }
+            out += entryOf(v, windowedLabel(m.id))
         }
         flushAlbum()
         return out to label
@@ -1432,7 +1421,7 @@ object Td {
      * label, with word-prefix and one-typo tolerance. Fast enough per
      * keystroke; still call it off the main thread like the UI does.
      */
-    fun searchMediaIndex(index: MediaIndex, raw: String, inText: SearchIn): List<MediaHit> {
+    fun searchMediaIndex(index: MediaIndex, raw: String, inText: SearchIn, newestFirst: Boolean = true): List<MediaHit> {
         val q = raw.trim().lowercase()
         if (q.length < 2) return emptyList()
         val out = mutableListOf<MediaHit>()
@@ -1448,7 +1437,8 @@ object Td {
             if (!keep) continue
             out += MediaHit(e, maxOf(own, near), viaLabel = own == 0)
         }
-        out.sortWith(compareByDescending<MediaHit> { it.score }.thenByDescending { it.entry.date })
+        if (newestFirst) out.sortWith(compareByDescending<MediaHit> { it.score }.thenByDescending { it.entry.date })
+        else out.sortWith(compareByDescending<MediaHit> { it.score }.thenBy { it.entry.date })
         return out
     }
 
@@ -1516,10 +1506,8 @@ object Td {
             return
         }
         val v = runCatching { videoOf(chatId, message) }.getOrNull() ?: return
-        val own = v.caption.trim()
-        if (own.isNotEmpty()) mediaLabels[chatId] = message.id to own
         val (lid, ltext) = mediaLabels[chatId] ?: (0L to "")
-        val near = if (own.isNotEmpty()) "" else if (lid > 0 && message.id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
+        val near = if (lid > 0 && message.id - lid <= MEDIA_LABEL_WINDOW) ltext else ""
         val e = MediaIndexEntry(
             messageId = message.id,
             fileId = v.fileId,

@@ -847,18 +847,29 @@ private fun TelegramMyChats(
                             modifier = Modifier.fillMaxWidth().tvTextFieldKeys(query),
                         )
                     }
-                    if (archivedCount > 0) {
-                        item(key = "telegram-chats-scope") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
+                    item(key = "telegram-chats-scope") {
+                        val bubbles by remember { app.store.telegramBubblesFlow() }
+                            .collectAsState(initial = false)
+                        val scope = rememberCoroutineScope()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (archivedCount > 0) {
                                 TgPill(tr("Chats"), !archivedScope) { archivedScope = false }
                                 TgPill(
                                     tr("Archived") + " · " + archivedCount,
                                     archivedScope,
                                 ) { archivedScope = true }
+                            }
+                            TgPill(
+                                if (bubbles) tr("Bubbles: On") else tr("Bubbles: Off"),
+                                bubbles,
+                            ) {
+                                scope.launch {
+                                    runCatching { app.store.setTelegramBubbles(!bubbles) }
+                                }
                             }
                         }
                     }
@@ -1743,6 +1754,10 @@ private fun TelegramChatVideos(
     var query by rememberSaveable(chatId) { mutableStateOf("") }
     var searchInKey by rememberSaveable(chatId) { mutableStateOf(Td.SearchIn.CHAT.key) }
     val searchIn = Td.SearchIn.fromKey(searchInKey)
+    var sortKey by rememberSaveable(chatId) { mutableStateOf("latest") }
+    val newestFirst = sortKey != "oldest"
+    LaunchedEffect(chatId) { sortKey = runCatching { app.store.telegramSort() }.getOrDefault("latest") }
+    val bubbles by remember(chatId) { app.store.telegramBubblesFlow() }.collectAsState(initial = false)
     // How the videos are drawn — list, tiles or posters. Remembered across
     // visits (it is a preference, not a per-chat whim); see TgView.
     var viewKey by rememberSaveable { mutableStateOf(TgView.LIST.key) }
@@ -1857,6 +1872,27 @@ private fun TelegramChatVideos(
                     TgPill(tr(searchInLabel(m)), searchIn == m) { searchInKey = m.key }
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    tr("Sort"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TgPill(tr("Latest"), newestFirst) {
+                    sortKey = "latest"
+                    scope.launch { runCatching { app.store.setTelegramSort("latest") } }
+                }
+                TgPill(tr("Oldest"), !newestFirst) {
+                    sortKey = "oldest"
+                    scope.launch { runCatching { app.store.setTelegramSort("oldest") } }
+                }
+            }
             Spacer(Modifier.height(6.dp))
         }
 
@@ -1868,6 +1904,8 @@ private fun TelegramChatVideos(
                 query = query,
                 searchIn = searchIn,
                 view = view,
+                bubbles = bubbles,
+                newestFirst = newestFirst,
                 onPlay = { playTdVideo(context, it) },
             )
             return@Column
@@ -2210,16 +2248,18 @@ private fun ChatVideoSearchResults(
     query: String,
     searchIn: Td.SearchIn,
     view: TgView,
+    bubbles: Boolean,
+    newestFirst: Boolean,
     onPlay: (Td.ChatVideo) -> Unit,
 ) {
-    var results by remember(chatId, query, searchIn) { mutableStateOf<List<Td.ChatVideo>?>(null) }
-    var hits by remember(chatId, query, searchIn) { mutableStateOf<List<Td.MediaHit>?>(null) }
-    var indexPosts by remember(chatId, query, searchIn) { mutableIntStateOf(0) }
-    var labelFilter by remember(chatId, query, searchIn) { mutableStateOf<String?>(null) }
-    var cursor by remember(chatId, query, searchIn) { mutableStateOf(0L) }
-    var scanned by remember(chatId, query, searchIn) { mutableIntStateOf(0) }
-    var done by remember(chatId, query, searchIn) { mutableStateOf(false) }
-    var busy by remember(chatId, query, searchIn) { mutableStateOf(false) }
+    var results by remember(chatId, query, searchIn, newestFirst) { mutableStateOf<List<Td.ChatVideo>?>(null) }
+    var hits by remember(chatId, query, searchIn, newestFirst) { mutableStateOf<List<Td.MediaHit>?>(null) }
+    var indexPosts by remember(chatId, query, searchIn, newestFirst) { mutableIntStateOf(0) }
+    var labelFilter by remember(chatId, query, searchIn, newestFirst) { mutableStateOf<String?>(null) }
+    var cursor by remember(chatId, query, searchIn, newestFirst) { mutableStateOf(0L) }
+    var scanned by remember(chatId, query, searchIn, newestFirst) { mutableIntStateOf(0) }
+    var done by remember(chatId, query, searchIn, newestFirst) { mutableStateOf(false) }
+    var busy by remember(chatId, query, searchIn, newestFirst) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // The search pages the WHOLE chat by itself. It used to stop after one page
@@ -2229,7 +2269,7 @@ private fun ChatVideoSearchResults(
     // — in Telegram I see them all". Each page is a local TDLib read, so the
     // loop is cheap; SEARCH_MAX_PAGES is only there so a chat that never ends
     // cannot spin forever (and if it IS hit, the footer still offers the button).
-    LaunchedEffect(chatId, query, searchIn) {
+    LaunchedEffect(chatId, query, searchIn, newestFirst) {
         results = null
         hits = null
         indexPosts = 0
@@ -2246,7 +2286,7 @@ private fun ChatVideoSearchResults(
         val indexed = runCatching {
             val index = Td.ensureMediaIndex(chatId) { n -> scope.launch { scanned = n } }
             indexPosts = index.entries.size
-            val found = withContext(Dispatchers.IO) { Td.searchMediaIndex(index, query, searchIn) }
+            val found = withContext(Dispatchers.IO) { Td.searchMediaIndex(index, query, searchIn, newestFirst) }
             indexOk = index.complete
             found
         }.getOrNull().orEmpty()
@@ -2272,7 +2312,7 @@ private fun ChatVideoSearchResults(
             cursor = page.nextCursor
             // Publish as it grows, so a big tag fills the list page by page
             // instead of appearing all at once at the end.
-            if (acc.isNotEmpty()) results = acc.toList()
+            if (acc.isNotEmpty()) results = if (newestFirst) acc.toList() else acc.sortedBy { it.messageId }
             if (page.exhausted || page.nextCursor == 0L) {
                 done = true
                 break
@@ -2284,7 +2324,7 @@ private fun ChatVideoSearchResults(
             }
             cur = page.nextCursor
         }
-        results = acc.toList()
+        results = if (newestFirst) acc.toList() else acc.sortedBy { it.messageId }
         // If the ceiling was reached with nothing found at all, settle on the
         // empty state rather than leaving the spinner up forever; a search with
         // results keeps `done` false so the footer can offer to go further.
@@ -2295,13 +2335,38 @@ private fun ChatVideoSearchResults(
     val hitList = hits
     // A label chip narrows the index hits to that label's own videos — the
     // jump-to-position: the grid becomes just that section of the chat.
-    val found: List<Td.ChatVideo>? = when {
+    val rawFound: List<Td.ChatVideo>? = when {
         hitList != null && labelFilter != null ->
             hitList.filter {
                 it.entry.nearby == labelFilter ||
                     (it.entry.caption.isNotBlank() && it.entry.caption == labelFilter)
             }.map { it.entry.toVideo(chatId) }
         else -> base
+    }
+    // The live walk reads newest-first; flip it when the user asked for the
+    // oldest first. The index path is already ordered (see searchMediaIndex).
+    val found: List<Td.ChatVideo>? = remember(rawFound, newestFirst, hitList) {
+        if (rawFound == null || hitList != null || newestFirst) rawFound
+        else rawFound.sortedBy { it.messageId }
+    }
+    // Bubble groups: the label text above its videos, like Telegram. Keyed by
+    // the nearby text, falling back to the video's own caption (live walk sets
+    // the attached caption already, so grouping there falls back to it).
+    val groups: List<Pair<String, List<Td.ChatVideo>>>? = remember(found, hitList, bubbles, newestFirst) {
+        if (found == null || !bubbles) null
+        else {
+            val nearById = hitList?.associate { it.entry.messageId to it.entry.nearby }.orEmpty()
+            val capById = hitList?.associate { it.entry.messageId to it.entry.caption }.orEmpty()
+            val grouped = found.groupBy { v ->
+                val near = nearById[v.messageId] ?: ""
+                val cap = capById[v.messageId] ?: v.caption
+                near.ifBlank { cap }.ifBlank { "" }
+            }.map { (k, vs) ->
+                k to if (newestFirst) vs.sortedByDescending { it.messageId } else vs.sortedBy { it.messageId }
+            }
+            if (newestFirst) grouped.sortedByDescending { (_, vs) -> vs.maxOfOrNull { it.messageId } ?: 0L }
+            else grouped.sortedBy { (_, vs) -> vs.minOfOrNull { it.messageId } ?: Long.MAX_VALUE }
+        }
     }
     if (found == null || (found.isEmpty() && !done)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2340,8 +2405,115 @@ private fun ChatVideoSearchResults(
             .groupingBy { it }.eachCount().toList()
             .sortedByDescending { it.second }.take(8)
     }
+    if (bubbles && groups != null) {
+        val footerText =
+            (if (hitList != null) tr("Indexed %s post(s) here.") else tr("Looked at %s post(s) here.")).replace("%s", scanned.toString()) +
+                "  ·  " + tr("%s video(s) found.").replace("%s", found.size.toString())
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = com.hikari.app.ui.components.keptListState("tgChatBubbles:$chatId:$query"),
+            contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 4.dp,
+                bottom = LocalTaskbarInset.current + 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            groups.forEach { (header, vids) ->
+                item(key = "bubble-" + header.hashCode() + "-" + (vids.firstOrNull()?.messageId ?: 0L)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            header.ifBlank { tr("Videos") },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            tr("%s video(s) here.").replace("%s", vids.size.toString()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (view == TgView.LIST) {
+                    items(vids, key = { "bub-" + it.chatId + "/" + it.messageId }) { v ->
+                        TdVideoRow(v) { onPlay(v) }
+                    }
+                } else {
+                    val perRow = if (view == TgView.POSTER) 3 else 2
+                    items(vids.chunked(perRow), key = { row -> "bubrow-" + row.first().messageId }) { row ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEach { v ->
+                                Box(Modifier.weight(1f)) {
+                                    if (view == TgView.POSTER) TdVideoPoster(v) { onPlay(v) }
+                                    else TdVideoTile(v) { onPlay(v) }
+                                }
+                            }
+                            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+            item(key = "telegram-td-bubble-footer") {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Text(
+                        footerText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!done) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                tr("Still looking…"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (cursor != 0L) {
+                                TextButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        busy = true
+                                        scope.launch {
+                                            val page = withContext(Dispatchers.IO) {
+                                                Td.searchChatVideos(chatId, query, searchIn, cursor, SEARCH_PAGE)
+                                            }
+                                            busy = false
+                                            val have = results.orEmpty()
+                                            val merged = have + page.videos.filterNot { v -> have.any { it.messageId == v.messageId } }
+                                            results = if (newestFirst) merged else merged.sortedBy { it.messageId }
+                                            cursor = page.nextCursor
+                                            scanned += page.scanned
+                                            done = page.exhausted
+                                        }
+                                    },
+                                ) { Text(if (busy) tr("Searching…") else tr("Search further back")) }
+                            }
+                        }
+                    } else {
+                        Text(
+                            tr("That is the whole chat."),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
-        if (hitList != null && chips.size > 1) {
+        if (!bubbles && hitList != null && chips.size > 1) {
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2382,7 +2554,8 @@ private fun ChatVideoSearchResults(
                                         }
                                         busy = false
                                         val have = results.orEmpty()
-                                        results = have + page.videos.filterNot { v -> have.any { it.messageId == v.messageId } }
+                                        val mergedFlat = have + page.videos.filterNot { v -> have.any { it.messageId == v.messageId } }
+                                        results = if (newestFirst) mergedFlat else mergedFlat.sortedBy { it.messageId }
                                         cursor = page.nextCursor
                                         scanned += page.scanned
                                         done = page.exhausted
