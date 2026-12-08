@@ -14,6 +14,7 @@ import com.hikari.app.data.TRACKER_AUTO_THRESHOLD
 import com.hikari.app.data.matchScoreAny
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 object TrackerSync {
 
@@ -93,6 +94,66 @@ object TrackerSync {
         ) {
             runCatching { store.setTrackerLast(summary) }
         }
+        notes
+    }
+
+    /** Titles already announced as watching this process — the player reports
+     *  progress every few seconds, but the services only need to hear it once. */
+    private val touchedWatching = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Announces a title as currently being watched the moment playback starts,
+     * long before the episode counts as watched. Progress is never claimed:
+     * starting episode 5 only puts the title on the watching list, and a film
+     * only shows up as watching until the end reports it watched. Titles
+     * already reported for this episode are left alone, so a finished entry is
+     * never dragged back to watching.
+     */
+    suspend fun markWatching(
+        store: AppStore,
+        media: TrackerMedia,
+        historyKey: String,
+    ): List<String> = withContext(Dispatchers.IO) {
+        var notes: List<String> = ArrayList()
+        val accounts = runCatching { store.trackers() }.getOrDefault(emptyList())
+        if (accounts.isEmpty()) return@withContext notes
+        if (!runCatching { store.trackerSync() }.getOrDefault(true)) return@withContext notes
+        if (media.title.isBlank()) return@withContext notes
+
+        val clients = runCatching { store.trackerClients() }.getOrDefault(emptyList())
+        val done = runCatching { store.trackerDone() }.getOrDefault(emptyMap())
+        val matches = runCatching { store.trackerMatches() }.getOrDefault(emptyMap())
+
+        for (account in accounts) {
+            val kind = account.kind
+            val client = clients.firstOrNull { it.kind == kind } ?: TrackerClient(kind)
+            if (!client.ready) continue
+            if (media.manga && kind != com.hikari.app.data.TrackerKind.ANILIST &&
+                kind != com.hikari.app.data.TrackerKind.MAL
+            ) continue
+            val doneKey = kind.key + "|" + historyKey + "|" + media.episode
+            if (done.containsKey(doneKey)) continue
+            if (!touchedWatching.add(doneKey)) continue
+            val live = freshAccount(store, client, account)
+
+            val cached = matches[TrackerStore.matchKey(kind, media.title)]
+                ?.takeIf { matchScoreAny(media.title, it.title, media.year, it.year) >= TRACKER_AUTO_THRESHOLD }
+            val match = if (cached != null) {
+                cached
+            } else {
+                resolve(store, client, live, media)
+            }
+            if (match == null) continue
+            TrackerApi.touch(client, live, match, media)
+                .onSuccess { note ->
+                    Logs.log("Tracker", "${kind.label} watching [\"${media.title}\"] id=${match.id} $note")
+                }
+                .onFailure { error ->
+                    Logs.log("Tracker", "${kind.label} watching FAIL [\"${media.title}\"] id=${match.id}: ${error.message}")
+                    runCatching { store.dropTrackerMatch(TrackerStore.matchKey(kind, media.title)) }
+                }
+        }
+        notes = notes.distinct()
         notes
     }
 

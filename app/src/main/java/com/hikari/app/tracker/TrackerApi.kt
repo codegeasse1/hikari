@@ -799,6 +799,228 @@ object TrackerApi {
         }
     }
 
+    /**
+     * Marks a title as currently being watched/read without claiming any
+     * progress — what the player runs in the first minute, long before the
+     * episode counts as watched. Mirrors [push]'s services and guards, but
+     * sends status only, so starting episode 5 never pretends 5 are done and
+     * starting a film never files it as completed. Never touches the local
+     * library: there is no new progress to remember.
+     */
+    suspend fun touch(
+        client: TrackerClient,
+        account: TrackerAccount,
+        match: TrackerMatch,
+        media: TrackerMedia,
+    ): Result<String> = try {
+        when (client.kind) {
+            TrackerKind.ANILIST -> anilistTouch(account.token, match)
+            TrackerKind.MAL -> malTouch(account.token, match, media)
+            TrackerKind.KITSU -> if (media.manga) Result.failure(Exception("Kitsu: manga sync needs AniList or MyAnimeList.")) else kitsuTouch(client, account, match)
+            TrackerKind.SHIKIMORI -> if (media.manga) Result.failure(Exception("Shikimori: manga sync needs AniList or MyAnimeList.")) else shikimoriTouch(account.token, account.userId, match)
+            TrackerKind.SIMKL -> if (media.manga) Result.failure(Exception("Simkl: manga sync needs AniList or MyAnimeList.")) else simklTouch(client.id, account.token, match, media)
+            TrackerKind.TRAKT -> if (media.manga) Result.failure(Exception("Trakt: manga sync needs AniList or MyAnimeList.")) else traktTouch(client.id, account.token, match, media)
+        }
+    } catch (e: Exception) {
+        Result.failure(Exception("${client.kind.label}: ${e.message ?: e.javaClass.simpleName}"))
+    }
+
+    private suspend fun anilistTouch(token: String, match: TrackerMatch): Result<String> {
+        val query = """
+            mutation (${'$'}id: Int, ${'$'}status: MediaListStatus) {
+              SaveMediaListEntry(mediaId: ${'$'}id, status: ${'$'}status) {
+                id
+                status
+              }
+            }
+        """.trimIndent()
+        val variables = JSONObject().apply {
+            put("id", match.id.toIntOrNull() ?: 0)
+            put("status", "CURRENT")
+        }
+        val reply = graphql(token, query, variables)
+        reply.graphQlError()?.let { return Result.failure(Exception("AniList: $it")) }
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "AniList update")))
+        val saved = reply.json()?.optJSONObject("data")?.optJSONObject("SaveMediaListEntry")
+        return if (saved == null) {
+            Result.failure(Exception("AniList: the update was refused — sign in again."))
+        } else {
+            Result.success("AniList: ${match.title} — watching")
+        }
+    }
+
+    private suspend fun malTouch(token: String, match: TrackerMatch, media: TrackerMedia): Result<String> {
+        val id = match.id.toIntOrNull()
+            ?: return Result.failure(Exception("MyAnimeList: bad title id."))
+        val body = form("status" to if (media.manga) "reading" else "watching")
+        val headers = malHeaders(token) + ("Content-Type" to FORM)
+        val reply = sendAny(
+            listOf("PATCH", "PUT"),
+            "https://api.myanimelist.net/v2/" + (if (media.manga) "manga/" else "anime/") + "$id/my_list_status",
+            body,
+            headers,
+            FORM,
+        )
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "MyAnimeList update")))
+        return Result.success("MyAnimeList: ${match.title} — watching")
+    }
+
+    private suspend fun kitsuTouch(
+        client: TrackerClient,
+        account: TrackerAccount,
+        match: TrackerMatch,
+    ): Result<String> {
+        val userId = account.userId
+        if (userId.isBlank()) {
+            return Result.failure(Exception("Kitsu: the account was not identified — sign in again."))
+        }
+        val headers = kitsuHeaders(account.token) + ("Content-Type" to JSONAPI)
+        val existing = get(
+            "https://kitsu.io/api/edge/library-entries" +
+                "?filter[userId]=${enc(userId)}&filter[animeId]=${enc(match.id)}&page[limit]=1",
+            kitsuHeaders(account.token),
+        ).json()?.optJSONArray("data")?.optJSONObject(0)?.optString("id").orEmpty()
+
+        val attributes = JSONObject().apply {
+            put("status", "current")
+        }
+        val payload: String
+        val method: String
+        val url: String
+        if (existing.isNotBlank()) {
+            method = "PATCH"
+            url = "https://kitsu.io/api/edge/library-entries/$existing"
+            payload = JSONObject().apply {
+                put(
+                    "data",
+                    JSONObject().apply {
+                        put("id", existing)
+                        put("type", "library-entries")
+                        put("attributes", attributes)
+                    },
+                )
+            }.toString()
+        } else {
+            method = "POST"
+            url = "https://kitsu.io/api/edge/library-entries"
+            payload = JSONObject().apply {
+                put(
+                    "data",
+                    JSONObject().apply {
+                        put("type", "library-entries")
+                        put("attributes", attributes)
+                        put(
+                            "relationships",
+                            JSONObject().apply {
+                                put(
+                                    "user",
+                                    JSONObject().put(
+                                        "data",
+                                        JSONObject().put("type", "users").put("id", userId),
+                                    ),
+                                )
+                                put(
+                                    "anime",
+                                    JSONObject().put(
+                                        "data",
+                                        JSONObject().put("type", "anime").put("id", match.id),
+                                    ),
+                                )
+                            },
+                        )
+                    },
+                )
+            }.toString()
+        }
+        val reply = send(method, url, payload, headers, JSONAPI)
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "Kitsu update")))
+        return Result.success("Kitsu: ${match.title} — watching")
+    }
+
+    private suspend fun shikimoriTouch(
+        token: String,
+        userId: String,
+        match: TrackerMatch,
+    ): Result<String> {
+        val targetId = match.id.toIntOrNull()
+            ?: return Result.failure(Exception("Shikimori: bad title id."))
+        val headers = shikimoriHeaders(token) + ("Content-Type" to "application/json")
+        val existing = runCatching {
+            get(
+                "https://shikimori.one/api/v2/user_rates?user_id=0&target_id=$targetId&target_type=Anime",
+                shikimoriHeaders(token),
+            ).array()
+        }.getOrNull()
+        val rateId = existing?.optJSONObject(0)?.optInt("id", 0) ?: 0
+        val rate = JSONObject().apply {
+            put("target_id", targetId)
+            put("target_type", "Anime")
+            put("status", "watching")
+        }
+        val reply = if (rateId > 0) {
+            send(
+                "PATCH",
+                "https://shikimori.one/api/v2/user_rates/$rateId",
+                JSONObject().put("user_rate", rate).toString(),
+                headers,
+            )
+        } else {
+            rate.put("user_id", userId.toIntOrNull() ?: 0)
+            post(
+                "https://shikimori.one/api/v2/user_rates",
+                JSONObject().put("user_rate", rate).toString(),
+                headers,
+            )
+        }
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "Shikimori update")))
+        return Result.success("Shikimori: ${match.title} — watching")
+    }
+
+    private suspend fun simklTouch(
+        clientId: String,
+        token: String,
+        match: TrackerMatch,
+        media: TrackerMedia,
+    ): Result<String> {
+        val id = match.id.toIntOrNull()
+            ?: return Result.failure(Exception("Simkl: bad title id."))
+        val headers = simklHeaders(clientId, token)
+        val ids = JSONObject().put("simkl", id)
+        val payload = JSONObject().apply {
+            if (media.movie) {
+                put("movies", JSONArray().put(JSONObject().put("ids", ids)))
+            } else if (match.category == "anime") {
+                put("anime", JSONArray().put(JSONObject().put("ids", ids)))
+            } else {
+                put("shows", JSONArray().put(JSONObject().put("ids", ids)))
+            }
+        }
+        val reply = post("https://api.simkl.com/sync/watchlist", payload.toString(), headers)
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "Simkl update")))
+        return Result.success("Simkl: ${match.title} — watching")
+    }
+
+    private suspend fun traktTouch(
+        clientId: String,
+        token: String,
+        match: TrackerMatch,
+        media: TrackerMedia,
+    ): Result<String> {
+        val id = match.id.toIntOrNull()
+            ?: return Result.failure(Exception("Trakt: bad title id."))
+        val ids = JSONObject().put("trakt", id)
+        val payload: JSONObject = if (media.movie || match.category == "movie") {
+            JSONObject().apply { put("movies", JSONArray().put(JSONObject().put("ids", ids))) }
+        } else {
+            JSONObject().apply {
+                put("shows", JSONArray().put(JSONObject().put("ids", ids)))
+            }
+        }
+        val reply = post("https://api.trakt.tv/sync/watchlist", payload.toString(), traktHeaders(clientId, token))
+        if (!reply.ok) return Result.failure(Exception(problem(reply, "Trakt update")))
+        return Result.success("Trakt: ${match.title} — watching")
+    }
+
     /** "episode 12 of 220" / "watched" — the tail of a push sentence. */
     private fun unitNote(media: TrackerMedia): String = if (media.manga) "chapter" else "episode"
     private fun doneNote(media: TrackerMedia, total: Int): String = when {

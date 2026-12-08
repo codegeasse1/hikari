@@ -1,3 +1,15 @@
+## 0.12.191
+
+- Trackers show what you are watching right away now, you don't have to finish the episode first. Progress still only updates when the episode is actually done.
+- Telegram search finally understands your channel the way you wrote it. Write a name like a character or a tag as its own message and every video under it is found by that word, even when the videos themselves are titled something else.
+- Telegram videos start playing almost instantly now instead of sitting on loading for seconds. The player used to re-download from the end of the file before showing the first frame.
+- Telegram channels show their real channel photos now, not blank placeholders.
+- Detail pages got a new look and open faster, catalogues and artwork load quicker too.
+- Extensions keep themselves updated on their own now, with an optional Wi-Fi-only switch.
+- Fixed the app running out of memory and crashing on big lists and long sessions.
+- Fixed videos failing with a server error in the middle of playback, playback picks itself back up now.
+- Premium UI is on by default, turn it off in Settings Appearance if you want the old look.
+
 ## Hikari Fixes & Redesign (this build)
 
 - **Home polish** — merged the duplicate overlines into the masthead/source row; the hero description is capped at two lines with smaller pager dots and reduced padding; shelf headers are one line with an inline provider caption and a chevron Show All; rows are tighter with soft dividers.

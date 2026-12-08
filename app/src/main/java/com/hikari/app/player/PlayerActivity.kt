@@ -21877,9 +21877,13 @@ class PlayerActivity : ComponentActivity() {
             try {
                 // Watched through to the credits window (see WatchProgress:
                 // the last minutes are credits nobody sits through), reported
-                // once per video like before.
+                // once per video like before. Anything after the first second
+                // only marks the title as watching, so the services show it
+                // long before the episode is over — without claiming progress.
                 if (WatchProgress.isWatched(pos, dur)) {
                     TrackerSync.pushWatched(app.store, TrackerSync.mediaOf(h), h.uniqueKey)
+                } else {
+                    TrackerSync.markWatching(app.store, TrackerSync.mediaOf(h), h.uniqueKey)
                 }
             } catch (_: Throwable) {
                 // tracking is best-effort too
