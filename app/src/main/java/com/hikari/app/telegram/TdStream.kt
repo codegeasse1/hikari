@@ -35,6 +35,15 @@ class TdFileDataSource : BaseDataSource(false) {
     private var askedOffset: Long = Long.MIN_VALUE
     private var askedLimit: Long = 0
 
+    /** End of the last playhead window asked for (-1 before the first one),
+     *  and the probe run past it. The player constantly reads far from where
+     *  it plays (an MP4 moov or MKV index at the end of the file); such a
+     *  read must not aim the whole window there, or the first frame waits on
+     *  megabytes at the wrong end while the playhead stalls. */
+    private var mainEnd: Long = -1L
+    private var probeEnd: Long = -1L
+    private var probeRun: Int = 0
+
     /** True once this source has re-read its post to refresh the file reference. */
     private var repaired: Boolean = false
 
@@ -107,11 +116,30 @@ class TdFileDataSource : BaseDataSource(false) {
 
             // Anything past the end of the window we asked for needs a fresh
             // request; staying inside it leaves TDLib's download alone so it can
-            // run ahead of the playhead.
+            // run ahead of the playhead. A read far past the playhead window
+            // is the player fetching the file's index at the end: TDLib only
+            // downloads one place per file, so that read gets a small probe
+            // and the playhead window resumes on the next read there. A reader
+            // walking straight through probes was a real seek and gets the
+            // window from there.
             if (offset < askedOffset || offset + want > askedOffset + askedLimit) {
-                Td.request(fileId, offset, Td.AHEAD_BYTES)
+                val remaining = if (length != C.LENGTH_UNSET.toLong()) {
+                    (length - offset).coerceAtLeast(1L)
+                } else Long.MAX_VALUE
+                val far = mainEnd >= 0 && offset > mainEnd + Td.AHEAD_BYTES
+                val seek = offset == probeEnd && probeRun >= PROMOTE_AFTER
+                val limit = if (far && !seek) minOf(PROBE_BYTES, remaining) else minOf(Td.AHEAD_BYTES, remaining)
+                Td.request(fileId, offset, limit)
                 askedOffset = offset
-                askedLimit = Td.AHEAD_BYTES
+                askedLimit = limit
+                if (limit == PROBE_BYTES && remaining > PROBE_BYTES) {
+                    probeRun = if (offset == probeEnd) probeRun + 1 else 1
+                    probeEnd = offset
+                } else {
+                    mainEnd = offset + limit
+                    probeEnd = -1L
+                    probeRun = 0
+                }
             }
 
             val refused = Td.downloadError(fileId)
@@ -171,6 +199,9 @@ class TdFileDataSource : BaseDataSource(false) {
         Td.clearDownloadError(fileId)
         askedOffset = Long.MIN_VALUE
         askedLimit = 0
+        mainEnd = -1L
+        probeEnd = -1L
+        probeRun = 0
         return true
     }
 
@@ -225,6 +256,9 @@ class TdFileDataSource : BaseDataSource(false) {
         complete = false
         askedOffset = Long.MIN_VALUE
         askedLimit = 0
+        mainEnd = -1L
+        probeEnd = -1L
+        probeRun = 0
         repaired = false
         if (transferring) {
             transferring = false
@@ -256,6 +290,14 @@ class TdFileDataSource : BaseDataSource(false) {
         /** How many empty reads in a row are tolerated before the stream is
          *  declared broken — see [read], which may never return 0. */
         private const val MAX_EMPTY_READS = 8
+
+        /** A read far past the playhead window (the file's index) fetches
+         *  this much, not the whole window. */
+        private const val PROBE_BYTES = 4L * 1024 * 1024
+
+        /** Probes read straight through this many times were a seek: the next
+         *  one gets the window. */
+        private const val PROMOTE_AFTER = 2
 
         const val PLAYER_START_BUDGET_MS = 60_000L
 
