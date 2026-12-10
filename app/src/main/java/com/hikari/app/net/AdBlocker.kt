@@ -781,7 +781,7 @@ object AdBlocker {
             var s = raw.trim().lowercase()
             s = s.replace(",badfilter", "")
             s = s.replace("badfilter,", "")
-            s = s.replace("$badfilter", "")
+            s = s.replace("\$badfilter", "")
             s = s.replace("badfilter", "")
             return s.trim()
         }
