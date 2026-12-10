@@ -911,7 +911,7 @@ internal object EnhanceStudioSheet {
                 val txt = pill.getChildAt(1) as TextView
                 val ico = pill.getChildAt(0) as ImageView
                 txt.setTextColor(if (active) onAccent else 0xFF9AA6B8.toInt())
-                (ico.drawable as? TintedGlyphDrawable)?.tint = if (active) onAccent else 0xFF9AA6B8.toInt()
+                (ico.drawable as? TintedGlyphDrawable)?.glyphTint = if (active) onAccent else 0xFF9AA6B8.toInt()
                 ico.invalidate()
             }
 
@@ -1089,7 +1089,7 @@ internal object EnhanceStudioSheet {
     }
 
     private abstract class TintedGlyphDrawable(protected val density: Float) : Drawable() {
-        var tint: Int = 0xFFE2E8F0.toInt()
+        var glyphTint: Int = 0xFFE2E8F0.toInt()
         protected val p = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun getIntrinsicWidth(): Int = (16f * density).toInt()
         override fun getIntrinsicHeight(): Int = (16f * density).toInt()
@@ -1105,7 +1105,7 @@ internal object EnhanceStudioSheet {
             val cx = b.exactCenterX()
             val cy = b.exactCenterY()
             val r = 4.2f * density
-            p.color = tint
+            p.color = glyphTint
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.6f * density
             p.strokeCap = Paint.Cap.ROUND
@@ -1120,7 +1120,7 @@ internal object EnhanceStudioSheet {
             val cx = b.exactCenterX()
             val cy = b.exactCenterY()
             val r = 5.2f * density
-            p.color = tint
+            p.color = glyphTint
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.5f * density
             p.strokeCap = Paint.Cap.ROUND
@@ -1141,7 +1141,7 @@ internal object EnhanceStudioSheet {
             val cy = b.exactCenterY()
             val hw = 5.5f * density
             val hh = 4.4f * density
-            p.color = tint
+            p.color = glyphTint
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.4f * density
             p.strokeCap = Paint.Cap.ROUND
@@ -1156,7 +1156,7 @@ internal object EnhanceStudioSheet {
             val cx = b.exactCenterX()
             val cy = b.exactCenterY()
             val r = 5f * density
-            p.color = tint
+            p.color = glyphTint
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.4f * density
             canvas.drawCircle(cx, cy, r, p)
@@ -1174,7 +1174,7 @@ internal object EnhanceStudioSheet {
             val cy = b.exactCenterY()
             val hw = 5f * density
             val dy = 3.2f * density
-            p.color = tint
+            p.color = glyphTint
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.35f * density
             p.strokeCap = Paint.Cap.ROUND
