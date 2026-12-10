@@ -278,13 +278,6 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
         act.registerRefresher { tick++ }
         onDispose { act.registerRefresher(null) }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val interactive = tab != null || barDragFrac != null || screenScrubTargetMs != null
-            delay(if (interactive) 250L else 600L)
-            tick++
-        }
-    }
     val s = remember(tick) { get() }
     var tab by remember { mutableStateOf<TTab?>(null) }
     var subAppearance by remember { mutableStateOf(false) }
@@ -295,6 +288,13 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     var screenScrubBaseMs by remember { mutableStateOf(0L) }
     var screenScrubTargetMs by remember { mutableStateOf<Long?>(null) }
     var screenScrubAccumDx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val interactive = tab != null || barDragFrac != null || screenScrubTargetMs != null
+            delay(if (interactive) 250L else 600L)
+            tick++
+        }
+    }
 
     // Short flash capsule for -10s / +10s double-tap / button seeks.
     var visibleFlashSeq by remember { mutableIntStateOf(0) }
