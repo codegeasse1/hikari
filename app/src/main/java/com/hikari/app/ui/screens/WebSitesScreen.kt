@@ -142,12 +142,13 @@ fun WebSitesScreen(nav: NavHostController) {
         val countSubtitle = if (sites.isEmpty()) tr("No sites yet")
         else I18n.t(if (sites.size == 1) "%s site" else "%s sites")
             .replace("%s", sites.size.toString())
+        val browserTitle = tr("Browser")
         fun openBrowser() {
             runCatching {
                 context.startActivity(
                     Intent(context, WebViewActivity::class.java).apply {
                         putExtra("url", "https://www.google.com")
-                        putExtra("title", tr("Browser"))
+                        putExtra("title", browserTitle)
                     }
                 )
             }

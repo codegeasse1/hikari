@@ -88,6 +88,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -583,7 +584,7 @@ class WebViewActivity : ComponentActivity() {
             setOnClickListener { openTabSwitcherSheet() }
         }
 
-        val moreBtn = navBtn("\u22EE", "Menu") { v -> showMenu(v) }
+        val moreBtn = navBtn("\u22EE", "Menu") { showMenu(moreBtn) }
 
         bar.addView(backBtn)
         bar.addView(fwdBtn)

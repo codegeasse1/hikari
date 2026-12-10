@@ -720,7 +720,7 @@ object PrismMediaExtractor {
             val digit = if (a <= 36) {
                 if (rem > 35) (rem + 29).toChar().toString() else rem.toString(36)
             } else {
-                ALNUM62.getOrElse(rem) { rem.toString() }
+                ALNUM62.getOrElse(rem) { '0' }
             }
             return (if (div == 0) "" else encodeBase(div)) + digit
         }

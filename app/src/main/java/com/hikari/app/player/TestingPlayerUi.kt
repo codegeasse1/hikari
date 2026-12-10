@@ -1276,14 +1276,14 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
             }
             items(s.enhance.size, key = { "e${s.enhance[it].key}" }) { i ->
                 val opt = s.enhance[i]
-                TRow(opt) { k ->
+                TRow(opt, onClick = { k ->
                     // Dismiss the More drawer whenever launching the FX Studio editor
                     // so the sheet never bleeds through underneath.
                     if (k == -1 || (opt.selected && opt.badge != null)) {
                         onCloseSheet()
                     }
                     act.selectEnhance(k)
-                }
+                })
             }
         }
         item { TSection("PLAYBACK") }

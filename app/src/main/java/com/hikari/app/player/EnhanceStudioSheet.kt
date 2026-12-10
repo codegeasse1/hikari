@@ -659,7 +659,7 @@ internal object EnhanceStudioSheet {
         val sliderDefs = listOf(
             SliderDef(I18n.t("Brightness"), -100, 100, { it.brightness }) { p, v -> p.copy(brightness = v) },
             SliderDef(I18n.t("Saturation"), -100, 100, { it.saturation }) { p, v -> p.copy(saturation = v) },
-            SliderDef(I18n.t("Contrast"), -100, 100, { p, v -> p.copy(contrast = v) }) { p, v -> p.copy(contrast = v) },
+            SliderDef(I18n.t("Contrast"), -100, 100, { it.contrast }) { p, v -> p.copy(contrast = v) },
             SliderDef(I18n.t("Gamma"), -100, 100, { it.gamma }) { p, v -> p.copy(gamma = v) },
             SliderDef(I18n.t("Hue"), -180, 180, { it.hue }) { p, v -> p.copy(hue = v) },
         )
