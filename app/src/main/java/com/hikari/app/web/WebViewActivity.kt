@@ -22,6 +22,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -138,6 +139,9 @@ class WebViewActivity : ComponentActivity() {
         var lastBlockedRedirectHost: String? = null
         var lastPopupUrl: String? = null
         var lastPopupHost: String? = null
+        var needsRebuild: Boolean = false
+        var loadWatchdog: Runnable? = null
+        var lastCosmeticHost: String? = null
         var mediaList: List<PrismMediaExtractor.MediaItem> = emptyList()
         val subtitles = LinkedHashMap<String, SubtitleSource>()
         val probedKeys = ConcurrentHashMap.newKeySet<String>()
@@ -223,6 +227,10 @@ class WebViewActivity : ComponentActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hideProgressTask: Runnable? = null
     private var hideSnackTask: Runnable? = null
+    private var shieldBadgeTask: Runnable? = null
+    private var activePopupProbe: WebView? = null
+    private var popupProbeTimeoutTask: Runnable? = null
+    @Volatile private var lastUserTouchAtMs = 0L
     private val blockedSelectors = LinkedHashSet<String>()
 
     // Live uBlock state (synchronized instantly on manual actions)
@@ -373,12 +381,17 @@ class WebViewActivity : ComponentActivity() {
             customView != null -> hideCustomView()
             editingUrl -> exitUrlEditMode()
             findBar?.visibility == View.VISIBLE -> toggleFindBar(false)
-            tab != null && tab.showingError && !tab.webView.canGoBack() -> {
+            tab != null && tab.showingError && !runCatching { tab.webView.canGoBack() }.getOrDefault(false) -> {
                 if (tabs.size > 1) closeTab(tabs.indexOf(tab)) else finish()
             }
-            tab != null && tab.webView.canGoBack() -> {
+            tab != null && !tab.needsRebuild && runCatching { tab.webView.canGoBack() }.getOrDefault(false) -> {
                 hideErrorOverlay(tab)
-                tab.webView.stopLoading()
+                tab.webView.visibility = View.VISIBLE
+                tab.isLoading = true
+                showProgress(15)
+                scheduleLoadWatchdog(tab)
+                // Do not call stopLoading() synchronously before goBack(): it can cancel
+                // pending Chromium IPC and wedge navigation into a blank/black view.
                 tab.webView.goBack()
             }
             tabs.size > 1 && tab != null -> closeTab(tabs.indexOf(tab))
@@ -715,17 +728,23 @@ class WebViewActivity : ComponentActivity() {
 
         backBtn = navIcon("\u2039", I18n.t("Back")) {
             val tab = currentTab ?: return@navIcon
-            if (tab.webView.canGoBack()) {
+            if (!tab.needsRebuild && runCatching { tab.webView.canGoBack() }.getOrDefault(false)) {
                 hideErrorOverlay(tab)
-                tab.webView.stopLoading()
+                tab.webView.visibility = View.VISIBLE
+                tab.isLoading = true
+                showProgress(15)
+                scheduleLoadWatchdog(tab)
                 tab.webView.goBack()
             }
         }
         fwdBtn = navIcon("\u203A", I18n.t("Forward")) {
             val tab = currentTab ?: return@navIcon
-            if (tab.webView.canGoForward()) {
+            if (!tab.needsRebuild && runCatching { tab.webView.canGoForward() }.getOrDefault(false)) {
                 hideErrorOverlay(tab)
-                tab.webView.stopLoading()
+                tab.webView.visibility = View.VISIBLE
+                tab.isLoading = true
+                showProgress(15)
+                scheduleLoadWatchdog(tab)
                 tab.webView.goForward()
             }
         }
@@ -1242,7 +1261,61 @@ class WebViewActivity : ComponentActivity() {
         tab.webView.loadUrl(url)
     }
 
+    private fun scheduleLoadWatchdog(tab: BrowserTab) {
+        tab.loadWatchdog?.let { uiHandler.removeCallbacks(it) }
+        val r = Runnable {
+            tab.loadWatchdog = null
+            if (isFinishing || isDestroyed || tab.needsRebuild) return@Runnable
+            if (!tab.isLoading) return@Runnable
+            tab.isLoading = false
+            if (tab === currentTab) finishProgress()
+            if (tab.progress <= 15) {
+                runCatching { tab.webView.stopLoading() }
+                showErrorOverlay(tab, tab.url, I18n.t("Page took too long to respond — tap Retry"))
+            } else {
+                // Page DOM is mostly painted; clear the hanging spinner so UI stays responsive.
+                hideErrorOverlay(tab)
+                tab.webView.visibility = View.VISIBLE
+            }
+            if (tab === currentTab) updateChromeState()
+        }
+        tab.loadWatchdog = r
+        uiHandler.postDelayed(r, LOAD_STALL_MS)
+    }
+
+    private fun cancelLoadWatchdog(tab: BrowserTab) {
+        tab.loadWatchdog?.let { uiHandler.removeCallbacks(it) }
+        tab.loadWatchdog = null
+    }
+
+    private fun destroyWebViewSafely(wv: WebView) {
+        runCatching {
+            wv.stopLoading()
+            wv.onPause()
+            wv.webViewClient = WebViewClient()
+            wv.webChromeClient = null
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.loadUrl("about:blank")
+        }
+        uiHandler.post { runCatching { wv.destroy() } }
+    }
+
+    private fun cleanupPopupProbe() {
+        popupProbeTimeoutTask?.let { uiHandler.removeCallbacks(it) }
+        popupProbeTimeoutTask = null
+        val probe = activePopupProbe ?: return
+        activePopupProbe = null
+        destroyWebViewSafely(probe)
+    }
+
     private fun openNewTab(url: String, title: String = url, desktop: Boolean = false) {
+        while (tabs.size >= MAX_TABS) {
+            val victimIdx = tabs.indices.firstOrNull { it != activeTabIndex } ?: 0
+            val victim = tabs.removeAt(victimIdx)
+            cancelLoadWatchdog(victim)
+            destroyWebViewSafely(victim.webView)
+            if (activeTabIndex > victimIdx) activeTabIndex--
+        }
         val wv = runCatching { WebView(this) }.getOrNull() ?: return
         val tab = BrowserTab(nextTabId.getAndIncrement(), wv).apply {
             this.url = url
@@ -1254,13 +1327,41 @@ class WebViewActivity : ComponentActivity() {
         configureTabWebView(tab)
         tabs.add(tab)
         switchToTab(tabs.lastIndex)
+        scheduleLoadWatchdog(tab)
         tab.webView.loadUrl(url)
     }
 
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
+        val prev = currentTab
+        if (prev != null && prev !== tabs[index]) {
+            cancelLoadWatchdog(prev)
+            runCatching {
+                prev.webView.evaluateJavascript(
+                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})}catch(e){}})()",
+                    null,
+                )
+            }
+            runCatching { prev.webView.onPause() }
+        }
         activeTabIndex = index
-        val tab = tabs[index]
+        var tab = tabs[index]
+        if (tab.needsRebuild) {
+            val fresh = runCatching { WebView(this) }.getOrNull()
+            if (fresh != null) {
+                val rebuilt = BrowserTab(tab.id, fresh).apply {
+                    url = tab.url
+                    title = tab.title
+                    desktopMode = tab.desktopMode
+                }
+                configureTabWebView(rebuilt)
+                tabs[index] = rebuilt
+                destroyWebViewSafely(tab.webView)
+                tab = rebuilt
+            } else {
+                tab.needsRebuild = false
+            }
+        }
         webContainer.removeAllViews()
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
         webContainer.addView(
@@ -1271,8 +1372,15 @@ class WebViewActivity : ComponentActivity() {
             showErrorOverlay(tab, tab.lastFailedUrl, tab.lastErrorMsg ?: I18n.t("Connection failed"))
         } else {
             hideErrorOverlay(tab)
+            tab.webView.visibility = View.VISIBLE
         }
         runCatching { tab.webView.onResume() }
+        if (tab.url.isNotBlank() && tab.webView.url.isNullOrBlank()) {
+            tab.isLoading = true
+            tab.progress = 8
+            scheduleLoadWatchdog(tab)
+            tab.webView.loadUrl(tab.url)
+        }
         if (editingUrl) exitUrlEditMode()
         updateChromeState()
         updateVideoBadges()
@@ -1281,16 +1389,14 @@ class WebViewActivity : ComponentActivity() {
     private fun closeTab(index: Int) {
         if (index !in tabs.indices) return
         val removed = tabs.removeAt(index)
-        runCatching {
-            (removed.webView.parent as? ViewGroup)?.removeView(removed.webView)
-            removed.webView.stopLoading()
-            removed.webView.destroy()
-        }
+        cancelLoadWatchdog(removed)
+        destroyWebViewSafely(removed.webView)
         if (tabs.isEmpty()) {
             finish()
             return
         }
-        switchToTab(index.coerceAtMost(tabs.lastIndex))
+        if (index < activeTabIndex) activeTabIndex--
+        switchToTab(activeTabIndex.coerceIn(0, tabs.lastIndex))
     }
 
     private fun effectiveUaForTab(tab: BrowserTab): String =
@@ -1304,6 +1410,12 @@ class WebViewActivity : ComponentActivity() {
         wv.setBackgroundColor(Color.WHITE)
         wv.isHorizontalScrollBarEnabled = false
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        wv.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_UP) {
+                lastUserTouchAtMs = SystemClock.elapsedRealtime()
+            }
+            false
+        }
 
         wv.settings.apply {
             javaScriptEnabled = true
@@ -1401,10 +1513,12 @@ class WebViewActivity : ComponentActivity() {
                             return true
                         }
                     }
-                    // Block un-gestured cross-site script redirects cleanly (never break Search/Auth or user clicks!)
+                    // Block un-gestured cross-site script redirects, but allow genuine user-tap
+                    // redirect chains (within 2.5s of touching the page) so legitimate links never stick.
+                    val userActive = request.hasGesture() || (SystemClock.elapsedRealtime() - lastUserTouchAtMs <= 2_500L)
                     if (redirectProtection && request.isForMainFrame && curHost != null &&
                         targetHost != curHost && !isSameSite(targetHost, curHost) &&
-                        !isSearchOrAuthInfra(targetHost) && !isRedirectAllowed(u) && !request.hasGesture()
+                        !isSearchOrAuthInfra(targetHost) && !isRedirectAllowed(u) && !userActive
                     ) {
                         rememberBlockedRedirect(tab, u)
                         recordBlockedEvent(tab, u, targetHost, "redirect")
@@ -1418,6 +1532,8 @@ class WebViewActivity : ComponentActivity() {
                 view: WebView?,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
+                val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
+                if (scheme != "http" && scheme != "https") return null
                 val u = request.url.toString()
                 val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
                 if (host.isEmpty()) return null
@@ -1502,15 +1618,18 @@ class WebViewActivity : ComponentActivity() {
                     tab.blockedCount.set(0)
                     tab.lastBlockedRedirectUrl = null
                     tab.lastBlockedRedirectHost = null
+                    tab.lastCosmeticHost = null
                     hideErrorOverlay(tab)
                 }
+                scheduleLoadWatchdog(tab)
                 if (tab === currentTab) {
+                    tab.webView.visibility = View.VISIBLE
                     showProgress(10)
                     updateChromeState()
                     updateVideoBadges()
                 }
                 if (!autoCloseWhenCloudflarePassed) {
-                    injectUBlockShield(view, tab)
+                    injectUBlockShield(view, tab, injectCosmetic = false)
                     runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
                 }
                 if (UserscriptManager.isLoaded() && url != null) {
@@ -1520,13 +1639,21 @@ class WebViewActivity : ComponentActivity() {
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                hideErrorOverlay(tab)
+                tab.webView.visibility = View.VISIBLE
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                cancelLoadWatchdog(tab)
                 if (!url.isNullOrBlank()) tab.url = url
                 tab.title = view?.title?.takeIf { it.isNotBlank() } ?: tab.url
                 tab.isLoading = false
                 tab.progress = 100
 
                 if (tab === currentTab) {
+                    hideErrorOverlay(tab)
+                    tab.webView.visibility = View.VISIBLE
                     finishProgress()
                     updateChromeState()
                     updateVideoBadges()
@@ -1562,6 +1689,7 @@ class WebViewActivity : ComponentActivity() {
                     ?: I18n.t("Unable to reach this site")
                 // Ignore harmless aborts triggered by Back/Stop/Redirect cancellations
                 if (code == ERROR_UNSUPPORTED_SCHEME || desc.contains("ERR_ABORTED", ignoreCase = true)) return
+                cancelLoadWatchdog(tab)
                 tab.isLoading = false
                 if (tab === currentTab) finishProgress()
                 showErrorOverlay(tab, request.url?.toString(), "$desc ($code)")
@@ -1603,13 +1731,25 @@ class WebViewActivity : ComponentActivity() {
                     runCatching { finish() }
                     return true
                 }
-                if (tabs.size > 1) {
-                    val idx = tabs.indexOf(tab)
-                    if (idx >= 0) closeTab(idx)
+                cancelLoadWatchdog(tab)
+                cleanupPopupProbe()
+                // Chromium shares a single renderer process across all tabs; when it dies
+                // every open tab's WebView becomes dead. Flag background tabs so switching
+                // back to them rebuilds cleanly instead of showing a black screen.
+                tabs.forEach { t ->
+                    if (t !== tab) {
+                        t.needsRebuild = true
+                        cancelLoadWatchdog(t)
+                    }
+                }
+                if (tab !== currentTab) {
+                    tab.needsRebuild = true
+                    runCatching { view?.let { destroyWebViewSafely(it) } }
                     return true
                 }
                 if (renderRestarts >= MAX_RENDER_RESTARTS) {
                     showErrorOverlay(tab, tab.url, I18n.t("Renderer crashed — tap Retry"))
+                    tab.needsRebuild = true
                     return true
                 }
                 renderRestarts++
@@ -1622,9 +1762,10 @@ class WebViewActivity : ComponentActivity() {
                 }
                 configureTabWebView(replacement)
                 if (idx >= 0) tabs[idx] = replacement else tabs.add(replacement)
+                view?.let { destroyWebViewSafely(it) }
                 switchToTab(tabs.indexOf(replacement))
+                scheduleLoadWatchdog(replacement)
                 fresh.loadUrl(replacement.url.ifBlank { startUrl })
-                runCatching { view?.destroy() }
                 return true
             }
         }
@@ -1639,16 +1780,16 @@ class WebViewActivity : ComponentActivity() {
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 tab.progress = newProgress
-                if (tab === currentTab) {
-                    if (newProgress in 1..99) {
-                        tab.isLoading = true
-                        showProgress(newProgress)
-                    } else if (newProgress >= 100) {
-                        tab.isLoading = false
-                        finishProgress()
-                    }
-                    updateChromeState()
+                if (newProgress in 1..99) {
+                    tab.isLoading = true
+                    if (newProgress >= 85) cancelLoadWatchdog(tab)
+                    if (tab === currentTab) showProgress(newProgress)
+                } else if (newProgress >= 100) {
+                    cancelLoadWatchdog(tab)
+                    tab.isLoading = false
+                    if (tab === currentTab) finishProgress()
                 }
+                if (tab === currentTab) updateChromeState()
             }
 
             override fun onCreateWindow(
@@ -1660,93 +1801,124 @@ class WebViewActivity : ComponentActivity() {
                 if (autoCloseWhenCloudflarePassed) return false
                 val curHost = currentPageHost(tab)
                 val siteWhitelisted = isSiteWhitelistedNow(curHost)
+                val userTriggered = isUserGesture || (SystemClock.elapsedRealtime() - lastUserTouchAtMs <= 2_500L)
+
+                fun routeWindowUrl(rawUrl: String?, fromAnchorTap: Boolean) {
+                    val u = rawUrl?.trim().orEmpty()
+                    if (u.isEmpty()) return
+                    val lower = u.lowercase(Locale.ROOT)
+                    if (lower == "about:blank" || lower.startsWith("javascript:")) {
+                        if (!siteWhitelisted) recordBlockedEvent(tab, u, "", "popup")
+                        return
+                    }
+                    if (addonConfig) {
+                        addonInstallUrl(u)?.let { finishWithManifest(it) }
+                        return
+                    }
+                    if (PromoGuard.isDonationUrl(u)) {
+                        recordBlockedEvent(tab, u, urlHost(u), "ad")
+                        return
+                    }
+                    val ph = runCatching { URI(u).host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT) }.getOrNull()
+                    tab.lastPopupUrl = u
+                    tab.lastPopupHost = ph
+                    if (ph != null && isManuallyBlacklisted(ph)) {
+                        recordBlockedEvent(tab, u, ph, "popup")
+                        return
+                    }
+                    val engine = adEngine
+                    if (!siteWhitelisted && adEnabled && ph != null) {
+                        val dec = engine?.evaluate(
+                            url = u,
+                            reqHost = ph,
+                            pageHost = curHost,
+                            type = "document",
+                            isMainFrame = true,
+                            isPopup = true,
+                            isMedia = false,
+                        )
+                        if (dec?.action == AdBlocker.Action.BLOCK ||
+                            (dec == null && AdBlocker.matchesPatternUrl(u, curHost))
+                        ) {
+                            recordBlockedEvent(tab, u, ph, "popup")
+                            return
+                        }
+                    }
+                    val sameOrigin = curHost != null && ph != null && isSameSite(ph, curHost)
+                    val explicitAllow = ph != null && (ph in popupAllowHosts || isSearchOrAuthInfra(ph) || engine?.isHostWhitelisted(ph) == true)
+                    if (siteWhitelisted || sameOrigin || explicitAllow || !popupProtection || (userTriggered && fromAnchorTap) || userTriggered) {
+                        uiHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (isBrowserChromeEnabled()) openNewTab(u, ph ?: u, tab.desktopMode)
+                            else tab.webView.loadUrl(u)
+                        }
+                    } else {
+                        recordBlockedEvent(tab, u, ph.orEmpty(), "popup")
+                    }
+                }
 
                 // Always reject un-gestured popup spam silently unless user whitelisted site
-                if (popupProtection && !siteWhitelisted && !isUserGesture && !addonConfig) {
+                if (popupProtection && !siteWhitelisted && !userTriggered && !addonConfig) {
                     recordBlockedEvent(tab, tab.url, curHost.orEmpty(), "popup")
                     return false
                 }
 
-                // Resolve popup URL invisibly using one throwaway WebViewClient check, NEVER AlertDialogs
+                // Fast zero-WebView path: if user tapped a normal <a target="_blank"> link,
+                // Chromium already holds the target URL in hitTestResult with ZERO extra WebView!
+                val hit = runCatching { view?.hitTestResult }.getOrNull()
+                if (hit != null &&
+                    (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                        hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
+                ) {
+                    val anchorUrl = hit.extra?.trim()
+                    if (!anchorUrl.isNullOrBlank() &&
+                        (anchorUrl.startsWith("http://", true) || anchorUrl.startsWith("https://", true))
+                    ) {
+                        routeWindowUrl(anchorUrl, fromAnchorTap = true)
+                        return false
+                    }
+                }
+
+                // Pure JS window.open fallback: reuse ONE capped invisible probe attached
+                // inside webContainer with a strict 1.8s timeout so it can NEVER leak.
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val probeView = WebView(this@WebViewActivity)
-                probeView.settings.javaScriptEnabled = true
+                cleanupPopupProbe()
+                val probeView = runCatching { WebView(this@WebViewActivity) }.getOrNull() ?: return false
+                activePopupProbe = probeView
+                probeView.visibility = View.INVISIBLE
+                probeView.settings.apply {
+                    javaScriptEnabled = true
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
+                    setSupportMultipleWindows(false)
+                }
+                webContainer.addView(probeView, FrameLayout.LayoutParams(1, 1))
+                val killProbe = Runnable {
+                    if (activePopupProbe === probeView) cleanupPopupProbe()
+                }
+                popupProbeTimeoutTask = killProbe
+                uiHandler.postDelayed(killProbe, POPUP_PROBE_TIMEOUT_MS)
+
                 probeView.webViewClient = object : WebViewClient() {
                     private var handled = false
-                    private fun handlePopupUrl(rawUrl: String?) {
+                    private fun finishProbe(rawUrl: String?) {
                         if (handled || rawUrl.isNullOrBlank()) return
+                        val low = rawUrl.lowercase(Locale.ROOT)
+                        // Ignore initial "about:blank" commit if JS sets location right after
+                        if (low == "about:blank") return
                         handled = true
-                        uiHandler.post { runCatching { probeView.destroy() } }
-
-                        val lower = rawUrl.lowercase(Locale.ROOT)
-                        if (lower == "about:blank" || lower.startsWith("javascript:")) {
-                            if (!siteWhitelisted) recordBlockedEvent(tab, rawUrl, "", "popup")
-                            return
-                        }
-                        if (addonConfig) {
-                            addonInstallUrl(rawUrl)?.let { finishWithManifest(it) }
-                            return
-                        }
-                        if (PromoGuard.isDonationUrl(rawUrl)) {
-                            recordBlockedEvent(tab, rawUrl, urlHost(rawUrl), "ad")
-                            return
-                        }
-
-                        val ph = runCatching { URI(rawUrl).host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT) }.getOrNull()
-                        tab.lastPopupUrl = rawUrl
-                        tab.lastPopupHost = ph
-
-                        if (ph != null && isManuallyBlacklisted(ph)) {
-                            recordBlockedEvent(tab, rawUrl, ph, "popup")
-                            return
-                        }
-
-                        val engine = adEngine
-                        if (!siteWhitelisted && adEnabled && ph != null) {
-                            val dec = engine?.evaluate(
-                                url = rawUrl,
-                                reqHost = ph,
-                                pageHost = curHost,
-                                type = "document",
-                                isMainFrame = true,
-                                isPopup = true,
-                                isMedia = false,
-                            )
-                            if (dec?.action == AdBlocker.Action.BLOCK ||
-                                (dec == null && AdBlocker.matchesPatternUrl(rawUrl, curHost))
-                            ) {
-                                recordBlockedEvent(tab, rawUrl, ph, "popup")
-                                return
-                            }
-                        }
-
-                        // Open legitimate user-clicked same-site / whitelisted / search popups in a new tab cleanly
-                        val sameOrigin = curHost != null && ph != null && isSameSite(ph, curHost)
-                        val explicitAllow = ph != null && (ph in popupAllowHosts || isSearchOrAuthInfra(ph) || engine?.isHostWhitelisted(ph) == true)
-                        if (siteWhitelisted || sameOrigin || explicitAllow || !popupProtection) {
-                            uiHandler.post {
-                                if (isBrowserChromeEnabled()) openNewTab(rawUrl, ph ?: rawUrl, tab.desktopMode)
-                                else tab.webView.loadUrl(rawUrl)
-                            }
-                        } else {
-                            // Silently block suspicious foreign popups, offering a single unobtrusive pill instead of freezing dialogs
-                            recordBlockedEvent(tab, rawUrl, ph.orEmpty(), "popup")
-                            if (isUserGesture && ph != null && ph.isNotBlank()) {
-                                showTransientSnack("Blocked popup ($ph)", I18n.t("Open")) {
-                                    if (isBrowserChromeEnabled()) openNewTab(rawUrl, ph, tab.desktopMode)
-                                    else tab.webView.loadUrl(rawUrl)
-                                }
-                            }
-                        }
+                        if (activePopupProbe === probeView) cleanupPopupProbe()
+                        else destroyWebViewSafely(probeView)
+                        routeWindowUrl(rawUrl, fromAnchorTap = false)
                     }
 
                     override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
-                        handlePopupUrl(req?.url?.toString())
+                        finishProbe(req?.url?.toString())
                         return true
                     }
 
                     override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
-                        handlePopupUrl(url)
+                        finishProbe(url)
                     }
                 }
                 transport.webView = probeView
@@ -1830,8 +2002,13 @@ class WebViewActivity : ComponentActivity() {
             if (tab.blockedEvents.size >= 40) tab.blockedEvents.removeAt(0)
             tab.blockedEvents.add(BlockedEvent(url, host, kind))
         }
-        if (tab === currentTab) {
-            uiHandler.post { updateShieldBadge(tab) }
+        if (tab === currentTab && shieldBadgeTask == null) {
+            val r = Runnable {
+                shieldBadgeTask = null
+                currentTab?.let { updateShieldBadge(it) }
+            }
+            shieldBadgeTask = r
+            uiHandler.postDelayed(r, 250L)
         }
     }
 
@@ -1913,11 +2090,12 @@ class WebViewActivity : ComponentActivity() {
 
     // ---- Lightweight uBlock CSS + Script Shield (Zero DOM Reflow!) ----
 
-    private fun injectUBlockShield(view: WebView?, tab: BrowserTab) {
+    private fun injectUBlockShield(view: WebView?, tab: BrowserTab, injectCosmetic: Boolean = true) {
         if (view == null || autoCloseWhenCloudflarePassed) return
         val host = currentPageHost(tab)
         val engine = adEngine
         if (isSiteWhitelistedNow(host)) {
+            tab.lastCosmeticHost = null
             view.evaluateJavascript(
                 "(function(){var s=document.getElementById('hikari-ublock-cosmetic');if(s)s.remove();window.__hikariShieldDisabled=true;})();",
                 null,
@@ -1926,8 +2104,11 @@ class WebViewActivity : ComponentActivity() {
         }
         view.evaluateJavascript("window.__hikariShieldDisabled=false;", null)
         view.evaluateJavascript(UBLOCK_SHIELD_JS, null)
-        val selectors = engine?.cosmeticSelectorsFor(host) ?: AdBlocker.BUILTIN_COSMETIC_SELECTORS
-        if (selectors.isNotEmpty()) {
+        if (!injectCosmetic) return
+        val selectors = (engine?.cosmeticSelectorsFor(host)?.takeIf { it.isNotEmpty() }
+            ?: AdBlocker.BUILTIN_COSMETIC_SELECTORS)
+        if (selectors.isNotEmpty() && tab.lastCosmeticHost != host) {
+            tab.lastCosmeticHost = host
             val css = selectors.joinToString(",") +
                 "{display:none!important;visibility:hidden!important;pointer-events:none!important;}"
             val js = "(function(){try{var id='hikari-ublock-cosmetic';" +
@@ -3265,8 +3446,18 @@ class WebViewActivity : ComponentActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        cleanupPopupProbe()
+        shieldBadgeTask = null
         runCatching { CookieManager.getInstance().flush() }
-        tabs.forEach { t -> runCatching { t.webView.destroy() } }
+        tabs.forEach { t ->
+            cancelLoadWatchdog(t)
+            runCatching {
+                t.webView.stopLoading()
+                t.webView.webViewClient = WebViewClient()
+                t.webView.webChromeClient = null
+                t.webView.destroy()
+            }
+        }
         tabs.clear()
         CloudflareVerifier.onVerifyViewClosed(verifyHost)
         super.onDestroy()
@@ -3582,6 +3773,9 @@ class WebViewActivity : ComponentActivity() {
         private const val FILE_CHOOSER_REQUEST = 4001
         private const val VERIFY_NO_CHALLENGE_POLLS = 12
         private const val MAX_RENDER_RESTARTS = 2
+        private const val MAX_TABS = 6
+        private const val LOAD_STALL_MS = 18_000L
+        private const val POPUP_PROBE_TIMEOUT_MS = 1_800L
 
         /**
          * Ultra-lightweight uBlock Shield JS: intercepts `window.open` popunders,

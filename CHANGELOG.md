@@ -1,3 +1,6 @@
+## 0.12.195
+- Deep server + playback + web stability: background sweeps yield while playback starts (workers 8->3, pool 15->10), fresh-play guarantee (new server links every Play tap), StreamProbe dead-page + octet-stream handling, single-pass HDR-safe color grade, in-place seek/segment recovery, browser load watchdog + safe tab/probe cleanup, ad-block zero-alloc lookup.
+
 ## 0.12.194
 
 - Player overlay reworked: the seek bar now scrubs by dragging anywhere (bar or screen slide) with a live position preview and ends-at readout, plus a compact flash pill that confirms each double-tap/slide jump without covering the play button.

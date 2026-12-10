@@ -82,7 +82,7 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.effect.HslAdjustment
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -1423,15 +1423,19 @@ class PlayerActivity : ComponentActivity() {
      * has landed in the meantime, and failover ([onPlayerError]) still
      * releases immediately so a dying server never waits out the delay.
      */
+    /** Delays releasing the heavy cross-repo background sweep while playback is
+     *  still buffering its opening seconds, cutting RAM spikes, dropped frames,
+     *  and thermal load across phones and TVs. Still releases immediately when
+     *  opening the server chooser or on server failure. */
     private fun releaseSweepThrottled() {
         val id = liveSessionId ?: return
-        if (!com.hikari.app.data.PerfMode.tvDevice) {
-            StreamsLive.releaseSweep(id)
-            return
-        }
+        val delayMs = if (com.hikari.app.data.PerfMode.tvDevice) 20_000L else 10_000L
         sweepReleaseTask?.let { bufferingWatchdog.removeCallbacks(it) }
-        sweepReleaseTask = Runnable { StreamsLive.releaseSweep(liveSessionId) }
-        bufferingWatchdog.postDelayed(sweepReleaseTask!!, 20_000L)
+        sweepReleaseTask = Runnable {
+            ContentRepository.setPlaybackYielding(false)
+            StreamsLive.releaseSweep(liveSessionId)
+        }
+        bufferingWatchdog.postDelayed(sweepReleaseTask!!, delayMs)
     }
 
     /** True while the activity is in picture-in-picture mode — every overlay
@@ -2553,6 +2557,10 @@ class PlayerActivity : ComponentActivity() {
     private var testingRefreshCallback: (() -> Unit)? = null
     @Volatile
     private var lastSeekAtMs = 0L
+    @Volatile
+    private var preSeekPositionMs = 0L
+    @Volatile
+    private var lastSeekTargetMs = 0L
     private var inPlaceSeekRecoveries = 0
     private var glassDialogOpenCount = 0
 
@@ -6625,8 +6633,7 @@ class PlayerActivity : ComponentActivity() {
         hdr: Boolean,
         fsr: FsrConfig?,
     ): List<Effect> {
-        val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr)
-        else listOf(HslAdjustment.Builder().build())
+        val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr) else emptyList()
         return if (fsr != null) base + FsrUpscaler(fsr) else base
     }
 
@@ -10407,7 +10414,10 @@ class PlayerActivity : ComponentActivity() {
         // and not only on the first frame. A held sweep is invisible on the
         // loading cover, which is the point, but it must never be invisible in
         // the one place the user is actually looking for servers.
-        if (!startMode) liveSessionId?.let { StreamsLive.releaseSweep(it) }
+        if (!startMode) {
+            ContentRepository.setPlaybackYielding(false)
+            liveSessionId?.let { StreamsLive.releaseSweep(it) }
+        }
         // Settings -> Customize -> Server screen style: the "Streams list"
         // look has its own page. Classic (the default) falls through to the
         // page below, untouched.
@@ -15020,16 +15030,27 @@ class PlayerActivity : ComponentActivity() {
     /** Seeks both players together — every user seek keeps the dual-audio
      *  pair aligned instantly instead of drifting until the 1s heartbeat. */
     private fun seekBoth(targetMs: Long) {
-        lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val prevSeekAtMs = lastSeekAtMs
+        lastSeekAtMs = nowMs
+        inPlaceSeekRecoveries = 0
         // Live never holds: the edge is always seekable, and holding would
         // freeze live skipping entirely.
         val live = runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)
         try {
             val p = player
+            if (p != null) {
+                val cur = p.currentPosition.coerceAtLeast(0L)
+                // Keep the stable playback position from before a burst of seeks
+                if (preSeekPositionMs <= 0L || nowMs - prevSeekAtMs > 4_000L) {
+                    preSeekPositionMs = cur
+                }
+            }
             if (p != null && !live && !seekableNow(p)) {
                 // Hold, don't restart: seeking now would jump to 0 and
                 // replay from the top (the HubCloud/Pixeldrain report).
                 heldSeekMs = targetMs.coerceAtLeast(0L)
+                lastSeekTargetMs = heldSeekMs ?: 0L
                 if (holdSinceMs == 0L) holdSinceMs = android.os.SystemClock.elapsedRealtime()
                 com.hikari.app.data.Logs.log(
                     "Player",
@@ -15038,7 +15059,9 @@ class PlayerActivity : ComponentActivity() {
             } else if (p != null) {
                 heldSeekMs = null
                 holdSinceMs = 0L
-                p.seekTo(if (!live && p.duration > 0L) targetMs.coerceIn(0L, p.duration) else targetMs)
+                val clamped = if (!live && p.duration > 0L) targetMs.coerceIn(0L, p.duration) else targetMs.coerceAtLeast(0L)
+                lastSeekTargetMs = clamped
+                p.seekTo(clamped)
             }
         } catch (_: Throwable) { }
         try {
@@ -15384,6 +15407,8 @@ class PlayerActivity : ComponentActivity() {
         userPickedQuality = false
         currentIndex = index
         inPlaceSeekRecoveries = 0
+        preSeekPositionMs = 0L
+        lastSeekTargetMs = 0L
         // A new server owns its own timeline: a seek held for the previous
         // one must never land here.
         heldSeekMs = null
@@ -16130,7 +16155,9 @@ class PlayerActivity : ComponentActivity() {
             probeDialog = null
             if (currentIndex != index) return@launch
             val probeRefused = resolved == null &&
-                (StreamProbe.knownBad(src.url) || StreamProbe.knownChallenge(src.url))
+                (StreamProbe.knownBad(src.url) ||
+                    StreamProbe.knownChallenge(src.url) ||
+                    StreamProbe.knownDeadPage(src.url))
             if (probeRefused) {
                 // The probe reached the host and was told the URL is dead (an
                 // HTTP 5xx/404/410) or refused (403/428). Handing that to ExoPlayer anyway cost a
@@ -16586,7 +16613,10 @@ class PlayerActivity : ComponentActivity() {
         // The HDR-safe variant of the preset is handed over because the stream's
         // colour transfer is not known until prepare() has run; onTracksChanged
         // refines it to the exact SDR/HDR effect list a moment later.
-        if (!enhanceUnsupported && !effectsFailedForCurrentVideo) {
+        ContentRepository.setPlaybackYielding(true)
+        if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
+            (!enhanceIsNatural(enhancePresetKey) || fsrConfig() != null)
+        ) {
             runCatching {
                 player.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, hdr = true))
                 videoSinkArmed = true
@@ -18381,7 +18411,6 @@ class PlayerActivity : ComponentActivity() {
             liveHint -> liveStartBudgetMs
             torrent -> 50_000L
             telegram -> com.hikari.app.telegram.TdFileDataSource.PLAYER_START_BUDGET_MS
-            !NetTuning.slowConnection && nextUntriedIndex() >= 0 -> 7_000L
             else -> 20_000L
         }
         val task = Runnable {
@@ -18684,7 +18713,7 @@ class PlayerActivity : ComponentActivity() {
      *  get to spend it in front of the user: past this the raw URL goes to
      *  ExoPlayer and the walk's answer is applied when it lands. Most probes
      *  finish in one round trip, so this is rarely reached. */
-    private val firstProbeWaitMs: Long = 1_800L
+    private val firstProbeWaitMs: Long = 3_000L
 
     /** How long a committed server may take to draw a picture before it is
      *  treated as a dud (see [recoverNoPicture]). Deliberately the same 20s the
@@ -19951,6 +19980,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
             hideLoadingBanner(immediate = true)
+            ContentRepository.setPlaybackYielding(false)
             // This server is not playing, so there is nothing left to protect
             // from the background search — and the sweep is exactly what may
             // supply the server that does play.
@@ -20092,10 +20122,13 @@ class PlayerActivity : ComponentActivity() {
                 videoSinkArmed = false
                 // Stand down THIS source only. The user's chosen mode is kept,
                 // nothing is persisted, and the next video gets the effect.
+                // Remove from triedUrls and call playDirectInner directly so the
+                // plain retry is NEVER intercepted by `src.url in triedUrls` -> refreshSources!
                 effectsFailedForCurrentVideo = true
                 appliedEnhanceKey = null
                 appliedEnhanceHdr = null
                 appliedEnhanceSig = null
+                sources.getOrNull(currentIndex)?.url?.let { triedUrls.remove(it) }
                 com.hikari.app.data.Logs.logError(
                     "Player",
                     "video effects failed for this source — retrying it plain; next video keeps effects",
@@ -20107,7 +20140,7 @@ class PlayerActivity : ComponentActivity() {
                     Toast.LENGTH_SHORT
                 ).show()
                 noSubsRetry = false
-                playSource(currentIndex)
+                playDirectInner(currentIndex)
                 return
             }
             val subtitleIssue = !noSubsRetry &&
@@ -20233,45 +20266,60 @@ class PlayerActivity : ComponentActivity() {
             val urlNeedsRecovery = failedUrlNow.isNotBlank() &&
                 refreshedUrls.add(failedUrlNow)
             val failedSrcNow = sources.getOrNull(currentIndex)
-            val alreadyPlaying = renderedFirstFrame && (player?.currentPosition ?: 0L) > 2_000L
-            val recentSeek = android.os.SystemClock.elapsedRealtime() - lastSeekAtMs < 10_000L
-            if (alreadyPlaying && (httpStatus == 404 || httpStatus == 410) &&
-                !isLiveSource(failedSrcNow)
+            val alreadyPlaying = renderedFirstFrame && ((player?.currentPosition ?: 0L) > 2_000L || preSeekPositionMs > 2_000L)
+            val recentSeek = android.os.SystemClock.elapsedRealtime() - lastSeekAtMs < 15_000L
+            val seekRecoverableError = httpStatus == 403 || httpStatus == 404 || httpStatus == 410 ||
+                httpStatus == 500 || httpStatus == 502 || httpStatus == 503 ||
+                code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            if (alreadyPlaying && !isLiveSource(failedSrcNow) && seekRecoverableError &&
+                (recentSeek || failedSrcNow?.isM3u8 == true || (failedHttpUri != null && failedHttpUri != failedSrcNow?.url))
             ) {
-                val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                val isSegmentOrSeek404 =
-                    (failedHttpUri != null && failedHttpUri != failedSrcNow?.url) ||
-                        failedSrcNow?.isM3u8 == true || recentSeek
-                if (isSegmentOrSeek404 && inPlaceSeekRecoveries < 2) {
+                val p = player
+                val curPos = p?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                val dur = p?.duration?.takeIf { it > 0L } ?: 0L
+                val isSegmentOrSeekErr = recentSeek || (failedHttpUri != null && failedHttpUri != failedSrcNow?.url)
+                if (isSegmentOrSeekErr && p != null && inPlaceSeekRecoveries < 2) {
                     inPlaceSeekRecoveries++
-                    val recoverPos = if (inPlaceSeekRecoveries == 1) curPos
-                    else (curPos - 4_000L).coerceAtLeast(0L)
+                    val recoverPos = if (inPlaceSeekRecoveries == 1) {
+                        val base = if (lastSeekTargetMs > 0L) lastSeekTargetMs else curPos
+                        // Step past a missing HLS chunk boundary (~10-12s) rather
+                        // than landing right back on the same failing chunk.
+                        val bumped = base + 12_000L
+                        if (dur > 2_000L) bumped.coerceAtMost(dur - 2_000L) else bumped
+                    } else {
+                        lastSeekAtMs = 0L
+                        preSeekPositionMs.coerceAtLeast(0L)
+                    }
                     com.hikari.app.data.Logs.log(
                         "Player",
                         "in-place seek recovery #$inPlaceSeekRecoveries on ${failedSrcNow?.name ?: "?"} pos=${recoverPos}ms uri=${failedHttpUri ?: "-"}",
                     )
                     runCatching {
-                        player?.let { p ->
-                            startPositionMs = recoverPos
-                            seekPending = true
-                            p.prepare()
-                            p.seekTo(recoverPos)
-                            p.playWhenReady = true
+                        startPositionMs = recoverPos
+                        seekPending = true
+                        p.prepare()
+                        p.seekTo(recoverPos)
+                        p.playWhenReady = true
+                        if (inPlaceSeekRecoveries == 2) {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                I18n.t("Couldn't seek there on this server — resumed playback"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     }.onSuccess {
                         return
                     }
                 }
-                // Segment / seek 404 after in-place retry: keep resume position and
-                // failover directly if another server is already available, instead
-                // of locking playback into a 20s full server search.
-                if (curPos > 0L) {
-                    startPositionMs = curPos
+                // Seek failed completely (or manifest itself 404/403'd mid-watch):
+                // save resume position before escalating to relink/failover.
+                val keepPos = if (recentSeek && preSeekPositionMs > 2_000L) preSeekPositionMs else curPos
+                if (keepPos > 0L) {
+                    startPositionMs = keepPos
                     seekPending = true
-                }
-                if (nextUntriedIndex() >= 0) {
-                    failoverFromCurrent(details, code, headerIssue)
-                    return
                 }
             }
             if ((httpStatus == 403 || loopback400Refresh || stale5xxRefresh ||
@@ -20515,7 +20563,9 @@ class PlayerActivity : ComponentActivity() {
      *  hotlink check treats the slashed form as a different string. An
      *  explicitly set Referer is never overridden. */
     private fun withKnownHotlinkReferer(url: String, h: Map<String, String>): Map<String, String> {
-        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        val host = (url.toHttpUrlOrNull()?.host
+            ?: runCatching { Uri.parse(url).host }.getOrNull()
+            ?: runCatching { java.net.URI(url).host }.getOrNull())?.lowercase().orEmpty()
         // Providers that answer 403/428 unless the browser Origin is present.
         // planetaryodyssey.xyz literally returns "Forbidden.Origin:
         // https://vidrock.net"; bcdn.hakunayamata.com is VidLink's signed CDN
@@ -20547,8 +20597,10 @@ class PlayerActivity : ComponentActivity() {
     /** True for an extension's own local server URL (its /m3u8 proxy, e.g.
      *  MissAV): localhost in all its spellings. One predicate for every
      *  loopback branch so they cannot drift apart. */
-    private fun isLoopbackHost(u: String): Boolean = runCatching { java.net.URI(u).host?.lowercase() }
-        .getOrNull()?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
+    private fun isLoopbackHost(u: String): Boolean = (u.toHttpUrlOrNull()?.host
+        ?: runCatching { Uri.parse(u).host }.getOrNull()
+        ?: runCatching { java.net.URI(u).host }.getOrNull())?.lowercase()
+        ?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
 
     /** The UA the request carries: the extractor's own when it declares one,
      *  else ours — except on the reference-UA pass (see [uaVariant]), which
@@ -21261,11 +21313,6 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (System.currentTimeMillis() - askedAt >= 1_500L &&
                     StreamsLive.doneFlow(session).value
-                ) {
-                    break
-                }
-                if (wasPickedByUser && System.currentTimeMillis() - askedAt >= 4_500L &&
-                    nextUntriedIndex() >= 0
                 ) {
                     break
                 }
@@ -22247,6 +22294,7 @@ class PlayerActivity : ComponentActivity() {
         dismissLiveAskDialog()
         hudHideTask?.let { hudHandler.removeCallbacks(it) }
         hudHideTask = null
+        ContentRepository.setPlaybackYielding(false)
         SlowNetTip.onPlaybackEnd()
         stopDualAudio()
         if (::aiDub.isInitialized) aiDub.release()

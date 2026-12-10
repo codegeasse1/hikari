@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.json.JSONObject
@@ -37,10 +38,18 @@ object StreamProbe {
 
     private val badUrls = ConcurrentHashMap.newKeySet<String>()
 
+    /** HTML/JSON wrapper URLs that returned a dead page (zero playable candidates). */
+    private val deadHtmlUrls = ConcurrentHashMap.newKeySet<String>()
+
     /** Hosts that answered a probe with 403/428. They are probed before play
      *  (see [needsResolve]) and skipped when the probe confirms the wall,
      *  instead of handing ExoPlayer a host we already know refuses us. */
     private val challengeHosts = ConcurrentHashMap.newKeySet<String>()
+
+    private fun hostOf(url: String): String? =
+        url.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+            ?: runCatching { android.net.Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: runCatching { java.net.URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
 
     private val cancelGen = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -58,18 +67,34 @@ object StreamProbe {
         inflight.clear()
     }
 
+    /** Clears all resolved/bad/dead probe caches on a new Play tap so every play
+     *  extracts and validates fresh links instead of reusing stale tokens. */
+    fun clearCacheForFreshPlay() {
+        cancelAll()
+        cache.clear()
+        cacheAt.clear()
+        badUrls.clear()
+        deadHtmlUrls.clear()
+        challengeHosts.clear()
+        runCatching { cacheFile()?.delete() }
+    }
+
     /** True when a probe has already reached [url] and been told it is dead. */
     fun knownBad(url: String): Boolean = url.isNotBlank() && url in badUrls
+
+    /** True when probing [url] returned a plain HTML/JSON/text dead-end page
+     *  with zero media links (not a stream). */
+    fun knownDeadPage(url: String): Boolean = url.isNotBlank() && url in deadHtmlUrls
 
     /** True when [url]'s host answered a probe with 403/428. */
     fun knownChallenge(url: String): Boolean {
         if (url.isBlank()) return false
-        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+        val host = hostOf(url)?.lowercase() ?: return false
         return host in challengeHosts
     }
 
     private fun noteChallengeHost(url: String) {
-        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return
+        val host = hostOf(url)?.lowercase() ?: return
         if (host.isBlank()) return
         challengeHosts.add(host)
         if (challengeHosts.size > 300) runCatching { challengeHosts.clear() }
@@ -215,6 +240,7 @@ object StreamProbe {
         cache.remove(url)
         cacheAt.remove(url)
         badUrls.remove(url)
+        deadHtmlUrls.remove(url)
     }
 
     /** Drop multiple stale resolutions at once. Kept for the player, which
@@ -231,7 +257,7 @@ object StreamProbe {
         withContext(Dispatchers.IO) {
             if (url.isBlank()) return@withContext null
             val t0 = System.currentTimeMillis()
-            val host = runCatching { java.net.URI(url).host ?: "-" }.getOrDefault("-")
+            val host = hostOf(url) ?: "-"
             com.hikari.app.data.Logs.log("Probe", "resolve start host=$host urlLen=${url.length}")
             // A "needs a browser check" record is deliberately NOT used to
             // refuse a probe any more. It is a guess made from an earlier
@@ -240,8 +266,7 @@ object StreamProbe {
             // (the caller just gets null → "Playback failed"). The walk below
             // already detects a real challenge for itself and records it, so
             // nothing is lost by trying.
-            ensureLoaded()
-            cache[url]?.let { return@withContext it }
+            cached(url)?.let { return@withContext it }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
@@ -304,8 +329,8 @@ object StreamProbe {
 
     /** Extension-local proxy URLs are never probed: their ?url= tokens are
      *  single-use — a probe burns the token the play needs. */
-    private fun isLoopbackUrl(url: String): Boolean = runCatching { java.net.URI(url).host?.lowercase() }
-        .getOrNull()?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
+    private fun isLoopbackUrl(url: String): Boolean = hostOf(url)?.lowercase()
+        ?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
 
     /** True when a source URL needs probing: an http(s) non-torrent that isn't
      *  already flagged HLS/DASH and has no media extension ExoPlayer's own
@@ -409,10 +434,13 @@ object StreamProbe {
         // blocking, so the walk self-limits by checking the clock before each
         // hop instead of relying on cancellation.
         if (System.currentTimeMillis() > deadline) return null
-        val response = get(url, headers) ?: return null
+        val response = get(url, headers) ?: run {
+            com.hikari.app.data.Logs.log("Probe", "net-err host=${hostOf(url) ?: "-"}")
+            return null
+        }
         response.use { r ->
             if (!r.isSuccessful) {
-                com.hikari.app.data.Logs.log("Probe", "hop ${r.code} host=${runCatching { java.net.URI(url).host ?: "-" }.getOrDefault("-")}")
+                com.hikari.app.data.Logs.log("Probe", "hop ${r.code} host=${hostOf(url) ?: "-"}")
                 // A Cloudflare answer (403/503 from CF, or a block page) is not
                 // a dead URL — it needs the user's own verification. Record the
                 // host so every later attempt on it (probe, WebView resolver,
@@ -507,11 +535,36 @@ object StreamProbe {
             if (looksDirectBinaryVideo) {
                 return Resolved(url, null)
             }
+            // Binary downloads on CDNs like Cloudflare R2 / Pixeldrain often serve
+            // large MP4/MKV streams as `application/octet-stream` whose opening bytes
+            // start with custom metadata or padding instead of `ftyp` at byte 4.
+            val cdLower = (r.headers["Content-Disposition"] ?: "").lowercase()
+            val cdIsArchive = ARCHIVE_EXTENSIONS.any { cdLower.contains(it) }
+            val cdHasVideoExt = MEDIA_EXTENSIONS.any { cdLower.contains(it) }
+            val crTotal = r.headers["Content-Range"]?.substringAfterLast('/')?.trim()?.toLongOrNull() ?: 0L
+            val clTotal = r.headers["Content-Length"]?.trim()?.toLongOrNull() ?: 0L
+            val looksArchiveMagic =
+                (rawBytes.size >= 2 && rawBytes[0] == 'P'.code.toByte() && rawBytes[1] == 'K'.code.toByte()) ||
+                    trimmed.startsWith("Rar!") ||
+                    (rawBytes.size >= 2 && rawBytes[0] == 0x37.toByte() && rawBytes[1] == 0x7A.toByte())
+            val headLow = trimmed.lowercase()
+            val looksTextOrHtml = headLow.startsWith("<!doctype") || headLow.startsWith("<html") ||
+                headLow.startsWith("{") || headLow.startsWith("[") || headLow.startsWith("<?xml")
+            if (("octet-stream" in ct || ct.startsWith("binary/") || cdHasVideoExt) &&
+                !cdIsArchive && !looksArchiveMagic && !looksTextOrHtml &&
+                (cdHasVideoExt || crTotal >= 512_000L || clTotal >= 512_000L)
+            ) {
+                return Resolved(url, null)
+            }
             val candidates = candidates(head, url)
             if (candidates.isEmpty()) {
+                if (ct.contains("text/") || ct.contains("json") || ct.contains("html") || looksTextOrHtml) {
+                    deadHtmlUrls.add(url)
+                    if (deadHtmlUrls.size > 2000) runCatching { deadHtmlUrls.clear() }
+                }
                 com.hikari.app.data.Logs.log(
                     "Probe",
-                    "dead-end host=${runCatching { java.net.URI(url).host ?: "-" }.getOrDefault("-")} " +
+                    "dead-end host=${hostOf(url) ?: "-"} " +
                         "ct=${r.headers["Content-Type"] ?: "-"}",
                 )
                 return null

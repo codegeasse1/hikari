@@ -1581,7 +1581,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 "cache " + (if (force) "forced" else if (cached.list.isEmpty()) "empty" else "stale") +
                     " \"${item.title}\" — re-extracting",
             )
-            if (cached.list.isNotEmpty()) {
+            if (!force && cached.list.isNotEmpty()) {
                 // Interim paint while the fresh pass runs: live links only.
                 // Expired signed ones 404 on tap, so they stay out even here.
                 val live = cached.list.filterNot { com.hikari.app.data.ContentRepository.signedExpired(it) }
@@ -1671,7 +1671,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             }
             val result = lookup.servers
             if (result.isEmpty() && !lookup.complete) {
-                val partial = cached?.list?.takeIf { it.isNotEmpty() }?.let { repo.filterToScope(item, it) }?.takeIf { it.isNotEmpty() }
+                val partial = (if (!force) cached?.list?.takeIf { it.isNotEmpty() }?.let { repo.filterToScope(item, it) }?.takeIf { it.isNotEmpty() } else null)
                     ?: _liveStreams.value.takeIf { it.isNotEmpty() }
                     ?: emptyList()
                 val early = StreamLookup(partial, complete = false)
@@ -1679,7 +1679,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 return early
             }
             if (result.isEmpty()) {
-                val fallback = cached?.list?.takeIf { it.isNotEmpty() }?.let { repo.filterToScope(item, it) }?.takeIf { it.isNotEmpty() }
+                val fallback = (if (!force) cached?.list?.takeIf { it.isNotEmpty() }?.let { repo.filterToScope(item, it) }?.takeIf { it.isNotEmpty() } else null)
                     ?: _liveStreams.value.takeIf { it.isNotEmpty() }
                 if (fallback != null) {
                     recordOutcome(fallback, item)
@@ -2507,60 +2507,27 @@ fun DetailScreen(
         vm.prefetchJob?.cancel()
         vm.prefetchJob = null
         vm.resetLiveStreams()
-        // Local once-only flag: playback launches exactly ONCE per tap (here —
-        // the immediate launch below — or later from the feed as the first
-        // servers arrive, or from the final batch); afterwards new servers are
-        // appended to the player's live session, never re-launched.
-        // Atomic because this search runs on the app scope while the screen's
-        // own reads happen on the main thread.
-        //
-        // CRITICAL: the immediate launch below must ARM this flag. It did not,
-        // and that was a real, reported bug: [openStreams] opens the player
-        // before any server exists, so `launched` stayed false while the player
-        // was already up. The player's launcher callback (see [playerLauncher])
-        // clears `playerLaunched` the moment the user backs out of the player —
-        // so the FIRST server that arrived after that found BOTH flags false and
-        // launched the player again. Backing out therefore re-opened the same
-        // "finding your server" card (the detail screen's title card and the
-        // player's are deliberately identical, so it reads as the same page
-        // loading two or three times), every time, for every title.
+        // Fresh-play guarantee: clear cached stream lists, old probe redirects,
+        // and PlayableResolver extractions so every Play tap asks providers for
+        // brand-new playable links carrying live tokens and full headers.
+        val cacheItem = vm.meta.value ?: m
+        if (cacheItem != null) {
+            val baseCacheKey = "${cacheItem.providerId}|${cacheItem.id}|${ep?.id ?: ""}|S${ep?.season ?: 0}E${ep?.number ?: 0}"
+            StreamCache.invalidate("$baseCacheKey|o")
+            StreamCache.invalidate("$baseCacheKey|a")
+            com.hikari.app.data.ContentRepository.forgetLiveServers(cacheItem, ep)
+        }
+        StreamProbe.clearCacheForFreshPlay()
+        com.hikari.app.cs3.PlayableResolver.clearCache()
         val launched = java.util.concurrent.atomic.AtomicBoolean(false)
         if (launchPlayer(emptyList<StreamSource>(), ep, sid, startPos, wantsDownload)) {
             launched.set(true)
         }
-        app.appScope.launch {
-            // "This extension only" is a demand for a FRESH search of that
-            // extension: warming the new session with the last successful URL
-            // (saved by an earlier "My selected servers" play under the same
-            // key) made the player start on the old server instead of the
-            // extension's own results. Skip the warm start for a narrowed
-            // search; the unscoped path below keeps it.
-            if (narrowTo != null) return@launch
-            runCatching {
-                val warmType = (vm.meta.value ?: m)?.type?.name ?: type.name
-                val warmKey = "${livePid}|$warmType|${mediaId}|${ep?.id.orEmpty()}"
-                val last = app.store.lastSource(warmKey)
-                val warmUrl = last?.url.orEmpty()
-                // Never warm-start on a link already proven dead or expired:
-                // yesterday's signed URL is today's 404.
-                if (warmUrl.isNotBlank() && !warmUrl.startsWith("javascript:", true) &&
-                    !com.hikari.app.net.StreamProbe.knownBad(warmUrl) &&
-                    !com.hikari.app.data.ContentRepository.signedExpired(warmUrl)
-                ) {
-                    StreamsLive.append(
-                        sid,
-                        listOf(
-                            StreamSource(
-                                name = last?.name?.ifBlank { "Last used server" } ?: "Last used server",
-                                url = warmUrl,
-                                providerId = livePid,
-                                providerName = providers.firstOrNull { it.config.id == livePid }?.config?.name.orEmpty(),
-                            )
-                        )
-                    )
-                }
-            }
-        }
+        // NOTE: Do NOT inject saved `lastSource` into slot 1 before providers
+        // respond — `lastSource` only stores `(url, name, headerVariant)` without
+        // headers/cookies/mime and replays expired signed URLs that 404 or
+        // fail mid-seek. `lastSource` is still used via `preferredIndex` /
+        // `preferredStartIndex` AFTER fresh extractions land.
         var found: List<StreamSource> = emptyList()
         var lookupComplete = false
         // Set when the search threw: shown instead of a false "found nothing".
@@ -2780,6 +2747,7 @@ fun DetailScreen(
                     val lookup = withTimeoutOrNull(left) {
                         vm.getStreamsLookup(
                             episode = epForSearch,
+                            force = true,
                             onOriginSettled = { StreamsLive.settleOrigin(sid) },
                         )
                     } ?: break

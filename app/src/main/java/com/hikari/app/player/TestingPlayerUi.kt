@@ -280,7 +280,8 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(250)
+            val interactive = tab != null || barDragFrac != null || screenScrubTargetMs != null
+            delay(if (interactive) 250L else 600L)
             tick++
         }
     }

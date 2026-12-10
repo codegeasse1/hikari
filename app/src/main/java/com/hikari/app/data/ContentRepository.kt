@@ -701,6 +701,14 @@ class ContentRepository(private val manager: ProviderManager) {
         /** Wall-clock instant before which background sweeps stay parked. */
         private val quietUntilMs = java.util.concurrent.atomic.AtomicLong(0L)
 
+        /** True while playback is actively starting up or buffering so background
+         *  provider sweeps yield CPU/memory until video frames are flowing. */
+        private val playbackYielding = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun setPlaybackYielding(yielding: Boolean) {
+            playbackYielding.set(yielding)
+        }
+
         /** How long the background searches stand down while the app puts its
          *  own screens back together after the player closes. */
         const val POST_PLAYER_QUIET_MS = 8_000L
@@ -722,9 +730,10 @@ class ContentRepository(private val manager: ProviderManager) {
             if (quietUntilMs.get() < until) quietUntilMs.set(until)
         }
 
-        /** True while a pass is searching, or while the quiet window is open. */
+        /** True while a pass is searching, playback is stabilizing, or while the
+         *  quiet window is open. */
         private fun foregroundBusy(): Boolean =
-            activePasses.get() > 0 || System.currentTimeMillis() < quietUntilMs.get()
+            activePasses.get() > 0 || playbackYielding.get() || System.currentTimeMillis() < quietUntilMs.get()
 
         private suspend fun awaitBackgroundClearance(onWait: () -> Unit = {}): Long {
             if (!foregroundBusy()) return 0L
@@ -1009,11 +1018,10 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private val SWEEP_REPO_BUDGET_MS get() = minOf(NetTuning.timeout(45_000L), 50_000L)
 
-    /** How many repos a sweep works on at once. Small on purpose: this is the
-     *  background half of the search, running while the phone is already
-     *  decoding video, and cold-loading thirty plugin runtimes at once is what
-     *  wedges them. */
-    private val SWEEP_WORKERS = 8
+    /** How many repos a sweep works on at once. Kept small on purpose: this is
+     *  the background half of the search running alongside playback, so
+     *  capping to 3 stops QuickJS/RAM spikes (`RUNNING_CRITICAL`) and heating. */
+    private val SWEEP_WORKERS = 3
 
     private val CROSS_EXT_WAVE_START = 12
     /** Ceiling on one wave of repo searches — see [deviceFanOut]. A getter, not
@@ -2658,11 +2666,9 @@ class ContentRepository(private val manager: ProviderManager) {
             var passStalled = false
             try {
                 enterForegroundPass()
-                // 15-slot pool: exactly 15 provider searches in flight. A
-                // finishing provider frees its permit and the next queued one
-                // starts; a stuck one is cancelled at 15s and its permit is
-                // returned. No provider can block the ones behind it.
-                val primaryPool = Semaphore(15)
+                // 10-slot pool: keeps up to 10 provider searches in flight without
+                // spiking QuickJS heap or network contention.
+                val primaryPool = Semaphore(10)
                 val jobs = targets.mapIndexed { i, p ->
                     scope.async {
                         val isNuvio = p.config.type == ProviderType.NUVIO
@@ -3461,10 +3467,6 @@ class ContentRepository(private val manager: ProviderManager) {
         val key = streamsRememberedKey(item, episode)
         val acc = LinkedHashMap<String, StreamSource>()
         snapshot.forEach { acc[it.identityKey()] = it }
-        streamsRemembered[key]
-            ?.takeIf { System.currentTimeMillis() - it.at < REMEMBERED_STREAMS_TTL_MS }
-            ?.list
-            ?.forEach { acc.putIfAbsent(it.identityKey(), it) }
         sweep.current = acc.values.toList()
         var lastEmitted = acc.size
         val budget = SWEEP_BUDGET_MS

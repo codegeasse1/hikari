@@ -1,17 +1,14 @@
 package com.hikari.app.player
 
 import androidx.media3.common.Effect
-import androidx.media3.effect.Brightness
-import androidx.media3.effect.Contrast
-import androidx.media3.effect.HslAdjustment
-import androidx.media3.effect.RgbAdjustment
 
 enum class EnhancePreset(
     val key: String,
     val label: String,
     val desc: String,
-    /** The effects to hand to `ExoPlayer.setVideoEffects`. [hdr] is true when
-     *  the video being played is HDR: HDR-unsafe matrix effects are skipped. */
+    /** The effects to hand to `ExoPlayer.setVideoEffects`. Uses our single-pass
+     *  HDR-safe [ColorGradeEffect] so both SDR and HDR10/HLG/DV streams run
+     *  without throwing `HDR is not yet supported`. */
     private val build: (hdr: Boolean) -> List<Effect>,
 ) {
     NATURAL(
@@ -24,43 +21,76 @@ enum class EnhancePreset(
         "vibrant",
         "Vibrant",
         "Richer colour and a touch more brightness",
-        { hsl(saturation = 22f, lightness = 4f) },
+        { listOf(ColorGradeEffect(saturationPct = 22f, lightnessPct = 4f)) },
     ),
     MOVIE(
         "movie",
         "Movie",
         "Deeper, calmer colours for films",
-        { hsl(saturation = -6f, lightness = -6f) },
+        { listOf(ColorGradeEffect(saturationPct = -6f, lightnessPct = -6f)) },
     ),
     CINEMATIC(
         "cinematic",
         "Cinematic",
         "A cooler film-grade look with a warm tint",
-        { hdr -> hsl(hue = -8f, saturation = 6f, lightness = -7f) + warmTint(hdr) },
+        {
+            listOf(
+                ColorGradeEffect(
+                    hueDeg = -8f,
+                    saturationPct = 6f,
+                    lightnessPct = -7f,
+                    redScale = 1.08f,
+                    greenScale = 1f,
+                    blueScale = 0.92f,
+                )
+            )
+        },
     ),
     WARM(
         "warm",
         "Warm",
         "Warmer skin tones, softer blues",
-        { hdr -> hsl(hue = 6f, saturation = 6f, lightness = 4f) + warmTint(hdr) },
+        {
+            listOf(
+                ColorGradeEffect(
+                    hueDeg = 6f,
+                    saturationPct = 6f,
+                    lightnessPct = 4f,
+                    redScale = 1.08f,
+                    greenScale = 1f,
+                    blueScale = 0.92f,
+                )
+            )
+        },
     ),
     COOL(
         "cool",
         "Cool",
         "Cooler, crisper tones",
-        { hdr -> hsl(hue = -6f, saturation = 4f, lightness = 2f) + coolTint(hdr) },
+        {
+            listOf(
+                ColorGradeEffect(
+                    hueDeg = -6f,
+                    saturationPct = 4f,
+                    lightnessPct = 2f,
+                    redScale = 0.92f,
+                    greenScale = 1f,
+                    blueScale = 1.08f,
+                )
+            )
+        },
     ),
     ANIME(
         "anime",
         "Anime",
         "Bright, punchy, high-saturation animation",
-        { hsl(saturation = 32f, lightness = 8f) },
+        { listOf(ColorGradeEffect(saturationPct = 32f, lightnessPct = 8f)) },
     ),
     BRIGHT(
         "bright",
         "Bright",
         "Lifts the picture when watching in a bright room",
-        { hdr -> hsl(saturation = 4f, lightness = 14f) + brightLift(hdr) },
+        { listOf(ColorGradeEffect(saturationPct = 4f, lightnessPct = 14f, brightness = 0.05f)) },
     );
 
     /** The effects to hand to `ExoPlayer.setVideoEffects`. */
@@ -73,41 +103,6 @@ enum class EnhancePreset(
             entries.firstOrNull { it.key == key } ?: DEFAULT
     }
 }
-
-private fun hsl(
-    hue: Float = 0f,
-    saturation: Float = 0f,
-    lightness: Float = 0f,
-): List<Effect> = listOf(
-    HslAdjustment.Builder()
-        .adjustHue(hue)
-        .adjustSaturation(saturation)
-        .adjustLightness(lightness)
-        .build()
-)
-
-/** Warm tint. [RgbAdjustment] asserts non-HDR input, so it is skipped on HDR
- *  video (the HSL part of the preset still applies there). */
-private fun warmTint(hdr: Boolean): List<Effect> =
-    if (hdr) emptyList() else listOf(
-        RgbAdjustment.Builder()
-            .setRedScale(1.08f)
-            .setGreenScale(1f)
-            .setBlueScale(0.92f)
-            .build()
-    )
-
-private fun coolTint(hdr: Boolean): List<Effect> =
-    if (hdr) emptyList() else listOf(
-        RgbAdjustment.Builder()
-            .setRedScale(0.92f)
-            .setGreenScale(1f)
-            .setBlueScale(1.08f)
-            .build()
-    )
-
-private fun brightLift(hdr: Boolean): List<Effect> =
-    if (hdr) emptyList() else listOf(Brightness(0.05f))
 
 data class CustomEnhancePreset(
     val id: String,
@@ -126,20 +121,17 @@ data class CustomEnhancePreset(
         brightness == 0 && saturation == 0 && contrast == 0 && gamma == 0 && hue == 0
 
     fun effects(hdr: Boolean): List<Effect> {
-        val out = ArrayList<Effect>(3)
-        val lightness = (brightness * 0.12f + gamma * 0.25f).coerceIn(-100f, 100f)
-        if (saturation != 0 || hue != 0 || lightness != 0f) {
-            out += HslAdjustment.Builder()
-                .adjustHue(hue.toFloat())
-                .adjustSaturation(saturation.toFloat())
-                .adjustLightness(lightness)
-                .build()
-        }
-        if (contrast != 0) out += Contrast((contrast / 100f).coerceIn(-1f, 1f))
-        if (brightness != 0 && !hdr) {
-            out += Brightness((brightness / 100f * 0.4f).coerceIn(-1f, 1f))
-        }
-        return out
+        if (isNeutral()) return emptyList()
+        return listOf(
+            ColorGradeEffect(
+                hueDeg = hue.toFloat(),
+                saturationPct = saturation.toFloat(),
+                lightnessPct = (brightness * 0.12f).coerceIn(-100f, 100f),
+                contrastPct = contrast.toFloat(),
+                gammaPct = gamma.toFloat(),
+                brightness = (brightness / 100f * 0.28f).coerceIn(-0.4f, 0.4f),
+            )
+        )
     }
 
     fun summary(): String =

@@ -412,6 +412,30 @@ object AdBlocker {
         val domainCosmeticExceptions: Map<String, Set<String>>,
         val totalRulesCount: Int,
     ) {
+        private val generalBucketsByPack: Map<Long, List<PatternRule>> by lazy {
+            if (generalBuckets.isEmpty()) emptyMap()
+            else {
+                val m = HashMap<Long, List<PatternRule>>(generalBuckets.size * 2)
+                for ((tok, list) in generalBuckets) {
+                    val k = pack4(tok, 0)
+                    if (k != -1L) m[k] = list
+                }
+                m
+            }
+        }
+
+        private fun pack4(s: String, off: Int): Long {
+            if (off + 4 > s.length) return -1L
+            fun lowByte(c: Char): Int {
+                val code = if (c in 'A'..'Z') c.code + 32 else c.code
+                return if (code in 0..255) code else -1
+            }
+            val b0 = lowByte(s[off]); if (b0 < 0) return -1L
+            val b1 = lowByte(s[off + 1]); if (b1 < 0) return -1L
+            val b2 = lowByte(s[off + 2]); if (b2 < 0) return -1L
+            val b3 = lowByte(s[off + 3]); if (b3 < 0) return -1L
+            return ((b0.toLong() shl 24) or (b1.toLong() shl 16) or (b2.toLong() shl 8) or b3.toLong())
+        }
         fun isSiteWhitelisted(pageHost: String?): Boolean {
             if (pageHost.isNullOrBlank()) return false
             if (matches(pageHost, manualWhitelisted)) return true
@@ -524,15 +548,14 @@ object AdBlocker {
                 }
             }
 
-            // 7. Token-bucketed general pattern rules (uBlock-style 4-char index: microseconds, not linear scans).
-            if (generalBuckets.isNotEmpty()) {
-                val lowerUrl = url.lowercase()
+            // 7. Token-bucketed general pattern rules (zero-allocation 4-char lookup).
+            if (generalBucketsByPack.isNotEmpty()) {
                 val seenBuckets = HashSet<List<PatternRule>>(4)
-                val limit = (lowerUrl.length - 4).coerceAtMost(240)
+                val limit = (url.length - 4).coerceAtMost(240)
                 var i = 0
                 while (i <= limit) {
-                    val tok = lowerUrl.substring(i, i + 4)
-                    val bucket = generalBuckets[tok]
+                    val k = pack4(url, i)
+                    val bucket = if (k != -1L) generalBucketsByPack[k] else null
                     if (bucket != null && seenBuckets.add(bucket)) {
                         for (r in bucket) {
                             if (ruleMatches(r, url, reqHost, pageHost, type)) {
@@ -578,6 +601,7 @@ object AdBlocker {
                 }
             }
             for (sel in genericCosmetics) {
+                if (out.size >= 400) break
                 if (sel !in excluded && !sel.contains("video", ignoreCase = true)) {
                     out.add(sel)
                 }

@@ -1101,6 +1101,7 @@ object PrismMediaExtractor {
             }
           }catch(e){}
           function scanDom(){
+            if(document.hidden)return;
             try{
               var vids=document.querySelectorAll('video,audio');
               for(var i=0;i<vids.length;i++){
@@ -1170,7 +1171,7 @@ object PrismMediaExtractor {
             }catch(e){}
           }
           window.__hikariPrismScan=scanDom;
-          setInterval(scanDom,2000);
+          setInterval(scanDom,4000);
           if(document.readyState==='loading'){
             document.addEventListener('DOMContentLoaded',scanDom);
           }else{
