@@ -171,7 +171,7 @@ object PlayableResolver {
     /** How many link rows may be resolved at once in the background. An addon
      *  answers with a handful, so this is generous; the cap is only there so a
      *  pathological list cannot fire hundreds of network walks at the phone. */
-    private const val BG_PARALLEL = 6
+    private const val BG_PARALLEL = 3
 
     private val resolvedOk = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -259,12 +259,17 @@ object PlayableResolver {
     }
 
     fun warmLinks(sources: List<StreamSource>, onResolved: suspend (List<StreamSource>) -> Unit) {
+        if (!com.hikari.app.data.SearchScope.serverPageOpen) return
         val links = sources.filter { isLinkRow(it) }
         if (links.isEmpty()) return
         for (s in links) {
             val key = linkKey(s)
             if (key in resolvedOk || !claimed.add(key)) continue
             bgScope.launch {
+                if (!com.hikari.app.data.SearchScope.serverPageOpen) {
+                    claimed.remove(key)
+                    return@launch
+                }
                 val found = runCatching {
                     bgGate.withPermit { withTimeoutOrNull(PER_ROW_MS) { resolveOne(s) } }
                 }.getOrNull().orEmpty()

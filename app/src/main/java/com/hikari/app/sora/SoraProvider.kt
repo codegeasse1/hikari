@@ -256,7 +256,11 @@ class SoraProvider(override val config: ProviderConfig) : ContentProvider {
             lastOutcome[config.id] = "✓ ${out.size} source${if (out.size == 1) "" else "s"} in " +
                 "${(System.currentTimeMillis() - started) / 1000}s"
             val distinct = out.distinctBy { it.url }
-            com.hikari.app.net.StreamProbe.warmAsync(distinct)
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true &&
+                com.hikari.app.data.SearchScope.serverPageOpen
+            ) {
+                com.hikari.app.net.StreamProbe.warmAsync(distinct)
+            }
             distinct
         }
 

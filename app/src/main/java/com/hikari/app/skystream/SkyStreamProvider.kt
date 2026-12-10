@@ -378,7 +378,11 @@ class SkyStreamProvider(override val config: ProviderConfig) : ContentProvider {
             instantStreams[token]?.takeIf { it.isNotEmpty() }?.let { instant ->
                 streamErrors.remove(config.id)
                 lastOutcome[config.id] = "✓ ${instant.size} source${if (instant.size == 1) "" else "s"} (instant)"
-                com.hikari.app.net.StreamProbe.warmAsync(instant)
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true &&
+                    com.hikari.app.data.SearchScope.serverPageOpen
+                ) {
+                    com.hikari.app.net.StreamProbe.warmAsync(instant)
+                }
                 return@withContext instant
             }
             val direct = streamsForToken(token)
@@ -388,7 +392,11 @@ class SkyStreamProvider(override val config: ProviderConfig) : ContentProvider {
                     "${(System.currentTimeMillis() - startedAt) / 1000}s"
                 instantStreams[token] = direct
                 val distinct = direct.distinctBy { it.url }
-                com.hikari.app.net.StreamProbe.warmAsync(distinct)
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true &&
+                    com.hikari.app.data.SearchScope.serverPageOpen
+                ) {
+                    com.hikari.app.net.StreamProbe.warmAsync(distinct)
+                }
                 return@withContext distinct
             }
             if (token == item.id) {
@@ -398,7 +406,11 @@ class SkyStreamProvider(override val config: ProviderConfig) : ContentProvider {
                     lastOutcome[config.id] = "✓ ${via.size} source${if (via.size == 1) "" else "s"} in " +
                         "${(System.currentTimeMillis() - startedAt) / 1000}s (re-matched)"
                     val distinct = via.distinctBy { it.url }
-                    com.hikari.app.net.StreamProbe.warmAsync(distinct)
+                    if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true &&
+                        com.hikari.app.data.SearchScope.serverPageOpen
+                    ) {
+                        com.hikari.app.net.StreamProbe.warmAsync(distinct)
+                    }
                     return@withContext distinct
                 }
             }

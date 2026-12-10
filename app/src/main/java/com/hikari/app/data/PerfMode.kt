@@ -28,10 +28,10 @@ object PerfMode {
     }
 
     val tvEngineMemoryLimit: Long?
-        get() = if (!tvDevice) {
-            null
-        } else {
-            minOf(TV_ENGINE_MEMORY_CEILING, Runtime.getRuntime().maxMemory() / 4)
+        get() = when {
+            tvDevice -> minOf(TV_ENGINE_MEMORY_CEILING, Runtime.getRuntime().maxMemory() / 4)
+            active -> 64L * 1024 * 1024
+            else -> null
         }
 
     /** Called by the app's preference mirror — not a UI action. */

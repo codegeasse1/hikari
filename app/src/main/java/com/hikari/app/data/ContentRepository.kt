@@ -583,6 +583,7 @@ class ContentRepository(private val manager: ProviderManager) {
             // The other background machines that outlive a page.
             runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
             runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
+            runCatching { com.hikari.app.nuvio.NuvioRuntime.cancelAll() }
             if (scopes.isNotEmpty()) {
                 Logs.log(
                     "Search",
@@ -1296,7 +1297,10 @@ class ContentRepository(private val manager: ProviderManager) {
                         "one fresh attempt with the full ${attemptBudgetMs / 1000}s budget",
                 )
             }
-            if (attempt >= maxAttempts + (if (recovered) 1 else 0)) {
+            val saidEarly = providerStreamMessage(p)
+            val definitiveEmpty = !timedOut && lastWhy == null &&
+                (saidEarly == "no sources for this title" || saidEarly == "no sources")
+            if (definitiveEmpty || attempt >= maxAttempts + (if (recovered) 1 else 0)) {
                 val cleanRoomed = cleanRoomRetry(p, item, playEp, attemptBudgetMs, isOrigin, timedOut, lastWhy)
                 if (cleanRoomed.isNotEmpty()) {
                     val combined =
@@ -3322,11 +3326,11 @@ class ContentRepository(private val manager: ProviderManager) {
                 return
             }
             val rt = Runtime.getRuntime()
-            val heapHigh = (rt.totalMemory() - rt.freeMemory()) > rt.maxMemory() * 0.85f
+            val heapHigh = (rt.totalMemory() - rt.freeMemory()) > rt.maxMemory() * 0.72f
             if (heapHigh) {
                 com.hikari.app.data.Logs.log(
                     "Search",
-                    "sweep \"" + item.title + "\" parked — heap is above 85%; " +
+                    "sweep \"" + item.title + "\" parked — heap is above 72%; " +
                         (recorded.byTitle.size + recorded.direct.size) +
                         " provider(s) kept for when memory drops",
                 )
@@ -3362,8 +3366,12 @@ class ContentRepository(private val manager: ProviderManager) {
             if (sink != null) sweep.sinks += sink
             units.forEach { sweepOwned.add(it.provider.config.id) }
             val job = HikariApp.instance.appScope.launch {
+                var wasCancelled = false
                 try {
                     runSweep(item, episode, units, sweep, snapshot)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    wasCancelled = true
+                    throw e
                 } catch (e: Throwable) {
                     com.hikari.app.data.Logs.log(
                         "Search",
@@ -3373,24 +3381,26 @@ class ContentRepository(private val manager: ProviderManager) {
                     )
                 } finally {
                     units.forEach { sweepOwned.remove(it.provider.config.id) }
-                    val unasked = units.filter { !sweep.answered.contains(it.provider.config.id) }
-                    notePendingWork(
-                        item,
-                        episode,
-                        unasked.filter { it.byTitle }.map { it.provider.config.id },
-                        unasked.filterNot { it.byTitle }.map { it.provider.config.id },
-                        ignoreEmptyRecord = sweep.ignoreEmptyRecord,
-                        resetTries = false,
-                        scopeIds = sweep.scopeIds,
-                    )
                     synchronized(sweeps) { if (sweeps[key] === sweep) sweeps.remove(key) }
                     bumpCrossStatus()
-                    com.hikari.app.data.Logs.log(
-                        "Search",
-                        "sweep \"" + item.title + "\" finished — ${sweep.current.size} server(s) on the list",
-                    )
-                    // A slot just freed: take whatever is waiting for one.
-                    drainSweeps()
+                    if (!wasCancelled && SearchScope.serverPageOpen) {
+                        val unasked = units.filter { !sweep.answered.contains(it.provider.config.id) }
+                        notePendingWork(
+                            item,
+                            episode,
+                            unasked.filter { it.byTitle }.map { it.provider.config.id },
+                            unasked.filterNot { it.byTitle }.map { it.provider.config.id },
+                            ignoreEmptyRecord = sweep.ignoreEmptyRecord,
+                            resetTries = false,
+                            scopeIds = sweep.scopeIds,
+                        )
+                        com.hikari.app.data.Logs.log(
+                            "Search",
+                            "sweep \"" + item.title + "\" finished — ${sweep.current.size} server(s) on the list",
+                        )
+                        // A slot just freed: take whatever is waiting for one.
+                        drainSweeps()
+                    }
                 }
             }
             sweep.job = job

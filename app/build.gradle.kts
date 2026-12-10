@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 24
        targetSdk = 34
-        versionCode = 581
-        versionName = "0.12.192"
+        versionCode = 582
+        versionName = "0.12.193"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -27,8 +27,8 @@ android {
         // Processors this app is built for
         // armeabi-v7a is the 32-bit arm build (older/cheaper phones) and
         // arm64-v8a is the 64-bit one (every modern phone). x86 and x86_64 are
-        // only ever found in Android emulators, so their native libraries ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ
-        // tens of MB of ffmpeg/media binaries ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ were dead weight in every
+        // only ever found in Android emulators, so their native libraries ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ
+        // tens of MB of ffmpeg/media binaries ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ were dead weight in every
         // phone's download, which is what made the single APK so large.
         // ("remove x86 and x86_64, from our apk as its for emulator we dont
         // need it, its just increasing app size")
@@ -42,7 +42,7 @@ android {
     // `app-arm64-v8a-release.apk` and `app-universal-release.apk` instead of a
     // single file that carries every processor's libraries. A user can then
     // download just their own phone's build (much less data) or the universal
-    // one that works anywhere ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ and because only the two arm ABIs are built at
+    // one that works anywhere ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ and because only the two arm ABIs are built at
     // all now, even the universal APK is smaller than it used to be.
     //
     // Every APK keeps the SAME applicationId, signing key and versionCode, so
@@ -68,7 +68,7 @@ android {
             //
             // It is safe HERE because app/proguard-rules.pro starts with
             // `-dontobfuscate` and keeps every namespace that a plugin or an
-            // extension links against by name ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ read that file before changing
+            // extension links against by name ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ read that file before changing
             // anything in it, and re-read it before turning either of these
             // back off in a panic: the fix for a broken plugin is a kept
             // namespace there, not a lost 10 MB here.
@@ -119,7 +119,7 @@ android {
             //
             // okhttp-brotli, logging-interceptor and okhttp-dnsoverhttps are
             // published as MULTI-RELEASE jars: each one carries the same
-            // JVM-only metadata under `META-INF/versions/9/` ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ a JPMS/OSGi
+            // JVM-only metadata under `META-INF/versions/9/` ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ a JPMS/OSGi
             // bundle manifest plus the `module-info.class` next to it. AGP's
             // Java-resource merger copies those like any other resource, so the
             // second copy of a path is a hard error and the build stops at
@@ -144,8 +144,8 @@ android {
         // Native libraries are stored COMPRESSED in the APK.
         //
         // The platform default since AGP 4.2 is uncompressed (and page-aligned)
-        // so the loader can mmap them straight out of the APK ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ which is faster
-        // to start and is what 16 KB-page devices want ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ but it also means the
+        // so the loader can mmap them straight out of the APK ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ which is faster
+        // to start and is what 16 KB-page devices want ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ but it also means the
         // biggest files in the download are stored at their raw size. Our two
         // biggest are TorrServer's Go binary (~12 MB per ABI) and Conscrypt
         // (~2 MB per ABI); compressing them costs a little install-time
@@ -190,14 +190,14 @@ val cloudstreamCleanJar = tasks.register<org.gradle.api.tasks.bundling.Jar>("clo
         // does not load in this app: a plugin that merely NAMES it (CineStream
         // builds an Intent to it from its settings dialog) dies with
         // `NoClassDefFoundError: Failed resolution of:
-        // Lcom/lagradost/cloudstream3/MainActivity;` ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ on the MAIN thread, which
+        // Lcom/lagradost/cloudstream3/MainActivity;` ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ on the MAIN thread, which
         // takes the whole process down. Shadow it the same way CloudStreamApp is
         // shadowed: app/src/main/java/com/lagradost/cloudstream3/MainActivity.kt
         // provides a loadable class that hands the user to Hikari's own main
         // screen, and the jar's copy is dropped so the two cannot collide
         // ("Type ... is defined multiple times") during dex merging.
         //
-        // MainActivityKt (the file facade ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ initCloudStream reads it for the
+        // MainActivityKt (the file facade ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ initCloudStream reads it for the
         // app/insecure Requests) is deliberately NOT matched: these patterns
         // require the '$' or the '.class' immediately after "MainActivity".
         exclude("com/lagradost/cloudstream3/MainActivity.class")
@@ -254,7 +254,7 @@ dependencies {
     implementation(libs.androidx.media3.effect)
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")
     implementation(libs.androidx.splashscreen)
-    // Bundled baseline-profile reader (startup/JIT profile ships in the APK â
+    // Bundled baseline-profile reader (startup/JIT profile ships in the APK Ã¢ÂÂ
     // sideloaded installs get no Play cloud profiles, so this is what makes
     // first scroll smooth on a fresh install).
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
@@ -273,8 +273,8 @@ dependencies {
     //
     // Three libraries the ported viewer stack is built on, all of them the exact
     // artifacts Nekoread itself uses (a JitPack commit for the Tachiyomi fork of
-    // SubsamplingScaleImageView ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ the view that region-decodes a long strip from
-    // its cache file instead of holding a page-sized bitmap in memory ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ and the
+    // SubsamplingScaleImageView ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ the view that region-decodes a long strip from
+    // its cache file instead of holding a page-sized bitmap in memory ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ and the
     // Tachiyomi fork of DirectionalViewPager, which is the ONE view that can page
     // vertically as well as horizontally, i.e. the "paged vertical" reading mode).
     //
@@ -319,7 +319,7 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation(libs.logging.interceptor)
     // Required to LINK the CloudStream jar's generated ViewBinding classes
-    // (ToastBinding et al.) ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ they implement androidx.viewbinding.ViewBinding
+    // (ToastBinding et al.) ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ they implement androidx.viewbinding.ViewBinding
     // and call ViewBindings.findChildViewById. Without the viewbinding runtime
     // ART fails the class link and surfaces it as
     // NoClassDefFoundError: Lcom/lagradost/cloudstream3/databinding/ToastBinding;
@@ -331,7 +331,7 @@ dependencies {
     implementation("com.github.KotatsuApp:kotatsu-parsers:4d1e521aef") {
         exclude(group = "org.json", module = "json")
     }
-    // Kototoro parsers ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ skepsun's independent Kotatsu fork (manga/manhwa /
+    // Kototoro parsers ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ skepsun's independent Kotatsu fork (manga/manhwa /
     // novels PLUS video sources: anime clips, hentai video). A separate
     // package (org.skepsun.kototoro.parsers) with zero shared classes, so it
     // links beside the official library with no conflicts. Pinned to the
@@ -340,20 +340,20 @@ dependencies {
     implementation("com.github.skepsun:kototoro-parsers:c416529309d3b26d0ec0afca90f00290500d4b82") {
         exclude(group = "org.json", module = "json")
     }
-    // Device pairing (Settings ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ Backup & Restore ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ Pair & sync)
+    // Device pairing (Settings ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Backup & Restore ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Pair & sync)
     //
     // The feature itself is a few hundred lines: two `PairHost`/`PairClient`
     // objects and a screen. Its two dependencies are what turn "the code on one
     // screen" into "the code on one screen that the other device can read":
     //
-    //  * zxing-core ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ the QR encoder AND decoder, pure Java, no Android
+    //  * zxing-core ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ the QR encoder AND decoder, pure Java, no Android
     //    dependencies, no camera permission, ~500 KB. Encoding a pairing payload
     //    and decoding a camera frame are both one call into it
     //    (see com.hikari.app.pair.QrCode). It is the same library every Android
     //    scanner app is built on; the alternative (a barcode API that only
     //    exists on devices with Play Services) is exactly the wrong trade for an
     //    app whose whole point is that it runs on a cheap Chinese television.
-    //  * CameraX ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ the scanner's camera. camera-view brings `PreviewView` (the
+    //  * CameraX ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ the scanner's camera. camera-view brings `PreviewView` (the
     //    surface that actually draws the preview and does the device's own
     //    rotation/scale handling, which doing it by hand is a week of bugs), and
     //    camera-camera2 the Camera2CameraImpl underneath it. The OTHER camera in
@@ -366,13 +366,13 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
-    // The in-app lock (Settings ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ Privacy & Browsing ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ App lock)
+    // The in-app lock (Settings ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Privacy & Browsing ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ App lock)
     //
-    //  * biometric ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ the fingerprint/face prompt itself. The androidx one, not
+    //  * biometric ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ the fingerprint/face prompt itself. The androidx one, not
     //    the platform's: this app runs from API 24 and the platform
     //    BiometricPrompt only exists from API 28, so the platform API would mean
     //    writing (and testing) two different prompts on two different paths.
-    //  * lifecycle-process ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ ProcessLifecycleOwner, the ONE signal that means
+    //  * lifecycle-process ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ ProcessLifecycleOwner, the ONE signal that means
     //    "the app went to the background". Locking on the activity's own stop
     //    would re-lock behind the player (a separate activity), i.e. a password
     //    prompt every time a film ends.
@@ -388,8 +388,8 @@ dependencies {
 //
 // org.json must never be on the runtime classpath.
 //
-// Android already provides org.json ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ it lives in
-// /apex/com.android.art/javalib/core-libart.jar ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ and the boot class loader is
+// Android already provides org.json ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ it lives in
+// /apex/com.android.art/javalib/core-libart.jar ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ and the boot class loader is
 // consulted before ours, so a copy we ship is shadowed: the device runs the
 // platform's implementation whichever version we bundle.
 //
@@ -399,7 +399,7 @@ dependencies {
 // 0.9.2. Our own code calls the platform-compatible `JSONObject(s)`; but with
 // shrinking on, R8 treated the bundled copy as the definition and inlined its
 // constructor body into our classes, which turned that call into a direct
-// `new JSONTokener(String, JSONParserConfiguration)` ÃÂÃÂ¢ÃÂÃÂÃÂÃÂ a constructor that
+// `new JSONTokener(String, JSONParserConfiguration)` ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ a constructor that
 // exists only in the bundled copy. At runtime the name resolved to the
 // platform's JSONTokener, which has no such constructor, so the app died at
 // startup with NoSuchMethodError (0.9.2 / build 158, in AppStore.parseProviders).

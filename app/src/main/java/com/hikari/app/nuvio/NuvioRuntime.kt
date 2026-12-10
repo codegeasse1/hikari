@@ -33,17 +33,21 @@ import kotlin.coroutines.resume
 
 object NuvioRuntime {
 
-    private const val MAX_CONCURRENT = 20
+    private const val MAX_CONCURRENT = 8
     /** [MAX_CONCURRENT] with the performance booster on (Settings →
      *  Performance): keeps plenty of engines flying in parallel while still
      *  capping peak QuickJS memory. */
-    private const val PERF_CONCURRENT = 8
-    private const val TV_CONCURRENT = 5
+    private const val PERF_CONCURRENT = 4
+    private const val TV_CONCURRENT = 3
     private const val FETCH_TIMEOUT_MS = 20_000L
     private const val CALL_TIMEOUT_MS = 35_000L
     private const val VALIDATE_TIMEOUT_MS = 20_000L
 
-    private const val ENGINE_MEMORY_LIMIT = 256L * 1024 * 1024
+    private const val ENGINE_MEMORY_LIMIT = 96L * 1024 * 1024
+    private const val HOST_COOLDOWN_MS = 3 * 60 * 1000L
+
+    /** Dedicated bounded IO pool so JS engines never saturate Dispatchers.Default. */
+    private val engineDispatcher = Dispatchers.IO.limitedParallelism(6)
 
     private val engineMemoryLimit: Long
         get() = com.hikari.app.data.PerfMode.tvEngineMemoryLimit ?: ENGINE_MEMORY_LIMIT
@@ -93,6 +97,22 @@ object NuvioRuntime {
      *  engine slot) — lets the sources sheet distinguish "cut off while still
      *  queued" from "cut off mid-run". */
     private val providerRunStart = ConcurrentHashMap<String, Long>()
+
+    private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
+    private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
+
+    /** Hard stop when the server page/player closes: cancels all in-flight
+     *  QuickJS bridge fetches and closes running JS runtimes right away. */
+    fun cancelAll() {
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     /** Engine scripts, read from assets once and cached (they never change
      *  while the app runs). */
@@ -261,7 +281,7 @@ object NuvioRuntime {
         deferred: CompletableDeferred<String>,
         withCheerio: Boolean = true,
     ): QuickJs {
-        val qjs = QuickJs.create(jobDispatcher = Dispatchers.Default)
+        val qjs = QuickJs.create(jobDispatcher = engineDispatcher)
         qjs.evaluationTimeoutMillis = CALL_TIMEOUT_MS
         qjs.memoryLimit = engineMemoryLimit
 
@@ -404,10 +424,11 @@ object NuvioRuntime {
     ): String {
         return gate.withPermit {
             withTimeoutOrNull(CALL_TIMEOUT_MS) {
-                withContext(Dispatchers.Default) {
+                withContext(engineDispatcher) {
                     val cid = java.util.UUID.randomUUID().toString()
                     val deferred = CompletableDeferred<String>()
                     val qjs = createEngine(deferred, withCheerio)
+                    activeRuns[cid] = qjs to deferred
                     providerRunStart[providerId] = System.currentTimeMillis()
                     try {
                         qjs.evaluate<Any?>(buildCall(cid), "call.js", false)
@@ -416,6 +437,7 @@ object NuvioRuntime {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
                     } finally {
+                        activeRuns.remove(cid)
                         runCatching { qjs.close() }
                     }
                 }
@@ -427,8 +449,8 @@ object NuvioRuntime {
      *  Must start with "OK"; "ERR:..." carries a detail message; anything else
      *  means "not a valid nuvio provider". */
     suspend fun validate(context: Context, source: String): String =
-        withContext(Dispatchers.Default) {
-            val qjs = QuickJs.create(jobDispatcher = Dispatchers.Default)
+        withContext(engineDispatcher) {
+            val qjs = QuickJs.create(jobDispatcher = engineDispatcher)
             qjs.evaluationTimeoutMillis = VALIDATE_TIMEOUT_MS
             qjs.memoryLimit = engineMemoryLimit
             try {
@@ -485,16 +507,22 @@ object NuvioRuntime {
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
+        val host = hostOf(url).lowercase()
+        val coolUntil = hostCooldownUntil[host] ?: 0L
+        if (coolUntil > started) {
+            fetchLogLine(host, m, "COOLDOWN", 0, 0L, " skipped rate-limited/challenged host")
+            return failureJson(url, "host cooldown")
+        }
         val request = try {
             buildFetchRequest(url, m, headersJson, body)
         } catch (t: Throwable) {
-            fetchLogLine(hostOf(url), m, "ERR", 0, 0L, " " + (t.message ?: "bad request"))
+            fetchLogLine(host, m, "ERR", 0, 0L, " " + (t.message ?: "bad request"))
             return failureJson(url, t.message ?: "bad request")
         }
         val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
         if (fetched == null) {
             fetchLogLine(
-                hostOf(url), m, "TIMEOUT", 0, System.currentTimeMillis() - started,
+                host, m, "TIMEOUT", 0, System.currentTimeMillis() - started,
                 " fetch did not finish in " + (FETCH_TIMEOUT_MS / 1000) + "s",
             )
             return failureJson(url, "fetch timed out")
@@ -503,7 +531,7 @@ object NuvioRuntime {
             is Fetched.Ok -> okFetchJson(url, m, started, fetched)
             is Fetched.Failure -> {
                 fetchLogLine(
-                    hostOf(url), m, "ERR", 0, System.currentTimeMillis() - started,
+                    host, m, "ERR", 0, System.currentTimeMillis() - started,
                     " " + fetched.reason,
                 )
                 failureJson(url, fetched.reason)
@@ -514,16 +542,22 @@ object NuvioRuntime {
     private suspend fun executeFetch(request: Request, followRedirects: Boolean): Fetched =
         suspendCancellableCoroutine { cont ->
             val call = clientFor(followRedirects).newCall(request)
-            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            activeHttpCalls[call] = true
+            cont.invokeOnCancellation {
+                activeHttpCalls.remove(call)
+                runCatching { call.cancel() }
+            }
             runCatching {
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        activeHttpCalls.remove(call)
                         if (!cont.isCancelled) {
                             cont.resume(Fetched.Failure(e.message ?: e.javaClass.simpleName))
                         }
                     }
 
                     override fun onResponse(call: Call, response: Response) {
+                        activeHttpCalls.remove(call)
                         val outcome = try {
                             val bytes = response.body?.bytes() ?: ByteArray(0)
                             Fetched.Ok(
@@ -542,6 +576,7 @@ object NuvioRuntime {
                     }
                 })
             }.onFailure { t ->
+                activeHttpCalls.remove(call)
                 if (!cont.isCancelled) cont.resume(Fetched.Failure(t.message ?: t.javaClass.simpleName))
             }
         }
@@ -607,11 +642,20 @@ object NuvioRuntime {
      *  the provider cannot parse, or a JSON API hit). */
     private fun okFetchJson(url: String, method: String, started: Long, ok: Fetched.Ok): String {
         val extra = StringBuilder()
+        val host = hostOf(url).lowercase()
+        if (ok.status == 429) {
+            if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
+            hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+        }
         if (ok.status == 403 || ok.status == 503) {
             val low = String(ok.bytes, Charsets.ISO_8859_1).lowercase()
             if (low.contains("just a moment") || low.contains("attention required") ||
                 low.contains("cf-chl") || low.contains("checking your browser")
-            ) extra.append(" CF-CHALLENGE-UNSOLVED")
+            ) {
+                extra.append(" CF-CHALLENGE-UNSOLVED")
+                if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
+                hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+            }
         }
         val ce = ok.headers["content-encoding"]
         if (ce != null && ce.isNotBlank()) extra.append(" CE=").append(ce)

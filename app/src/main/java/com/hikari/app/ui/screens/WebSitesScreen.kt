@@ -665,7 +665,7 @@ private fun SiteCaptureView(site: Site, onFinished: () -> Unit) {
         }
     }
     LaunchedEffect(site.url) {
-        kotlinx.coroutines.delay(25000)
+        kotlinx.coroutines.delay(10000)
         runCatching { webView?.stopLoading() }
         finish()
     }

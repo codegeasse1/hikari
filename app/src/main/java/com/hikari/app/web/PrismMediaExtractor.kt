@@ -181,7 +181,21 @@ object PrismMediaExtractor {
 
     fun shouldProbeUrl(url: String, headers: Map<String, String>? = null): Boolean {
         if (isIgnoredMediaUrl(url)) return false
-        if (headers?.any { it.key.equals("Range", true) } == true) return true
+        val lower = url.lowercase(Locale.ROOT)
+        val path = lower.substringBefore('?').substringBefore('#')
+        if (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".png") ||
+            path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif") ||
+            path.endsWith(".webp") || path.endsWith(".svg") || path.endsWith(".woff") ||
+            path.endsWith(".woff2") || path.endsWith(".ttf") || path.endsWith(".ico") ||
+            path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".m4f") ||
+            path.endsWith(".cmfv") || path.endsWith(".cmfa") || path.endsWith(".aac") ||
+            path.endsWith(".vtt") || path.endsWith(".srt")
+        ) return false
+        val secDest = headers?.entries
+            ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }
+            ?.value?.lowercase(Locale.ROOT).orEmpty()
+        if (secDest == "image" || secDest == "style" || secDest == "script" || secDest == "font") return false
+        if (secDest == "video" || secDest == "audio") return true
         val accept = headers?.entries
             ?.firstOrNull { it.key.equals("Accept", true) }
             ?.value?.lowercase(Locale.ROOT).orEmpty()
@@ -189,17 +203,10 @@ object PrismMediaExtractor {
             accept.contains("mpegurl") || accept.contains("dash+xml") ||
             accept.contains("application/octet-stream")
         ) return true
-        val secDest = headers?.entries
-            ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }
-            ?.value?.lowercase(Locale.ROOT).orEmpty()
-        if (secDest == "video" || secDest == "audio") return true
-        val lower = url.lowercase(Locale.ROOT)
-        val path = lower.substringBefore('?').substringBefore('#')
-        if (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".png") ||
-            path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif") ||
-            path.endsWith(".webp") || path.endsWith(".svg") || path.endsWith(".woff2") ||
-            path.endsWith(".ico")
-        ) return false
+        if (headers?.any { it.key.equals("Range", true) } == true &&
+            (path.contains(".mp4") || path.contains(".m4v") || path.contains(".mkv") ||
+                path.contains(".webm") || lower.contains("mime=video") || lower.contains("videoplayback"))
+        ) return true
         return path.contains(".m3u8") || path.contains(".mpd") || path.contains(".mp4") ||
             path.contains(".webm") || path.contains(".mkv") || path.contains(".mov") ||
             path.contains(".m4v") || path.endsWith("/master.txt") ||

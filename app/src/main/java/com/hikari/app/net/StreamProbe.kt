@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -40,10 +42,14 @@ object StreamProbe {
      *  instead of handing ExoPlayer a host we already know refuses us. */
     private val challengeHosts = ConcurrentHashMap.newKeySet<String>()
 
+    private val cancelGen = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** Hard stop when the server page/player closes: cancel every in-flight
-     *  probe call and release waiters. Nothing may keep probing behind a
-     *  closed page. */
+     *  probe call, warm loop, and release waiters. Nothing may keep probing
+     *  behind a closed page. */
     fun cancelAll() {
+        cancelGen.incrementAndGet()
+        runCatching { bgScope.coroutineContext.cancelChildren() }
         activeCalls.keys.toList().forEach { runCatching { it.cancel() } }
         activeCalls.clear()
         callsByUrl.values.forEach { set -> set.toList().forEach { runCatching { it.cancel() } } }
@@ -79,7 +85,7 @@ object StreamProbe {
     // Fix 2 (lazy probe): warm only the head of the list (origin-first), the
     // rest resolve on tap/failover. The full list still shows — warm only
     // affects pre-play verification, never what the sheet lists.
-    private const val WARM_TOP_N = 12
+    private const val WARM_TOP_N = 8
     // Fix 3 (cap fan-out): top-level candidate race + candidate count.
     private const val FOLLOW_TOP_FANOUT = 2
     private const val CANDIDATE_MAX = 5
@@ -280,13 +286,19 @@ object StreamProbe {
      *  search, the detail screen, the player) can start resolving the servers
      *  they just discovered without waiting on the network. */
     fun warmAsync(sources: List<StreamSource>) {
-        if (sources.isEmpty()) return
+        if (sources.isEmpty() || !com.hikari.app.data.SearchScope.serverPageOpen) return
         // Fix 3+6: coalesce overlapping warms — if one is already running,
         // skip instead of piling a second 100-URL storm on top of it.
         if (!warmMutex.tryLock()) return
+        val startGen = cancelGen.get()
         bgScope.launch {
-            try { runCatching { warm(sources) } }
-            finally { runCatching { warmMutex.unlock() } }
+            try {
+                if (startGen == cancelGen.get() && com.hikari.app.data.SearchScope.serverPageOpen) {
+                    runCatching { warm(sources, startGen) }
+                }
+            } finally {
+                runCatching { warmMutex.unlock() }
+            }
         }
     }
 
@@ -352,7 +364,8 @@ object StreamProbe {
 
     /** Warms the cache for every source that needs resolution, a few at a time,
      *  so a server pick (or an auto-failover) is usually already cached. */
-    suspend fun warm(sources: List<StreamSource>) {
+    suspend fun warm(sources: List<StreamSource>, startGen: Int = cancelGen.get()) {
+        if (startGen != cancelGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) return
         val targets = sources
             .filter { it.url.isNotBlank() && needsResolve(it.url, it.isTorrent, it.isM3u8, it.isMpd) }
         if (targets.isEmpty()) return
@@ -361,13 +374,17 @@ object StreamProbe {
         // resolves on tap/failover. Full list still shows — this never filters.
         val pending = targets.filter { cache[it.url] == null }.take(WARM_TOP_N)
         if (pending.isEmpty()) return
-        // Fix 3: four at a time. Six × several concurrent warms × candidate
-        // races is the 60-worker storm in the OOM log.
-        val sem = Semaphore(4)
+        val sem = Semaphore(3)
         coroutineScope {
             pending.map { s ->
                 async(Dispatchers.IO) {
-                    sem.withPermit { runCatching { resolve(s.url, s.headers) } }
+                    sem.withPermit {
+                        ensureActive()
+                        if (startGen != cancelGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) {
+                            return@withPermit null
+                        }
+                        runCatching { resolve(s.url, s.headers) }.getOrNull()
+                    }
                 }
             }.awaitAll()
         }

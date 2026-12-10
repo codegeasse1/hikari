@@ -360,19 +360,27 @@ object AdBlocker {
     data class PatternRule(
         val raw: String,
         val isException: Boolean,
-        val regex: Regex,
+        val regex: Regex?,
+        /** Pre-split literal fragments for fast zero-Regex wildcard matching. */
+        val segments: List<String>? = null,
+        val domainAnchor: Boolean = false,
+        val startAnchor: Boolean = false,
+        val endAnchor: Boolean = false,
         /** null = either; true = third-party requests only. */
-        val thirdParty: Boolean?,
+        val thirdParty: Boolean? = null,
         /** null = any page; otherwise page hosts this rule applies to. */
-        val domains: List<DomainOpt>?,
+        val domains: List<DomainOpt>? = null,
         /** null = any resource kind. */
-        val types: Set<String>?,
-        val matchCase: Boolean,
+        val types: Set<String>? = null,
+        /** Resource kinds explicitly excluded (`~image`, `~script`, ...). */
+        val negTypes: Set<String>? = null,
+        val matchCase: Boolean = false,
         val isPopup: Boolean = false,
         val isDocument: Boolean = false,
         val isImportant: Boolean = false,
         val anchorHost: String? = null,
         val literalHint: String? = null,
+        val bucketToken: String? = null,
     )
 
     data class DomainOpt(val domain: String, val negated: Boolean)
@@ -394,7 +402,8 @@ object AdBlocker {
         val manualWhitelisted: Set<String>,
         val hostBlockedRules: Map<String, List<PatternRule>>,
         val hostExceptionRules: Map<String, List<PatternRule>>,
-        val generalBlockedRules: List<PatternRule>,
+        val generalBuckets: Map<String, List<PatternRule>>,
+        val generalFallbackRules: List<PatternRule>,
         val generalExceptionRules: List<PatternRule>,
         val popupBlockedRules: List<PatternRule>,
         val importantBlockedRules: List<PatternRule>,
@@ -433,7 +442,10 @@ object AdBlocker {
         ): Decision {
             if (!enabled) return Decision(Action.ALLOW, "disabled")
 
-            // 1. Whitelist wins first (both whole-site and target-host).
+            // 1. Whitelist wins for the whitelisted site / target, UNLESS target is explicitly manual-blacklisted by the user.
+            if (reqHost.isNotBlank() && matches(reqHost, manualBlocked) && !matches(reqHost, manualWhitelisted)) {
+                return Decision(Action.BLOCK, "manual-blacklist", reqHost)
+            }
             if (isSiteWhitelisted(pageHost)) {
                 return Decision(Action.ALLOW, "site-whitelisted")
             }
@@ -441,22 +453,8 @@ object AdBlocker {
                 return Decision(Action.ALLOW, "host-whitelisted")
             }
 
-            // 2. Explicit user blacklist (blocks everywhere, unless whitelisted above).
-            if (reqHost.isNotBlank() && matches(reqHost, manualBlocked)) {
-                return Decision(Action.BLOCK, "manual-blacklist", reqHost)
-            }
-
-            // 3. $important filter rules override filter-list exceptions.
-            for (rule in importantBlockedRules) {
-                if (ruleMatches(rule, url, reqHost, pageHost, type)) {
-                    if (!isMedia || rule.isPopup) {
-                        return Decision(Action.BLOCK, "important-rule", rule.raw)
-                    }
-                }
-            }
-
-            // 4. Filter-list @@ exception rules.
-            if (reqHost.isNotBlank()) {
+            // 2. Filter-list @@ exception rules checked early for whitelisted/auth CDNs.
+            if (reqHost.isNotBlank() && hostExceptionRules.isNotEmpty()) {
                 var h = reqHost.trim().trimEnd('.').lowercase()
                 while (h.isNotEmpty()) {
                     val rules = hostExceptionRules[h]
@@ -472,13 +470,24 @@ object AdBlocker {
                     h = h.substring(dot + 1)
                 }
             }
-            for (r in generalExceptionRules) {
-                if (ruleMatches(r, url, reqHost, pageHost, type)) {
-                    return Decision(Action.ALLOW, "exception-rule", r.raw)
+            if (generalExceptionRules.isNotEmpty()) {
+                for (r in generalExceptionRules) {
+                    if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                        return Decision(Action.ALLOW, "exception-rule", r.raw)
+                    }
                 }
             }
 
-            // 5. Popup-specific rules ($popup).
+            // 3. $important rules.
+            for (rule in importantBlockedRules) {
+                if (ruleMatches(rule, url, reqHost, pageHost, type)) {
+                    if (!isMedia || rule.isPopup) {
+                        return Decision(Action.BLOCK, "important-rule", rule.raw)
+                    }
+                }
+            }
+
+            // 4. Popup-specific rules ($popup).
             if (isPopup) {
                 for (r in popupBlockedRules) {
                     if (ruleMatches(r, url, reqHost, pageHost, type)) {
@@ -492,13 +501,13 @@ object AdBlocker {
                 return Decision(Action.ALLOW, "media-protected")
             }
 
-            // 6. Fast domain hashset check.
+            // 5. O(1) domain hashset check.
             if (reqHost.isNotBlank() && matches(reqHost, blockedDomains)) {
                 return Decision(Action.BLOCK, "blocked-domain", reqHost)
             }
 
-            // 7. Host-indexed uBlock/EasyList rules.
-            if (reqHost.isNotBlank()) {
+            // 6. O(1) host-indexed uBlock/EasyList rules.
+            if (reqHost.isNotBlank() && hostBlockedRules.isNotEmpty()) {
                 var h = reqHost.trim().trimEnd('.').lowercase()
                 while (h.isNotEmpty()) {
                     val rules = hostBlockedRules[h]
@@ -515,8 +524,26 @@ object AdBlocker {
                 }
             }
 
-            // 8. General unanchored pattern rules (literal-hint prefiltered).
-            for (r in generalBlockedRules) {
+            // 7. Token-bucketed general pattern rules (uBlock-style 4-char index: microseconds, not linear scans).
+            if (generalBuckets.isNotEmpty()) {
+                val lowerUrl = url.lowercase()
+                val seenBuckets = HashSet<List<PatternRule>>(4)
+                val limit = (lowerUrl.length - 4).coerceAtMost(240)
+                var i = 0
+                while (i <= limit) {
+                    val tok = lowerUrl.substring(i, i + 4)
+                    val bucket = generalBuckets[tok]
+                    if (bucket != null && seenBuckets.add(bucket)) {
+                        for (r in bucket) {
+                            if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                                return Decision(Action.BLOCK, "pattern-rule", r.raw)
+                            }
+                        }
+                    }
+                    i++
+                }
+            }
+            for (r in generalFallbackRules) {
                 if (ruleMatches(r, url, reqHost, pageHost, type)) {
                     return Decision(Action.BLOCK, "pattern-rule", r.raw)
                 }
@@ -630,11 +657,27 @@ object AdBlocker {
     @Volatile
     private var cachedEngine: Engine? = null
 
-    private const val MAX_GENERAL_RULES = 4000
-    private const val MAX_GENERIC_COSMETICS = 1500
+    private const val MAX_GENERAL_RULES = 5000
+    private const val MAX_GENERAL_FALLBACK = 120
+    private const val MAX_GENERIC_COSMETICS = 1200
     private const val MAX_HOST_RULES_TOTAL = 80_000
+    private const val MAX_REGEX_RULES = 250
 
     fun currentEngineOrNull(): Engine? = cachedEngine
+
+    /** Synchronous zero-I/O startup engine (<1ms) using built-ins + manual rules,
+     *  so WebView never stalls blank waiting for multi-MB filter lists to parse. */
+    fun fastEngine(
+        manualBlock: List<String> = emptyList(),
+        manualWhite: List<String> = emptyList(),
+        enabled: Boolean = true,
+    ): Engine = cachedEngine ?: buildEngine(
+        context = HikariApp.instance,
+        lists = emptyList(),
+        manualBlock = manualBlock,
+        manualWhite = manualWhite,
+        enabled = enabled,
+    )
 
     fun getEngine(
         context: Context,
@@ -687,10 +730,13 @@ object AdBlocker {
 
         val hostBlockedRules = HashMap<String, MutableList<PatternRule>>()
         val hostExceptionRules = HashMap<String, MutableList<PatternRule>>()
-        val generalBlockedRules = ArrayList<PatternRule>()
+        val generalBuckets = HashMap<String, MutableList<PatternRule>>(512)
+        val generalFallbackRules = ArrayList<PatternRule>()
         val generalExceptionRules = ArrayList<PatternRule>()
         val popupBlockedRules = ArrayList<PatternRule>()
         val importantBlockedRules = ArrayList<PatternRule>()
+        var regexCompiledCount = 0
+        var generalAddedCount = 0
 
         val genericCosmetics = LinkedHashSet<String>(BUILTIN_COSMETIC_SELECTORS)
         val domainCosmetics = HashMap<String, MutableList<String>>()
@@ -709,24 +755,31 @@ object AdBlocker {
                 }
                 if (rule.anchorHost != null) {
                     hostExceptionRules.getOrPut(rule.anchorHost) { ArrayList(2) }.add(rule)
-                } else if (generalExceptionRules.size < 1000) {
+                } else if (generalExceptionRules.size < 400) {
                     generalExceptionRules.add(rule)
                 }
                 return
             }
             if (rule.isImportant) {
-                if (importantBlockedRules.size < 1000) importantBlockedRules.add(rule)
+                if (importantBlockedRules.size < 400) importantBlockedRules.add(rule)
             }
             if (rule.isPopup) {
-                if (popupBlockedRules.size < 2000) popupBlockedRules.add(rule)
+                if (popupBlockedRules.size < 1500) popupBlockedRules.add(rule)
             }
             if (rule.anchorHost != null) {
                 if (hostRulesCount < MAX_HOST_RULES_TOTAL) {
                     hostBlockedRules.getOrPut(rule.anchorHost) { ArrayList(2) }.add(rule)
                     hostRulesCount++
                 }
-            } else if (generalBlockedRules.size < MAX_GENERAL_RULES) {
-                generalBlockedRules.add(rule)
+            } else if (generalAddedCount < MAX_GENERAL_RULES) {
+                val tok = rule.bucketToken
+                if (tok != null) {
+                    generalBuckets.getOrPut(tok) { ArrayList(2) }.add(rule)
+                    generalAddedCount++
+                } else if (generalFallbackRules.size < MAX_GENERAL_FALLBACK) {
+                    generalFallbackRules.add(rule)
+                    generalAddedCount++
+                }
             }
         }
 
@@ -840,8 +893,10 @@ object AdBlocker {
                             }
 
                             // General / anchored EasyList / uBlock network rule
-                            val rule = parsePattern(line)
+                            val allowRegex = regexCompiledCount < MAX_REGEX_RULES
+                            val rule = parsePattern(line, allowRegex = allowRegex)
                             if (rule != null) {
+                                if (rule.regex != null) regexCompiledCount++
                                 addNetworkRule(rule)
                             }
                         }
@@ -869,7 +924,8 @@ object AdBlocker {
             manualWhitelisted = manualWhiteSet,
             hostBlockedRules = hostBlockedRules,
             hostExceptionRules = hostExceptionRules,
-            generalBlockedRules = generalBlockedRules,
+            generalBuckets = generalBuckets,
+            generalFallbackRules = generalFallbackRules,
             generalExceptionRules = generalExceptionRules,
             popupBlockedRules = popupBlockedRules,
             importantBlockedRules = importantBlockedRules,
@@ -890,7 +946,7 @@ object AdBlocker {
     private val optionsRe = Regex("^[a-z0-9~\\-]+(=[^,]*)?(,[a-z0-9~\\-]+(=[^,]*)?)*$")
 
     /** Parses one uBlock / EasyList network rule, or null when unsupported / non-network. */
-    fun parsePattern(raw: String): PatternRule? {
+    fun parsePattern(raw: String, allowRegex: Boolean = true): PatternRule? {
         var s = raw.trim()
         if (s.isEmpty() || s.startsWith("!") || s.startsWith("[")) return null
         if (s.contains("##") || s.contains("#@#") || s.contains("#?#") || s.contains("#$#")) return null
@@ -899,6 +955,7 @@ object AdBlocker {
         var thirdParty: Boolean? = null
         var domains: List<DomainOpt>? = null
         var types: Set<String>? = null
+        var negTypes: Set<String>? = null
         var matchCase = false
         var isPopup = false
         var isDocument = false
@@ -930,9 +987,12 @@ object AdBlocker {
                         "frame" -> types = (types ?: emptySet()) + "subdocument"
                         "css" -> types = (types ?: emptySet()) + "stylesheet"
                         "~script", "~stylesheet", "~image", "~font", "~media",
-                        "~xmlhttprequest", "~subdocument", "~other", "~xhr", "~frame" -> {
-                            // Keep rule broad rather than dropping it.
+                        "~xmlhttprequest", "~subdocument", "~other" -> {
+                            negTypes = (negTypes ?: emptySet()) + name.substring(1)
                         }
+                        "~xhr" -> negTypes = (negTypes ?: emptySet()) + "xmlhttprequest"
+                        "~frame" -> negTypes = (negTypes ?: emptySet()) + "subdocument"
+                        "~css" -> negTypes = (negTypes ?: emptySet()) + "stylesheet"
                         "elemhide", "generichide", "specifichide", "ghide", "ehide",
                         "redirect", "redirect-rule", "csp", "removeparam", "cookie",
                         "all", "empty", "mp4", "noop" -> {
@@ -949,10 +1009,12 @@ object AdBlocker {
 
         // Regex rule /.../
         if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
+            if (!allowRegex) return null
             val regexBody = s.substring(1, s.length - 1)
             val regex = runCatching {
                 Regex(regexBody, if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE))
             }.getOrNull() ?: return null
+            val hint = extractLiteralHint(regexBody)
             return PatternRule(
                 raw = raw,
                 isException = isException,
@@ -960,12 +1022,14 @@ object AdBlocker {
                 thirdParty = thirdParty,
                 domains = domains,
                 types = types,
+                negTypes = negTypes,
                 matchCase = matchCase,
                 isPopup = isPopup,
                 isDocument = isDocument,
                 isImportant = isImportant,
                 anchorHost = null,
-                literalHint = extractLiteralHint(regexBody),
+                literalHint = hint,
+                bucketToken = hint?.take(4)?.lowercase(),
             )
         }
 
@@ -987,6 +1051,36 @@ object AdBlocker {
             if (isValidDomain(cand)) cand else null
         } else null
 
+        val literalHint = if (anchorHost == null) extractLiteralHint(core) else null
+        val bucketToken = literalHint?.take(4)?.lowercase()
+
+        // Fast-path: pure wildcard/separator matcher without allocating Regex per rule!
+        if (!core.contains('^')) {
+            val segs = core.split('*').filter { it.isNotEmpty() }
+            if (segs.isNotEmpty()) {
+                return PatternRule(
+                    raw = raw,
+                    isException = isException,
+                    regex = null,
+                    segments = segs,
+                    domainAnchor = domainAnchor,
+                    startAnchor = startAnchor,
+                    endAnchor = endAnchor,
+                    thirdParty = thirdParty,
+                    domains = domains,
+                    types = types,
+                    negTypes = negTypes,
+                    matchCase = matchCase,
+                    isPopup = isPopup,
+                    isDocument = isDocument,
+                    isImportant = isImportant,
+                    anchorHost = anchorHost,
+                    literalHint = literalHint,
+                    bucketToken = bucketToken,
+                )
+            }
+        }
+
         val body = buildString {
             for (c in core) {
                 when (c) {
@@ -1005,7 +1099,6 @@ object AdBlocker {
             Regex(pattern, if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE))
         }.getOrNull() ?: return null
 
-        val literalHint = if (anchorHost == null) extractLiteralHint(core) else null
         return PatternRule(
             raw = raw,
             isException = isException,
@@ -1013,12 +1106,14 @@ object AdBlocker {
             thirdParty = thirdParty,
             domains = domains,
             types = types,
+            negTypes = negTypes,
             matchCase = matchCase,
             isPopup = isPopup,
             isDocument = isDocument,
             isImportant = isImportant,
             anchorHost = anchorHost,
             literalHint = literalHint,
+            bucketToken = bucketToken,
         )
     }
 
@@ -1081,20 +1176,8 @@ object AdBlocker {
         pageHost: String?,
         type: String,
     ): Boolean {
-        rule.literalHint?.let { hint ->
-            if (!url.contains(hint, ignoreCase = !rule.matchCase)) return false
-        }
-        return ruleApplies(rule, url, reqHost, pageHost, type)
-    }
-
-    private fun ruleApplies(
-        rule: PatternRule,
-        url: String,
-        reqHost: String,
-        pageHost: String?,
-        type: String,
-    ): Boolean {
-        if (!rule.regex.containsMatchIn(url)) return false
+        rule.types?.let { if (type !in it) return false }
+        rule.negTypes?.let { if (type in it) return false }
         if (rule.thirdParty != null && pageHost != null) {
             val third = !sameParty(reqHost, pageHost)
             if (rule.thirdParty != third) return false
@@ -1110,7 +1193,37 @@ object AdBlocker {
             }
             if (!included) return false
         }
-        rule.types?.let { if (type !in it) return false }
+        rule.literalHint?.let { hint ->
+            if (!url.contains(hint, ignoreCase = !rule.matchCase)) return false
+        }
+        return ruleUrlMatches(rule, url, reqHost)
+    }
+
+    private fun ruleUrlMatches(rule: PatternRule, url: String, reqHost: String): Boolean {
+        rule.regex?.let { return it.containsMatchIn(url) }
+        val segs = rule.segments ?: return false
+        val ignoreCase = !rule.matchCase
+        if (rule.domainAnchor) {
+            val ah = rule.anchorHost
+            if (ah != null && reqHost != ah && !reqHost.endsWith(".$ah")) return false
+        }
+        var searchFrom = if (rule.startAnchor) 0 else {
+            if (rule.domainAnchor) {
+                val schemeIdx = url.indexOf("://")
+                if (schemeIdx >= 0) schemeIdx + 3 else 0
+            } else 0
+        }
+        for (i in segs.indices) {
+            val seg = segs[i]
+            val found = url.indexOf(seg, searchFrom, ignoreCase = ignoreCase)
+            if (found < 0) return false
+            if (i == 0 && rule.startAnchor && found != 0) return false
+            searchFrom = found + seg.length
+        }
+        if (rule.endAnchor && searchFrom != url.length) {
+            val lastSeg = segs.last()
+            if (!url.endsWith(lastSeg, ignoreCase = ignoreCase)) return false
+        }
         return true
     }
 
@@ -1121,7 +1234,7 @@ object AdBlocker {
         if (reqHost.isEmpty()) return false
         var blocked = false
         for (rule in compiledPatterns) {
-            if (!ruleApplies(rule, url, reqHost, pageHost, type)) continue
+            if (!ruleMatches(rule, url, reqHost, pageHost, type)) continue
             if (rule.isException) return false
             blocked = true
         }
