@@ -584,7 +584,8 @@ class WebViewActivity : ComponentActivity() {
             setOnClickListener { openTabSwitcherSheet() }
         }
 
-        val moreBtn = navBtn("\u22EE", "Menu") { showMenu(moreBtn) }
+        val moreBtn = navBtn("\u22EE", "Menu") { }
+        moreBtn.setOnClickListener { showMenu(moreBtn) }
 
         bar.addView(backBtn)
         bar.addView(fwdBtn)
