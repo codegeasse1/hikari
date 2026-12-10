@@ -260,42 +260,49 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Double-tap seek feedback (YouTube/mpv style): flash of a large
-         rewind/forward arrow + the amount next to it. -->
+    <!-- Double-tap / horizontal-slide seek feedback pill: compact dark frosted
+         capsule sitting cleanly above the center play cluster so it never collides
+         with the play/pause disc. -->
     <LinearLayout
         android:id="@+id/seek_feedback"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:orientation="vertical"
-        android:gravity="center"
-        android:padding="18dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/seek_feedback_bg"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="9dp"
+        android:paddingBottom="9dp"
+        android:elevation="8dp"
         android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/seek_icon_img"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/ic_seek_fwd"
+            android:layout_marginEnd="8dp" />
 
         <TextView
             android:id="@+id/seek_icon"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textSize="54sp"
+            android:textSize="13sp"
             android:textStyle="bold"
             android:textColor="#FFFFFF"
-            android:shadowColor="#AA000000"
-            android:shadowRadius="8"
-            android:shadowDy="2"
-            android:shadowDx="0" />
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/seek_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textSize="22sp"
+            android:textSize="15sp"
             android:textStyle="bold"
-            android:textColor="@color/hikari_accent_mid"
-            android:shadowColor="#AA000000"
-            android:shadowRadius="8"
-            android:shadowDy="2"
-            android:shadowDx="0"
-            android:layout_marginTop="2dp" />
+            android:textColor="#FFFFFF"
+            android:includeFontPadding="false" />
     </LinearLayout>
 
     <!-- Press-and-hold speed badge: a small pill at the top-center of the
@@ -495,38 +502,46 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:orientation="vertical"
-        android:gravity="center"
-        android:background="#EE000000"
-        android:padding="24dp"
+        android:gravity="center_horizontal"
+        android:background="@drawable/error_panel_bg"
+        android:elevation="14dp"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="20dp"
         android:visibility="gone">
         <TextView
             android:id="@+id/error_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Playback failed"
-            android:textSize="18sp"
+            android:textSize="17sp"
             android:textStyle="bold"
-            android:textColor="#FFFFFF" />
+            android:textColor="#FFFFFF"
+            android:includeFontPadding="false" />
 
         <TextView
             android:id="@+id/error_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="13sp"
-            android:textColor="#FF8A80"
-            android:paddingTop="8dp"
-            android:maxWidth="320dp" />
+            android:textColor="#C2C8D6"
+            android:gravity="center"
+            android:lineSpacingExtra="3dp"
+            android:paddingTop="10dp"
+            android:maxWidth="340dp" />
 
         <TextView
             android:id="@+id/next_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Try next server"
-            android:textSize="15sp"
+            android:textSize="14sp"
+            android:textStyle="bold"
             android:textColor="#FFFFFF"
-            android:background="#33FFFFFF"
-            android:paddingStart="18dp"
-            android:paddingEnd="18dp"
+            android:background="@drawable/error_btn_bg"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
             android:paddingTop="10dp"
             android:paddingBottom="10dp"
             android:layout_marginTop="16dp" />

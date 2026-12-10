@@ -449,10 +449,10 @@ object StreamProbe {
                 return Resolved(url, null)
             }
             val body = r.body ?: return null
-            // octet-stream is usually a file download (R2 dead-ends in the OOM
-            // log): sniff 8KB for ftyp only, never the full head.
+            // octet-stream is often a direct MKV/WebM/MP4 file (R2 / Pixeldrain / Workers)
+            // or a binary/zip dead-end: sniff 8KB for container magic bytes.
             val sniffLen = if ("octet-stream" in ct) OCTET_SNIFF_BYTES else HEAD_BYTES
-            val head: String = try {
+            val rawBytes: ByteArray = try {
                 val buf = ByteArray(sniffLen)
                 val input = body.byteStream()
                 var read = 0
@@ -462,11 +462,12 @@ object StreamProbe {
                     if (n < 0) break
                     read += n
                 }
-                // ISO-8859-1 keeps the raw bytes, so the sniff stays exact.
-                String(buf, 0, read, Charsets.ISO_8859_1)
+                buf.copyOf(read)
             } catch (t: Throwable) {
                 return null
             }
+            // ISO-8859-1 keeps the raw bytes, so text/magic checks stay exact.
+            val head: String = String(rawBytes, Charsets.ISO_8859_1)
             val trimmed = head.trimStart()
             // A managed Cloudflare challenge is often served as a HTTP 200
             // carrying the interstitial HTML — nothing on it is playable, and
@@ -482,9 +483,28 @@ object StreamProbe {
             if ((trimmed.startsWith("<?xml") && head.contains("<MPD")) || ct.contains("dash+xml")) {
                 return Resolved(url, MimeTypes.APPLICATION_MPD)
             }
-            if (ct.startsWith("video/") || ct.startsWith("audio/") ||
-                trimmed.startsWith("ftyp") || trimmed.startsWith("\u0000\u0000\u0000\u0018ftyp")
-            ) {
+            val looksDirectBinaryVideo =
+                ct.startsWith("video/") || ct.startsWith("audio/") ||
+                    trimmed.startsWith("ftyp") || trimmed.startsWith("\u0000\u0000\u0000\u0018ftyp") ||
+                    (rawBytes.size >= 8 && rawBytes[4] == 'f'.code.toByte() && rawBytes[5] == 't'.code.toByte() &&
+                        rawBytes[6] == 'y'.code.toByte() && rawBytes[7] == 'p'.code.toByte()) ||
+                    // EBML header -> MKV / WebM
+                    (rawBytes.size >= 4 && rawBytes[0] == 0x1A.toByte() && rawBytes[1] == 0x45.toByte() &&
+                        rawBytes[2] == 0xDF.toByte() && rawBytes[3] == 0xA3.toByte()) ||
+                    // FLV
+                    (rawBytes.size >= 3 && rawBytes[0] == 'F'.code.toByte() &&
+                        rawBytes[1] == 'L'.code.toByte() && rawBytes[2] == 'V'.code.toByte()) ||
+                    // Ogg / OGV / Opus
+                    (rawBytes.size >= 4 && rawBytes[0] == 'O'.code.toByte() && rawBytes[1] == 'g'.code.toByte() &&
+                        rawBytes[2] == 'g'.code.toByte() && rawBytes[3] == 'S'.code.toByte()) ||
+                    // AVI (RIFF....AVI )
+                    (rawBytes.size >= 12 && rawBytes[0] == 'R'.code.toByte() && rawBytes[1] == 'I'.code.toByte() &&
+                        rawBytes[2] == 'F'.code.toByte() && rawBytes[3] == 'F'.code.toByte() &&
+                        rawBytes[8] == 'A'.code.toByte() && rawBytes[9] == 'V'.code.toByte() &&
+                        rawBytes[10] == 'I'.code.toByte()) ||
+                    // MPEG-TS sync packets (0x47 every 188 bytes)
+                    (rawBytes.size >= 189 && rawBytes[0] == 0x47.toByte() && rawBytes[188] == 0x47.toByte())
+            if (looksDirectBinaryVideo) {
                 return Resolved(url, null)
             }
             val candidates = candidates(head, url)
@@ -528,22 +548,44 @@ object StreamProbe {
      *  opening bytes instead of holding the connection for the whole file, and
      *  closes the body right after reading the head. Returns null — never
      *  throws — on any failure. */
-    private fun get(url: String, headers: Map<String, String>): Response? {
-        val b = okhttp3.Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Range", RANGE_BYTES)
-        headers.forEach { (k, v) -> if (!k.equals("Range", ignoreCase = true)) b.header(k, v) }
-        val call = client.newCall(b.build())
-        activeCalls[call] = true
-        callsByUrl.computeIfAbsent(url) { ConcurrentHashMap.newKeySet() }.add(call)
-        return try {
-            call.execute()
-        } catch (t: Throwable) {
-            null
-        } finally {
-            activeCalls.remove(call)
-            runCatching { callsByUrl[url]?.remove(call) }
+    private fun get(url: String, headers: Map<String, String>, sendRange: Boolean = true): Response? {
+        fun buildReq(withRange: Boolean): okhttp3.Request {
+            val b = okhttp3.Request.Builder().url(url)
+                .header("User-Agent", Http.UA)
+            if (withRange) b.header("Range", RANGE_BYTES)
+            headers.forEach { (k, v) -> if (!k.equals("Range", ignoreCase = true)) b.header(k, v) }
+            if (!headers.keys.any { it.equals("Origin", ignoreCase = true) }) {
+                val ref = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                if (!ref.isNullOrBlank()) {
+                    runCatching {
+                        val u = java.net.URI(ref)
+                        if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
+                            b.header("Origin", "${u.scheme}://${u.authority}")
+                        }
+                    }
+                }
+            }
+            return b.build()
         }
+        fun exec(req: okhttp3.Request): Response? {
+            val call = client.newCall(req)
+            activeCalls[call] = true
+            callsByUrl.computeIfAbsent(url) { ConcurrentHashMap.newKeySet() }.add(call)
+            return try {
+                call.execute()
+            } catch (_: Throwable) {
+                null
+            } finally {
+                activeCalls.remove(call)
+                runCatching { callsByUrl[url]?.remove(call) }
+            }
+        }
+        val first = exec(buildReq(sendRange)) ?: return null
+        if (!first.isSuccessful && sendRange && (first.code == 403 || first.code == 405 || first.code == 416)) {
+            runCatching { first.close() }
+            return exec(buildReq(false))
+        }
+        return first
     }
 
     /** Finds the media-looking URLs inside a wrapper page's head and ranks them

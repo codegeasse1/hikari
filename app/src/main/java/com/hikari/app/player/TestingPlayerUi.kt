@@ -1,17 +1,19 @@
 package com.hikari.app.player
 
-import androidx.activity.compose.BackHandler
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,8 +35,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HighQuality
@@ -50,22 +56,25 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -87,6 +96,10 @@ import androidx.compose.ui.unit.toSize
 import com.hikari.app.ui.AccentStore
 import com.hikari.app.ui.theme.inkOn
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** One selectable row in the Testing panel. [key] goes back to the
@@ -150,6 +163,12 @@ data class TState(
     val zoomPct: Int,
     val enhance: List<TOption>,
     val statsOn: Boolean,
+    val bufferedMs: Long = 0L,
+    val scrubTargetMs: Long? = null,
+    val scrubDeltaMs: Long = 0L,
+    val flashSeekTargetMs: Long? = null,
+    val flashSeekDeltaMs: Long = 0L,
+    val flashSeekSeq: Int = 0,
 )
 
 /** Every action the Testing overlay can take, wired by the activity to the
@@ -198,25 +217,29 @@ class TActions(
     val toggleCaptions: () -> Unit,
     val toggleStats: () -> Unit,
     val openDecoder: () -> Unit,
+    val registerRefresher: ((() -> Unit)?) -> Unit = {},
+    val onScrubPreview: (Long?) -> Unit = {},
 )
 
-private val TSheetBg = Color(0xF2141418)
-private val TRowBg = Color(0xFF232328)
-private val TMuted = Color(0xFFA7A7B0)
-private val TPillBg = Color(0xCC1E1E24)
-/** Soft drop shadow so free-floating header/seek text reads on bright video. */
+private val TSheetBg = Color(0xFA12131A)
+private val TRowBg = Color(0xFF1D1E28)
+private val TRowBorder = Color(0x14FFFFFF)
+private val TMuted = Color(0xFF9EA5B8)
+private val TPillBg = Color(0xE013141C)
+private val TCardBorder = Color(0x26FFFFFF)
 private val TShadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 2f), blurRadius = 6f)
 
-/** Where the tool rail lives: edge side + vertical fraction, remembered. */
 private const val RAIL_PREFS = "hikari_rail"
 private fun loadRailRight(ctx: Context): Boolean =
     runCatching {
         ctx.getSharedPreferences(RAIL_PREFS, Context.MODE_PRIVATE).getBoolean("right", true)
     }.getOrDefault(true)
+
 private fun loadRailFrac(ctx: Context): Float =
     runCatching {
         ctx.getSharedPreferences(RAIL_PREFS, Context.MODE_PRIVATE).getFloat("y", 0.5f)
     }.getOrDefault(0.5f).coerceIn(0f, 1f)
+
 private fun saveRail(ctx: Context, right: Boolean, frac: Float) {
     runCatching {
         ctx.getSharedPreferences(RAIL_PREFS, Context.MODE_PRIVATE).edit()
@@ -224,37 +247,66 @@ private fun saveRail(ctx: Context, right: Boolean, frac: Float) {
     }
 }
 
-/** The player's live accent: the app accent while "Match app & player theme"
- *  is on, otherwise the player's own accent (Settings → Appearance & Theme).
- *  Teal in the mockups is just one pick — every user gets their own colour
- *  on the play disc, the seek bar, the badges, the radios and the tabs. */
 @Composable
 private fun tAccent(): Color = AccentStore.player(LocalContext.current).mid
 
-/** Ink (icon/text) drawn on top of the solid accent. */
 @Composable
 private fun tOnAccent(): Color = inkOn(tAccent())
 
-/** Wash behind selected rows and cells on the dark sheet. */
 @Composable
 private fun tSelBg(): Color = tAccent().copy(alpha = 0.16f)
 
-/** Hikari Player overlay: card chrome (header card, accent disc, ends-at
- *  seek row, side tool rail) plus the icon-rail option panel holding every
- *  player option. [get] is polled twice a second so time, rows and marks
- *  stay fresh. */
+private fun endsAtFor(posMs: Long, durMs: Long): String {
+    if (durMs <= 0L) return "--:--"
+    val remainMs = (durMs - posMs).coerceAtLeast(0L)
+    return runCatching {
+        SimpleDateFormat("h:mm a", Locale.getDefault())
+            .format(Date(System.currentTimeMillis() + remainMs))
+    }.getOrDefault("--:--")
+}
+
+/**
+ * Flagship Hikari Player overlay: crisp ambient scrims, unified glass seek
+ * feedback capsule (zero play-button collision), bespoke 60fps seek bar synced
+ * with horizontal screen-slide gestures, draggable side tool rail, and opaque
+ * obsidian drawer panels with hairline borders.
+ */
 @Composable
 fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     var tick by remember { mutableIntStateOf(0) }
+    DisposableEffect(act) {
+        act.registerRefresher { tick++ }
+        onDispose { act.registerRefresher(null) }
+    }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(500)
+            delay(250)
             tick++
         }
     }
     val s = remember(tick) { get() }
     var tab by remember { mutableStateOf<TTab?>(null) }
     var subAppearance by remember { mutableStateOf(false) }
+
+    // Live interactive scrub state inside Compose (both timeline drag and
+    // horizontal screen-drag while controls are visible).
+    var barDragFrac by remember { mutableStateOf<Float?>(null) }
+    var screenScrubBaseMs by remember { mutableStateOf(0L) }
+    var screenScrubTargetMs by remember { mutableStateOf<Long?>(null) }
+    var screenScrubAccumDx by remember { mutableFloatStateOf(0f) }
+
+    // Short flash capsule for -10s / +10s double-tap / button seeks.
+    var visibleFlashSeq by remember { mutableIntStateOf(0) }
+    var showFlashSeek by remember { mutableStateOf(false) }
+    LaunchedEffect(s.flashSeekSeq) {
+        if (s.flashSeekSeq > 0 && s.flashSeekSeq != visibleFlashSeq) {
+            visibleFlashSeq = s.flashSeekSeq
+            showFlashSeek = true
+            delay(650)
+            showFlashSeek = false
+        }
+    }
+
     // Tool-rail dock: edge side + vertical fraction, remembered across plays.
     val railCtx = LocalContext.current
     var railRight by remember { mutableStateOf(loadRailRight(railCtx)) }
@@ -264,279 +316,435 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     var railDragging by remember { mutableStateOf(false) }
     var railDx by remember { mutableFloatStateOf(0f) }
     var railDy by remember { mutableFloatStateOf(0f) }
-    // Player-UI rects (root coordinates) the dropped rail must not cover:
-    // overlapping any of them pushes the rail just below it.
+
     var headerRect by remember { mutableStateOf(Rect.Zero) }
     var centerRect by remember { mutableStateOf(Rect.Zero) }
     var seekRect by remember { mutableStateOf(Rect.Zero) }
     val railHaptic = LocalHapticFeedback.current
+
     BackHandler(enabled = tab != null) {
         if (subAppearance) subAppearance = false else tab = null
     }
-    // Tap zones on the picture: single tap shows/hides the controls;
-    // double-tap left = -10s, right = +10s, middle = play/pause — working
-    // even while the controls are showing (a plain tap catcher eats the
-    // second tap, which is why double-tap only worked with them hidden).
+
+    val barScrubMs = barDragFrac?.let { f ->
+        if (s.durMs > 0L) (f * s.durMs).toLong().coerceIn(0L, s.durMs) else null
+    }
+    // Effective timeline position shown on seek bar & clocks: local drag wins,
+    // then screen horizontal swipe, then Activity external scrub, then live player pos.
+    val activeScrubMs = barScrubMs ?: screenScrubTargetMs ?: s.scrubTargetMs
+    val shownPosMs = activeScrubMs ?: s.posMs
+    val shownEndsAt = if (activeScrubMs != null && s.durMs > 0L) {
+        endsAtFor(activeScrubMs, s.durMs)
+    } else {
+        s.endsAt
+    }
+
     var rootWpx by remember { mutableIntStateOf(0) }
+    val ac = tAccent()
+    val drawerOpen = tab != null
+    val livePosMs by rememberUpdatedState(s.posMs)
+    val liveDurMs by rememberUpdatedState(s.durMs)
+    val liveLocked by rememberUpdatedState(s.locked)
+
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .onGloballyPositioned { rootWpx = it.size.width }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { act.toggleControls() },
-                        onDoubleTap = { off ->
-                            val third = rootWpx / 3f
-                            when {
-                                off.x < third -> act.back10()
-                                off.x > third * 2f -> act.fwd10()
-                                else -> act.togglePlay()
-                            }
-                        },
-                    )
-                }
-        )
-        // Header: title + server · quality badge · lock, floating free on
-        // the video (no bar box) with drop shadows for bright scenes.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 10.dp)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
-                .onGloballyPositioned { headerRect = Rect(it.positionInRoot(), it.size.toSize()) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Background gesture surface: single-tap toggles HUD, double-tap -10/+10/play,
+        // horizontal swipe anywhere on screen scrubs the timeline bar live in sync.
+        if (!drawerOpen) {
             Box(
                 Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable(onClick = act.back),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .onGloballyPositioned { rootWpx = it.size.width }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { act.toggleControls() },
+                            onDoubleTap = { off ->
+                                if (liveLocked) return@detectTapGestures
+                                val third = rootWpx / 3f
+                                when {
+                                    off.x < third -> act.back10()
+                                    off.x > third * 2f -> act.fwd10()
+                                    else -> act.togglePlay()
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                if (!liveLocked && liveDurMs > 0L) {
+                                    screenScrubBaseMs = livePosMs
+                                    screenScrubTargetMs = livePosMs
+                                    screenScrubAccumDx = 0f
+                                    act.onScrubPreview(livePosMs)
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                val durNow = liveDurMs
+                                if (!liveLocked && durNow > 0L && rootWpx > 0) {
+                                    change.consume()
+                                    screenScrubAccumDx += dragAmount
+                                    val target = (screenScrubBaseMs +
+                                        (screenScrubAccumDx / rootWpx.toFloat()) * durNow * 1.4f)
+                                        .toLong()
+                                        .coerceIn(0L, durNow)
+                                    screenScrubTargetMs = target
+                                    act.onScrubPreview(target)
+                                }
+                            },
+                            onDragEnd = {
+                                val target = screenScrubTargetMs
+                                screenScrubTargetMs = null
+                                act.onScrubPreview(null)
+                                if (target != null && !liveLocked) {
+                                    act.seekTo(target)
+                                }
+                            },
+                            onDragCancel = {
+                                screenScrubTargetMs = null
+                                act.onScrubPreview(null)
+                            },
+                        )
+                    }
+            )
+        }
+
+        // Top & bottom subtle gradient scrims so chrome always reads cleanly.
+        if (!drawerOpen) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xB8000000), Color.Transparent)
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(116.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xCC000000))
+                        )
+                    )
+            )
+        }
+
+        // Chrome (Header, Center Cluster, Seek Row, Side Tool Rail) — hidden while drawer is open
+        // so nothing ghosts faintly underneath the drawer cards.
+        if (!drawerOpen) {
+            // Header
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .onGloballyPositioned { headerRect = Rect(it.positionInRoot(), it.size.toSize()) },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-            IconButton(onClick = act.collapse, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.ExpandMore, contentDescription = "Collapse", tint = Color.White)
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 2.dp)) {
-                Text(
-                    s.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(shadow = TShadow),
-                )
-                Text(
-                    s.serverLine,
-                    color = Color.White.copy(alpha = 0.75f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(shadow = TShadow),
-                )
-            }
-            if (s.badge != null) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .border(1.dp, tAccent(), RoundedCornerShape(9.dp))
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(TPillBg)
+                        .border(1.dp, TCardBorder, CircleShape)
+                        .clickable(onClick = act.back),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(s.badge, color = tAccent(), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(6.dp))
-            }
-            IconButton(onClick = act.toggleLock, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    Icons.Filled.Lock,
-                    contentDescription = "Lock",
-                    tint = if (s.locked) tAccent() else Color.White,
-                )
-            }
-        }
-        // Centre play cluster: dark side chips around a solid accent disc.
-        Row(
-            Modifier
-                .align(Alignment.Center)
-                .onGloballyPositioned { centerRect = Rect(it.positionInRoot(), it.size.toSize()) },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(30.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(onClick = act.back10),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-            Box(
-                Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(tAccent())
-                    .clickable(onClick = act.togglePlay),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = "Play",
-                    tint = tOnAccent(),
-                    modifier = Modifier.size(44.dp),
-                )
-            }
-            Box(
-                Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(onClick = act.fwd10),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-        }
-        // Seek row: position · ends-at · duration, then the accent bar.
-        // The side the rail is docked on stays clear of the bar.
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(
-                    start = if (railRight) 18.dp else 86.dp,
-                    end = if (railRight) 86.dp else 18.dp,
-                    bottom = 14.dp,
-                )
-                .onGloballyPositioned { seekRect = Rect(it.positionInRoot(), it.size.toSize()) },
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    fmtT(s.posMs),
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    style = TextStyle(shadow = TShadow),
-                )
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(TPillBg)
+                        .border(1.dp, TCardBorder, CircleShape)
+                        .clickable(onClick = act.collapse),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.ExpandMore, contentDescription = "Collapse", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(
-                        "Ends ${s.endsAt}",
-                        color = Color.White.copy(alpha = 0.75f),
+                        s.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(shadow = TShadow),
+                    )
+                    Text(
+                        s.serverLine,
+                        color = Color.White.copy(alpha = 0.78f),
                         fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(shadow = TShadow),
+                    )
+                }
+                if (s.badge != null) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ac.copy(alpha = 0.16f))
+                            .border(1.dp, ac.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(s.badge, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (s.locked) ac.copy(alpha = 0.25f) else TPillBg)
+                        .border(1.dp, if (s.locked) ac else TCardBorder, CircleShape)
+                        .clickable(onClick = act.toggleLock),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Lock",
+                        tint = if (s.locked) ac else Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Sleek upper-center seek feedback capsule (never overlaps Play/Pause disc!)
+            val pillTarget = barScrubMs
+                ?: screenScrubTargetMs
+                ?: s.scrubTargetMs
+                ?: (if (showFlashSeek) s.flashSeekTargetMs else null)
+            val pillDelta = when {
+                barScrubMs != null -> barScrubMs - s.posMs
+                screenScrubTargetMs != null -> screenScrubTargetMs!! - screenScrubBaseMs
+                s.scrubTargetMs != null -> s.scrubDeltaMs
+                showFlashSeek -> s.flashSeekDeltaMs
+                else -> 0L
+            }
+            if (pillTarget != null) {
+                TSeekPill(
+                    targetMs = pillTarget,
+                    deltaMs = pillDelta,
+                    accent = ac,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 62.dp),
+                )
+            }
+
+            // Centre play cluster: translucent obsidian side chips around glowing accent disc.
+            Row(
+                Modifier
+                    .align(Alignment.Center)
+                    .onGloballyPositioned { centerRect = Rect(it.positionInRoot(), it.size.toSize()) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xA6101118))
+                        .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                        .clickable(onClick = act.back10),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                Box(
+                    Modifier
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(ac.copy(alpha = 0.22f))
+                        .padding(4.dp)
+                        .clip(CircleShape)
+                        .background(ac)
+                        .clickable(onClick = act.togglePlay),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = "Play",
+                        tint = tOnAccent(),
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xA6101118))
+                        .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                        .clickable(onClick = act.fwd10),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+            }
+
+            // Bottom seek row: time + Ends + duration + premium synced capsule seekbar
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (railRight) 20.dp else 86.dp,
+                        end = if (railRight) 86.dp else 20.dp,
+                        bottom = 14.dp,
+                    )
+                    .onGloballyPositioned { seekRect = Rect(it.positionInRoot(), it.size.toSize()) },
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        fmtT(shownPosMs),
+                        color = if (activeScrubMs != null) ac else Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        style = TextStyle(shadow = TShadow),
+                    )
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Ends $shownEndsAt",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            style = TextStyle(shadow = TShadow),
+                        )
+                    }
+                    Text(
+                        fmtT(s.durMs),
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         style = TextStyle(shadow = TShadow),
                     )
                 }
-                Text(
-                    fmtT(s.durMs),
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    style = TextStyle(shadow = TShadow),
+                Spacer(Modifier.height(4.dp))
+                val frac = if (s.durMs > 0L) (shownPosMs.toFloat() / s.durMs.toFloat()).coerceIn(0f, 1f) else 0f
+                val bufFrac = if (s.durMs > 0L) (s.bufferedMs.toFloat() / s.durMs.toFloat()).coerceIn(0f, 1f) else 0f
+                HSeekBar(
+                    fraction = frac,
+                    bufferedFraction = bufFrac,
+                    durMs = s.durMs,
+                    externalScrubbing = activeScrubMs != null && barDragFrac == null,
+                    accent = ac,
+                    onScrubStart = { f ->
+                        barDragFrac = f
+                        val target = (f * s.durMs).toLong().coerceIn(0L, s.durMs)
+                        act.onScrubPreview(target)
+                    },
+                    onScrubMove = { f ->
+                        barDragFrac = f
+                        val target = (f * s.durMs).toLong().coerceIn(0L, s.durMs)
+                        act.onScrubPreview(target)
+                    },
+                    onScrubCommit = { f ->
+                        barDragFrac = null
+                        act.onScrubPreview(null)
+                        if (s.durMs > 0L) {
+                            act.seekTo((f * s.durMs).toLong().coerceIn(0L, s.durMs))
+                        }
+                    },
+                    onScrubCancel = {
+                        barDragFrac = null
+                        act.onScrubPreview(null)
+                    },
                 )
             }
-            val frac = if (s.durMs > 0) (s.posMs.toFloat() / s.durMs.toFloat()).coerceIn(0f, 1f) else 0f
-            Slider(
-                value = frac,
-                onValueChange = { f -> act.seekTo((f * s.durMs).toLong()) },
-                modifier = Modifier.fillMaxWidth().height(22.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = tAccent(),
-                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                ),
-            )
-        }
-        // Tool rail: hold it for half a second and it lifts — drag it
-        // anywhere, and on release it stays exactly where it lands
-        // (left/right edge follows whichever side the drop leans past).
-        // If the drop overlaps any player UI (header/lock, play cluster,
-        // seek row), the rail sits just below that item instead of over it.
-        // The dock (side + height) is remembered across plays.
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val density = LocalDensity.current
-            val maxWpx = with(density) { maxWidth.toPx() }
-            val maxHpx = with(density) { maxHeight.toPx() }
-            val marginPx = with(density) { 10.dp.toPx() }
-            // Free vertical dock: the rail stays exactly where it is
-            // dropped (fraction of the full height, only kept on screen).
-            val freeHpx = (maxHpx - railHpx).coerceAtLeast(0f)
-            val dockedTopPx = railFrac * freeHpx
-            val dockedLeftPx = if (railRight) maxWpx - railWpx - marginPx else marginPx
-            Column(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .offset {
-                        IntOffset(
-                            (dockedLeftPx + railDx).roundToInt(),
-                            (dockedTopPx + railDy).roundToInt(),
-                        )
-                    }
-                    .onGloballyPositioned { railWpx = it.size.width; railHpx = it.size.height }
-                    .graphicsLayer {
-                        val z = if (railDragging) 1.08f else 1f
-                        scaleX = z; scaleY = z
-                    }
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(if (railDragging) Color(0xE61E1E24) else TPillBg)
-                    .pointerInput(Unit) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                railHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                railDragging = true; railDx = 0f; railDy = 0f
-                            },
-                            onDrag = { change, amount ->
-                                change.consume(); railDx += amount.x; railDy += amount.y
-                            },
-                            onDragEnd = {
-                                railDragging = false
-                                val dropCx = dockedLeftPx + railDx + railWpx / 2f
-                                railRight = dropCx >= maxWpx / 2f
-                                val dropLeft = if (railRight) maxWpx - railWpx - marginPx else marginPx
-                                var top = (dockedTopPx + railDy).coerceIn(0f, freeHpx)
-                                // Never cover player UI: if the dropped rail
-                                // overlaps anything (header/lock, play
-                                // cluster, seek row), sit just below it.
-                                var guard = 0
-                                while (guard++ < 6) {
-                                    val hit = listOf(headerRect, centerRect, seekRect)
-                                        .filter { r ->
-                                            r.width > 0f && r.height > 0f &&
-                                                dropLeft < r.right && dropLeft + railWpx > r.left &&
-                                                top < r.bottom && top + railHpx > r.top
-                                        }
-                                        .minByOrNull { it.top } ?: break
-                                    top = hit.bottom + marginPx
-                                }
-                                railFrac = if (freeHpx > 0f) {
-                                    top.coerceIn(0f, freeHpx) / freeHpx
-                                } else 0.5f
-                                railDx = 0f; railDy = 0f
-                                saveRail(railCtx, railRight, railFrac)
-                            },
-                            onDragCancel = { railDragging = false; railDx = 0f; railDy = 0f },
-                        )
-                    }
-                    .padding(horizontal = 5.dp, vertical = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                TPillCc(on = s.captionsOn, onClick = act.toggleCaptions)
-                TPillIcon(Icons.Filled.GraphicEq, "Audio", s.audioOthers.isNotEmpty(), onClick = { tab = TTab.AUDIO })
-                TPillIcon(Icons.Filled.Tune, "More", false, onClick = { tab = TTab.MORE })
-                TPillIcon(Icons.Filled.Smartphone, "Rotate", false, onClick = act.rotate)
-                TPillCc(on = false, text = "PiP", onClick = act.pip)
+
+            // Draggable side tool rail
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val maxWpx = with(density) { maxWidth.toPx() }
+                val maxHpx = with(density) { maxHeight.toPx() }
+                val marginPx = with(density) { 12.dp.toPx() }
+                val freeHpx = (maxHpx - railHpx).coerceAtLeast(0f)
+                val dockedTopPx = railFrac * freeHpx
+                val dockedLeftPx = if (railRight) maxWpx - railWpx - marginPx else marginPx
+                Column(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            IntOffset(
+                                (dockedLeftPx + railDx).roundToInt(),
+                                (dockedTopPx + railDy).roundToInt(),
+                            )
+                        }
+                        .onGloballyPositioned { railWpx = it.size.width; railHpx = it.size.height }
+                        .graphicsLayer {
+                            val z = if (railDragging) 1.07f else 1f
+                            scaleX = z; scaleY = z
+                        }
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (railDragging) Color(0xF2181924) else TPillBg)
+                        .border(1.dp, if (railDragging) ac.copy(alpha = 0.7f) else TCardBorder, RoundedCornerShape(22.dp))
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    railHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    railDragging = true; railDx = 0f; railDy = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume(); railDx += amount.x; railDy += amount.y
+                                },
+                                onDragEnd = {
+                                    railDragging = false
+                                    val dropCx = dockedLeftPx + railDx + railWpx / 2f
+                                    railRight = dropCx >= maxWpx / 2f
+                                    val dropLeft = if (railRight) maxWpx - railWpx - marginPx else marginPx
+                                    var top = (dockedTopPx + railDy).coerceIn(0f, freeHpx)
+                                    var guard = 0
+                                    while (guard++ < 6) {
+                                        val hit = listOf(headerRect, centerRect, seekRect)
+                                            .filter { r ->
+                                                r.width > 0f && r.height > 0f &&
+                                                    dropLeft < r.right && dropLeft + railWpx > r.left &&
+                                                    top < r.bottom && top + railHpx > r.top
+                                            }
+                                            .minByOrNull { it.top } ?: break
+                                        top = hit.bottom + marginPx
+                                    }
+                                    railFrac = if (freeHpx > 0f) {
+                                        top.coerceIn(0f, freeHpx) / freeHpx
+                                    } else 0.5f
+                                    railDx = 0f; railDy = 0f
+                                    saveRail(railCtx, railRight, railFrac)
+                                },
+                                onDragCancel = { railDragging = false; railDx = 0f; railDy = 0f },
+                            )
+                        }
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    TPillCc(on = s.captionsOn, onClick = act.toggleCaptions)
+                    TPillIcon(Icons.Filled.GraphicEq, "Audio", s.audioOthers.isNotEmpty(), onClick = { tab = TTab.AUDIO })
+                    TPillIcon(Icons.Filled.Tune, "More", false, onClick = { tab = TTab.MORE })
+                    TPillIcon(Icons.Filled.Smartphone, "Rotate", false, onClick = act.rotate)
+                    TPillCc(on = false, text = "PiP", onClick = act.pip)
+                }
             }
         }
-        // Option panel: a card holding a vertical icon rail plus the tab's
-        // content. Landscape keeps it on the right; portrait pins it to the
-        // bottom. Tapping the dimmed video area closes it.
+
+        // Option drawer: crisp obsidian surface with hairline border, separated
+        // header + close button, and padded list content (never clipped!).
         if (tab != null) {
             val t = tab!!
             val cfg = LocalConfiguration.current
@@ -550,36 +758,67 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                 TTab.MORE -> "More"
             }
             val close = { tab = null; subAppearance = false }
+            val headerContent: @Composable () -> Unit = {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tabTitle,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x16FFFFFF))
+                            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+                            .clickable(onClick = close),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0x14FFFFFF))
+                )
+            }
+
             if (isPortrait) {
                 Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.45f))
+                            .background(Color.Black.copy(alpha = 0.60f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) { close() },
                     )
+                    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                     Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .fillMaxHeight(0.68f)
-                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                            .fillMaxHeight(0.70f)
+                            .clip(shape)
                             .background(TSheetBg)
-                            .padding(vertical = 12.dp),
+                            .border(1.dp, TCardBorder, shape)
+                            .padding(top = 12.dp),
                     ) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             TRail(t, onPick = { tab = it; subAppearance = false })
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0x12FFFFFF)))
                             Column(Modifier.weight(1f).fillMaxHeight()) {
-                                Text(
-                                    tabTitle,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 6.dp),
-                                )
+                                headerContent()
                                 TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it }, onCloseSheet = close)
                             }
                         }
@@ -591,34 +830,239 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .background(Color.Black.copy(alpha = 0.45f))
+                            .background(Color.Black.copy(alpha = 0.60f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) { close() },
                     )
+                    val shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
                     Column(
                         Modifier
                             .fillMaxWidth(0.62f)
                             .fillMaxSize()
+                            .clip(shape)
                             .background(TSheetBg)
-                            .padding(vertical = 12.dp),
+                            .border(1.dp, TCardBorder, shape)
+                            .padding(top = 12.dp),
                     ) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             TRail(t, onPick = { tab = it; subAppearance = false })
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0x12FFFFFF)))
                             Column(Modifier.weight(1f).fillMaxHeight()) {
-                                Text(
-                                    tabTitle,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 6.dp),
-                                )
+                                headerContent()
                                 TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it }, onCloseSheet = close)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TSeekPill(
+    targetMs: Long,
+    deltaMs: Long,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val absS = abs(deltaMs) / 1000L
+    val sign = if (deltaMs >= 0L) "+" else "−"
+    Row(
+        modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xEB12131C))
+            .border(1.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            if (deltaMs >= 0L) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            fmtT(targetMs),
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            maxLines = 1,
+        )
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.18f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+            Text(
+                "$sign${absS}s",
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Custom responsive timeline scrubber with smooth drag-and-tap tracking,
+ * buffered indicator, glowing accent fill, expanding track + luminous thumb,
+ * and floating time tooltip bubble above the thumb while sliding.
+ */
+@Composable
+private fun HSeekBar(
+    fraction: Float,
+    bufferedFraction: Float,
+    durMs: Long,
+    externalScrubbing: Boolean,
+    accent: Color,
+    onScrubStart: (Float) -> Unit,
+    onScrubMove: (Float) -> Unit,
+    onScrubCommit: (Float) -> Unit,
+    onScrubCancel: () -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFracState by remember { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableFloatStateOf(1f) }
+    var tooltipWidthPx by remember { mutableIntStateOf(0) }
+    val active = dragging || externalScrubbing
+
+    val trackH by animateDpAsState(targetValue = if (active) 7.dp else 4.dp, label = "trackH")
+    val thumbR by animateDpAsState(targetValue = if (active) 9.dp else 6.5.dp, label = "thumbR")
+    val clamped = (if (dragging) dragFracState else fraction).coerceIn(0f, 1f)
+    val clampedBuf = bufferedFraction.coerceIn(clamped, 1f)
+
+    Box(Modifier.fillMaxWidth()) {
+        // Floating time bubble directly above the thumb while dragging
+        if (active && durMs > 0L) {
+            val bubbleTarget = (clamped * durMs).toLong().coerceIn(0L, durMs)
+            Box(
+                Modifier
+                    .offset {
+                        val thumbCenterPx = (clamped * barWidthPx).roundToInt()
+                        val rawX = thumbCenterPx - tooltipWidthPx / 2
+                        val maxX = (barWidthPx.roundToInt() - tooltipWidthPx).coerceAtLeast(0)
+                        IntOffset(rawX.coerceIn(0, maxX), (-34).dp.roundToPx())
+                    }
+                    .onGloballyPositioned { tooltipWidthPx = it.size.width }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xF214151E))
+                    .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    fmtT(bubbleTarget),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .onGloballyPositioned { barWidthPx = it.size.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(durMs) {
+                    detectTapGestures { offset ->
+                        if (durMs > 0L) {
+                            val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onScrubCommit(f)
+                        }
+                    }
+                }
+                .pointerInput(durMs) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            if (durMs > 0L) {
+                                val f = (start.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                dragFracState = f
+                                dragging = true
+                                onScrubStart(f)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            if (durMs > 0L) {
+                                change.consume()
+                                val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                dragFracState = f
+                                onScrubMove(f)
+                            }
+                        },
+                        onDragEnd = {
+                            if (dragging) {
+                                val commitF = dragFracState
+                                dragging = false
+                                onScrubCommit(commitF)
+                            }
+                        },
+                        onDragCancel = {
+                            if (dragging) {
+                                dragging = false
+                                onScrubCancel()
+                            }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                val h = trackH.toPx()
+                val cy = size.height / 2f
+                val top = cy - h / 2f
+                val radius = CornerRadius(h / 2f, h / 2f)
+
+                // Inactive track
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.22f),
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, h),
+                    cornerRadius = radius,
+                )
+                // Buffered track
+                val bufW = size.width * clampedBuf
+                if (bufW > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.36f),
+                        topLeft = Offset(0f, top),
+                        size = Size(bufW, h),
+                        cornerRadius = radius,
+                    )
+                }
+                // Active played/scrubbed progress
+                val activeW = (size.width * clamped).coerceAtLeast(if (clamped > 0f) h else 0f)
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(accent, Color.White.copy(alpha = 0.92f)),
+                            startX = 0f,
+                            endX = activeW.coerceAtLeast(1f),
+                        ),
+                        topLeft = Offset(0f, top),
+                        size = Size(activeW, h),
+                        cornerRadius = radius,
+                    )
+                }
+                // Thumb halo + crisp center dot
+                val cx = (size.width * clamped).coerceIn(0f, size.width)
+                val r = thumbR.toPx()
+                drawCircle(
+                    color = accent.copy(alpha = if (active) 0.36f else 0.22f),
+                    radius = r * 1.75f,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = r,
+                    center = Offset(cx, cy),
+                )
             }
         }
     }
@@ -636,11 +1080,13 @@ private fun fmtT(ms: Long): String {
 
 @Composable
 private fun TPillCc(on: Boolean, onClick: () -> Unit, text: String = "CC") {
+    val ac = tAccent()
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (on) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (on) ac.copy(alpha = 0.24f) else Color.Transparent)
+                .then(if (on) Modifier.border(1.dp, ac.copy(alpha = 0.65f), RoundedCornerShape(8.dp)) else Modifier)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center,
@@ -652,7 +1098,7 @@ private fun TPillCc(on: Boolean, onClick: () -> Unit, text: String = "CC") {
                 .padding(top = 2.dp)
                 .size(4.dp)
                 .clip(CircleShape)
-                .background(if (on) tAccent() else Color.Transparent)
+                .background(if (on) ac else Color.Transparent)
         )
     }
 }
@@ -661,7 +1107,7 @@ private fun TPillCc(on: Boolean, onClick: () -> Unit, text: String = "CC") {
 private fun TPillIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, dot: Boolean, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(onClick = onClick, modifier = Modifier.size(38.dp)) {
-            Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(21.dp))
         }
         Box(
             Modifier
@@ -679,7 +1125,8 @@ private fun TSection(label: String) {
         color = TMuted,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
+        letterSpacing = 0.8.sp,
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
     )
 }
 
@@ -692,21 +1139,22 @@ private fun tabIcon(tt: TTab): androidx.compose.ui.graphics.vector.ImageVector =
     TTab.MORE -> Icons.Filled.MoreVert
 }
 
-/** The panel's vertical icon rail: one accent disc per tab. */
 @Composable
 private fun TRail(sel: TTab, onPick: (TTab) -> Unit) {
+    val ac = tAccent()
     Column(
-        Modifier.width(58.dp).padding(top = 2.dp),
+        Modifier.width(58.dp).padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (tt in TTab.entries) {
             val on = tt == sel
             Box(
                 Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (on) tAccent() else Color.Transparent)
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (on) ac else Color(0x14FFFFFF))
+                    .then(if (on) Modifier else Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)))
                     .clickable { onPick(tt) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -714,14 +1162,13 @@ private fun TRail(sel: TTab, onPick: (TTab) -> Unit) {
                     tabIcon(tt),
                     contentDescription = tt.name,
                     tint = if (on) tOnAccent() else Color.White,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
     }
 }
 
-/** The rail-selected tab's list. */
 @Composable
 private fun TTabContent(
     t: TTab,
@@ -745,19 +1192,18 @@ private fun TTabContent(
 private fun TRow(opt: TOption, onClick: (Int) -> Unit, chevron: Boolean = false) {
     val sel = opt.selected
     val ac = tAccent()
+    val shape = RoundedCornerShape(13.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+            .clip(shape)
             .background(if (sel) tSelBg() else TRowBg)
-            .then(if (sel) Modifier.border(1.dp, ac, RoundedCornerShape(12.dp)) else Modifier)
+            .border(1.dp, if (sel) ac.copy(alpha = 0.85f) else TRowBorder, shape)
             .clickable { onClick(opt.key) }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Radio: hollow when off, accent dot when on (navigation rows keep
-        // the chevron instead).
         if (!chevron) {
             Box(
                 Modifier
@@ -775,11 +1221,12 @@ private fun TRow(opt: TOption, onClick: (Int) -> Unit, chevron: Boolean = false)
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(opt.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (opt.sub != null) {
+                Spacer(Modifier.height(1.dp))
                 Text(opt.sub, color = TMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -788,7 +1235,8 @@ private fun TRow(opt: TOption, onClick: (Int) -> Unit, chevron: Boolean = false)
                 Modifier
                     .padding(start = 8.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, ac, RoundedCornerShape(8.dp))
+                    .background(ac.copy(alpha = 0.14f))
+                    .border(1.dp, ac.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 Text(opt.badge, color = ac, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -802,30 +1250,41 @@ private fun TRow(opt: TOption, onClick: (Int) -> Unit, chevron: Boolean = false)
 
 @Composable
 private fun TSourceList(s: TState, act: TActions) {
-    TSection("IN YOUR ORDER")
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    val ac = tAccent()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 22.dp)) {
+        item { TSection("IN YOUR ORDER") }
         items(s.servers.size, key = { s.servers[it].index }) { i ->
             val v = s.servers[i]
+            val shape = RoundedCornerShape(13.dp)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                    .clip(shape)
                     .background(if (v.selected) tSelBg() else TRowBg)
-                    .then(if (v.selected) Modifier.border(1.dp, tAccent(), RoundedCornerShape(12.dp)) else Modifier)
+                    .border(1.dp, if (v.selected) ac.copy(alpha = 0.85f) else TRowBorder, shape)
                     .clickable { act.selectServer(v.index) }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${i + 1}", color = tAccent(), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(22.dp))
+                Text("${i + 1}", color = ac, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(24.dp))
                 Column(Modifier.weight(1f)) {
                     Text(v.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (v.detail != null) {
+                        Spacer(Modifier.height(1.dp))
                         Text(v.detail, color = TMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (v.quality != null) {
-                    Text(v.quality, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x16FFFFFF))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(v.quality, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -834,7 +1293,7 @@ private fun TSourceList(s: TState, act: TActions) {
 
 @Composable
 private fun TQualityList(s: TState, act: TActions) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 22.dp)) {
         items(s.qualities.size, key = { it }) { i ->
             TRow(s.qualities[i], onClick = act.selectQuality)
         }
@@ -843,13 +1302,14 @@ private fun TQualityList(s: TState, act: TActions) {
 
 @Composable
 private fun TAudioList(s: TState, act: TActions) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 22.dp)) {
         if (s.audioTracks.isNotEmpty()) {
             item { TSection("THIS STREAM") }
             items(s.audioTracks.size, key = { "t${s.audioTracks[it].key}" }) { i ->
                 TRow(s.audioTracks[i], onClick = act.selectAudio)
             }
         } else if (s.audioCurrent != null) {
+            item { TSection("THIS STREAM") }
             item { TRow(s.audioCurrent, onClick = act.selectAudio) }
         }
         if (s.audioOthers.isNotEmpty()) {
@@ -869,14 +1329,17 @@ private fun TAudioList(s: TState, act: TActions) {
 
 @Composable
 private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance: (Boolean) -> Unit) {
+    val ac = tAccent()
     Column(Modifier.fillMaxSize()) {
+        Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(13.dp))
                 .background(TRowBg)
-                .padding(3.dp),
+                .border(1.dp, TRowBorder, RoundedCornerShape(13.dp))
+                .padding(4.dp),
         ) {
             for ((label, sel, fn) in listOf(
                 Triple("Tracks", !appearance, { onAppearance(false) }),
@@ -885,52 +1348,57 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                 Box(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(if (sel) tSelBg() else Color.Transparent)
+                        .then(if (sel) Modifier.border(1.dp, ac.copy(alpha = 0.65f), RoundedCornerShape(10.dp)) else Modifier)
                         .clickable(onClick = fn)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = if (sel) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                    Text(label, color = if (sel) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
         if (!appearance) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 22.dp)) {
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
                             .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubSearch)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = TMuted, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Load from internet", color = Color.White, fontSize = 15.sp)
+                            Text("Load from internet", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Text("Search every subtitle site and addon", color = TMuted, fontSize = 12.sp)
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = tAccent())
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
                             .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
                             .clickable { onAppearance(true) }
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Subtitle sync & position", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = tAccent())
+                        Text("Subtitle sync & position", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
                 item { TRow(s.subOff, onClick = { act.subOff() }) }
@@ -939,19 +1407,21 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                     TRow(s.subTracks[i], onClick = act.selectSub, chevron = true)
                 }
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
                             .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubAdd)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, tint = TMuted, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Add external subtitle", color = Color.White, fontSize = 15.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Add external subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     }
                 }
                 item {
@@ -982,23 +1452,25 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                 }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 22.dp)) {
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
                             .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubStyle)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Caption style", color = Color.White, fontSize = 15.sp)
+                            Text("Caption style", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             Text(s.captionSummary, color = TMuted, fontSize = 12.sp, maxLines = 1)
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = tAccent())
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
                 item {
@@ -1008,22 +1480,23 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Text size", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Text size", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         TCircleBtn(Icons.Filled.Remove, act.subSizeMinus)
-                        Text("${s.subStyle.sizePct}%", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                        Text("${s.subStyle.sizePct}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp))
                         TCircleBtn(Icons.Filled.Add, act.subSizePlus)
                     }
                 }
                 item {
-                    Text("Colour", color = TMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
-                    Row(Modifier.padding(start = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Colour", color = TMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                    Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (c in listOf(0xFFFFFFFF.toInt(), 0xFFFFFF00.toInt(), 0xFF4DD8FF.toInt(), 0xFF5DFF7A.toInt(), 0xFFFF7AC0.toInt())) {
                             val sel = s.subStyle.colorArgb == c
                             Box(
                                 Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
                                     .background(Color(c))
+                                    .then(if (sel) Modifier.border(2.dp, ac, CircleShape) else Modifier.border(1.dp, Color(0x44FFFFFF), CircleShape))
                                     .clickable { act.subColor(c) },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1033,33 +1506,37 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                     }
                 }
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(shape)
                             .background(if (s.subStyle.bold) tSelBg() else TRowBg)
+                            .border(1.dp, if (s.subStyle.bold) ac.copy(alpha = 0.85f) else TRowBorder, shape)
                             .clickable(onClick = act.subBold)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Bold", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (s.subStyle.bold) Icon(Icons.Filled.Check, contentDescription = null, tint = tAccent(), modifier = Modifier.size(18.dp))
+                        Text("Bold", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (s.subStyle.bold) Icon(Icons.Filled.Check, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
                 item {
+                    val shape = RoundedCornerShape(13.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(shape)
                             .background(if (s.subItalic) tSelBg() else TRowBg)
+                            .border(1.dp, if (s.subItalic) ac.copy(alpha = 0.85f) else TRowBorder, shape)
                             .clickable(onClick = act.subItalicToggle)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Italic", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (s.subItalic) Icon(Icons.Filled.Check, contentDescription = null, tint = tAccent(), modifier = Modifier.size(18.dp))
+                        Text("Italic", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        if (s.subItalic) Icon(Icons.Filled.Check, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
                 item {
@@ -1096,27 +1573,27 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Sync", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Sync", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         TCircleBtn(Icons.Filled.Remove, act.subSyncMinus)
                         Spacer(Modifier.width(10.dp))
                         TCircleBtn(Icons.Filled.Add, act.subSyncPlus)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Reset", color = tAccent(), fontSize = 14.sp, modifier = Modifier.clickable(onClick = act.subSyncReset))
+                        Spacer(Modifier.width(12.dp))
+                        Text("Reset", color = ac, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clickable(onClick = act.subSyncReset))
                     }
                 }
                 item {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Position", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Position", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         TCircleBtn(Icons.Filled.Remove, act.subPosMinus)
-                        Text("${s.subPosPct}%", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                        Text("${s.subPosPct}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp))
                         TCircleBtn(Icons.Filled.Add, act.subPosPlus)
                     }
                 }
@@ -1143,7 +1620,8 @@ private fun TCircleBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, on
         Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(Color(0xFF33333B))
+            .background(Color(0xFF282A36))
+            .border(1.dp, Color(0x1EFFFFFF), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1153,9 +1631,10 @@ private fun TCircleBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, on
 
 @Composable
 private fun TSpeedList(s: TState, act: TActions) {
+    val ac = tAccent()
     val cur = s.speeds.firstOrNull { it.selected }
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
             Text(
                 (cur?.label ?: "1×").trimEnd('×') + "×",
                 color = Color.White,
@@ -1167,18 +1646,27 @@ private fun TSpeedList(s: TState, act: TActions) {
         }
         val rows = s.speeds.chunked(6)
         for (row in rows) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(TRowBg).padding(4.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.5.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(TRowBg)
+                    .border(1.dp, TRowBorder, RoundedCornerShape(13.dp))
+                    .padding(4.dp)
+            ) {
                 for (o in row) {
                     Box(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(if (o.selected) tSelBg() else Color.Transparent)
+                            .then(if (o.selected) Modifier.border(1.dp, ac.copy(alpha = 0.7f), RoundedCornerShape(9.dp)) else Modifier)
                             .clickable { act.selectSpeed(o.key) }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(o.label, color = if (o.selected) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal)
+                        Text(o.label, color = if (o.selected) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
                 repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1190,29 +1678,32 @@ private fun TSpeedList(s: TState, act: TActions) {
 
 @Composable
 private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    val ac = tAccent()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 22.dp)) {
         item { TSection("PICTURE") }
         item {
             Text("Aspect ratio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(TRowBg)
+                    .border(1.dp, TRowBorder, RoundedCornerShape(13.dp))
                     .padding(4.dp),
             ) {
                 for (o in s.aspects) {
                     Box(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(if (o.selected) tSelBg() else Color.Transparent)
+                            .then(if (o.selected) Modifier.border(1.dp, ac.copy(alpha = 0.7f), RoundedCornerShape(9.dp)) else Modifier)
                             .clickable { act.selectAspect(o.key) }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(o.label, color = if (o.selected) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal)
+                        Text(o.label, color = if (o.selected) Color.White else TMuted, fontSize = 13.sp, fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
             }
@@ -1221,7 +1712,7 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -1229,22 +1720,21 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                     Text("Crop the black bars, or shrink the picture", color = TMuted, fontSize = 12.sp)
                 }
                 TCircleBtn(Icons.Filled.Remove, act.zoomMinus)
-                Text("${s.zoomPct}%", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                Text("${s.zoomPct}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp))
                 TCircleBtn(Icons.Filled.Add, act.zoomPlus)
             }
         }
         if (s.enhance.isNotEmpty()) {
             item { TSection("VIDEO ENHANCE") }
             item {
-                val ac = tAccent()
                 val activeLabel = s.enhance.firstOrNull { it.selected }?.label ?: "Natural"
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(tSelBg())
-                        .border(1.dp, ac.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .border(1.dp, ac.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                         .clickable {
                             onCloseSheet()
                             act.selectEnhance(-2)
@@ -1277,8 +1767,6 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
             items(s.enhance.size, key = { "e${s.enhance[it].key}" }) { i ->
                 val opt = s.enhance[i]
                 TRow(opt, onClick = { k ->
-                    // Dismiss the More drawer whenever launching the FX Studio editor
-                    // so the sheet never bleeds through underneath.
                     if (k == -1 || (opt.selected && opt.badge != null)) {
                         onCloseSheet()
                     }

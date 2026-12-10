@@ -120,10 +120,12 @@ internal object EnhanceStudioSheet {
             PlayerSkins.MINIMAL -> 0xE612151C.toInt()
             PlayerSkins.NEON -> 0xE8121422.toInt()
             PlayerSkins.TV -> 0xF0131722.toInt()
+            PlayerSkins.TESTING -> 0xF713141C.toInt()
             else -> 0xE8141822.toInt()
         }
         val cardBorder = when (normSkin) {
-            PlayerSkins.NEON -> ColorUtils.setAlphaComponent(accentMid, 0x7A)
+            PlayerSkins.NEON -> ColorUtils.setAlphaComponent(accentMid, 0.75f)
+            PlayerSkins.TESTING -> 0x26FFFFFF
             else -> 0x2FFFFFFF
         }
 

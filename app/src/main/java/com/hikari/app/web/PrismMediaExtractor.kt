@@ -183,11 +183,14 @@ object PrismMediaExtractor {
         if (isIgnoredMediaUrl(url)) return false
         val lower = url.lowercase(Locale.ROOT)
         val path = lower.substringBefore('?').substringBefore('#')
-        if (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".png") ||
+        val disguisedManifestHint = lower.contains("/hls/") || lower.contains("playlist") ||
+            lower.contains("m3u8") || lower.contains("/manifest")
+        if (!disguisedManifestHint && (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".png") ||
             path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif") ||
             path.endsWith(".webp") || path.endsWith(".svg") || path.endsWith(".woff") ||
-            path.endsWith(".woff2") || path.endsWith(".ttf") || path.endsWith(".ico") ||
-            path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".m4f") ||
+            path.endsWith(".woff2") || path.endsWith(".ttf") || path.endsWith(".ico"))
+        ) return false
+        if (path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".m4f") ||
             path.endsWith(".cmfv") || path.endsWith(".cmfa") || path.endsWith(".aac") ||
             path.endsWith(".vtt") || path.endsWith(".srt")
         ) return false

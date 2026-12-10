@@ -379,20 +379,38 @@ object PlayableResolver {
     ): Boolean = withContext(Dispatchers.IO) {
         val probeHeaders = LinkedHashMap(headers)
         probeHeaders["Range"] = "bytes=0-8191"
-        val bytes = runCatching {
+        var bytes: ByteArray? = null
+        var needPlainRetry = false
+        runCatching {
             Http.get(url, probeHeaders).use { r ->
-                if (!r.isSuccessful) null else r.body?.source()?.readByteArray(8 * 1024)
+                if (r.isSuccessful) {
+                    bytes = r.body?.source()?.readByteArray(8 * 1024)
+                } else if (r.code == 403 || r.code == 405 || r.code == 416) {
+                    needPlainRetry = true
+                }
             }
-        }.getOrNull()
+        }
+        if (needPlainRetry) {
+            val plainHeaders = LinkedHashMap(headers).apply { keys.removeAll { it.equals("Range", true) } }
+            runCatching {
+                Http.get(url, plainHeaders).use { r ->
+                    if (r.isSuccessful) bytes = r.body?.source()?.readByteArray(8 * 1024)
+                }
+            }
+        }
         // Nothing readable: let the normal walker try (it has its own timeouts
         // and error handling), rather than declaring the row dead here.
-        if (bytes == null || bytes.isEmpty()) return@withContext true
-        val head = String(bytes, Charsets.ISO_8859_1).trimStart()
+        val sample = bytes
+        if (sample == null || sample.isEmpty()) return@withContext true
+        val head = String(sample, Charsets.ISO_8859_1).trimStart()
         val lower = head.lowercase()
         when {
             lower.startsWith("#extm3u") -> false
             lower.contains("<mpd") -> false
-            head.length >= 8 && head.substring(4, 8).startsWith("ftyp") -> false
+            sample.size >= 8 && sample[4] == 'f'.code.toByte() && sample[5] == 't'.code.toByte() &&
+                sample[6] == 'y'.code.toByte() && sample[7] == 'p'.code.toByte() -> false
+            sample.size >= 4 && sample[0] == 0x1A.toByte() && sample[1] == 0x45.toByte() &&
+                sample[2] == 0xDF.toByte() && sample[3] == 0xA3.toByte() -> false
             head.startsWith("\u0000") -> false
             else -> lower.contains("<html") || lower.contains("<!doctype") ||
                 lower.contains("<head") || lower.contains("<script") ||

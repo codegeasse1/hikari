@@ -53,13 +53,14 @@ class ColorPickerDialog(
 
         val panel = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(20f).toFloat()
-                setColor(0xF0141822.toInt())
-                setStroke(dp(1f).coerceAtLeast(1), withAlpha(accent, 0.55f))
+                cornerRadius = dp(22f).toFloat()
+                setColor(0xF713141C.toInt())
+                setStroke(dp(1.1f).coerceAtLeast(1), 0x26FFFFFF)
             }
+            elevation = dp(16f).toFloat()
         }
 
         // ---- header: title + close -----------------------------------------

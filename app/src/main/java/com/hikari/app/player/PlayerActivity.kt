@@ -2534,7 +2534,34 @@ class PlayerActivity : ComponentActivity() {
 
     private var seekFeedback: View? = null
     private var seekIcon: TextView? = null
+    private var seekIconImg: ImageView? = null
     private var seekText: TextView? = null
+
+    @Volatile
+    private var liveScrubActive = false
+    @Volatile
+    private var liveScrubTargetMs = 0L
+    @Volatile
+    private var liveScrubDeltaMs = 0L
+    @Volatile
+    private var flashSeekTargetMs: Long? = null
+    @Volatile
+    private var flashSeekDeltaMs = 0L
+    @Volatile
+    private var flashSeekSeq = 0
+    @Volatile
+    private var testingRefreshCallback: (() -> Unit)? = null
+    @Volatile
+    private var lastSeekAtMs = 0L
+    private var inPlaceSeekRecoveries = 0
+    private var glassDialogOpenCount = 0
+
+    private fun requestTestingUiRefresh() {
+        testingRefreshCallback?.let { cb ->
+            if (Looper.myLooper() == Looper.getMainLooper()) cb()
+            else runOnUiThread { cb() }
+        }
+    }
 
     // ---- Brightness / volume vertical-swipe gestures ----------------------
     // Dragging up/down on the LEFT half of the video changes the window
@@ -2740,6 +2767,7 @@ class PlayerActivity : ComponentActivity() {
         nextBtn = findViewById(R.id.next_btn)
         seekFeedback = findViewById(R.id.seek_feedback)
         seekIcon = findViewById(R.id.seek_icon)
+        seekIconImg = findViewById(R.id.seek_icon_img)
         seekText = findViewById(R.id.seek_text)
         holdSpeedBadge = findViewById(R.id.hold_speed_badge)
         holdSpeedText = findViewById(R.id.hold_speed_text)
@@ -3387,6 +3415,10 @@ class PlayerActivity : ComponentActivity() {
                             horizontalMode = true
                             scrubBaseMs = player?.currentPosition ?: 0L
                             scrubTargetMs = scrubBaseMs
+                            liveScrubActive = true
+                            liveScrubTargetMs = scrubTargetMs
+                            liveScrubDeltaMs = 0L
+                            requestTestingUiRefresh()
                             showScrubFeedback(scrubTargetMs, 0L, flash = false)
                             updateScrubTimeBar(scrubTargetMs)
                         } else if (swipesEnabled && !controlsLocked && abs(dy) > slop && abs(dy) > abs(dx)) {
@@ -3413,6 +3445,10 @@ class PlayerActivity : ComponentActivity() {
                         if (dur > 0L) {
                             scrubTargetMs = (scrubBaseMs + (event.x - downX) / width * dur * 2f)
                                 .toLong().coerceIn(0L, dur)
+                            liveScrubActive = true
+                            liveScrubTargetMs = scrubTargetMs
+                            liveScrubDeltaMs = scrubTargetMs - scrubBaseMs
+                            requestTestingUiRefresh()
                             showScrubFeedback(scrubTargetMs, scrubTargetMs - scrubBaseMs, flash = false)
                             updateScrubTimeBar(scrubTargetMs)
                         }
@@ -3445,6 +3481,10 @@ class PlayerActivity : ComponentActivity() {
                     }
                     if (horizontalMode) {
                         horizontalMode = false
+                        liveScrubActive = false
+                        liveScrubTargetMs = 0L
+                        liveScrubDeltaMs = 0L
+                        requestTestingUiRefresh()
                         // Commit the previewed jump exactly once — and only on
                         // a real lift (CANCEL means the gesture was taken over,
                         // e.g. by the notification shade, so the preview just
@@ -4118,7 +4158,10 @@ class PlayerActivity : ComponentActivity() {
     private fun healthyStartIndex(): Int {
         val healthy = { s: PlayerSource ->
             !s.isTorrent && s.url.isNotBlank() &&
-                mirrorHostOf(s.url) !in deadHosts && !StreamProbe.knownBad(s.url)
+                mirrorHostOf(s.url) !in deadHosts &&
+                !StreamProbe.knownBad(s.url) &&
+                !StreamProbe.knownChallenge(s.url) &&
+                !StreamProbe.isArchive(s.url)
         }
         // A server a probe has already RESOLVED wins: "start playing the instant
         // one WORKING server is found" is exactly this set — the probe has been to
@@ -5233,8 +5276,23 @@ class PlayerActivity : ComponentActivity() {
      * finger lifts.
      */
     private fun showScrubFeedback(targetMs: Long, deltaMs: Long, flash: Boolean) {
+        flashSeekTargetMs = targetMs
+        flashSeekDeltaMs = deltaMs
+        if (flash) {
+            flashSeekSeq++
+            requestTestingUiRefresh()
+        }
         val v = seekFeedback ?: return
-        seekIcon?.text = if (deltaMs >= 0) "▶▶" else "◀◀"
+        if (isTestingSkin()) {
+            v.animate().cancel()
+            v.visibility = View.GONE
+            return
+        }
+        seekIconImg?.setImageResource(
+            if (deltaMs >= 0) R.drawable.ic_seek_fwd else R.drawable.ic_seek_rew
+        )
+        seekIconImg?.imageTintList = ColorStateList.valueOf(accentMidColor)
+        seekIcon?.visibility = View.GONE
         val absS = kotlin.math.abs(deltaMs) / 1000
         val sign = if (deltaMs >= 0) "+" else "−"
         val target = formatDurationBadge(targetMs)
@@ -8033,12 +8091,13 @@ class PlayerActivity : ComponentActivity() {
         val rowShape = if (testingRow) {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
+                cornerRadius = 13f * density
                 if (option.selected) {
-                    setColor(0xFF5A3D1E.toInt())
-                    setStroke((1.2f * density).roundToInt().coerceAtLeast(1), 0xFFE8A33D.toInt())
+                    setColor(withAlpha(accentMidColor, 0.16f))
+                    setStroke((1.2f * density).roundToInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
                 } else {
-                    setColor(0xFF232328.toInt())
+                    setColor(0xFF1D1E28.toInt())
+                    setStroke((0.9f * density).roundToInt().coerceAtLeast(1), 0x16FFFFFF)
                 }
             }
         } else if (tvServerCard) {
@@ -8438,48 +8497,66 @@ class PlayerActivity : ComponentActivity() {
             else -> skin
         }
         val flatPanel = PlayerSkins.isFlat(panelSkin)
+        val headerInsidePanel = testingPanels && !ghostPanel
         val halo = if (tightHalo) (6 * density).toInt()
         else if (flatPanel) (10 * density).toInt() else glassHaloPx
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         // A dialog with no hint of its own still gets a line up here: the title
         // is the natural stand-in, so nothing inside the panel is a header.
-        val hintView = (hint?.takeIf { it.isNotBlank() } ?: title.takeIf { it.isNotBlank() })
+        val hintView = (hint?.takeIf { it.isNotBlank() } ?: if (headerInsidePanel) null else title.takeIf { it.isNotBlank() })
             ?.let { line ->
                 TextView(this).apply {
                     text = line
-                    // Full-page Sources reads as its own page: its status line
-                    // stays small (8.5sp, 2 lines) so the panel below can run
-                    // the red-marked length instead of spending 4 tall lines
-                    // above the glass.
-                    dpText(if (fillFractionY > 0.9f) 8.5f else 10f)
+                    dpText(if (fillFractionY > 0.9f) 8.5f else if (headerInsidePanel) 11f else 10f)
                     includeFontPadding = false
-                    // Four lines, not three: the cross-extension status line
-                    // ("Asked 254 other repos (Aniyomi 13, CloudStream 57,
-                    // Hikari 181, SkyStream 3) — done, 5 with servers · 146
-                    // didn't answer in time, 88 don't carry it, 12 couldn't
-                    // load") is four lines on a phone — the tallies are shown
-                    // whether or not servers came back, because that line is how
-                    // the user verifies that every installed extension really
-                    // was asked — and at three it was sliced mid-fact
-                    // ("… done, 17 with s…"). The hint is the only place the
-                    // search explains itself, so it gets the room. A short hint
-                    // still takes the one line it needs: this is a cap. Full-page
-                    // Sources caps at 2 so the box can grow.
                     maxLines = if (fillFractionY > 0.9f) 2 else 4
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(0xFF9AA5B5.toInt())
+                    setTextColor(0xFF9EA5B8.toInt())
                 }
             }
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            // Start the line in from the panel's own left edge (the halo is
-            // where the panel's glow lives), not from the window's. No bottom
-            // padding: the halo alone is the gap to the panel, so the hint sits
-            // right on top of the glass instead of floating well above it.
-            setPadding(halo + (8 * density).toInt(), 0, halo, 0)
-            if (hintView != null) {
+            if (headerInsidePanel) {
+                setPadding((8 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (10 * density).toInt())
+            } else {
+                setPadding(halo + (8 * density).toInt(), 0, halo, 0)
+            }
+            if (headerInsidePanel) {
+                if (iconRes != 0) {
+                    addView(ImageView(this@PlayerActivity).apply {
+                        setImageResource(iconRes)
+                        imageTintList = ColorStateList.valueOf(withAlpha(accentMidColor, 0.95f))
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    }, LinearLayout.LayoutParams(
+                        (18 * density).toInt(), (18 * density).toInt()
+                    ).apply { marginEnd = (10 * density).toInt() })
+                }
+                val titleStack = LinearLayout(this@PlayerActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    if (title.isNotBlank()) {
+                        addView(TextView(this@PlayerActivity).apply {
+                            text = title
+                            dpText(if (titleSizeSp > 0f) titleSizeSp else 16f)
+                            includeFontPadding = false
+                            maxLines = 2
+                            ellipsize = TextUtils.TruncateAt.END
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(0xFFFFFFFF.toInt())
+                        })
+                    }
+                    if (hintView != null) {
+                        addView(hintView, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { if (title.isNotBlank()) topMargin = (3 * density).toInt() })
+                    }
+                }
+                addView(titleStack, LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { marginEnd = (10 * density).toInt() })
+            } else if (hintView != null) {
                 if (iconRes != 0) {
                     addView(ImageView(this@PlayerActivity).apply {
                         setImageResource(iconRes)
@@ -8492,9 +8569,6 @@ class PlayerActivity : ComponentActivity() {
                 if (tvSheet) {
                     val titleStack = LinearLayout(this@PlayerActivity).apply {
                         orientation = LinearLayout.VERTICAL
-                        // The full-page Sources sheet draws its own title over
-                        // the art (see serverHeader): a second big title here
-                        // only steals the list room, so it is skipped.
                         if (title.isNotBlank()) addView(TextView(this@PlayerActivity).apply {
                             text = title
                             dpText(if (titleSizeSp > 0f) titleSizeSp else 24f)
@@ -8536,13 +8610,9 @@ class PlayerActivity : ComponentActivity() {
                         (5 * density).toInt(), (5 * density).toInt()
                     )
                     setOnClickListener { onClick() }
-                }, LinearLayout.LayoutParams((24 * density).toInt(), (24 * density).toInt())
-                    .apply { marginEnd = (4 * density).toInt() })
+                }, LinearLayout.LayoutParams((26 * density).toInt(), (26 * density).toInt())
+                    .apply { marginEnd = (6 * density).toInt() })
             }
-            // Television: an explicit Back affordance on EVERY panel. The ✕ is
-            // a 24dp glyph a remote can overshoot, and Back-key behaviour
-            // varies by box — this pill dismisses from the focus walk itself,
-            // and it is focusable at birth so late focus passes cannot miss it.
             if (playerTvRemote() && cancelable) {
                 addView(TextView(this@PlayerActivity).apply {
                     text = "‹ " + I18n.t("Back")
@@ -8562,27 +8632,37 @@ class PlayerActivity : ComponentActivity() {
                     if (foreground == null) foreground = tvFocusRing()
                     setOnClickListener { dialog.dismiss() }
                 }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, (24 * density).toInt()
-                ).apply { marginEnd = (4 * density).toInt() })
+                    LinearLayout.LayoutParams.WRAP_CONTENT, (26 * density).toInt()
+                ).apply { marginEnd = (6 * density).toInt() })
             }
             if (cancelable) {
+                val closeSize = ((if (headerInsidePanel) 28 else 24) * density).toInt()
                 addView(TextView(this@PlayerActivity).apply {
                     text = "\u2715"
                     dpText(12f)
                     includeFontPadding = false
                     gravity = Gravity.CENTER
                     setTextColor(0xE6FFFFFF.toInt())
-                    background = ContextCompat.getDrawable(
-                        this@PlayerActivity, R.drawable.circle_glass_ripple
-                    )
+                    background = if (headerInsidePanel) {
+                        val circle = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(0x18FFFFFF)
+                            setStroke((1 * density).toInt().coerceAtLeast(1), 0x26FFFFFF)
+                        }
+                        RippleDrawable(ColorStateList.valueOf(0x38FFFFFF), circle, circle)
+                    } else {
+                        ContextCompat.getDrawable(this@PlayerActivity, R.drawable.circle_glass_ripple)
+                    }
                     isClickable = true
                     setOnClickListener { dialog.dismiss() }
-                }, LinearLayout.LayoutParams((24 * density).toInt(), (24 * density).toInt()))
+                }, LinearLayout.LayoutParams(closeSize, closeSize))
             }
         }
-        root.addView(headerRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+        if (!headerInsidePanel) {
+            root.addView(headerRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
         // Reference Sources header: over the art, above the glass panel.
         headerView?.let {
             root.addView(it, LinearLayout.LayoutParams(
@@ -8629,6 +8709,18 @@ class PlayerActivity : ComponentActivity() {
             // gets sliced by the bowed edge. The content is a plain view by
             // signature; only a container can hold loose children.
             if (!ghostPanel) (content as? ViewGroup)?.let { bendLoose(it) }
+        }
+        if (headerInsidePanel) {
+            panel.addView(headerRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            panel.addView(View(this).apply {
+                setBackgroundColor(0x18FFFFFF)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (1 * density).toInt().coerceAtLeast(1)
+            ).apply {
+                bottomMargin = (4 * density).toInt()
+            })
         }
         panel.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         // Rows are bent to the curve at their CURRENT height inside the panel, so
@@ -8707,20 +8799,24 @@ class PlayerActivity : ComponentActivity() {
         /** The height of the hint line for a window of [width] px, measured (see
          *  [roomFor] for why it is measured rather than guessed). */
        fun headerHeightFor(width: Int): Int {
-            if (root.childCount == 0) return 0
+            var h = 0
             val spec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-            headerRow.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-            // The Sources header is TWO lines: the status row plus the server
-            // header (logo/title/episode pill/found count/progress). Measuring
-            // only the status row under-counted the room by the header's height
-            // and pushed the footer pills (Skip/Cancel) off the bottom edge.
-            var h = headerRow.measuredHeight
+            if (!headerInsidePanel && root.childCount > 0) {
+                headerRow.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                h += headerRow.measuredHeight
+            }
             val hv = headerView
             if (hv != null) {
                 hv.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                 h += hv.measuredHeight
             }
             return h
+        }
+        fun panelChromeHeightFor(innerWidth: Int): Int {
+            if (!headerInsidePanel || innerWidth <= 0) return 0
+            val spec = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
+            headerRow.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            return headerRow.measuredHeight + (5 * density).toInt()
         }
 
         /**
@@ -8852,12 +8948,16 @@ class PlayerActivity : ComponentActivity() {
         val topBarView = findViewById<View>(R.id.player_top_bar)
         val wasTopBarVisible = topBarView?.visibility == View.VISIBLE
         topBarView?.visibility = View.GONE
+        glassDialogOpenCount++
+        testingOverlay?.visibility = View.GONE
         dialog.window?.decorView?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
                 v.removeOnAttachStateChangeListener(this)
+                glassDialogOpenCount = (glassDialogOpenCount - 1).coerceAtLeast(0)
                 if (wasControllerVisible) runCatching { playerView?.showController() }
                 if (wasTopBarVisible) topBarView?.visibility = View.VISIBLE
+                syncTestingOverlay()
             }
         })
         // Narrower than a stock dialog: the reference panel is ~3/4 of the window
@@ -8880,7 +8980,11 @@ class PlayerActivity : ComponentActivity() {
                     else Gravity.END or Gravity.CENTER_VERTICAL
                 )
             } else setGravity(Gravity.CENTER)
-            setDimAmount(if (tvSheet && !centered) 0.50f else dimAmount)
+            setDimAmount(
+                if (tvSheet && !centered) 0.50f
+                else if (testingPanels) 0.72f
+                else dimAmount
+            )
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
 
@@ -8982,7 +9086,7 @@ class PlayerActivity : ComponentActivity() {
             // (`.coerceAtLeast(0)` because a fit that runs before the panel has
             // been laid out once still sees zero padding: it then asks for the
             // rows alone, which the halo it does not count leaves room for.)
-            val wanted = contentH + scroll.paddingTop + scroll.paddingBottom +
+            val wanted = contentH + panelChromeHeightFor(innerW) + scroll.paddingTop + scroll.paddingBottom +
                 (panel.paddingTop - halo).coerceAtLeast(0) +
                 (panel.paddingBottom - halo).coerceAtLeast(0)
             val sil = wanted.coerceIn(
@@ -9207,7 +9311,7 @@ class PlayerActivity : ComponentActivity() {
         dialog.window?.apply {
             setLayout(w + 2 * halo, WindowManager.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.CENTER)
-            setDimAmount(0.55f)
+            setDimAmount(if (isTestingSkin()) 0.72f else 0.55f)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
         return dialog
@@ -12977,31 +13081,34 @@ class PlayerActivity : ComponentActivity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f
-                setColor(0x1AFFFFFF.toInt())
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x33FFFFFF)
+                cornerRadius = 12f * density
+                setColor(0xFF1D1E28.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x2CFFFFFF)
             }
             setPadding(
-                (12 * density).toInt(), (8 * density).toInt(),
-                (12 * density).toInt(), (8 * density).toInt()
+                (14 * density).toInt(), (10 * density).toInt(),
+                (14 * density).toInt(), (10 * density).toInt()
             )
         }
 
         fun accentPill(text: String): TextView = TextView(this).apply {
             this.text = text
-            dpText(11f)
-            setTextColor(0xFFFFFFFF.toInt())
+            dpText(11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            val onAc = if (androidx.core.graphics.ColorUtils.calculateLuminance(accentMidColor) > 0.5) {
+                0xFF0A0D14.toInt()
+            } else 0xFFFFFFFF.toInt()
+            setTextColor(onAc)
             gravity = Gravity.CENTER
             includeFontPadding = false
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f
-                setColor(withAlpha(accentMidColor, 0.22f))
-                setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
+                cornerRadius = 12f * density
+                setColor(accentMidColor)
             }
             setPadding(
-                (14 * density).toInt(), (8 * density).toInt(),
-                (14 * density).toInt(), (8 * density).toInt()
+                (16 * density).toInt(), (10 * density).toInt(),
+                (16 * density).toInt(), (10 * density).toInt()
             )
             isClickable = true
             isFocusable = true
@@ -13748,8 +13855,9 @@ class PlayerActivity : ComponentActivity() {
                 )
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 999f
-                    setColor(0x14FFFFFF.toInt())
+                    cornerRadius = 14f * density
+                    setColor(0xFF1D1E28.toInt())
+                    setStroke((1 * density).toInt().coerceAtLeast(1), 0x16FFFFFF)
                 }
                 addView(rowLabel(label), LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -14912,6 +15020,7 @@ class PlayerActivity : ComponentActivity() {
     /** Seeks both players together — every user seek keeps the dual-audio
      *  pair aligned instantly instead of drifting until the 1s heartbeat. */
     private fun seekBoth(targetMs: Long) {
+        lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
         // Live never holds: the edge is always seekable, and holding would
         // freeze live skipping entirely.
         val live = runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)
@@ -15274,6 +15383,7 @@ class PlayerActivity : ComponentActivity() {
         // A new server is a new list of renditions: the default quality applies to it again.
         userPickedQuality = false
         currentIndex = index
+        inPlaceSeekRecoveries = 0
         // A new server owns its own timeline: a seek held for the previous
         // one must never land here.
         heldSeekMs = null
@@ -17121,7 +17231,7 @@ class PlayerActivity : ComponentActivity() {
         // every touch re-arms it via dispatchTouchEvent + pokeTesting.
         playerView?.controllerShowTimeoutMs = if (testing) 5000 else 3000
         testingOverlay?.visibility =
-            if (testing && controllerVisible && !controlsLocked) View.VISIBLE else View.GONE
+            if (testing && controllerVisible && !controlsLocked && glassDialogOpenCount == 0) View.VISIBLE else View.GONE
     }
 
     private fun setupTestingOverlay() {
@@ -17600,6 +17710,12 @@ class PlayerActivity : ComponentActivity() {
             zoomPct = (videoZoom * 100).roundToInt(),
             enhance = enhance,
             statsOn = codecOverlay != null,
+            bufferedMs = p?.bufferedPosition?.coerceAtLeast(0L) ?: 0L,
+            scrubTargetMs = if (liveScrubActive) liveScrubTargetMs else null,
+            scrubDeltaMs = liveScrubDeltaMs,
+            flashSeekTargetMs = flashSeekTargetMs,
+            flashSeekDeltaMs = flashSeekDeltaMs,
+            flashSeekSeq = flashSeekSeq,
         )
     }
 
@@ -17978,6 +18094,10 @@ class PlayerActivity : ComponentActivity() {
             showDecoderDialog()
             pokeTesting()
         },
+        registerRefresher = { cb -> testingRefreshCallback = cb },
+        onScrubPreview = { target ->
+            if (target != null) pokeTesting()
+        },
     ).also { testingActionsCached = it }
 
     private fun testingCaptions(on: Boolean) {
@@ -18261,6 +18381,7 @@ class PlayerActivity : ComponentActivity() {
             liveHint -> liveStartBudgetMs
             torrent -> 50_000L
             telegram -> com.hikari.app.telegram.TdFileDataSource.PLAYER_START_BUDGET_MS
+            !NetTuning.slowConnection && nextUntriedIndex() >= 0 -> 7_000L
             else -> 20_000L
         }
         val task = Runnable {
@@ -18269,11 +18390,16 @@ class PlayerActivity : ComponentActivity() {
             if (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE) {
                 if (p.currentPosition > 0) return@Runnable
                 val src = sources.getOrNull(currentIndex)
-                // A live stream is re-opened, never "switched away from": an
-                // IPTV channel has no next server, and going to look for one is
-                // the "keeps searching instead of playing" report.
                 if (isLiveSource(src)) {
                     retryLiveStart(budget)
+                    return@Runnable
+                }
+                // If bytes ARE arriving (bufferedPosition > 0) and we only ran
+                // the fast 7s check, give it the remainder up to 20s once.
+                if (waitBudget == null && !torrent && !telegram && budget < 20_000L &&
+                    p.bufferedPosition > 0L
+                ) {
+                    scheduleBufferingWatchdog(20_000L - budget)
                     return@Runnable
                 }
                 promptSlowServer(torrent, budget / 1000)
@@ -18558,7 +18684,7 @@ class PlayerActivity : ComponentActivity() {
      *  get to spend it in front of the user: past this the raw URL goes to
      *  ExoPlayer and the walk's answer is applied when it lands. Most probes
      *  finish in one round trip, so this is rarely reached. */
-    private val firstProbeWaitMs: Long = 2_500L
+    private val firstProbeWaitMs: Long = 1_800L
 
     /** How long a committed server may take to draw a picture before it is
      *  treated as a dud (see [recoverNoPicture]). Deliberately the same 20s the
@@ -19655,6 +19781,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onRenderedFirstFrame() {
             renderedFirstFrame = true
+            inPlaceSeekRecoveries = 0
             applySubtitlePosition(subtitlePosition)
             // A frame rendered: any software-prefer escalation armed for
             // this URL is spent and must not leak onto the next server.
@@ -19830,16 +19957,23 @@ class PlayerActivity : ComponentActivity() {
             liveSessionId?.let { StreamsLive.releaseSweep(it) }
             firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
             firstFrameTask = null
+            var failedHttpUri: String? = null
             val details = buildString {
                 append(error.javaClass.simpleName)
                 append(" [").append(PlaybackException.getErrorCodeName(error.errorCode)).append("]")
                 var cause = error.cause
                 var depth = 0
-                while (cause != null && depth < 4) {
+                while (cause != null && depth < 5) {
+                    if (failedHttpUri == null && cause is HttpDataSource.InvalidResponseCodeException) {
+                        failedHttpUri = cause.dataSpec.uri.toString()
+                    }
                     val m = cause.message
                     if (!m.isNullOrBlank()) append("\n").append(m)
                     cause = cause.cause
                     depth++
+                }
+                if (failedHttpUri != null && failedHttpUri != sources.getOrNull(currentIndex)?.url) {
+                    append("\nReqURL: ").append(failedHttpUri)
                 }
                 if (currentIndex in sources.indices) {
                     append("\nURL: ").append(sources[currentIndex].url)
@@ -20098,6 +20232,48 @@ class PlayerActivity : ComponentActivity() {
             val failedUrlNow = sources.getOrNull(currentIndex)?.url.orEmpty()
             val urlNeedsRecovery = failedUrlNow.isNotBlank() &&
                 refreshedUrls.add(failedUrlNow)
+            val failedSrcNow = sources.getOrNull(currentIndex)
+            val alreadyPlaying = renderedFirstFrame && (player?.currentPosition ?: 0L) > 2_000L
+            val recentSeek = android.os.SystemClock.elapsedRealtime() - lastSeekAtMs < 10_000L
+            if (alreadyPlaying && (httpStatus == 404 || httpStatus == 410) &&
+                !isLiveSource(failedSrcNow)
+            ) {
+                val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                val isSegmentOrSeek404 =
+                    (failedHttpUri != null && failedHttpUri != failedSrcNow?.url) ||
+                        failedSrcNow?.isM3u8 == true || recentSeek
+                if (isSegmentOrSeek404 && inPlaceSeekRecoveries < 2) {
+                    inPlaceSeekRecoveries++
+                    val recoverPos = if (inPlaceSeekRecoveries == 1) curPos
+                    else (curPos - 4_000L).coerceAtLeast(0L)
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "in-place seek recovery #$inPlaceSeekRecoveries on ${failedSrcNow?.name ?: "?"} pos=${recoverPos}ms uri=${failedHttpUri ?: "-"}",
+                    )
+                    runCatching {
+                        player?.let { p ->
+                            startPositionMs = recoverPos
+                            seekPending = true
+                            p.prepare()
+                            p.seekTo(recoverPos)
+                            p.playWhenReady = true
+                        }
+                    }.onSuccess {
+                        return
+                    }
+                }
+                // Segment / seek 404 after in-place retry: keep resume position and
+                // failover directly if another server is already available, instead
+                // of locking playback into a 20s full server search.
+                if (curPos > 0L) {
+                    startPositionMs = curPos
+                    seekPending = true
+                }
+                if (nextUntriedIndex() >= 0) {
+                    failoverFromCurrent(details, code, headerIssue)
+                    return
+                }
+            }
             if ((httpStatus == 403 || loopback400Refresh || stale5xxRefresh ||
                     staleGoneRefresh || preconditionRefresh) &&
                 liveSessionId != null &&
@@ -20233,6 +20409,7 @@ class PlayerActivity : ComponentActivity() {
         for (i in sources.indices) {
             if (!untried(i)) continue
             val s = sources[i]
+            if (StreamProbe.isArchive(s.url) || StreamProbe.knownChallenge(s.url)) continue
             val h = mirrorHostOf(s.url)
             if (h.isNotBlank() && h in deadHosts) continue
             if (s.probeVerified()) return i
@@ -20242,6 +20419,7 @@ class PlayerActivity : ComponentActivity() {
             if (!untried(i)) continue
             val s = sources[i]
             if (fallback < 0) fallback = i
+            if (StreamProbe.isArchive(s.url) || StreamProbe.knownChallenge(s.url)) continue
             val h = mirrorHostOf(s.url)
             if (h.isBlank() || h !in deadHosts) return i
         }
@@ -21083,6 +21261,11 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (System.currentTimeMillis() - askedAt >= 1_500L &&
                     StreamsLive.doneFlow(session).value
+                ) {
+                    break
+                }
+                if (wasPickedByUser && System.currentTimeMillis() - askedAt >= 4_500L &&
+                    nextUntriedIndex() >= 0
                 ) {
                     break
                 }
@@ -22318,13 +22501,13 @@ private class RetryFriendlyLoadErrorPolicy :
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val ex = loadErrorInfo.exception
-        // Allow one quick retry on HTTP 404 to absorb transient CDN edge glitches
-        // during fast seeking before escalating to link refresh / server failover.
+        // Allow two quick retries on HTTP 404/410 to absorb transient CDN edge glitches
+        // during fast seeking before escalating.
         if (ex is HttpDataSource.InvalidResponseCodeException &&
-            ex.responseCode == 404 &&
-            loadErrorInfo.errorCount == 1
+            (ex.responseCode == 404 || ex.responseCode == 410) &&
+            loadErrorInfo.errorCount <= 2
         ) {
-            return 400L
+            return if (loadErrorInfo.errorCount == 1) 350L else 700L
         }
         if (isTerminal(ex)) return C.TIME_UNSET
         val now = android.os.SystemClock.elapsedRealtime()
