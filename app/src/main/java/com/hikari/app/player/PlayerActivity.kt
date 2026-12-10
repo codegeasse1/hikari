@@ -6457,6 +6457,7 @@ class PlayerActivity : ComponentActivity() {
      *  slider moves are cheap effect-list swaps, not rebuilds. */
     private var previewArmedOnce = false
     private var previewTask: Runnable? = null
+    private var enhanceStudioDialog: Dialog? = null
     private var appliedEnhanceKey: String? = null
     private var appliedEnhanceHdr: Boolean? = null
     /** Signature of the exact effect list on screen (key + SDR/HDR + upscale
@@ -6533,23 +6534,8 @@ class PlayerActivity : ComponentActivity() {
      * it), so the HDR part of a preset is dropped automatically — a 4K HDR
      * stream can never be broken by picking a preset.
      */
-    /** Menu key for the "Create custom preset" row (see [showEnhanceMenu]). */
-    private val ENHANCE_CREATE_KEY = "__create_custom__"
-
-    /** Menu key for the "Upscaling" row (see [showEnhanceMenu] / [showUpscaleMenu]). */
+    /** Menu key for the "Upscaling" row (see [showUpscaleMenu]). */
     private val ENHANCE_UPSCALE_KEY = "__upscale__"
-
-    /** One slider row of the custom-preset editor. */
-    private class EnhanceSlider(
-        val title: String,
-        val min: Int,
-        val max: Int,
-        val get: (CustomEnhancePreset) -> Int,
-        val set: (CustomEnhancePreset, Int) -> CustomEnhancePreset,
-    )
-
-    private fun enhanceSliderText(value: Int): String =
-        (if (value >= 0) "+" else "") + value
 
     private fun customEnhanceOf(key: String): CustomEnhancePreset? {
         if (!CustomEnhancePreset.isCustomKey(key)) return null
@@ -6829,71 +6815,10 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** The Enhance button's menu: every preset, with the active one ticked —
-     *  plus the user's own presets and the row that builds one. Tapping the
-     *  active custom preset again opens it for editing. */
+    /** The Enhance button's menu: opens the compact floating FX Studio panel
+     *  across every player skin so live colour grading stays unobstructed. */
     private fun showEnhanceMenu() {
-        val customs = customEnhanceList
-        val current = enhancePresetKey
-        val keys = ArrayList<String>(EnhancePreset.entries.size + customs.size + 1)
-        val options = ArrayList<GlassOption>(keys.size)
-        for (p in EnhancePreset.entries) {
-            keys += p.key
-            options += GlassOption(
-                label = p.label,
-                sub = p.desc,
-                iconRes = R.drawable.ic_enhance,
-                marker = RowMarker.ICON,
-                selected = p.key == current,
-            )
-        }
-        for (c in customs) {
-            keys += c.key()
-            options += GlassOption(
-                label = c.displayName(),
-                sub = c.summary(),
-                badge = I18n.t("Custom"),
-                iconRes = R.drawable.ic_enhance,
-                marker = RowMarker.ICON,
-                selected = c.key() == current,
-            )
-        }
-        keys += ENHANCE_CREATE_KEY
-        options += GlassOption(
-            label = I18n.t("Create custom preset"),
-            sub = I18n.t("Brightness, saturation, contrast, gamma and hue sliders"),
-            iconRes = R.drawable.ic_enhance,
-            marker = RowMarker.ICON,
-            chevron = true,
-        )
-        showGlassMenu(
-            I18n.t("Video enhance"),
-            options,
-            hint = if (customs.isNotEmpty()) {
-                "Realtime colour grading of the video itself. " +
-                    "Natural applies nothing at all. Tap a custom preset to " +
-                    "apply it — tap it again to edit or delete it."
-            } else {
-                "Realtime colour grading of the video itself. " +
-                    "Natural applies nothing at all."
-            },
-            iconRes = R.drawable.ic_enhance,
-        ) { which ->
-            val key = keys.getOrNull(which) ?: return@showGlassMenu
-            if (key == ENHANCE_CREATE_KEY) {
-                showCustomEnhanceEditor(null)
-                return@showGlassMenu
-            }
-            if (CustomEnhancePreset.isCustomKey(key)) {
-                if (key == enhancePresetKey) {
-                    showCustomEnhanceEditor(customs.firstOrNull { it.key() == key })
-                } else {
-                    setEnhanceKey(key)
-                }
-                return@showGlassMenu
-            }
-            setEnhancePreset(EnhancePreset.fromKey(key))
-        }
+        openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
     }
 
     /** One-line description of the active upscale choice, used in the menu. */
@@ -7012,198 +6937,143 @@ class PlayerActivity : ComponentActivity() {
      * before the editor opened.
      */
     private fun showCustomEnhanceEditor(existing: CustomEnhancePreset?) {
-        val density = resources.displayMetrics.density
-        val previousKey = enhancePresetKey
-        var draft = existing?.copy() ?: CustomEnhancePreset(id = CustomEnhancePreset.newId(), name = "")
-        var settled = false
-        // Fresh session: the first slider touch may arm the pipeline once
-        // (see [applyPreviewNow]); a leftover flag would skip the arm and the
-        // preview would silently do nothing.
+        openEnhanceStudio(EnhanceStudioSheet.Tab.PICTURE, existing)
+    }
+
+    private fun openEnhanceStudio(
+        initialTab: EnhanceStudioSheet.Tab,
+        existing: CustomEnhancePreset? = null,
+    ) {
+        runCatching { enhanceStudioDialog?.dismiss() }
+        enhanceStudioDialog = null
         previewArmedOnce = false
         cancelPreview()
-        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(
-                (14 * density).toInt(), (4 * density).toInt(),
-                (14 * density).toInt(), (6 * density).toInt()
-            )
-        }
-        val nameInput = EditText(this).apply {
-            hint = I18n.t("Preset name")
-            setText(draft.name)
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFF8A94A6.toInt())
-            isSingleLine = true
-            textSize = 15f
-        }
-        content.addView(
-            nameInput,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (10 * density).toInt() }
-        )
-        val defs = listOf(
-            EnhanceSlider(I18n.t("Brightness"), -100, 100, { it.brightness }) { p, v -> p.copy(brightness = v) },
-            EnhanceSlider(I18n.t("Saturation"), -100, 100, { it.saturation }) { p, v -> p.copy(saturation = v) },
-            EnhanceSlider(I18n.t("Contrast"), -100, 100, { it.contrast }) { p, v -> p.copy(contrast = v) },
-            EnhanceSlider(I18n.t("Gamma"), -100, 100, { it.gamma }) { p, v -> p.copy(gamma = v) },
-            EnhanceSlider(I18n.t("Hue"), -180, 180, { it.hue }) { p, v -> p.copy(hue = v) },
-        )
-        for (def in defs) {
-            val valueView: TextView
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            head.addView(TextView(this).apply {
-                text = def.title
-                dpText(12f)
-                includeFontPadding = false
-                setTextColor(0xFFE8EDF5.toInt())
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            valueView = TextView(this).apply {
-                dpText(12f)
-                includeFontPadding = false
-                setTextColor(0xFF9AA5B5.toInt())
-            }
-            head.addView(valueView)
-            row.addView(head)
-            val bar = android.widget.SeekBar(this).apply {
-                max = def.max - def.min
-                progress = def.get(draft) - def.min
-            }
-            valueView.text = enhanceSliderText(def.get(draft))
-            bar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    // Labels move with the finger; the pipeline is touched only
-                    // on finger LIFT (see onStopTrackingTouch). Every tick used
-                    // to swap the effect list, and on a heavy stream (4K) each
-                    // swap re-creates the whole GL chain — a drag wedged the
-                    // video into a stall it never left. One swap per gesture.
-                    draft = def.set(draft, (progress + def.min).coerceIn(def.min, def.max))
-                    valueView.text = enhanceSliderText(def.get(draft))
+
+        var compareSavedKey: String? = null
+        var compareSavedDraft: CustomEnhancePreset? = null
+        val tv = (PlayerSkins.normalize(skin) == PlayerSkins.TV || tvPanelsEnabled) && playerTvRemote()
+
+        enhanceStudioDialog = EnhanceStudioSheet.show(
+            activity = this,
+            skin = skin,
+            tvMode = tv,
+            isHdr = isCurrentVideoHdr(),
+            initialTab = initialTab,
+            initialKey = enhancePresetKey,
+            initialCustoms = customEnhanceList,
+            editingExisting = existing,
+            callbacks = object : EnhanceStudioSheet.Callbacks {
+                override fun onSelectPresetKey(key: String) {
+                    compareSavedKey = null
+                    compareSavedDraft = null
+                    if (CustomEnhancePreset.isCustomKey(key)) {
+                        setEnhanceKey(key)
+                    } else {
+                        setEnhancePreset(EnhancePreset.fromKey(key))
+                    }
                 }
-                override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {
+
+                override fun onPreviewDraft(draft: CustomEnhancePreset) {
+                    compareSavedKey = null
+                    compareSavedDraft = null
                     editorDraft = draft
                     enhancePresetKey = draft.key()
                     applyPreviewNow(draft)
                 }
-            })
-            row.addView(bar, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (2 * density).toInt()
-                bottomMargin = (8 * density).toInt()
-            })
-            content.addView(row)
-        }
-        fun restore() {
-            if (settled) return
-            settled = true
-            cancelPreview()
-            editorDraft = null
-            enhancePresetKey = previousKey
-            applyVideoEnhance(force = true)
-        }
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-        }
-        fun button(label: String, onClick: () -> Unit): TextView =
-            TextView(this).apply {
-                text = label
-                dpText(13f)
-                includeFontPadding = false
-                gravity = android.view.Gravity.CENTER
-                setTextColor(0xFFFFFFFF.toInt())
-                setPadding((10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt())
-                background = androidx.core.content.ContextCompat.getDrawable(
-                    this@PlayerActivity, R.drawable.circle_glass_ripple
-                )
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { onClick() }
-            }
-        if (existing != null) {
-            buttons.addView(button(I18n.t("Delete")) {
-                val list = customEnhanceList.filterNot { it.id == draft.id }
-                settled = true
-                cancelPreview()
-                editorDraft = null
-                customEnhanceList = list
-                lifecycleScope.launch {
-                    runCatching { (applicationContext as HikariApp).store.setCustomEnhanceList(list) }
+
+                override fun onTemporaryCompareOriginal(
+                    showOriginal: Boolean,
+                    previewDraftIfAny: CustomEnhancePreset?,
+                ) {
+                    cancelPreview()
+                    if (showOriginal) {
+                        if (compareSavedKey == null) {
+                            compareSavedKey = enhancePresetKey
+                            compareSavedDraft = editorDraft
+                        }
+                        editorDraft = null
+                        enhancePresetKey = EnhancePreset.NATURAL.key
+                        applyVideoEnhance(force = true)
+                    } else {
+                        val restoreDraft = previewDraftIfAny ?: compareSavedDraft
+                        val restoreKey = compareSavedKey ?: enhancePresetKey
+                        compareSavedKey = null
+                        compareSavedDraft = null
+                        editorDraft = restoreDraft
+                        enhancePresetKey = restoreDraft?.key() ?: restoreKey
+                        applyVideoEnhance(force = true)
+                    }
                 }
-                dialog.dismiss()
-                enhancePresetKey = if (previousKey == draft.key()) EnhancePreset.NATURAL.key else previousKey
-                applyVideoEnhance(force = true)
-                Toast.makeText(this, I18n.t("Custom preset deleted"), Toast.LENGTH_SHORT).show()
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = (6 * density).toInt()
-            })
-        }
-        buttons.addView(button(I18n.t("Cancel")) {
-            restore()
-            dialog.dismiss()
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = (6 * density).toInt()
-        })
-        buttons.addView(button(I18n.t("Save")) {
-            val name = CustomEnhancePreset.cleanName(nameInput.text?.toString().orEmpty())
-            draft = draft.copy(name = name.ifBlank { I18n.t("Custom") })
-            val list = customEnhanceList.toMutableList()
-            val at = list.indexOfFirst { it.id == draft.id }
-            if (at >= 0) {
-                list[at] = draft
-            } else {
-                if (list.size >= 12) {
-                    Toast.makeText(this, I18n.t("Preset list is full (12) — delete one first."), Toast.LENGTH_SHORT).show()
-                    return@button
+
+                override fun onSaveCustom(draft: CustomEnhancePreset): Boolean {
+                    val list = customEnhanceList.toMutableList()
+                    val at = list.indexOfFirst { it.id == draft.id }
+                    if (at >= 0) {
+                        list[at] = draft
+                    } else {
+                        if (list.size >= 12) {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                I18n.t("Preset list is full (12) — delete one first."),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return false
+                        }
+                        list += draft
+                    }
+                    compareSavedKey = null
+                    compareSavedDraft = null
+                    cancelPreview()
+                    editorDraft = null
+                    customEnhanceList = list.toList()
+                    lifecycleScope.launch {
+                        runCatching { (applicationContext as HikariApp).store.setCustomEnhanceList(list) }
+                    }
+                    setEnhanceKey(draft.key())
+                    return true
                 }
-                list += draft
+
+                override fun onDeleteCustom(preset: CustomEnhancePreset) {
+                    val prevKey = enhancePresetKey
+                    val list = customEnhanceList.filterNot { it.id == preset.id }
+                    compareSavedKey = null
+                    compareSavedDraft = null
+                    cancelPreview()
+                    editorDraft = null
+                    customEnhanceList = list
+                    lifecycleScope.launch {
+                        runCatching { (applicationContext as HikariApp).store.setCustomEnhanceList(list) }
+                    }
+                    if (prevKey == preset.key()) {
+                        enhancePresetKey = EnhancePreset.NATURAL.key
+                        applyVideoEnhance(force = true)
+                        persistEnhanceKey(EnhancePreset.NATURAL.key)
+                    }
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        I18n.t("Custom preset deleted"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+
+                override fun onRestoreKey(previousKey: String) {
+                    compareSavedKey = null
+                    compareSavedDraft = null
+                    cancelPreview()
+                    editorDraft = null
+                    enhancePresetKey = previousKey
+                    applyVideoEnhance(force = true)
+                }
+
+                override fun onUiStateChanged() {
+                    pokeTesting()
+                }
+            },
+        ).also { dlg ->
+            dlg.setOnDismissListener {
+                if (enhanceStudioDialog === dlg) enhanceStudioDialog = null
             }
-            settled = true
-            cancelPreview()
-            editorDraft = null
-            customEnhanceList = list.toList()
-            lifecycleScope.launch {
-                runCatching { (applicationContext as HikariApp).store.setCustomEnhanceList(list) }
-            }
-            dialog.dismiss()
-            setEnhanceKey(draft.key())
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        content.addView(buttons)
-        val scroll = ScrollView(this).apply {
-            addView(content)
-            isFillViewport = true
         }
-        com.hikari.app.ui.AppFonts.applyToViewTree(scroll, com.hikari.app.ui.AppFonts.appTypeface(this))
-        // A definite but SMALL box, not shrink-to-content and not full-screen:
-        // five slider rows plus the name field plus the buttons never fit a
-        // wrapped panel on a small phone (so the content scrolls inside the
-        // box), while the video stays visible around it — the sliders are
-        // judged against the live picture, which a full-screen panel hides.
-        presentGlass(
-            dialog,
-            I18n.t("Custom preset"),
-            scroll,
-            0f,
-            if (existing == null) I18n.t("Name it, move the sliders — the picture updates live. Save keeps it.")
-            else I18n.t("Move the sliders — the picture updates live. Save keeps it."),
-            R.drawable.ic_enhance,
-            fillFractionX = 0.78f,
-            fillFractionY = 0.55f,
-            dimAmount = 0.30f,
-        )
-        // AFTER presentGlass owns the dialog: restore the previous preset on
-        // EVERY close path the editor does not own (back, the ✕, tap-outside).
-        // Save/Delete mark [settled], so this only ever undoes a preview.
-        dialog.setOnCancelListener { restore() }
-        dialog.setOnDismissListener { restore() }
     }
 
     /** A preview-apply stalled the video (see [watchPreviewStall]). */
@@ -18072,18 +17942,20 @@ class PlayerActivity : ComponentActivity() {
             pokeTesting()
         },
         selectEnhance = { key ->
-            if (key == -1) {
-                showCustomEnhanceEditor(null)
-            } else {
-                testingEnhanceKeys.getOrNull(key)?.let { ekey ->
-                    if (CustomEnhancePreset.isCustomKey(ekey)) {
-                        if (ekey == enhancePresetKey) {
-                            showCustomEnhanceEditor(customEnhanceList.firstOrNull { it.key() == ekey })
+            when (key) {
+                -2 -> openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
+                -1 -> showCustomEnhanceEditor(null)
+                else -> {
+                    testingEnhanceKeys.getOrNull(key)?.let { ekey ->
+                        if (CustomEnhancePreset.isCustomKey(ekey)) {
+                            if (ekey == enhancePresetKey) {
+                                showCustomEnhanceEditor(customEnhanceList.firstOrNull { it.key() == ekey })
+                            } else {
+                                setEnhanceKey(ekey)
+                            }
                         } else {
-                            setEnhanceKey(ekey)
+                            setEnhancePreset(EnhancePreset.fromKey(ekey))
                         }
-                    } else {
-                        setEnhancePreset(EnhancePreset.fromKey(ekey))
                     }
                 }
             }
@@ -22154,6 +22026,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { enhanceStudioDialog?.dismiss() }
+        enhanceStudioDialog = null
         // Dub audio: free the engine only if it was ever created (it is lazy).
         if (dubEngineLazy.isInitialized()) runCatching { dubEngineLazy.value.release() }
         dubResumeJob?.cancel()

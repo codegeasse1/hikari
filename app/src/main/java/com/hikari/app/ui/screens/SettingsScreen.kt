@@ -8377,7 +8377,10 @@ private fun WebViewSafetyCard(app: HikariApp) {
                 IconButton(onClick = {
                     val next = popupBlock.filterNot { it == domain }
                     popupBlock = next
-                    scope.launch { app.store.setWebviewPopupBlock(next) }
+                    scope.launch {
+                        app.store.setWebviewPopupBlock(next)
+                        AdBlocker.notifyChanged()
+                    }
                 }) {
                     Icon(
                         Icons.Filled.Delete,
@@ -8404,7 +8407,10 @@ private fun WebViewSafetyCard(app: HikariApp) {
                     val next = (popupBlock + d).distinct()
                     popupBlock = next
                     newPopupDomain = ""
-                    scope.launch { app.store.setWebviewPopupBlock(next) }
+                    scope.launch {
+                        app.store.setWebviewPopupBlock(next)
+                        AdBlocker.notifyChanged()
+                    }
                 }
             }) { Text(tr("Block")) }
         }
@@ -8874,37 +8880,32 @@ private fun AdBlockingCard(app: HikariApp) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var enabled by remember { mutableStateOf(true) }
-    var lists by remember { mutableStateOf(listOf<AdBlocker.HostList>()) }
-    var blockList by remember { mutableStateOf(listOf<String>()) }
-    var whiteList by remember { mutableStateOf(listOf<String>()) }
+    val enabled by app.store.adEnabledFlow().collectAsState(initial = true)
+    val lists by app.store.adListsFlow().collectAsState(initial = emptyList())
+    val blockList by app.store.adBlockFlow().collectAsState(initial = emptyList())
+    val whiteList by app.store.adWhiteFlow().collectAsState(initial = emptyList())
     var updating by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var showAddListDialog by remember { mutableStateOf(false) }
     var newBlockDomain by remember { mutableStateOf("") }
     var newWhiteDomain by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        enabled = app.store.adEnabled()
-        lists = app.store.adLists()
-        blockList = app.store.adBlock()
-        whiteList = app.store.adWhite()
-    }
-
     SettingsSection(
         id = "privacy.ad-blocking",
         icon = Icons.Filled.Block,
-        title = tr("Ad Blocking"),
+        title = tr("Ad Blocking (uBlock Engine)"),
         summary = if (!enabled) tr("Off")
         else tr("On") + " · " + lists.size + " " + (if (lists.size == 1) tr("list") else tr("lists")),
     ) {
         SettingsToggle(
-            label = tr("Block ads & trackers"),
-            supporting = tr("In the browser tab, not the player"),
+            label = tr("Block ads, popups & trackers"),
+            supporting = tr("uBlock filter lists, cosmetic hiding & popup shield in WebView"),
             checked = enabled,
             onCheckedChange = {
-                enabled = it
-                scope.launch { app.store.setAdEnabled(it) }
+                scope.launch {
+                    app.store.setAdEnabled(it)
+                    AdBlocker.notifyChanged()
+                }
             },
         )
 
@@ -8914,7 +8915,7 @@ private fun AdBlockingCard(app: HikariApp) {
             Spacer(Modifier.height(10.dp))
 
             Text(
-                tr("Blocklists (ad hosts)"),
+                tr("uBlock & Hosts filter lists"),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -8932,10 +8933,12 @@ private fun AdBlockingCard(app: HikariApp) {
                             } else {
                                 lists.filterNot { it.url == preset.url } + preset
                             }
-                            lists = next
                             scope.launch(Dispatchers.IO) {
                                 runCatching { app.store.setAdLists(next) }
-                                runCatching { AdBlocker.download(preset.url, context) }
+                                if (!isAdded) {
+                                    runCatching { AdBlocker.download(preset.url, context) }
+                                }
+                                AdBlocker.notifyChanged()
                             }
                         },
                         shape = GlassShape,
@@ -8968,8 +8971,11 @@ private fun AdBlockingCard(app: HikariApp) {
                         )
                     }
                     IconButton(onClick = {
-                        lists = lists.filterNot { it.url == list.url }
-                        scope.launch { app.store.setAdLists(lists) }
+                        val next = lists.filterNot { it.url == list.url }
+                        scope.launch {
+                            app.store.setAdLists(next)
+                            AdBlocker.notifyChanged()
+                        }
                     }) {
                         Icon(
                             Icons.Filled.Delete,
@@ -9031,13 +9037,13 @@ private fun AdBlockingCard(app: HikariApp) {
             Spacer(Modifier.height(10.dp))
 
             Text(
-                tr("Manual blocklist"),
+                tr("Manual blacklist"),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                tr("Always block this domain"),
+                tr("Always block this domain (takes effect immediately)"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -9052,12 +9058,10 @@ private fun AdBlockingCard(app: HikariApp) {
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = {
-                    val d = AdBlocker.normalizeDomain(newBlockDomain)
-                    if (d.isNotBlank()) {
-                        val next = (blockList + d).distinct()
-                        blockList = next
-                        newBlockDomain = ""
-                        scope.launch { app.store.setAdBlock(next) }
+                    val raw = newBlockDomain
+                    newBlockDomain = ""
+                    scope.launch(Dispatchers.IO) {
+                        AdBlocker.addToBlacklist(app, raw)
                     }
                 }) { Text(tr("Add")) }
             }
@@ -9072,9 +9076,7 @@ private fun AdBlockingCard(app: HikariApp) {
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = {
-                        val next = blockList.filterNot { it == domain }
-                        blockList = next
-                        scope.launch { app.store.setAdBlock(next) }
+                        scope.launch(Dispatchers.IO) { AdBlocker.removeFromBlacklist(app, domain) }
                     }) {
                         Icon(
                             Icons.Filled.Delete,
@@ -9097,7 +9099,7 @@ private fun AdBlockingCard(app: HikariApp) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                tr("Whitelist a wrongly-blocked site"),
+                tr("Whitelist a blocked site or domain — unblocks immediately"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -9112,12 +9114,10 @@ private fun AdBlockingCard(app: HikariApp) {
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = {
-                    val d = AdBlocker.normalizeDomain(newWhiteDomain)
-                    if (d.isNotBlank()) {
-                        val next = (whiteList + d).distinct()
-                        whiteList = next
-                        newWhiteDomain = ""
-                        scope.launch { app.store.setAdWhite(next) }
+                    val raw = newWhiteDomain
+                    newWhiteDomain = ""
+                    scope.launch(Dispatchers.IO) {
+                        AdBlocker.addToWhitelist(app, raw)
                     }
                 }) { Text(tr("Add")) }
             }
@@ -9133,9 +9133,7 @@ private fun AdBlockingCard(app: HikariApp) {
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = {
-                        val next = whiteList.filterNot { it == domain }
-                        whiteList = next
-                        scope.launch { app.store.setAdWhite(next) }
+                        scope.launch(Dispatchers.IO) { AdBlocker.removeFromWhitelist(app, domain) }
                     }) {
                         Icon(
                             Icons.Filled.Delete,
@@ -9168,7 +9166,7 @@ private fun AdBlockingCard(app: HikariApp) {
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text(tr("Hosts file URL")) },
+                        label = { Text(tr("uBlock / EasyList / Hosts URL")) },
                         shape = GlassShape,
                         singleLine = true
                     )
@@ -9180,11 +9178,11 @@ private fun AdBlockingCard(app: HikariApp) {
                     if (name.isNotBlank() && u.startsWith("http")) {
                         val list = AdBlocker.HostList(name.trim(), u)
                         val next = lists.filterNot { it.url == u } + list
-                        lists = next
                         showAddListDialog = false
                         scope.launch(Dispatchers.IO) {
                             runCatching { app.store.setAdLists(next) }
                             runCatching { AdBlocker.download(u, context) }
+                            AdBlocker.notifyChanged()
                         }
                     } else {
                         showAddListDialog = false

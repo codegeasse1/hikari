@@ -580,7 +580,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                                     fontSize = 18.sp,
                                     modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 6.dp),
                                 )
-                                TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it })
+                                TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it }, onCloseSheet = close)
                             }
                         }
                     }
@@ -614,7 +614,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                                     fontSize = 18.sp,
                                     modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 6.dp),
                                 )
-                                TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it })
+                                TTabContent(t, s, act, subAppearance, onAppearance = { subAppearance = it }, onCloseSheet = close)
                             }
                         }
                     }
@@ -729,6 +729,7 @@ private fun TTabContent(
     act: TActions,
     appearance: Boolean,
     onAppearance: (Boolean) -> Unit,
+    onCloseSheet: () -> Unit,
 ) {
     when (t) {
         TTab.SOURCES -> TSourceList(s, act)
@@ -736,7 +737,7 @@ private fun TTabContent(
         TTab.AUDIO -> TAudioList(s, act)
         TTab.SUBTITLES -> TSubList(s, act, appearance, onAppearance = onAppearance)
         TTab.SPEED -> TSpeedList(s, act)
-        TTab.MORE -> TMoreList(s, act)
+        TTab.MORE -> TMoreList(s, act, onCloseSheet)
     }
 }
 
@@ -1188,7 +1189,7 @@ private fun TSpeedList(s: TState, act: TActions) {
 }
 
 @Composable
-private fun TMoreList(s: TState, act: TActions) {
+private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { TSection("PICTURE") }
         item {
@@ -1234,8 +1235,55 @@ private fun TMoreList(s: TState, act: TActions) {
         }
         if (s.enhance.isNotEmpty()) {
             item { TSection("VIDEO ENHANCE") }
+            item {
+                val ac = tAccent()
+                val activeLabel = s.enhance.firstOrNull { it.selected }?.label ?: "Natural"
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tSelBg())
+                        .border(1.dp, ac.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            onCloseSheet()
+                            act.selectEnhance(-2)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Tune, contentDescription = null, tint = ac, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("FX Studio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "Active: $activeLabel · Visual looks, compare & sliders",
+                            color = TMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(ac)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text("Open", color = tOnAccent(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             items(s.enhance.size, key = { "e${s.enhance[it].key}" }) { i ->
-                TRow(s.enhance[i], onClick = act.selectEnhance)
+                val opt = s.enhance[i]
+                TRow(opt) { k ->
+                    // Dismiss the More drawer whenever launching the FX Studio editor
+                    // so the sheet never bleeds through underneath.
+                    if (k == -1 || (opt.selected && opt.badge != null)) {
+                        onCloseSheet()
+                    }
+                    act.selectEnhance(k)
+                }
             }
         }
         item { TSection("PLAYBACK") }

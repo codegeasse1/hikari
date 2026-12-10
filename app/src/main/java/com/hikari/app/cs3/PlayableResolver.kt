@@ -4,6 +4,7 @@ import com.hikari.app.data.Logs
 import com.hikari.app.data.StreamSource
 import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
+import com.hikari.app.web.PrismMediaExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
@@ -182,7 +183,7 @@ object PlayableResolver {
         java.util.concurrent.ConcurrentHashMap<String, List<StreamSource>>()
 
     private val MEDIA_CAPTURE = Regex(
-        """(?i)(\.m3u8|\.mpd|master\.txt|\.mp4)(\?|#|$)"""
+        """(?i)(\.m3u8|\.mpd|master\.txt|\.mp4|\.m4v|\.webm|\.mkv|\.mov)(\?|#|$)"""
     )
 
     private val MEDIA_EXTENSIONS = listOf(
@@ -395,8 +396,9 @@ object PlayableResolver {
         }
     }
 
-    /** Last resort: run the page in a real WebView and capture the media
-     *  request its JS fires (Cloudflare/JS-only embeds). */
+    /** Last resort: run the page in a real WebView (with Prism's fetch/XHR/DOM
+     *  sniffer + uBlock ad-blocking) and capture the media request its JS
+     *  fires (Cloudflare/JS-only/extensionless embeds). */
     private suspend fun webViewFallback(s: StreamSource): List<StreamSource> {
         val found = runCatching {
             com.hikari.ext.HikariNet.resolveWithWebView(
@@ -406,18 +408,43 @@ object PlayableResolver {
                     Regex("""(?i)\.m3u8"""),
                     Regex("""(?i)\.mpd"""),
                     Regex("""(?i)master\.txt"""),
+                    Regex("""(?i)\.(mp4|m4v|webm|mkv|mov)(\?|#|$)"""),
+                    Regex("""(?i)videoplayback"""),
                 ),
                 timeoutMs = 25_000L,
             )
         }.getOrDefault(emptyList())
-        return found.map { hit ->
-            val isM3u8 = hit.url.contains(".m3u8", true) || hit.url.contains("master.txt", true)
+        val pageHost = runCatching { java.net.URI(s.url).host }.getOrNull()
+        val filtered = found
+            .distinctBy { it.url }
+            .filterNot { PrismMediaExtractor.isIgnoredMediaUrl(it.url) || PrismMediaExtractor.looksLikeAdMedia(it.url, pageHost) }
+        return filtered.mapNotNull { hit ->
+            val headers = LinkedHashMap<String, String>(hit.headers)
+            if (!headers.keys.any { it.equals("User-Agent", true) }) {
+                headers["User-Agent"] = Http.UA
+            }
+            if (!headers.keys.any { it.equals("Referer", true) }) {
+                headers["Referer"] = s.url
+            }
+            var isM3u8 = hit.url.contains(".m3u8", true) || hit.url.contains("master.txt", true)
+            var isMpd = hit.url.contains(".mpd", true)
+            var qLabel = PrismMediaExtractor.qualityFromUrl(hit.url)
+            if (!isM3u8 && !isMpd && PrismMediaExtractor.fileExtension(hit.url).isEmpty()) {
+                val probed = runCatching { PrismMediaExtractor.probeStreamSafe(hit.url, headers) }.getOrNull()
+                if (probed != null) {
+                    isM3u8 = probed.kind == PrismMediaExtractor.MediaKind.HLS
+                    isMpd = probed.kind == PrismMediaExtractor.MediaKind.DASH
+                    if (qLabel == null) qLabel = probed.quality
+                }
+            }
+            val baseName = s.name.ifBlank { "Hikari Auto" }
+            val fullName = if (qLabel != null && !baseName.contains(qLabel, true)) "$baseName $qLabel" else baseName
             StreamSource(
-                name = s.name.ifBlank { "Hikari Auto" },
+                name = fullName,
                 url = hit.url,
-                headers = hit.headers + mapOf("User-Agent" to Http.UA),
+                headers = headers,
                 isM3u8 = isM3u8,
-                isMpd = hit.url.contains(".mpd", true),
+                isMpd = isMpd,
                 provider = s.provider,
                 providerId = s.providerId,
                 providerName = s.providerName,

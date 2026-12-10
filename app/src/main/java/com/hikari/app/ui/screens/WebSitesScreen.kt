@@ -63,6 +63,7 @@ import androidx.navigation.NavHostController
 import com.hikari.app.data.Site
 import com.hikari.app.i18n.I18n
 import com.hikari.app.i18n.tr
+import com.hikari.app.net.AdBlocker
 import com.hikari.app.ui.components.GlassCard
 import com.hikari.app.ui.components.GlassDialog
 import com.hikari.app.ui.components.GlassSearchField
@@ -141,19 +142,38 @@ fun WebSitesScreen(nav: NavHostController) {
         val countSubtitle = if (sites.isEmpty()) tr("No sites yet")
         else I18n.t(if (sites.size == 1) "%s site" else "%s sites")
             .replace("%s", sites.size.toString())
+        fun openBrowser() {
+            runCatching {
+                context.startActivity(
+                    Intent(context, WebViewActivity::class.java).apply {
+                        putExtra("url", "https://www.google.com")
+                        putExtra("title", tr("Browser"))
+                    }
+                )
+            }
+        }
         if (premWeb) {
             PremiumSubPageHeader(
                 title = tr("Websites"),
                 onBack = { nav.popBackStack() },
                 subtitle = countSubtitle,
                 trailing = {
-                    PremiumIconPill(
-                        icon = Icons.Filled.Add,
-                        contentDescription = tr("Add website"),
-                        onClick = { showAdd = true },
-                        size = 40.dp,
-                        highlighted = true,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Public,
+                            contentDescription = tr("Open browser"),
+                            onClick = { openBrowser() },
+                            size = 40.dp,
+                            highlighted = false,
+                        )
+                        PremiumIconPill(
+                            icon = Icons.Filled.Add,
+                            contentDescription = tr("Add website"),
+                            onClick = { showAdd = true },
+                            size = 40.dp,
+                            highlighted = true,
+                        )
+                    }
                 },
             )
             GlassSearchField(
@@ -190,6 +210,13 @@ fun WebSitesScreen(nav: NavHostController) {
                         countSubtitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { openBrowser() }) {
+                    Icon(
+                        Icons.Filled.Public,
+                        contentDescription = tr("Open browser"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = { showAdd = true }) {
@@ -578,6 +605,29 @@ private fun SiteCaptureView(site: Site, onFinished: () -> Unit) {
                 settings.useWideViewPort = true
                 layoutParams = android.view.ViewGroup.LayoutParams(1080, 720)
                 webViewClient = object : android.webkit.WebViewClient() {
+                    private val cachedBlocked = runCatching {
+                        AdBlocker.currentEngineOrNull()?.blockedDomains
+                            ?: AdBlocker.cachedResolve(ctx)
+                    }.getOrDefault(emptySet())
+                    private val pageHost = runCatching { java.net.URI(site.url).host }.getOrNull()
+
+                    override fun shouldInterceptRequest(
+                        view: android.webkit.WebView?,
+                        request: android.webkit.WebResourceRequest,
+                    ): android.webkit.WebResourceResponse? {
+                        val h = request.url.host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+                        if (h.isNotEmpty() && !AdBlocker.isMediaLike(request)) {
+                            if (AdBlocker.matches(h, cachedBlocked) || AdBlocker.matchesPattern(request, pageHost)) {
+                                return android.webkit.WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    java.io.ByteArrayInputStream(ByteArray(0)),
+                                )
+                            }
+                        }
+                        return null
+                    }
+
                     override fun onPageFinished(view: android.webkit.WebView, url: String) {
                         scope.launch {
                             kotlinx.coroutines.delay(4500)

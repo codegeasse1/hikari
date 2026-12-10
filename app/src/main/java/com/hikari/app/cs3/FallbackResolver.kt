@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.utils.loadExtractor
 import com.hikari.app.data.StreamSource
 import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
+import com.hikari.app.web.PrismMediaExtractor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,6 +47,7 @@ object FallbackResolver {
         /** Headers the jar extractor attached to its own link (Referer,
          *  Origin, Cookie, …) — carried to the player untouched. */
         val headers: Map<String, String> = emptyMap(),
+        val isMpd: Boolean = false,
     )
 
     suspend fun resolve(pageUrl: String): List<StreamSource> {
@@ -103,8 +105,13 @@ object FallbackResolver {
         }
 
         // Some pages embed the stream directly (no iframes) — scan the video
-        // page itself too, and let the jar registry have a crack at it.
+        // page itself too (Prism deep extractor + regex), and let the jar registry try.
         if (raws.isEmpty()) {
+            val bundle = PrismMediaExtractor.extractFromHtml(html, pageUrl, pageUrl)
+            for (m in bundle.items) {
+                addPrismItem(m, pageUrl, raws)
+            }
+            if (bundle.subtitles.isNotEmpty()) subs += bundle.subtitles
             val text = getAndUnpack(html)
             scanForUrls(text, pageUrl, raws)
             if (raws.isNotEmpty()) {
@@ -153,6 +160,7 @@ object FallbackResolver {
             headers = headers,
             subtitles = subs.distinctBy { it.url },
             isM3u8 = r.isM3u8 || r.url.contains(".m3u8", true) || r.url.contains("master.txt", true),
+            isMpd = r.isMpd || r.url.contains(".mpd", true),
         )
     }
 
@@ -161,12 +169,21 @@ object FallbackResolver {
         pageUrl: String,
         raws: MutableMap<String, RawStream>,
         subs: MutableList<SubtitleSource>,
+        depth: Int = 0,
     ) {
         val html = runCatching { app.get(embedUrl, referer = pageUrl).text }.getOrNull()
         if (html.isNullOrBlank()) return
 
-        val text = getAndUnpack(html)
         val scanReferer = if (isLuluHost(embedUrl)) baseOf(embedUrl) + "/" else embedUrl
+        val bundle = PrismMediaExtractor.extractFromHtml(html, embedUrl, scanReferer)
+        for (m in bundle.items) {
+            addPrismItem(m, scanReferer, raws)
+        }
+        if (bundle.subtitles.isNotEmpty()) {
+            runCatching { subs += bundle.subtitles }
+        }
+
+        val text = getAndUnpack(html)
         scanForUrls(text, scanReferer, raws)
         runCatching { subs += scanSubtitles(text) }
 
@@ -185,18 +202,47 @@ object FallbackResolver {
                 loadExtractor(embedUrl, pageUrl, { }, { addRaw(it, pageUrl, raws) })
             }
         }
+
+        // Follow 1 level of nested player iframes if nothing landed yet.
+        if (raws.isEmpty() && depth == 0 && bundle.iframes.isNotEmpty()) {
+            for (nested in bundle.iframes.take(2)) {
+                if (nested != embedUrl) {
+                    runCatching {
+                        withTimeoutOrNull(6_000) {
+                            resolveEmbed(nested, embedUrl, raws, subs, depth + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun addPrismItem(
+        m: PrismMediaExtractor.MediaItem,
+        referer: String,
+        raws: MutableMap<String, RawStream>,
+    ) {
+        val u = cleanUrl(m.url) ?: return
+        val baseName = streamNameFor(u)
+        val qLabel = m.quality?.let { " $it" }.orEmpty()
+        val isHls = m.kind == PrismMediaExtractor.MediaKind.HLS || u.contains(".m3u8", true) || u.contains("master.txt", true)
+        val isDash = m.kind == PrismMediaExtractor.MediaKind.DASH || u.contains(".mpd", true)
+        raws.putIfAbsent(
+            u,
+            RawStream(
+                url = u,
+                referer = referer,
+                name = "$baseName$qLabel",
+                quality = PrismMediaExtractor.qualityHeight(m.quality).takeIf { it > 0 } ?: Qualities.Unknown.value,
+                isM3u8 = isHls,
+                headers = m.headers,
+                isMpd = isDash,
+            ),
+        )
     }
 
     private fun getAndUnpack(html: String): String {
-        var text = html.replace("\\/", "/")
-        text = runCatching {
-            Regex("\\\\u([0-9a-fA-F]{4})").replace(text) { m ->
-                runCatching { m.groupValues[1].toInt(16).toChar().toString() }.getOrDefault(m.value)
-            }
-        }.getOrDefault(text)
-        val unpacked = unpackPacked(text)
-        if (!unpacked.isNullOrEmpty()) return unpacked
-        return text
+        return PrismMediaExtractor.normalizeEscapedText(PrismMediaExtractor.unpackAllPacked(html))
     }
 
     private suspend fun scanForUrls(text: String, referer: String, raws: MutableMap<String, RawStream>) {
@@ -221,18 +267,26 @@ object FallbackResolver {
             .distinct()
             .take(8)
         for (u in candidates) {
-            // One slow host must not stall the whole embed resolve — each probe
-            // gets a short budget (3s) and the rest just gets skipped.
-            val bytes = runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(3_000) {
-                    Http.getBytes(u, mapOf("Range" to "bytes=0-511", "Referer" to referer, "User-Agent" to Http.UA))
+            val probed = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(3_500) {
+                    val origin = runCatching {
+                        val uri = java.net.URI(referer)
+                        "${uri.scheme}://${uri.authority}"
+                    }.getOrNull()
+                    val hdrs = buildMap {
+                        put("Referer", referer)
+                        if (!origin.isNullOrBlank()) put("Origin", origin)
+                        put("User-Agent", Http.UA)
+                    }
+                    PrismMediaExtractor.probeStreamSafe(u, hdrs)
                 }
             }.getOrNull() ?: continue
-            if (bytes.isEmpty()) continue
-            val head = String(bytes, 0, min(bytes.size, 512), Charsets.ISO_8859_1)
-            val isStream = head.startsWith("#EXTM3U") || head.contains("#EXT-X") ||
-                head.contains("<mpd", ignoreCase = true) || looksLikeMp4(bytes)
-            if (isStream) addRaw(u, referer, streamNameFor(u), raws)
+            if (probed.kind == PrismMediaExtractor.MediaKind.HLS ||
+                probed.kind == PrismMediaExtractor.MediaKind.DASH ||
+                probed.kind == PrismMediaExtractor.MediaKind.VIDEO
+            ) {
+                addPrismItem(probed, referer, raws)
+            }
         }
     }
 

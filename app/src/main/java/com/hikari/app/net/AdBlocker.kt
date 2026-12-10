@@ -1,13 +1,27 @@
 package com.hikari.app.net
 
 import android.content.Context
+import android.webkit.WebResourceRequest
+import com.hikari.app.HikariApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URI
 
 object AdBlocker {
 
     data class HostList(val name: String, val url: String)
 
     val PRESETS = listOf(
+        HostList("uBlock Origin Filters", "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
+        HostList("uBlock Annoyances", "https://ublockorigin.github.io/uAssets/filters/annoyances.txt"),
+        HostList("uBlock Badware", "https://ublockorigin.github.io/uAssets/filters/badware.txt"),
+        HostList("EasyList", "https://easylist.to/easylist/easylist.txt"),
+        HostList("AdGuard Base", "https://filters.adtidy.org/android/filters/2.txt"),
+        HostList("OISD Big", "https://big.oisd.nl/abp"),
         HostList("StevenBlack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
         HostList("AdAway", "https://adaway.org/hosts.txt"),
         HostList("yoyo.org", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"),
@@ -20,13 +34,32 @@ object AdBlocker {
         "taboola.com", "outbrain.com", "adnxs.com", "criteo.com", "criteo.net", "rubiconproject.com",
         "moatads.com", "quantserve.com", "scorecardresearch.com", "amazon-adsystem.com", "adform.net",
         "smartadserver.com", "openx.net", "pubmatic.com", "sovrn.com", "casalemedia.com", "lijit.com",
-        "adsafeprotected.com", "popads.net", "popunder.ru", "adsterra.com", "propellerads.com",
+        "adsafeprotected.com", "popads.net", "popcash.net", "popunder.net", "popunder.ru",
+        "adsterra.com", "propellerads.com", "propeller-tracking.com", "adcash.com", "hilltopads.net",
+        "clickadu.com", "monetag.com", "twinrdengine.com", "onclicka.com", "galaksion.com",
+        "richads.com", "evadav.com", "admaven.com", "pushance.com", "tsyndicate.com", "adtng.com",
+        "realsrv.com", "exosrv.com", "trafficstars.com", "bidgear.com", "a-ads.com",
+        "highperformanceformat.com", "profitablecpmrate.com", "topcreativeformat.com",
+        "effectivegatecpm.com", "acscdn.com", "alwingulla.com", "pubfuture.com",
+        "linkvertise.com", "ouo.io", "shrinkme.io", "shorte.st",
         "adroll.com", "media.net", "yieldmo.com", "adcolony.com", "inmobi.com", "admarvel.com",
         "flurry.com", "startappservice.com", "smartyads.com", "admob.com", "applovin.com",
         "vungle.com", "chartboost.com", "mopub.com", "supersonicads.com", "revcontent.com",
         "adpushup.com", "snigelweb.com", "adthrive.com", "ezoic.net", "mediavine.com",
-        "trafficjunky.net", "exoclick.com", "juicyads.com",
+        "trafficjunky.net", "exoclick.com", "juicyads.com", "mgid.com", "imasdk.googleapis.com",
+        "vast.com", "doubleverify.com", "yandexadexchange.net", "coinzilla.com", "bitmedia.io",
     )
+
+    private val _configVersion = MutableStateFlow(0L)
+    val configVersion: StateFlow<Long> = _configVersion.asStateFlow()
+
+    fun notifyChanged() {
+        synchronized(engineLock) {
+            cachedEngineKey = null
+            cachedEngine = null
+        }
+        _configVersion.value += 1L
+    }
 
     fun cacheDir(context: Context): File =
         File(context.filesDir, "adblock").apply { mkdirs() }
@@ -34,11 +67,21 @@ object AdBlocker {
     fun cacheFile(context: Context, url: String): File =
         File(cacheDir(context), url.hashCode().toLong().toString(16) + ".txt")
 
-    /** Parses a hosts file into a set of lowercase domains, ignoring comments,
-     *  blank lines, IPs and localhost entries. */
+    /** Parses a hosts OR EasyList/uBlock file into a set of lowercase domains
+     *  for summary counts and legacy callers. */
     fun parseHosts(text: String): Set<String> {
         val out = HashSet<String>()
-        for (line in text.lineSequence()) {
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) continue
+            if (line.contains("##") || line.contains("#@#") || line.contains("#?#") || line.startsWith("@@")) continue
+            if (line.startsWith("||")) {
+                val end = line.indexOfAny(charArrayOf('^', '$', '/', '*'), startIndex = 2)
+                val host = (if (end > 2) line.substring(2, end) else line.substring(2))
+                    .trim().trimEnd('.').lowercase()
+                if (isValidDomain(host)) out.add(host)
+                continue
+            }
             val clean = line.substringBefore('#').trim()
             if (clean.isEmpty()) continue
             val parts = clean.split(Regex("\\s+"))
@@ -47,12 +90,16 @@ object AdBlocker {
                 else -> parts[0]
             } ?: continue
             val h = host.trim().trimEnd('.').lowercase()
-            if (h.isEmpty() || h.length > 253 || !h.contains('.')) continue
-            if (h.startsWith("localhost") || h.endsWith(".local") || h.endsWith(".localdomain")) continue
-            if (h == "broadcasthost" || h == "ip6-localhost" || h == "ip6-loopback") continue
-            if (h.all { it.isLetterOrDigit() || it == '.' || it == '-' }) out.add(h)
+            if (isValidDomain(h)) out.add(h)
         }
         return out
+    }
+
+    private fun isValidDomain(h: String): Boolean {
+        if (h.isEmpty() || h.length > 253 || !h.contains('.')) return false
+        if (h.startsWith("localhost") || h.endsWith(".local") || h.endsWith(".localdomain")) return false
+        if (h == "broadcasthost" || h == "ip6-localhost" || h == "ip6-loopback") return false
+        return h.all { it.isLetterOrDigit() || it == '.' || it == '-' }
     }
 
     private fun isIp(s: String): Boolean = when (s) {
@@ -60,15 +107,20 @@ object AdBlocker {
         else -> s.startsWith("0.0.0.0 ") || s.startsWith("127.0.0.1 ") || s.startsWith("::ffff:")
     }
 
-    /** Downloads [url], caches the raw text and returns the parsed domains. */
-    suspend fun download(url: String, context: Context): Set<String> {
+    /** Downloads [url], caches the raw text and returns the parsed domains/rules count set. */
+    suspend fun download(url: String, context: Context): Set<String> = withContext(Dispatchers.IO) {
         val text = Http.fetchStringRobust(url).getOrDefault("")
-        if (text.isBlank()) return emptySet()
+        if (text.isBlank()) return@withContext emptySet()
         val domains = parseHosts(text)
-        if (domains.isNotEmpty()) {
-            runCatching { cacheFile(context, url).writeText(text) }
+        val hasAdblockRules = text.lineSequence().take(80).any {
+            val t = it.trim()
+            t.startsWith("||") || t.contains("##") || t.startsWith("!") || t.startsWith("[Adblock")
         }
-        return domains
+        if (domains.isNotEmpty() || hasAdblockRules) {
+            runCatching { cacheFile(context, url).writeText(text) }
+            notifyChanged()
+        }
+        domains
     }
 
     /** Reads the cached domains for [url] without touching the network. */
@@ -80,12 +132,13 @@ object AdBlocker {
 
     /** (re)downloads every configured list, returning the combined domain set.
      *  A single failing list is skipped, never fatal. */
-    suspend fun refreshAll(lists: List<HostList>, context: Context): Set<String> {
+    suspend fun refreshAll(lists: List<HostList>, context: Context): Set<String> = withContext(Dispatchers.IO) {
         val all = HashSet<String>()
         for (l in lists) {
             runCatching { download(l.url, context) }.getOrDefault(emptySet()).let { all.addAll(it) }
         }
-        return all
+        notifyChanged()
+        all
     }
 
     fun resolve(
@@ -94,24 +147,13 @@ object AdBlocker {
         manualBlock: List<String>,
         manualWhite: List<String>,
     ): Pair<Set<String>, Set<String>> {
-        val blocked = HashSet<String>()
-        for (l in lists) blocked.addAll(loadCached(l.url, context))
-        blocked.addAll(BUILTIN)
-        for (d in manualBlock) {
-            val c = d.trim().trimEnd('.').lowercase()
-            if (c.isNotBlank()) blocked.add(c)
-        }
-        val white = manualWhite
-            .map { it.trim().trimEnd('.').lowercase() }
-            .filter { it.isNotBlank() }
-            .toSet()
-        for (d in white) blocked.remove(d)
-        return blocked to white
+        val engine = getEngine(context, lists, manualBlock, manualWhite, enabled = true)
+        return engine.blockedDomains to engine.whitelistDomains
     }
 
-    /** True if [host] equals a blocked domain or is a subdomain of one. */
+    /** True if [host] equals a domain in [domains] or is a subdomain of one. */
     fun matches(host: String, domains: Set<String>): Boolean {
-        if (domains.isEmpty()) return false
+        if (domains.isEmpty() || host.isBlank()) return false
         var h = host.trim().trimEnd('.').lowercase()
         if (domains.contains(h)) return true
         while (true) {
@@ -124,15 +166,33 @@ object AdBlocker {
     }
 
     /** Blocked set built purely from the on-disk cache + built-ins — no store,
-     *  no network, no suspension. For WebViews that can't suspend (e.g. the
-     *  hidden Cloudflare solver): covers whatever lists the user configured,
-     *  since downloading a list caches it under filesDir/adblock/. */
+     *  no network, no suspension. */
     fun cachedResolve(context: Context): Set<String> {
         val blocked = HashSet<String>()
         val dir = cacheDir(context)
         dir.listFiles()?.forEach { f ->
             if (f.name.endsWith(".txt")) {
-                runCatching { blocked.addAll(parseHosts(f.readText())) }
+                runCatching {
+                    f.bufferedReader().useLines { lines ->
+                        lines.forEach { raw ->
+                            val line = raw.trim()
+                            if (line.startsWith("||")) {
+                                val end = line.indexOfAny(charArrayOf('^', '$', '/', '*'), startIndex = 2)
+                                val h = (if (end > 2) line.substring(2, end) else line.substring(2))
+                                    .trim().trimEnd('.').lowercase()
+                                if (isValidDomain(h)) blocked.add(h)
+                            } else if (line.isNotEmpty() && !line.startsWith("!") && !line.startsWith("[") &&
+                                !line.contains("##") && !line.startsWith("@@")
+                            ) {
+                                val clean = line.substringBefore('#').trim()
+                                val parts = clean.split(Regex("\\s+"))
+                                val host = if (isIp(parts[0])) parts.getOrNull(1) else parts.firstOrNull()
+                                val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+                                if (isValidDomain(h)) blocked.add(h)
+                            }
+                        }
+                    }
+                }
             }
         }
         blocked.addAll(BUILTIN)
@@ -142,22 +202,160 @@ object AdBlocker {
     /** True when a request looks like actual media (never ad-block these —
      *  blocklists routinely contain tube-site CDN domains that serve the
      *  real video). */
-    fun isMediaLike(request: android.webkit.WebResourceRequest): Boolean {        val h = request.requestHeaders
-        if (h?.containsKey("Range") == true) return true
-        val accept = h?.get("Accept")?.lowercase().orEmpty()
-        if (accept.contains("video/") || accept.contains("application/octet-stream")) return true
+    fun isMediaLike(request: WebResourceRequest): Boolean {
+        val h = request.requestHeaders
+        if (h?.containsKey("Range") == true || h?.containsKey("range") == true) return true
+        val accept = (h?.get("Accept") ?: h?.get("accept"))?.lowercase().orEmpty()
+        if (accept.contains("video/") || accept.contains("audio/") ||
+            accept.contains("application/vnd.apple.mpegurl") ||
+            accept.contains("application/dash+xml") ||
+            accept.contains("application/octet-stream")
+        ) return true
         val u = request.url.toString().lowercase()
-        return u.contains(".mp4") || u.contains(".m3u8") || u.contains(".mpd") ||
-            u.contains(".ts?") || u.contains("videoplayback") || u.contains("/videos/") ||
+        val path = u.substringBefore('?').substringBefore('#')
+        return path.endsWith(".mp4") || path.endsWith(".m3u8") || path.endsWith(".mpd") ||
+            path.endsWith(".webm") || path.endsWith(".mkv") || path.endsWith(".mov") ||
+            path.endsWith(".m4v") || path.endsWith(".ts") || path.endsWith(".m4s") ||
+            u.contains("videoplayback") || u.contains("/videos/") ||
             u.contains("/media/") || u.contains("phncdn") || u.contains("streamable")
     }
 
-    fun normalizeDomain(raw: String): String =
-        raw.trim()
+    fun normalizeDomain(raw: String): String {
+        var s = raw.trim()
             .removePrefix("http://").removePrefix("https://")
+            .removePrefix("//")
             .substringBefore('/').substringBefore('?')
-            .substringBefore('#').trim().trimEnd('.').lowercase()
+            .substringBefore('#').substringBefore(':')
+            .trim().trimEnd('.').lowercase()
+        if (s.startsWith("*.")) s = s.removePrefix("*.")
+        if (s.startsWith("www.") && s.count { it == '.' } >= 2) {
+            // Keep bare domain normalization consistent only when user enters bare URL?
+            // Leave www intact unless stripped by host matching so exact subdomains still work.
+        }
+        return s
+    }
 
+    /** Normalizes a domain or URL entry cleanly for whitelist/blacklist matching. */
+    private fun normEntry(raw: String): String = normalizeDomain(raw)
+
+    // ---- Instant Whitelist / Blacklist Mutations (Shared across Settings + WebView) ----
+
+    suspend fun addToWhitelist(app: HikariApp, raw: String): String? {
+        val d = normEntry(raw)
+        if (d.isBlank()) return null
+        val curWhite = runCatching { app.store.adWhite() }.getOrDefault(emptyList())
+        val nextWhite = (curWhite.filterNot { normEntry(it) == d } + d).distinct()
+        app.store.setAdWhite(nextWhite)
+
+        // Mutual exclusivity: remove from manual blocklist and popup blocklist immediately.
+        val curBlock = runCatching { app.store.adBlock() }.getOrDefault(emptyList())
+        val nextBlock = curBlock.filterNot { normEntry(it) == d }
+        if (nextBlock.size != curBlock.size) app.store.setAdBlock(nextBlock)
+
+        val curPopupBlock = runCatching { app.store.webviewPopupBlock() }.getOrDefault(emptyList())
+        val nextPopupBlock = curPopupBlock.filterNot { normEntry(it) == d }
+        if (nextPopupBlock.size != curPopupBlock.size) app.store.setWebviewPopupBlock(nextPopupBlock)
+
+        // Allow redirects to a whitelisted host immediately.
+        val curRedir = runCatching { app.store.webviewRedirectAllow() }.getOrDefault(emptyList())
+        if (curRedir.none { normEntry(it) == d }) {
+            app.store.setWebviewRedirectAllow((curRedir + d).distinct())
+        }
+
+        notifyChanged()
+        rebuildCachedEngine(app)
+        return d
+    }
+
+    private suspend fun rebuildCachedEngine(app: HikariApp) {
+        val enabled = runCatching { app.store.adEnabled() }.getOrDefault(true)
+        val lists = runCatching { app.store.adLists() }.getOrDefault(emptyList())
+        val block = runCatching { app.store.adBlock() }.getOrDefault(emptyList())
+        val white = runCatching { app.store.adWhite() }.getOrDefault(emptyList())
+        getEngine(app, lists, block, white, enabled)
+    }
+
+    suspend fun removeFromWhitelist(app: HikariApp, raw: String): Boolean {
+        val d = normEntry(raw)
+        if (d.isBlank()) return false
+        val curWhite = runCatching { app.store.adWhite() }.getOrDefault(emptyList())
+        val nextWhite = curWhite.filterNot { normEntry(it) == d }
+        if (nextWhite.size == curWhite.size) return false
+        app.store.setAdWhite(nextWhite)
+        notifyChanged()
+        rebuildCachedEngine(app)
+        return true
+    }
+
+    suspend fun addToBlacklist(app: HikariApp, raw: String): String? {
+        val d = normEntry(raw)
+        if (d.isBlank()) return null
+        val curBlock = runCatching { app.store.adBlock() }.getOrDefault(emptyList())
+        val nextBlock = (curBlock.filterNot { normEntry(it) == d } + d).distinct()
+        app.store.setAdBlock(nextBlock)
+
+        val curPopupBlock = runCatching { app.store.webviewPopupBlock() }.getOrDefault(emptyList())
+        if (curPopupBlock.none { normEntry(it) == d }) {
+            app.store.setWebviewPopupBlock((curPopupBlock + d).distinct())
+        }
+
+        // Mutual exclusivity: remove from whitelist, popup-allow, redirect-allow immediately.
+        val curWhite = runCatching { app.store.adWhite() }.getOrDefault(emptyList())
+        val nextWhite = curWhite.filterNot { normEntry(it) == d }
+        if (nextWhite.size != curWhite.size) app.store.setAdWhite(nextWhite)
+
+        val curPopupAllow = runCatching { app.store.webviewPopupAllow() }.getOrDefault(emptyList())
+        val nextPopupAllow = curPopupAllow.filterNot { normEntry(it) == d }
+        if (nextPopupAllow.size != curPopupAllow.size) app.store.setWebviewPopupAllow(nextPopupAllow)
+
+        val curRedir = runCatching { app.store.webviewRedirectAllow() }.getOrDefault(emptyList())
+        val nextRedir = curRedir.filterNot { normEntry(it) == d }
+        if (nextRedir.size != curRedir.size) app.store.setWebviewRedirectAllow(nextRedir)
+
+        notifyChanged()
+        rebuildCachedEngine(app)
+        return d
+    }
+
+    suspend fun removeFromBlacklist(app: HikariApp, raw: String): Boolean {
+        val d = normEntry(raw)
+        if (d.isBlank()) return false
+        var changed = false
+        val curBlock = runCatching { app.store.adBlock() }.getOrDefault(emptyList())
+        val nextBlock = curBlock.filterNot { normEntry(it) == d }
+        if (nextBlock.size != curBlock.size) {
+            app.store.setAdBlock(nextBlock)
+            changed = true
+        }
+        val curPopupBlock = runCatching { app.store.webviewPopupBlock() }.getOrDefault(emptyList())
+        val nextPopupBlock = curPopupBlock.filterNot { normEntry(it) == d }
+        if (nextPopupBlock.size != curPopupBlock.size) {
+            app.store.setWebviewPopupBlock(nextPopupBlock)
+            changed = true
+        }
+        if (changed) {
+            notifyChanged()
+            rebuildCachedEngine(app)
+        }
+        return changed
+    }
+
+    /** Toggles [host] in whitelist. Returns true if [host] is now whitelisted. */
+    suspend fun toggleSiteWhitelist(app: HikariApp, host: String): Boolean {
+        val d = normEntry(host)
+        if (d.isBlank()) return false
+        val curWhite = runCatching { app.store.adWhite() }.getOrDefault(emptyList())
+        val already = curWhite.any { normEntry(it) == d }
+        return if (already) {
+            removeFromWhitelist(app, d)
+            false
+        } else {
+            addToWhitelist(app, d)
+            true
+        }
+    }
+
+    // ---- EasyList / uBlock Origin Rule Engine ----
 
     data class PatternRule(
         val raw: String,
@@ -170,9 +368,196 @@ object AdBlocker {
         /** null = any resource kind. */
         val types: Set<String>?,
         val matchCase: Boolean,
+        val isPopup: Boolean = false,
+        val isDocument: Boolean = false,
+        val isImportant: Boolean = false,
+        val anchorHost: String? = null,
+        val literalHint: String? = null,
     )
 
     data class DomainOpt(val domain: String, val negated: Boolean)
+
+    enum class Action { ALLOW, BLOCK }
+
+    data class Decision(
+        val action: Action,
+        val reason: String = "",
+        val rule: String? = null,
+    )
+
+    data class Engine(
+        val enabled: Boolean,
+        val blockedDomains: Set<String>,
+        val whitelistDomains: Set<String>,
+        val docWhitelistDomains: Set<String>,
+        val manualBlocked: Set<String>,
+        val manualWhitelisted: Set<String>,
+        val hostBlockedRules: Map<String, List<PatternRule>>,
+        val hostExceptionRules: Map<String, List<PatternRule>>,
+        val generalBlockedRules: List<PatternRule>,
+        val generalExceptionRules: List<PatternRule>,
+        val popupBlockedRules: List<PatternRule>,
+        val importantBlockedRules: List<PatternRule>,
+        val genericCosmetics: List<String>,
+        val domainCosmetics: Map<String, List<String>>,
+        val domainCosmeticExceptions: Map<String, Set<String>>,
+        val totalRulesCount: Int,
+    ) {
+        fun isSiteWhitelisted(pageHost: String?): Boolean {
+            if (pageHost.isNullOrBlank()) return false
+            if (matches(pageHost, manualWhitelisted)) return true
+            if (matches(pageHost, whitelistDomains)) return true
+            if (matches(pageHost, docWhitelistDomains)) return true
+            return false
+        }
+
+        fun isHostWhitelisted(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            return matches(host, manualWhitelisted) || matches(host, whitelistDomains)
+        }
+
+        fun isHostBlacklisted(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            if (isHostWhitelisted(host)) return false
+            return matches(host, manualBlocked) || matches(host, blockedDomains)
+        }
+
+        fun evaluate(
+            url: String,
+            reqHost: String,
+            pageHost: String?,
+            type: String,
+            isMainFrame: Boolean,
+            isPopup: Boolean,
+            isMedia: Boolean,
+        ): Decision {
+            if (!enabled) return Decision(Action.ALLOW, "disabled")
+
+            // 1. Whitelist wins first (both whole-site and target-host).
+            if (isSiteWhitelisted(pageHost)) {
+                return Decision(Action.ALLOW, "site-whitelisted")
+            }
+            if (reqHost.isNotBlank() && isHostWhitelisted(reqHost)) {
+                return Decision(Action.ALLOW, "host-whitelisted")
+            }
+
+            // 2. Explicit user blacklist (blocks everywhere, unless whitelisted above).
+            if (reqHost.isNotBlank() && matches(reqHost, manualBlocked)) {
+                return Decision(Action.BLOCK, "manual-blacklist", reqHost)
+            }
+
+            // 3. $important filter rules override filter-list exceptions.
+            for (rule in importantBlockedRules) {
+                if (ruleMatches(rule, url, reqHost, pageHost, type)) {
+                    if (!isMedia || rule.isPopup) {
+                        return Decision(Action.BLOCK, "important-rule", rule.raw)
+                    }
+                }
+            }
+
+            // 4. Filter-list @@ exception rules.
+            if (reqHost.isNotBlank()) {
+                var h = reqHost.trim().trimEnd('.').lowercase()
+                while (h.isNotEmpty()) {
+                    val rules = hostExceptionRules[h]
+                    if (rules != null) {
+                        for (r in rules) {
+                            if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                                return Decision(Action.ALLOW, "exception-rule", r.raw)
+                            }
+                        }
+                    }
+                    val dot = h.indexOf('.')
+                    if (dot < 0) break
+                    h = h.substring(dot + 1)
+                }
+            }
+            for (r in generalExceptionRules) {
+                if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                    return Decision(Action.ALLOW, "exception-rule", r.raw)
+                }
+            }
+
+            // 5. Popup-specific rules ($popup).
+            if (isPopup) {
+                for (r in popupBlockedRules) {
+                    if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                        return Decision(Action.BLOCK, "popup-rule", r.raw)
+                    }
+                }
+            }
+
+            // Never break actual video/audio streams from generic hostlists.
+            if (isMedia && !isPopup && !isMainFrame) {
+                return Decision(Action.ALLOW, "media-protected")
+            }
+
+            // 6. Fast domain hashset check.
+            if (reqHost.isNotBlank() && matches(reqHost, blockedDomains)) {
+                return Decision(Action.BLOCK, "blocked-domain", reqHost)
+            }
+
+            // 7. Host-indexed uBlock/EasyList rules.
+            if (reqHost.isNotBlank()) {
+                var h = reqHost.trim().trimEnd('.').lowercase()
+                while (h.isNotEmpty()) {
+                    val rules = hostBlockedRules[h]
+                    if (rules != null) {
+                        for (r in rules) {
+                            if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                                return Decision(Action.BLOCK, "host-rule", r.raw)
+                            }
+                        }
+                    }
+                    val dot = h.indexOf('.')
+                    if (dot < 0) break
+                    h = h.substring(dot + 1)
+                }
+            }
+
+            // 8. General unanchored pattern rules (literal-hint prefiltered).
+            for (r in generalBlockedRules) {
+                if (ruleMatches(r, url, reqHost, pageHost, type)) {
+                    return Decision(Action.BLOCK, "pattern-rule", r.raw)
+                }
+            }
+
+            return Decision(Action.ALLOW)
+        }
+
+        fun cosmeticSelectorsFor(pageHost: String?): List<String> {
+            if (!enabled || isSiteWhitelisted(pageHost)) return emptyList()
+            val host = pageHost?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+            val excluded = HashSet<String>()
+            val out = LinkedHashSet<String>()
+            if (host.isNotEmpty()) {
+                var h = host
+                while (h.isNotEmpty()) {
+                    domainCosmeticExceptions[h]?.let { excluded.addAll(it) }
+                    val dot = h.indexOf('.')
+                    if (dot < 0) break
+                    h = h.substring(dot + 1)
+                }
+                h = host
+                while (h.isNotEmpty()) {
+                    domainCosmetics[h]?.forEach { sel ->
+                        if (sel !in excluded && !sel.contains("video", ignoreCase = true)) {
+                            out.add(sel)
+                        }
+                    }
+                    val dot = h.indexOf('.')
+                    if (dot < 0) break
+                    h = h.substring(dot + 1)
+                }
+            }
+            for (sel in genericCosmetics) {
+                if (sel !in excluded && !sel.contains("video", ignoreCase = true)) {
+                    out.add(sel)
+                }
+            }
+            return out.toList()
+        }
+    }
 
     /** Curated built-ins: the ad networks video/streaming sites actually use
      *  (popunders, redirect gates, in-page widgets), as URL patterns so
@@ -183,17 +568,26 @@ object AdBlocker {
         "||adsterra.com^", "||propellerads.com^", "||propeller-tracking.com^",
         "||adcash.com^", "||exoclick.com^", "||trafficjunky.net^",
         "||juicyads.com^", "||adxpansion.com^", "||hilltopads.net^",
-        "||clickadu.com^", "||mgid.com^", "||revcontent.com^",
+        "||clickadu.com^", "||monetag.com^", "||twinrdengine.com^",
+        "||onclicka.com^", "||galaksion.com^", "||richads.com^",
+        "||evadav.com^", "||admaven.com^", "||pushance.com^",
+        "||tsyndicate.com^", "||adtng.com^", "||realsrv.com^",
+        "||exosrv.com^", "||trafficstars.com^", "||bidgear.com^",
+        "||highperformanceformat.com^", "||profitablecpmrate.com^",
+        "||topcreativeformat.com^", "||effectivegatecpm.com^",
+        "||acscdn.com^", "||alwingulla.com^",
+        "||mgid.com^", "||revcontent.com^",
         "||outbrain.com^", "||taboola.com^", "||criteo.com^",
         "||adnxs.com^", "||rubiconproject.com^", "||pubmatic.com^",
         "||doubleclick.net^", "||googlesyndication.com^",
         "||googleadservices.com^", "||amazon-adsystem.com^",
         "||imasdk.googleapis.com^",
         "/popunder", "/pop-under", "/popup-ad", "/popad.", "/pop.js",
-        "/popunder.js", "/popup.js", "/popcash.js", "/pst.js",
+        "/popunder.js", "/popup.js", "/popcash.js", "/pst.js", "/pu.js",
+        "/popunder.php\$popup", "/popup.php\$popup",
         // Same-host ad scripts and redirect gates (hosts files never see these).
         "/ads/banner", "/ads/pop", "/advertising/", "/adserver/",
-        "/promo-redirect", "/redirect-ads", "/out.php?",
+        "/promo-redirect", "/redirect-ads", "/out.php?", "/adclick.",
         // Video-player ad injection.
         "||vast.com^", "/vast.xml", "/vmap", "imasdk",
         "/jwplayer-ads", "/video-ads/", "/preroll",
@@ -204,57 +598,347 @@ object AdBlocker {
         "@@||cloudflare.com^", "@@||challenges.cloudflare.com^",
     )
 
+    val BUILTIN_COSMETIC_SELECTORS = listOf(
+        "[id^=\"google_ads\"]", ".adsbygoogle", "ins.adsbygoogle",
+        "[class*=\"adsense\"]", "[class*=\"ad-banner\"]", "[id*=\"ad-banner\"]",
+        "div[data-ad]", "[class*=\"ad-placeholder\"]",
+        "iframe[src*=\"doubleclick\"]", "iframe[src*=\"googlesyndication\"]",
+        "iframe[src*=\"googleads\"]", "iframe[src*=\"advertising\"]",
+        "iframe[src*=\"adserver\"]", "iframe[src*=\"2mdn\"]",
+        "iframe[src*=\"popads\"]", "iframe[src*=\"popcash\"]",
+        "iframe[src*=\"propellerads\"]", "iframe[src*=\"adnxs\"]",
+        "iframe[src*=\"exoclick\"]", "iframe[src*=\"juicyads\"]",
+        "iframe[src*=\"trafficjunky\"]", "iframe[src*=\"adsterra\"]",
+        "iframe[src*=\"tsyndicate\"]", "iframe[src*=\"realsrv\"]",
+        "[class*=\"popunder\"]", "[id*=\"popunder\"]",
+        "[class*=\"overlay-ad\"]", "[id*=\"overlay-ad\"]",
+        "[class*=\"ad-overlay\"]", "[id*=\"ad-overlay\"]",
+        "[class*=\"ad_container\"]", "[id*=\"ad_container\"]",
+        "[class*=\"ad-slot\"]", "[id*=\"ad-slot\"]",
+        "[class*=\"ads-container\"]", "[id*=\"ads-container\"]",
+        "[class*=\"close-ad\"]", "[id*=\"close-ad\"]",
+        "[class*=\"closead\"]", "[id*=\"closead\"]",
+    )
+
     private val compiledPatterns: List<PatternRule> by lazy {
         BUILTIN_PATTERNS.mapNotNull { parsePattern(it) }
     }
 
-    private val optionsRe = Regex("^[a-z~\\-]+(=[^,]*)?(,[a-z~\\-]+(=[^,]*)?)*$")
+    private val engineLock = Any()
+    @Volatile
+    private var cachedEngineKey: String? = null
+    @Volatile
+    private var cachedEngine: Engine? = null
 
-    /** Parses one EasyList-subset rule, or null when it is not a network rule. */
+    private const val MAX_GENERAL_RULES = 4000
+    private const val MAX_GENERIC_COSMETICS = 1500
+    private const val MAX_HOST_RULES_TOTAL = 80_000
+
+    fun currentEngineOrNull(): Engine? = cachedEngine
+
+    fun getEngine(
+        context: Context,
+        lists: List<HostList>,
+        manualBlock: List<String>,
+        manualWhite: List<String>,
+        enabled: Boolean = true,
+    ): Engine {
+        val key = buildString {
+            append(enabled).append('|')
+            append(_configVersion.value).append('|')
+            lists.forEach { append(it.url).append(',') }
+            append('|')
+            manualBlock.forEach { append(it).append(',') }
+            append('|')
+            manualWhite.forEach { append(it).append(',') }
+        }
+        cachedEngine?.let { eng ->
+            if (cachedEngineKey == key) return eng
+        }
+        synchronized(engineLock) {
+            cachedEngine?.let { eng ->
+                if (cachedEngineKey == key) return eng
+            }
+            val built = buildEngine(context, lists, manualBlock, manualWhite, enabled)
+            cachedEngineKey = key
+            cachedEngine = built
+            return built
+        }
+    }
+
+    private fun buildEngine(
+        context: Context,
+        lists: List<HostList>,
+        manualBlock: List<String>,
+        manualWhite: List<String>,
+        enabled: Boolean,
+    ): Engine {
+        val manualWhiteSet = manualWhite.map { normEntry(it) }.filter { it.isNotBlank() }.toSet()
+        val manualBlockSet = manualBlock.map { normEntry(it) }.filter { it.isNotBlank() && it !in manualWhiteSet }.toSet()
+
+        val blockedDomains = HashSet<String>(BUILTIN.size + manualBlockSet.size + 4096)
+        blockedDomains.addAll(BUILTIN)
+        blockedDomains.addAll(manualBlockSet)
+
+        val whitelistDomains = HashSet<String>(manualWhiteSet.size + 64)
+        whitelistDomains.addAll(manualWhiteSet)
+        val docWhitelistDomains = HashSet<String>(manualWhiteSet.size + 32)
+        docWhitelistDomains.addAll(manualWhiteSet)
+
+        val hostBlockedRules = HashMap<String, MutableList<PatternRule>>()
+        val hostExceptionRules = HashMap<String, MutableList<PatternRule>>()
+        val generalBlockedRules = ArrayList<PatternRule>()
+        val generalExceptionRules = ArrayList<PatternRule>()
+        val popupBlockedRules = ArrayList<PatternRule>()
+        val importantBlockedRules = ArrayList<PatternRule>()
+
+        val genericCosmetics = LinkedHashSet<String>(BUILTIN_COSMETIC_SELECTORS)
+        val domainCosmetics = HashMap<String, MutableList<String>>()
+        val domainCosmeticExceptions = HashMap<String, MutableSet<String>>()
+
+        var hostRulesCount = 0
+        var totalRulesCount = BUILTIN.size + BUILTIN_PATTERNS.size + BUILTIN_COSMETIC_SELECTORS.size
+
+        fun addNetworkRule(rule: PatternRule) {
+            totalRulesCount++
+            if (rule.isException) {
+                if (rule.isDocument && rule.anchorHost != null && isPureHostRule(rule.raw, exception = true)) {
+                    docWhitelistDomains.add(rule.anchorHost)
+                    whitelistDomains.add(rule.anchorHost)
+                    return
+                }
+                if (rule.anchorHost != null) {
+                    hostExceptionRules.getOrPut(rule.anchorHost) { ArrayList(2) }.add(rule)
+                } else if (generalExceptionRules.size < 1000) {
+                    generalExceptionRules.add(rule)
+                }
+                return
+            }
+            if (rule.isImportant) {
+                if (importantBlockedRules.size < 1000) importantBlockedRules.add(rule)
+            }
+            if (rule.isPopup) {
+                if (popupBlockedRules.size < 2000) popupBlockedRules.add(rule)
+            }
+            if (rule.anchorHost != null) {
+                if (hostRulesCount < MAX_HOST_RULES_TOTAL) {
+                    hostBlockedRules.getOrPut(rule.anchorHost) { ArrayList(2) }.add(rule)
+                    hostRulesCount++
+                }
+            } else if (generalBlockedRules.size < MAX_GENERAL_RULES) {
+                generalBlockedRules.add(rule)
+            }
+        }
+
+        for (raw in BUILTIN_PATTERNS) {
+            val rule = parsePattern(raw) ?: continue
+            if (rule.isException && rule.anchorHost != null && isPureHostRule(raw, exception = true)) {
+                whitelistDomains.add(rule.anchorHost)
+            } else {
+                addNetworkRule(rule)
+            }
+        }
+
+        if (enabled) {
+            for (list in lists) {
+                val file = cacheFile(context, list.url)
+                if (!file.exists()) continue
+                runCatching {
+                    file.bufferedReader().useLines { lines ->
+                        lines.forEach { rawLine ->
+                            val line = rawLine.trim()
+                            if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) return@forEach
+
+                            // Cosmetic rules: ##, #@#, domain##, domain#@#
+                            val hashExc = line.indexOf("#@#")
+                            val hashHide = if (hashExc < 0) line.indexOf("##") else -1
+                            if (hashExc >= 0 || hashHide >= 0) {
+                                // Skip uBlock procedural/scriptlet/HTML rules (#?#, ##+js, ##^, :has-text, etc.)
+                                if (line.contains("#?#") || line.contains("#$#") ||
+                                    line.contains("##+js") || line.contains("##^") ||
+                                    line.contains(":has-text(") || line.contains(":xpath(") ||
+                                    line.contains(":matches-css(") || line.contains(":upward(")
+                                ) return@forEach
+                                val sepIdx = if (hashExc >= 0) hashExc else hashHide
+                                val sepLen = if (hashExc >= 0) 3 else 2
+                                val domainsPart = line.substring(0, sepIdx).trim()
+                                val sel = line.substring(sepIdx + sepLen).trim()
+                                if (sel.isEmpty() || sel.length > 260) return@forEach
+                                // Validate basic CSS selector safety (must not break injected style/querySelectorAll)
+                                if (sel.contains("/*") || sel.contains("<") || sel.startsWith(">")) {
+                                    return@forEach
+                                }
+                                totalRulesCount++
+                                if (domainsPart.isEmpty()) {
+                                    if (hashExc < 0 && genericCosmetics.size < MAX_GENERIC_COSMETICS) {
+                                        genericCosmetics.add(sel)
+                                    }
+                                } else {
+                                    for (dRaw in domainsPart.split(',')) {
+                                        val d = dRaw.trim().lowercase()
+                                        if (d.isEmpty()) continue
+                                        if (d.startsWith("~")) {
+                                            val neg = normEntry(d.substring(1))
+                                            if (neg.isNotEmpty()) {
+                                                domainCosmeticExceptions.getOrPut(neg) { HashSet() }.add(sel)
+                                            }
+                                        } else {
+                                            val pos = normEntry(d)
+                                            if (pos.isNotEmpty()) {
+                                                if (hashExc >= 0) {
+                                                    domainCosmeticExceptions.getOrPut(pos) { HashSet() }.add(sel)
+                                                } else {
+                                                    domainCosmetics.getOrPut(pos) { ArrayList(2) }.add(sel)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                return@forEach
+                            }
+
+                            // Pure domain anchor shortcut: ||domain.com^ (no path, no options)
+                            if (line.startsWith("||") && !line.contains('$') && !line.contains('*') && !line.contains('/')) {
+                                val dom = line.substring(2).trimEnd('^', '|').trim().trimEnd('.').lowercase()
+                                if (isValidDomain(dom)) {
+                                    blockedDomains.add(dom)
+                                    totalRulesCount++
+                                    return@forEach
+                                }
+                            }
+                            if (line.startsWith("@@||") && !line.contains('*') && !line.contains('/')) {
+                                val after = line.substring(4)
+                                val optIdx = after.indexOf('$')
+                                val domPart = (if (optIdx >= 0) after.substring(0, optIdx) else after)
+                                    .trimEnd('^', '|').trim().trimEnd('.').lowercase()
+                                val opts = if (optIdx >= 0) after.substring(optIdx + 1).lowercase() else ""
+                                if (isValidDomain(domPart) && (opts.isEmpty() || opts == "document" || opts == "doc" || opts == "all")) {
+                                    whitelistDomains.add(domPart)
+                                    if (opts == "document" || opts == "doc" || opts == "all") {
+                                        docWhitelistDomains.add(domPart)
+                                    }
+                                    totalRulesCount++
+                                    return@forEach
+                                }
+                            }
+
+                            // Hosts-style entry: 0.0.0.0 domain or plain domain
+                            if (!line.startsWith("|") && !line.startsWith("/") && !line.startsWith("@@") &&
+                                !line.contains('$') && !line.contains('*') && !line.contains('^') && !line.contains('/')
+                            ) {
+                                val clean = line.substringBefore('#').trim()
+                                if (clean.isNotEmpty()) {
+                                    val parts = clean.split(Regex("\\s+"))
+                                    val host = if (isIp(parts[0])) parts.getOrNull(1) else parts.firstOrNull()
+                                    val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+                                    if (isValidDomain(h)) {
+                                        blockedDomains.add(h)
+                                        totalRulesCount++
+                                        return@forEach
+                                    }
+                                }
+                            }
+
+                            // General / anchored EasyList / uBlock network rule
+                            val rule = parsePattern(line)
+                            if (rule != null) {
+                                addNetworkRule(rule)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Manual whitelist ALWAYS wins over list blocks (user explicitly unblocked it).
+        for (w in manualWhiteSet) {
+            blockedDomains.remove(w)
+        }
+        // Manual blacklist ALWAYS wins over list whitelists (if user explicitly blacklisted it).
+        for (b in manualBlockSet) {
+            whitelistDomains.remove(b)
+            docWhitelistDomains.remove(b)
+        }
+
+        return Engine(
+            enabled = enabled,
+            blockedDomains = blockedDomains,
+            whitelistDomains = whitelistDomains,
+            docWhitelistDomains = docWhitelistDomains,
+            manualBlocked = manualBlockSet,
+            manualWhitelisted = manualWhiteSet,
+            hostBlockedRules = hostBlockedRules,
+            hostExceptionRules = hostExceptionRules,
+            generalBlockedRules = generalBlockedRules,
+            generalExceptionRules = generalExceptionRules,
+            popupBlockedRules = popupBlockedRules,
+            importantBlockedRules = importantBlockedRules,
+            genericCosmetics = genericCosmetics.toList(),
+            domainCosmetics = domainCosmetics,
+            domainCosmeticExceptions = domainCosmeticExceptions,
+            totalRulesCount = totalRulesCount,
+        )
+    }
+
+    private fun isPureHostRule(raw: String, exception: Boolean): Boolean {
+        val body = if (exception) raw.removePrefix("@@") else raw
+        if (!body.startsWith("||")) return false
+        val core = body.substringBefore('$').removePrefix("||").trimEnd('^', '|')
+        return !core.contains('/') && !core.contains('*') && isValidDomain(core.lowercase())
+    }
+
+    private val optionsRe = Regex("^[a-z0-9~\\-]+(=[^,]*)?(,[a-z0-9~\\-]+(=[^,]*)?)*$")
+
+    /** Parses one uBlock / EasyList network rule, or null when unsupported / non-network. */
     fun parsePattern(raw: String): PatternRule? {
         var s = raw.trim()
         if (s.isEmpty() || s.startsWith("!") || s.startsWith("[")) return null
-        if (s.contains("##") || s.contains("#@#") || s.contains("#?#")) return null
+        if (s.contains("##") || s.contains("#@#") || s.contains("#?#") || s.contains("#$#")) return null
         val isException = s.startsWith("@@")
         if (isException) s = s.substringAfter("@@")
         var thirdParty: Boolean? = null
         var domains: List<DomainOpt>? = null
         var types: Set<String>? = null
         var matchCase = false
+        var isPopup = false
+        var isDocument = false
+        var isImportant = false
         val optIdx = s.lastIndexOf('$')
         if (optIdx > 0) {
             val opts = s.substring(optIdx + 1)
-            // A `$` inside a real pattern (rare) is not options: options look
-            // like `name` or `name=value` lists, nothing else.
             if (optionsRe.matches(opts)) {
                 s = s.substring(0, optIdx)
                 for (o in opts.split(',')) {
-                    val name = o.substringBefore('=')
+                    val name = o.substringBefore('=').lowercase()
                     val value = o.substringAfter('=', "")
                     when (name) {
-                        "third-party" -> thirdParty = true
-                        "~third-party" -> thirdParty = false
+                        "third-party", "3p" -> thirdParty = true
+                        "~third-party", "1p", "~3p" -> thirdParty = false
                         "domain" -> domains = value.split('|')
                             .filter { it.isNotBlank() }
                             .map { DomainOpt(it.trimStart('~').lowercase(), it.startsWith("~")) }
                             .takeIf { it.isNotEmpty() }
                         "match-case" -> matchCase = true
+                        "popup", "popunder" -> isPopup = true
+                        "important" -> isImportant = true
+                        "badfilter" -> return null
+                        "document", "doc" -> isDocument = true
                         "script", "stylesheet", "image", "font", "media",
                         "xmlhttprequest", "subdocument", "other", "object",
                         "ping", "websocket" -> types = (types ?: emptySet()) + name
+                        "xhr" -> types = (types ?: emptySet()) + "xmlhttprequest"
+                        "frame" -> types = (types ?: emptySet()) + "subdocument"
+                        "css" -> types = (types ?: emptySet()) + "stylesheet"
                         "~script", "~stylesheet", "~image", "~font", "~media",
-                        "~xmlhttprequest", "~subdocument", "~other" -> {
-                            // Negated types are rare in practice; treat the
-                            // rule as untyped rather than misread it.
+                        "~xmlhttprequest", "~subdocument", "~other", "~xhr", "~frame" -> {
+                            // Keep rule broad rather than dropping it.
                         }
-                        "document", "elemhide", "generichide", "important",
-                        "redirect", "csp", "removeparam", "cookie" -> {
-                            // Page-level / cosmetic / header options: not
-                            // network-block semantics — ignore the option.
+                        "elemhide", "generichide", "specifichide", "ghide", "ehide",
+                        "redirect", "redirect-rule", "csp", "removeparam", "cookie",
+                        "all", "empty", "mp4", "noop" -> {
+                            // Supported semantics or benign modifiers.
                         }
                         else -> {
-                            // Unknown option: safest to keep the rule but
-                            // untyped would MISREAD it, so drop the rule.
                             if (name.isNotBlank()) return null
                         }
                     }
@@ -262,6 +946,29 @@ object AdBlocker {
             }
         }
         if (s.isEmpty()) return null
+
+        // Regex rule /.../
+        if (s.length > 2 && s.startsWith("/") && s.endsWith("/")) {
+            val regexBody = s.substring(1, s.length - 1)
+            val regex = runCatching {
+                Regex(regexBody, if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE))
+            }.getOrNull() ?: return null
+            return PatternRule(
+                raw = raw,
+                isException = isException,
+                regex = regex,
+                thirdParty = thirdParty,
+                domains = domains,
+                types = types,
+                matchCase = matchCase,
+                isPopup = isPopup,
+                isDocument = isDocument,
+                isImportant = isImportant,
+                anchorHost = null,
+                literalHint = extractLiteralHint(regexBody),
+            )
+        }
+
         val startAnchor = s.startsWith("|") && !s.startsWith("||")
         val domainAnchor = s.startsWith("||")
         var endAnchor = false
@@ -274,6 +981,12 @@ object AdBlocker {
             endAnchor = true
             core = core.dropLast(1)
         }
+        val anchorHost = if (domainAnchor) {
+            val end = core.indexOfAny(charArrayOf('^', '/', '*', '?', '|'))
+            val cand = (if (end >= 0) core.substring(0, end) else core).trim().trimEnd('.').lowercase()
+            if (isValidDomain(cand)) cand else null
+        } else null
+
         val body = buildString {
             for (c in core) {
                 when (c) {
@@ -291,14 +1004,43 @@ object AdBlocker {
         val regex = runCatching {
             Regex(pattern, if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE))
         }.getOrNull() ?: return null
-        return PatternRule(raw, isException, regex, thirdParty, domains, types, matchCase)
+
+        val literalHint = if (anchorHost == null) extractLiteralHint(core) else null
+        return PatternRule(
+            raw = raw,
+            isException = isException,
+            regex = regex,
+            thirdParty = thirdParty,
+            domains = domains,
+            types = types,
+            matchCase = matchCase,
+            isPopup = isPopup,
+            isDocument = isDocument,
+            isImportant = isImportant,
+            anchorHost = anchorHost,
+            literalHint = literalHint,
+        )
     }
 
-    /** The request's coarse kind, inferred from its URL and headers (the
-     *  WebView never tells us the type directly). Unknown → "other". */
-    fun requestType(request: android.webkit.WebResourceRequest): String {
+    private fun extractLiteralHint(core: String): String? {
+        var best = ""
+        val cur = StringBuilder()
+        for (c in core) {
+            if (c.isLetterOrDigit() || c == '.' || c == '-' || c == '_') {
+                cur.append(c)
+            } else {
+                if (cur.length > best.length) best = cur.toString()
+                cur.setLength(0)
+            }
+        }
+        if (cur.length > best.length) best = cur.toString()
+        return best.takeIf { it.length >= 4 }
+    }
+
+    /** The request's coarse kind, inferred from its URL and headers. Unknown -> "other". */
+    fun requestType(request: WebResourceRequest): String {
         val u = request.url.toString().lowercase()
-        val path = u.substringBefore('?')
+        val path = u.substringBefore('?').substringBefore('#')
         return when {
             path.endsWith(".js") || path.endsWith(".mjs") -> "script"
             path.endsWith(".css") -> "stylesheet"
@@ -310,7 +1052,8 @@ object AdBlocker {
             path.endsWith(".mp4") || path.endsWith(".m3u8") || path.endsWith(".mpd") ||
                 path.endsWith(".ts") || path.endsWith(".webm") || path.endsWith(".m4s") -> "media"
             else -> {
-                val accept = request.requestHeaders?.get("Accept")?.lowercase().orEmpty()
+                val accept = (request.requestHeaders?.get("Accept")
+                    ?: request.requestHeaders?.get("accept"))?.lowercase().orEmpty()
                 when {
                     accept.contains("javascript") || accept.contains("ecmascript") -> "script"
                     accept.contains("css") -> "stylesheet"
@@ -329,6 +1072,19 @@ object AdBlocker {
         val r = reqHost.lowercase()
         val p = pageHost.trim().trimEnd('.').lowercase()
         return r == p || r.endsWith(".$p") || p.endsWith(".$r")
+    }
+
+    private fun ruleMatches(
+        rule: PatternRule,
+        url: String,
+        reqHost: String,
+        pageHost: String?,
+        type: String,
+    ): Boolean {
+        rule.literalHint?.let { hint ->
+            if (!url.contains(hint, ignoreCase = !rule.matchCase)) return false
+        }
+        return ruleApplies(rule, url, reqHost, pageHost, type)
     }
 
     private fun ruleApplies(
@@ -360,7 +1116,7 @@ object AdBlocker {
 
     fun matchesPatternUrl(url: String, pageHost: String?, type: String = "other"): Boolean {
         val reqHost = runCatching {
-            java.net.URI(url).host
+            URI(url).host
         }.getOrNull()?.trim()?.trimEnd('.')?.lowercase().orEmpty()
         if (reqHost.isEmpty()) return false
         var blocked = false
@@ -373,6 +1129,6 @@ object AdBlocker {
     }
 
     /** Same as [matchesPatternUrl] for a live WebView request (type inferred). */
-    fun matchesPattern(request: android.webkit.WebResourceRequest, pageHost: String?): Boolean =
+    fun matchesPattern(request: WebResourceRequest, pageHost: String?): Boolean =
         matchesPatternUrl(request.url.toString(), pageHost, requestType(request))
 }
