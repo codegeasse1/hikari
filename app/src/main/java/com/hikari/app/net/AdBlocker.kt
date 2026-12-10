@@ -22,6 +22,7 @@ object AdBlocker {
         HostList("EasyList", "https://easylist.to/easylist/easylist.txt"),
         HostList("AdGuard Base", "https://filters.adtidy.org/android/filters/2.txt"),
         HostList("OISD Big", "https://big.oisd.nl/abp"),
+        HostList("HaGeZi Multi", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt"),
         HostList("StevenBlack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
         HostList("AdAway", "https://adaway.org/hosts.txt"),
         HostList("yoyo.org", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"),
@@ -66,6 +67,15 @@ object AdBlocker {
 
     fun cacheFile(context: Context, url: String): File =
         File(cacheDir(context), url.hashCode().toLong().toString(16) + ".txt")
+
+    /** Pseudo-list URL for hosts text the user pastes in Settings (Nova-style
+     *  import). Cached under this stable key like any downloaded list. */
+    const val PASTED_HOSTS_URL = "hikari://pasted-hosts"
+
+    fun writeCache(context: Context, url: String, text: String) {
+        runCatching { cacheFile(context, url).writeText(text) }
+        notifyChanged()
+    }
 
     /** Parses a hosts OR EasyList/uBlock file into a set of lowercase domains
      *  for summary counts and legacy callers. */
@@ -151,11 +161,15 @@ object AdBlocker {
         return engine.blockedDomains to engine.whitelistDomains
     }
 
-    /** True if [host] equals a domain in [domains] or is a subdomain of one. */
+    /** True if [host] equals a domain in [domains] or is a subdomain of one.
+     *  www-equivalence: a whitelist entry stored as www.abc.com must also
+     *  match the bare abc.com (and vice versa via label stripping), so site
+     *  whitelisting works whichever form the user typed. */
     fun matches(host: String, domains: Set<String>): Boolean {
         if (domains.isEmpty() || host.isBlank()) return false
         var h = host.trim().trimEnd('.').lowercase()
         if (domains.contains(h)) return true
+        if (domains.contains("www.$h")) return true
         while (true) {
             val dot = h.indexOf('.')
             if (dot < 0) return false
@@ -165,38 +179,15 @@ object AdBlocker {
         }
     }
 
-    /** Blocked set built purely from the on-disk cache + built-ins — no store,
-     *  no network, no suspension. */
+    /** Legacy blocked set for callers without an engine. Deliberately NOT
+     *  built by scanning every file in the cache dir: that blocked domains
+     *  from disabled/deleted lists forever and ignored the user whitelist
+     *  and the on/off switch. Callers that can evaluate a request should use
+     *  [Engine.evaluate] (all WebView paths now do); this only returns the
+     *  live engine's set, or built-ins when no engine exists yet. */
     fun cachedResolve(context: Context): Set<String> {
-        val blocked = HashSet<String>()
-        val dir = cacheDir(context)
-        dir.listFiles()?.forEach { f ->
-            if (f.name.endsWith(".txt")) {
-                runCatching {
-                    f.bufferedReader().useLines { lines ->
-                        lines.forEach { raw ->
-                            val line = raw.trim()
-                            if (line.startsWith("||")) {
-                                val end = line.indexOfAny(charArrayOf('^', '$', '/', '*'), startIndex = 2)
-                                val h = (if (end > 2) line.substring(2, end) else line.substring(2))
-                                    .trim().trimEnd('.').lowercase()
-                                if (isValidDomain(h)) blocked.add(h)
-                            } else if (line.isNotEmpty() && !line.startsWith("!") && !line.startsWith("[") &&
-                                !line.contains("##") && !line.startsWith("@@")
-                            ) {
-                                val clean = line.substringBefore('#').trim()
-                                val parts = clean.split(Regex("\\s+"))
-                                val host = if (isIp(parts[0])) parts.getOrNull(1) else parts.firstOrNull()
-                                val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
-                                if (isValidDomain(h)) blocked.add(h)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        blocked.addAll(BUILTIN)
-        return blocked
+        currentEngineOrNull()?.let { return it.blockedDomains }
+        return HashSet(BUILTIN)
     }
 
     /** True when a request looks like actual media (never ad-block these —
@@ -466,15 +457,26 @@ object AdBlocker {
         ): Decision {
             if (!enabled) return Decision(Action.ALLOW, "disabled")
 
-            // 1. Whitelist wins for the whitelisted site / target, UNLESS target is explicitly manual-blacklisted by the user.
-            if (reqHost.isNotBlank() && matches(reqHost, manualBlocked) && !matches(reqHost, manualWhitelisted)) {
-                return Decision(Action.BLOCK, "manual-blacklist", reqHost)
-            }
+            // 1. A whitelisted PAGE disables blocking on that page entirely
+            // (uBlock dynamic-whitelist semantics): whitelisting a site must
+            // unlock its player/video domains immediately, even if one of
+            // them was blacklisted or is in a hosts list.
             if (isSiteWhitelisted(pageHost)) {
                 return Decision(Action.ALLOW, "site-whitelisted")
             }
+            if (reqHost.isNotBlank() && matches(reqHost, manualBlocked) && !matches(reqHost, manualWhitelisted)) {
+                return Decision(Action.BLOCK, "manual-blacklist", reqHost)
+            }
             if (reqHost.isNotBlank() && isHostWhitelisted(reqHost)) {
                 return Decision(Action.ALLOW, "host-whitelisted")
+            }
+            // Same-site main-frame navigation (user taps abc.com -> abc/page1)
+            // is never blocked by list rules. Only a manual blacklist of the
+            // target (above) or the popup path may stop a navigation.
+            if (isMainFrame && type == "document" && !pageHost.isNullOrBlank() &&
+                reqHost.isNotBlank() && sameParty(reqHost, pageHost)
+            ) {
+                return Decision(Action.ALLOW, "same-site-navigation")
             }
 
             // 2. Filter-list @@ exception rules checked early for whitelisted/auth CDNs.
@@ -681,11 +683,11 @@ object AdBlocker {
     @Volatile
     private var cachedEngine: Engine? = null
 
-    private const val MAX_GENERAL_RULES = 5000
+    private const val MAX_GENERAL_RULES = 60_000
     private const val MAX_GENERAL_FALLBACK = 120
     private const val MAX_GENERIC_COSMETICS = 1200
-    private const val MAX_HOST_RULES_TOTAL = 80_000
-    private const val MAX_REGEX_RULES = 250
+    private const val MAX_HOST_RULES_TOTAL = 250_000
+    private const val MAX_REGEX_RULES = 1_000
 
     fun currentEngineOrNull(): Engine? = cachedEngine
 
@@ -769,6 +771,21 @@ object AdBlocker {
         var hostRulesCount = 0
         var totalRulesCount = BUILTIN.size + BUILTIN_PATTERNS.size + BUILTIN_COSMETIC_SELECTORS.size
 
+        // $badfilter support: a rule carrying ,badfilter/$badfilter disables
+        // the identical rule without that option (EasyList/uBO use this to
+        // retire generics). Targets are collected per-file before the file
+        // is processed, and any rule whose stripped form is a target is
+        // skipped instead of staying active forever.
+        val badfilterTargets = HashSet<String>()
+        fun stripBadfilter(raw: String): String {
+            var s = raw.trim().lowercase()
+            s = s.replace(",badfilter", "")
+            s = s.replace("badfilter,", "")
+            s = s.replace("$badfilter", "")
+            s = s.replace("badfilter", "")
+            return s.trim()
+        }
+
         fun addNetworkRule(rule: PatternRule) {
             totalRulesCount++
             if (rule.isException) {
@@ -779,7 +796,7 @@ object AdBlocker {
                 }
                 if (rule.anchorHost != null) {
                     hostExceptionRules.getOrPut(rule.anchorHost) { ArrayList(2) }.add(rule)
-                } else if (generalExceptionRules.size < 400) {
+                } else {
                     generalExceptionRules.add(rule)
                 }
                 return
@@ -821,10 +838,20 @@ object AdBlocker {
                 val file = cacheFile(context, list.url)
                 if (!file.exists()) continue
                 runCatching {
+                    file.bufferedReader().useLines { ls ->
+                        ls.forEach { l ->
+                            if (l.contains("badfilter")) {
+                                stripBadfilter(l).takeIf { it.isNotBlank() }?.let { badfilterTargets.add(it) }
+                            }
+                        }
+                    }
+                }
+                runCatching {
                     file.bufferedReader().useLines { lines ->
                         lines.forEach { rawLine ->
                             val line = rawLine.trim()
                             if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) return@forEach
+                            if (stripBadfilter(line) in badfilterTargets) return@forEach
 
                             // Cosmetic rules: ##, #@#, domain##, domain#@#
                             val hashExc = line.indexOf("#@#")
@@ -1187,7 +1214,7 @@ object AdBlocker {
         }
     }
 
-    private fun sameParty(reqHost: String, pageHost: String): Boolean {
+    fun sameParty(reqHost: String, pageHost: String): Boolean {
         val r = reqHost.lowercase()
         val p = pageHost.trim().trimEnd('.').lowercase()
         return r == p || r.endsWith(".$p") || p.endsWith(".$r")
@@ -1256,6 +1283,11 @@ object AdBlocker {
             URI(url).host
         }.getOrNull()?.trim()?.trimEnd('.')?.lowercase().orEmpty()
         if (reqHost.isEmpty()) return false
+        // User whitelist always wins here too (media discarding in Prism
+        // calls this); a whitelisted page/host is never "ad media".
+        currentEngineOrNull()?.let { eng ->
+            if (eng.enabled && (eng.isSiteWhitelisted(pageHost) || eng.isHostWhitelisted(reqHost))) return false
+        }
         var blocked = false
         for (rule in compiledPatterns) {
             if (!ruleMatches(rule, url, reqHost, pageHost, type)) continue

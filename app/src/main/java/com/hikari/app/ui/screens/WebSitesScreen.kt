@@ -606,10 +606,6 @@ private fun SiteCaptureView(site: Site, onFinished: () -> Unit) {
                 settings.useWideViewPort = true
                 layoutParams = android.view.ViewGroup.LayoutParams(1080, 720)
                 webViewClient = object : android.webkit.WebViewClient() {
-                    private val cachedBlocked = runCatching {
-                        AdBlocker.currentEngineOrNull()?.blockedDomains
-                            ?: AdBlocker.cachedResolve(ctx)
-                    }.getOrDefault(emptySet())
                     private val pageHost = runCatching { java.net.URI(site.url).host }.getOrNull()
 
                     override fun shouldInterceptRequest(
@@ -617,8 +613,20 @@ private fun SiteCaptureView(site: Site, onFinished: () -> Unit) {
                         request: android.webkit.WebResourceRequest,
                     ): android.webkit.WebResourceResponse? {
                         val h = request.url.host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
-                        if (h.isNotEmpty() && !AdBlocker.isMediaLike(request)) {
-                            if (AdBlocker.matches(h, cachedBlocked) || AdBlocker.matchesPattern(request, pageHost)) {
+                        val engine = AdBlocker.currentEngineOrNull()
+                        if (h.isNotEmpty() && engine != null && engine.enabled &&
+                            !AdBlocker.isMediaLike(request)
+                        ) {
+                            val dec = engine.evaluate(
+                                url = request.url.toString(),
+                                reqHost = h,
+                                pageHost = pageHost,
+                                type = AdBlocker.requestType(request),
+                                isMainFrame = request.isForMainFrame,
+                                isPopup = false,
+                                isMedia = false,
+                            )
+                            if (dec.action == AdBlocker.Action.BLOCK) {
                                 return android.webkit.WebResourceResponse(
                                     "text/plain",
                                     "utf-8",

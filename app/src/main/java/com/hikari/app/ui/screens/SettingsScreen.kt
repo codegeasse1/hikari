@@ -8889,6 +8889,7 @@ private fun AdBlockingCard(app: HikariApp) {
     var showAddListDialog by remember { mutableStateOf(false) }
     var newBlockDomain by remember { mutableStateOf("") }
     var newWhiteDomain by remember { mutableStateOf("") }
+    var pastedHostsText by remember { mutableStateOf("") }
 
     SettingsSection(
         id = "privacy.ad-blocking",
@@ -8956,6 +8957,43 @@ private fun AdBlockingCard(app: HikariApp) {
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(tr("Add custom list URL"))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                tr("Paste a whole hosts file (StevenBlack, AdAway, HaGeZi…)"),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = pastedHostsText,
+                onValueChange = { pastedHostsText = it },
+                placeholder = { Text(tr("0.0.0.0 ads.example.com")) },
+                shape = GlassShape,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 6,
+            )
+            TextButton(
+                onClick = {
+                    val text = pastedHostsText
+                    pastedHostsText = ""
+                    if (text.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            val domains = AdBlocker.parseHosts(text)
+                            if (domains.isNotEmpty()) {
+                                AdBlocker.writeCache(context, AdBlocker.PASTED_HOSTS_URL, text)
+                                val cur = runCatching { app.store.adLists() }.getOrDefault(emptyList())
+                                val next = cur.filterNot { it.url == AdBlocker.PASTED_HOSTS_URL } +
+                                    AdBlocker.HostList("Pasted hosts", AdBlocker.PASTED_HOSTS_URL)
+                                runCatching { app.store.setAdLists(next) }
+                                AdBlocker.notifyChanged()
+                            }
+                        }
+                    }
+                },
+                enabled = pastedHostsText.isNotBlank(),
+            ) {
+                Text(tr("Import pasted hosts"))
             }
             lists.forEach { list ->
                 Row(

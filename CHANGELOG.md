@@ -1,3 +1,7 @@
+## 0.12.196
+- Ad-block engine fix: single decision everywhere (whitelist + same-site + www-equivalence honored), caps raised, badfilter supported, HaGeZi Multi preset + pasted-hosts import; browser shield stops eating same-site clicks, logs every block, uses live UA; WebViewResolver + site previews use shared engine.
+- Player: 7s zero-byte watchdog, first-picture probe wait 1.5s, 403 header/UA retry ladder for WebView media + webPlay diagnostics.
+
 ## 0.12.195
 - Deep server + playback + web stability: background sweeps yield while playback starts (workers 8->3, pool 15->10), fresh-play guarantee (new server links every Play tap), StreamProbe dead-page + octet-stream handling, single-pass HDR-safe color grade, in-place seek/segment recovery, browser load watchdog + safe tab/probe cleanup, ad-block zero-alloc lookup.
 

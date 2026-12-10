@@ -169,11 +169,6 @@ class WebViewResolver(
             interceptUrl.pattern.contains("mpd", true) ||
             interceptUrl.pattern.contains("mp4", true)
 
-        val cachedBlocked = runCatching {
-            AdBlocker.currentEngineOrNull()?.blockedDomains
-                ?: AdBlocker.cachedResolve(HikariApp.instance)
-        }.getOrDefault(emptySet())
-
         fun destroyWebView() {
             main.post {
                 webView?.let {
@@ -322,10 +317,23 @@ class WebViewResolver(
 
                         val isMedia = PrismMediaExtractor.shouldProbeUrl(reqUrl, request.requestHeaders) ||
                             AdBlocker.isMediaLike(request)
-                        if (!isMedia && reqHost.isNotEmpty() &&
-                            (AdBlocker.matches(reqHost, cachedBlocked) || AdBlocker.matchesPattern(request, pageHost))
-                        ) {
-                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        // Same single engine decision as the browser WebView:
+                        // honors the on/off switch, configured lists only,
+                        // and the user whitelist (page and host) immediately.
+                        val engine = AdBlocker.currentEngineOrNull()
+                        if (!isMedia && engine != null && engine.enabled && reqHost.isNotEmpty()) {
+                            val dec = engine.evaluate(
+                                url = reqUrl,
+                                reqHost = reqHost,
+                                pageHost = pageHost,
+                                type = AdBlocker.requestType(request),
+                                isMainFrame = request.isForMainFrame,
+                                isPopup = false,
+                                isMedia = false,
+                            )
+                            if (dec.action == AdBlocker.Action.BLOCK) {
+                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                            }
                         }
                         if (isBlacklisted(reqUrl)) {
                             return WebResourceResponse("image/png", null, ByteArrayInputStream(ByteArray(0)))

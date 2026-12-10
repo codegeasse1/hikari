@@ -1992,6 +1992,9 @@ class WebViewActivity : ComponentActivity() {
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun recordBlockedEvent(tab: BrowserTab, url: String, host: String, kind: String) {
+        // Persistent decision log (the exported app log previously contained
+        // no blocker decisions at all, making "why was X blocked" unanswerable).
+        Logs.log("WebView", "blocked kind=$kind host=${host.ifBlank { "-" }} url=${url.take(120)}")
         tab.blockedCount.incrementAndGet()
         if (host.isNotBlank()) {
             synchronized(tab.blockedHosts) {
@@ -2158,7 +2161,12 @@ class WebViewActivity : ComponentActivity() {
         val key = PrismMediaExtractor.mediaKey(url)
         if (!tab.probedKeys.add(key)) return
         val ref = tab.url.ifBlank { startUrl }
-        val headers = buildHeadersFromRequest(url, ref, reqHeaders, effectiveUaForTab(tab))
+        // Use the UA this WebView actually sends (settings.userAgentString,
+        // which configureTabWebView sets per tab) — signed CDN URLs are
+        // often bound to the exact browser request that produced them.
+        val liveUa = runCatching { tab.webView.settings.userAgentString }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: effectiveUaForTab(tab)
+        val headers = buildHeadersFromRequest(url, ref, reqHeaders, liveUa)
         val item = PrismMediaExtractor.MediaItem(
             key = key,
             url = url,
@@ -2874,12 +2882,32 @@ class WebViewActivity : ComponentActivity() {
                     }
                 }
                 2 -> {
-                    val blacks = manualBlackImmediate.ifEmpty { eng?.manualBlocked.orEmpty() }.toList().sorted()
+                    val manualBlacks = manualBlackImmediate.ifEmpty { eng?.manualBlocked.orEmpty() }
+                    // Domains blocked by a filter list on this page also belong
+                    // in the blacklist view (state: blocked-by-list), with a
+                    // Whitelist action — not a second "Block" offer.
+                    val listBlocked = synchronized(tab.blockedHosts) { tab.blockedHosts.toList() }
+                        .filter { d -> manualBlacks.none { AdBlocker.matches(d, setOf(it)) } }
+                        .sorted()
+                    val blacks = (manualBlacks + listBlocked).distinct().sorted()
                     bodyBox.addView(sectionHeader("Blacklisted Domains (${blacks.size})"))
                     if (blacks.isEmpty()) {
                         bodyBox.addView(mutedHint("No manually blacklisted domains yet."))
                     } else {
                         blacks.forEach { d ->
+                            if (d in listBlocked) {
+                                // Blocked by a list, not manually: the only
+                                // useful action is Whitelist (no dead Remove).
+                                bodyBox.addView(domainActionRow(
+                                    label = d,
+                                    sub = "Blocked by list on this page",
+                                    actionLabel = "Whitelist",
+                                    actionColor = 0xFF22C55E.toInt(),
+                                    actionTextColor = Color.WHITE,
+                                ) {
+                                    applyDomainChange(true, d)
+                                })
+                            } else {
                             bodyBox.addView(domainTwoActionRow(
                                 label = d,
                                 btn1 = "Whitelist" to 0xFF22C55E.toInt(),
@@ -2899,6 +2927,7 @@ class WebViewActivity : ComponentActivity() {
                                     }
                                 },
                             ))
+                            }
                         }
                     }
                 }
@@ -3778,61 +3807,21 @@ class WebViewActivity : ComponentActivity() {
         private const val POPUP_PROBE_TIMEOUT_MS = 1_800L
 
         /**
-         * Ultra-lightweight uBlock Shield JS: intercepts `window.open` popunders,
-         * programmatic `_blank` clicks, and `sendBeacon` ad pings with ZERO
-         * `MutationObserver` layout reflow scans.
+         * Placeholder kept for the injection call sites: intentionally does
+         * NOT intercept clicks, anchors or window.open (see body). Cosmetic
+         * CSS is injected separately by injectUBlockShield.
          */
         private val UBLOCK_SHIELD_JS = """
             (function(){
+              // No click / window.open / anchor interception any more: the old
+              // substring-regex shield ate genuine user taps (abc/page links,
+              // /popular paths, www<->bare and sibling-subdomain opens).
+              // All blocking decisions happen in the native engine
+              // (shouldInterceptRequest / shouldOverrideUrlLoading /
+              // onCreateWindow), which knows the user whitelist, list rules
+              // and whether a request is a main-frame navigation.
               if(window.__hikariShieldInit)return;
               window.__hikariShieldInit=true;
-              var AD_RE=/popads|popcash|popunder|adsterra|propeller|exoclick|trafficjunky|juicyads|hilltopads|clickadu|monetag|twinrdengine|onclicka|galaksion|richads|evadav|admaven|tsyndicate|realsrv|adtng|doubleclick|googlesyndication|adnxs|mgid|out\.php\?|\/pop|\/ads\//i;
-              function notify(u){
-                try{if(window.HikariBridge&&window.HikariBridge.onPopupBlocked)window.HikariBridge.onPopupBlocked(String(u||''));}catch(e){}
-              }
-              try{
-                var origOpen=window.open;
-                window.open=function(url){
-                  if(window.__hikariShieldDisabled)return origOpen.apply(this,arguments);
-                  var u=String(url||'');
-                  if(!u||u==='about:blank'||AD_RE.test(u)){notify(u||location.href);return null;}
-                  try{
-                    var dest=new URL(u,location.href);
-                    if(dest.hostname!==location.hostname&&!dest.hostname.endsWith('.'+location.hostname)){
-                      notify(u);return null;
-                    }
-                  }catch(e){notify(u);return null;}
-                  return origOpen.apply(this,arguments);
-                };
-              }catch(e){}
-              try{
-                var origClick=HTMLAnchorElement.prototype.click;
-                HTMLAnchorElement.prototype.click=function(){
-                  if(!window.__hikariShieldDisabled){
-                    var h=this.href||'';
-                    if((this.target==='_blank'&&(!h||AD_RE.test(h)))||AD_RE.test(h)){
-                      notify(h);return;
-                    }
-                  }
-                  return origClick.apply(this,arguments);
-                };
-              }catch(e){}
-              try{
-                if(navigator.sendBeacon){
-                  var origBeacon=navigator.sendBeacon.bind(navigator);
-                  navigator.sendBeacon=function(u){
-                    if(!window.__hikariShieldDisabled&&AD_RE.test(String(u||''))){return true;}
-                    return origBeacon.apply(navigator,arguments);
-                  };
-                }
-              }catch(e){}
-              document.addEventListener('click',function(e){
-                if(window.__hikariShieldDisabled)return;
-                var el=e.target&&e.target.closest?e.target.closest('a'):null;
-                if(!el)return;
-                var h=el.href||'';
-                if(h&&AD_RE.test(h)){e.preventDefault();e.stopImmediatePropagation();notify(h);}
-              },true);
             })();
         """.trimIndent()
 

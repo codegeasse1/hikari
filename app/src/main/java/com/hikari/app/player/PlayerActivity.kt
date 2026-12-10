@@ -16372,6 +16372,15 @@ class PlayerActivity : ComponentActivity() {
             else -> baseHeaders
         }
         val ua = uaFor(sourceHeaders)
+        if (src.providerId.isBlank()) {
+            // WebView-sourced media: log what will actually be sent, so a
+            // signed-CDN 403 is diagnosable from the exported log.
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "webPlay headers=${sourceHeaders.keys} ua=${ua.take(70)} " +
+                    "ref=${sourceHeaders["Referer"]?.take(70) ?: "-"} hdrVar=$headerVariant uaVar=$uaVariant",
+            )
+        }
         // CloudStream parity for CloudStream sources (CS3-only): play through
         // CloudStream's OWN shared client (MainActivityKt.getApp().baseClient —
         // the exact client extraction used, same cookies/TLS/profile), plus
@@ -18411,7 +18420,11 @@ class PlayerActivity : ComponentActivity() {
             liveHint -> liveStartBudgetMs
             torrent -> 50_000L
             telegram -> com.hikari.app.telegram.TdFileDataSource.PLAYER_START_BUDGET_MS
-            else -> 20_000L
+            // 7s with zero bytes = dud server (the 0.12.194 behaviour users
+            // were used to). The task below extends this one-shot to the full
+            // 20s only when bytes ARE arriving (bufferedPosition > 0), so a
+            // slow-but-alive CDN is not condemned at 7s.
+            else -> 7_000L
         }
         val task = Runnable {
             watchdogTask = null
@@ -18713,7 +18726,7 @@ class PlayerActivity : ComponentActivity() {
      *  get to spend it in front of the user: past this the raw URL goes to
      *  ExoPlayer and the walk's answer is applied when it lands. Most probes
      *  finish in one round trip, so this is rarely reached. */
-    private val firstProbeWaitMs: Long = 3_000L
+    private val firstProbeWaitMs: Long = 1_500L
 
     /** How long a committed server may take to draw a picture before it is
      *  treated as a dud (see [recoverNoPicture]). Deliberately the same 20s the
@@ -20206,8 +20219,14 @@ class PlayerActivity : ComponentActivity() {
             val headerIssue = details.contains("Unexpected char", true) ||
                 (details.contains("IllegalArgumentException", true) &&
                     (details.contains("User-Agent", true) || details.contains("Header", true)))
+            // WebView-sourced media (blank providerId) keeps the ladder even
+            // on 403: their headers are reconstructed at sniff time, so a
+            // 403 is as likely a Referer/Cookie mismatch as a dead link —
+            // walking the header set down is exactly what fixes those.
+            val web403Ladder = httpStatus == 403 &&
+                sources.getOrNull(currentIndex)?.providerId?.isBlank() == true
             if (!isCs3Failed && (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue) &&
-                headerVariant < 2 && !terminalHostFailure && !noLadderStatus
+                headerVariant < 2 && !terminalHostFailure && (!noLadderStatus || web403Ladder)
             ) {
                 headerVariant++
                 // Silent retry — same server, next header set down. The only
@@ -20224,7 +20243,7 @@ class PlayerActivity : ComponentActivity() {
             // exclusions as the header walk (CS3 verbatim parity), plus
             // loopback (the proxy owns that leg) and non-HTTP rows.
             val failedSrc = sources.getOrNull(currentIndex)
-            if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && !noLadderStatus && failedSrc != null &&
+            if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && (!noLadderStatus || web403Ladder) && failedSrc != null &&
                 !failedSrc.torrentStream && !failedSrc.local && !isLoopbackHost(failedSrc.url) &&
                 (failedSrc.url.startsWith("http://", ignoreCase = true) ||
                     failedSrc.url.startsWith("https://", ignoreCase = true)) &&

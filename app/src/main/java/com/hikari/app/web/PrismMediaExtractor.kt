@@ -114,6 +114,14 @@ object PrismMediaExtractor {
     }
 
     fun looksLikeAdMedia(url: String, pageHost: String? = null): Boolean {
+        // A user-whitelisted page or host is never ad media — whitelisting a
+        // site must stop the sniffer from discarding its real video.
+        AdBlocker.currentEngineOrNull()?.let { eng ->
+            if (eng.enabled) {
+                val h = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+                if (eng.isSiteWhitelisted(pageHost) || eng.isHostWhitelisted(h)) return false
+            }
+        }
         val lower = url.lowercase(Locale.ROOT)
         if (AD_MEDIA_HINTS.any { lower.contains(it) }) return true
         if (AdBlocker.matchesPatternUrl(url, pageHost, "media")) return true
