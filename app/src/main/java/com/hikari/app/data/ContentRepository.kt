@@ -709,6 +709,10 @@ class ContentRepository(private val manager: ProviderManager) {
             playbackYielding.set(yielding)
         }
 
+        /** True while a video is starting/playing — the warmer and any
+         *  background sweep must stand down (see [backgroundAllowed]). */
+        fun playbackYieldingNow(): Boolean = playbackYielding.get()
+
         /** How long the background searches stand down while the app puts its
          *  own screens back together after the player closes. */
         const val POST_PLAYER_QUIET_MS = 8_000L

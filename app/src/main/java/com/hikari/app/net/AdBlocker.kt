@@ -488,6 +488,22 @@ object AdBlocker {
                 matches(host, blockedDomains)
         }
 
+        /** Explicit ad/analytics networks. Only these may block an ASSET
+         *  (image/font/stylesheet) or a MEDIA request; a generic hosts-list
+         *  entry must never break a site's pictures or its video (that was
+         *  the "shield blocks the video URL and every image" report). */
+        fun isAdNetwork(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            var h = host.trim().trimEnd('.').lowercase()
+            while (h.isNotEmpty()) {
+                if (h in com.hikari.app.net.AdBlocker.AD_NETWORKS) return true
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+            return false
+        }
+
         fun evaluate(
             url: String,
             reqHost: String,
@@ -510,11 +526,31 @@ object AdBlocker {
             if (reqHost.isNotBlank() && isHostWhitelisted(reqHost)) {
                 return Decision(Action.ALLOW, "host-whitelisted")
             }
-            // Same-site main-frame navigation (user taps abc.com -> abc/page1)
-            // and same-site resources are never blocked by third-party filter lists.
+            // Same-site is NEVER a third-party ad request — navigation,
+            // images, scripts, video: everything the site serves itself must
+            // work. (Only same-site main-frame navigation used to be exempt,
+            // so a list entry matching the site's own asset host broke the
+            // page it was meant to protect.)
             val sameSite = !pageHost.isNullOrBlank() && reqHost.isNotBlank() && sameParty(reqHost, pageHost)
-            if (sameSite && isMainFrame && type == "document") {
-                return Decision(Action.ALLOW, "same-site-navigation")
+            if (sameSite) {
+                return Decision(Action.ALLOW, "same-site-resource")
+            }
+
+            // ASSETS: an image / font / stylesheet is only blocked when it
+            // comes from an explicit ad network or matches a strong ad path.
+            // A generic hosts entry must not blank out a site's pictures.
+            if (!isPopup && (type == "image" || type == "font" || type == "stylesheet") &&
+                !isAdNetwork(reqHost)
+            ) {
+                return Decision(Action.ALLOW, "asset-protected")
+            }
+
+            // MEDIA: the page's own video/audio/segments are protected unless
+            // the host is an explicit ad network. This is what keeps HLS
+            // segments (marked non-media by the sniffer) from being blocked
+            // mid-playback by an ordinary filter-list entry.
+            if (isMedia && !isPopup && !isMainFrame && !isAdNetwork(reqHost)) {
+                return Decision(Action.ALLOW, "media-protected")
             }
 
             // 2. Popunder loader pattern check (random CloudFront query-only loaders).
@@ -596,10 +632,6 @@ object AdBlocker {
                     if (dot < 0) break
                     h = h.substring(dot + 1)
                 }
-            }
-
-            if (isMedia && !isPopup && !isMainFrame) {
-                return Decision(Action.ALLOW, "media-protected")
             }
 
             // 7. Token-bucketed general pattern rules (zero-allocation 4-char lookup).
@@ -701,6 +733,28 @@ object AdBlocker {
         // Never break logins / payments / the video itself.
         "@@||accounts.google.com^", "@@||paypal.com^", "@@||stripe.com^",
         "@@||cloudflare.com^", "@@||challenges.cloudflare.com^",
+    )
+
+    /** Explicit ad/tracker networks (curated, stable) — the ONLY hosts allowed
+     *  to block images, fonts, stylesheets or media. Generic filter-list
+     *  entries are still honoured for scripts, XHR, frames and popups. */
+    val AD_NETWORKS = setOf(
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "googletagservices.com", "imasdk.googleapis.com", "adservice.google.com",
+        "google-analytics.com", "googletagmanager.com", "adnxs.com", "adsrvr.org",
+        "advertising.com", "amazon-adsystem.com", "criteo.com", "criteo.net",
+        "pubmatic.com", "rubiconproject.com", "openx.net", "taboola.com",
+        "outbrain.com", "revcontent.com", "mgid.com", "smartadserver.com",
+        "exoclick.com", "exosrv.com", "exdynsrv.com", "juicyads.com",
+        "trafficjunky.net", "trafficstars.com", "tsyndicate.com", "popads.net",
+        "popcash.net", "propellerads.com", "propellerclick.com", "onclickads.net",
+        "adsterra.com", "adsterratools.com", "hilltopads.net", "clickadu.com",
+        "admaven.com", "ad-maven.com", "adcash.com", "bidvertiser.com",
+        "monetag.com", "galaksion.com", "richpush.co", "pushame.com",
+        "realsrv.com", "magsrv.com", "vidoomy.com", "spotxchange.com",
+        "spotx.tv", "springserve.com", "lkqd.net", "teads.tv",
+        "yandexadexchange.net", "scorecardresearch.com", "quantserve.com",
+        "adskeeper.com", "zeydoo.com", "ptdrv.com", "adsco.re", "xadsmart.com",
     )
 
     val BUILTIN_COSMETIC_SELECTORS = listOf(

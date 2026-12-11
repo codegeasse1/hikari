@@ -2779,6 +2779,50 @@ class WebViewActivity : ComponentActivity() {
             return (ytSources + base).distinctBy { it.url }
         }
 
+        /** URLs the probe proved dead / alive this scan (see the verification
+         *  step below). Used to decide whether a tap needs a fresh token. */
+        val probedDead = java.util.Collections.synchronizedSet(HashSet<String>())
+        val probedAlive = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /**
+         * Plays [item] — or, when EVERY token we hold for it was proved dead,
+         * first captures a fresh one from the live embed (what a browser
+         * reload does) and then plays. This is the difference between "the
+         * file is there but its signed URL expired" and "server failed".
+         */
+        fun launchOrRefresh(item: PrismMediaExtractor.MediaItem) {
+            val cands = listOf(item.url) + item.altUrls
+            val allDead = cands.isNotEmpty() && cands.all { it in probedDead }
+            val frame = item.frameUrl
+            if (!allDead || frame.isNullOrBlank() || !tab.url.startsWith("http")) {
+                dlg.dismiss()
+                launchPlayerWithItems(item, allPlayableItems(), extraSubs + tab.subtitles.values)
+                return
+            }
+            statusTv.text = I18n.t("Link expired — refreshing it from the page…")
+            uiHandler.post { probeIframeLive(tab, frame) }
+            lifecycleScope.launch(Dispatchers.IO) {
+                delay(5_000L)
+                val refreshed = withContext(Dispatchers.Main) {
+                    val match = tab.mediaList.firstOrNull { c ->
+                        PrismMediaExtractor.sameFile(item.url, c.url) ||
+                            (c.frameUrl == frame && c.kind == item.kind)
+                    }
+                    if (match != null && match.url != item.url) {
+                        item.copy(
+                            url = match.url,
+                            altUrls = (listOf(item.url) + match.altUrls + match.url)
+                                .filter { it != match.url }.distinct(),
+                        )
+                    } else item
+                }
+                withContext(Dispatchers.Main) {
+                    if (dlg.isShowing) dlg.dismiss()
+                    launchPlayerWithItems(refreshed, allPlayableItems(), extraSubs + tab.subtitles.values)
+                }
+            }
+        }
+
         fun renderList(scanning: Boolean) {
             listBox.removeAllViews()
             val allItems = allPlayableItems()
@@ -2810,9 +2854,7 @@ class WebViewActivity : ComponentActivity() {
             else "${displayFamilies.size} stream(s) ready · tap quality to play, or ⬇ to download"
             playBestBtn.visibility = View.VISIBLE
             playBestBtn.setOnClickListener {
-                val primary = displayFamilies.first().primary
-                dlg.dismiss()
-                launchPlayerWithItems(primary, allItems, extraSubs + tab.subtitles.values)
+                launchOrRefresh(displayFamilies.first().primary)
             }
 
             displayFamilies.forEach { fam ->
@@ -2853,8 +2895,7 @@ class WebViewActivity : ComponentActivity() {
                     setPadding(dp(11), dp(6), dp(11), dp(6))
                     isClickable = true
                     setOnClickListener {
-                        dlg.dismiss()
-                        launchPlayerWithItems(primary, allItems, extraSubs + tab.subtitles.values)
+                        launchOrRefresh(primary)
                     }
                 }
                 val dlBtn = TextView(this).apply {
@@ -3017,7 +3058,10 @@ class WebViewActivity : ComponentActivity() {
                                     }.getOrNull() != null
                                     if (ok) {
                                         verifiedUrl[u] = pos
+                                        probedAlive.add(u)
                                         break
+                                    } else {
+                                        probedDead.add(u)
                                     }
                                 }
                             }

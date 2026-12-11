@@ -15967,19 +15967,23 @@ class PlayerActivity : ComponentActivity() {
     private fun buildLoadControl(isTd: Boolean = false): DefaultLoadControl =
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isTd) 60_000 else 30_000,   // minBufferMs — steady-state bank for smooth playback
-                if (isTd) 120_000 else 75_000,  // maxBufferMs — lookahead sized to leave the UI its memory
-                800,      // bufferForPlaybackMs — snappy start & seek resume
-                if (isTd) 6_000 else 1_500,     // bufferForPlaybackAfterRebufferMs — fast resume after rebuffer
+                // Large steady-state bank: 6-15 Mbps streams on a throttled
+                // phone must never drain the buffer (the "rebuffers every
+                // 2 seconds" report was a 30s/32 MB bank with a 1.5s
+                // resume-after-rebuffer, i.e. it spent the whole video
+                // re-priming).
+                if (isTd) 90_000 else 60_000,    // minBufferMs
+                if (isTd) 180_000 else 180_000,  // maxBufferMs
+                1_000,    // bufferForPlaybackMs — start after ~1s
+                if (isTd) 8_000 else 5_000,      // bufferForPlaybackAfterRebufferMs — never resume on 1.5s
             )
-            .setBackBuffer(20_000, true)
+            .setBackBuffer(30_000, true)
             .setTargetBufferBytes(
-                // Scale media buffer to device heap cleanly so high-bitrate 4K/HEVC
-                // streams avoid RUNNING_CRITICAL memory trim stalls during playback.
-                // Capped at 32 MB: every extra MB banked here is an MB the
-                // scrolling UI pays for in GC pauses after the player closes.
-                (Runtime.getRuntime().maxMemory() / 12)
-                    .coerceIn(12L * 1024 * 1024, 32L * 1024 * 1024)
+                // Memory-class scaled (a 512 MB-heap phone gets up to 64 MB,
+                // bigger devices 96 MB) — enough to ride out a slow CDN edge,
+                // still leaving the UI its share.
+                (Runtime.getRuntime().maxMemory() / 8)
+                    .coerceIn(32L * 1024 * 1024, 96L * 1024 * 1024)
                     .toInt()
             )
             .build()
@@ -16732,6 +16736,10 @@ class PlayerActivity : ComponentActivity() {
         // colour transfer is not known until prepare() has run; onTracksChanged
         // refines it to the exact SDR/HDR effect list a moment later.
         ContentRepository.setPlaybackYielding(true)
+        // Park background sweeps for the next 25s: a video needs the radio,
+        // the CPU and the heap to itself while it fills its buffer. (Sweeps
+        // check this window before every provider ask.)
+        runCatching { ContentRepository.quietFor(25_000L) }
         if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
             (!enhanceIsNatural(enhancePresetKey) || fsrConfig() != null)
         ) {
@@ -19900,7 +19908,38 @@ class PlayerActivity : ComponentActivity() {
                     "codecs=${codecs.ifEmpty { listOf("?") }} ${w}x$h " +
                     "range=$range decoder=${videoDecoderName ?: "?"}",
             )
+            // A 320x250-class "video" is a banner ad, not the title. These
+            // reach the player from pages whose ad clip sits in the same
+            // <video> tag the real stream uses (no host list can tell them
+            // apart). Reject it here by the decoded size and walk on —
+            // never let an ad play as a server.
+            if (w in 1..320 && h in 1..280) {
+                bufferingWatchdog.post { rejectAdClip(w, h) }
+            }
             return
+        }
+    }
+
+    /** Rejects a source whose decoded "video" is banner-sized (see
+     *  [logVideoFormat]): marks it tried and its host ad-only for the
+     *  session, then moves to the next server instead of showing the ad. */
+    private fun rejectAdClip(w: Int, h: Int) {
+        val src = sources.getOrNull(currentIndex) ?: return
+        if (src.isTorrent || src.local) return
+        runCatching {
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "ad clip ${w}x$h from \"${src.name}\" — not the title, walking on",
+            )
+        }
+        triedUrls.add(src.url)
+        mirrorHostOf(src.url).takeIf { it.isNotBlank() }?.let { deadHosts.add(it) }
+        val next = nextUntriedIndex()
+        if (next >= 0) {
+            Toast.makeText(this, I18n.t("Skipped an ad clip"), Toast.LENGTH_SHORT).show()
+            playSource(next)
+        } else {
+            showError(I18n.t("Only ad clips were found on this page."), false)
         }
     }
 

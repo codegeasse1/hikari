@@ -290,6 +290,16 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                         waitedMs += 200L
                     }
                 }
+                // …and while a video is playing. Instantiating extensions
+                // behind a decoder is pure contention: the "buffers every 2
+                // seconds" sessions all had the warmer still running.
+                if (com.hikari.app.data.ContentRepository.playbackYieldingNow()) {
+                    var waitedMs = 0L
+                    while (com.hikari.app.data.ContentRepository.playbackYieldingNow() && waitedMs < 15_000L) {
+                        kotlinx.coroutines.delay(250L)
+                        waitedMs += 250L
+                    }
+                }
                 val known = synchronized(demandLock) {
                     _providers.value.any { it.config.id == config.id }
                 } || batch.any { it.config.id == config.id }

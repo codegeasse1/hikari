@@ -1,3 +1,8 @@
+## 0.12.202
+- Playback-first: 25s sweep quiet window + warmer yields while video plays, bigger Exo bank (60/180s, 32-96MB heap-scaled) + banner-ad clip auto-skip.
+- Shield: same-site never blocked, images/fonts/media only blocked from explicit ad networks, curated AD_NETWORKS.
+- Browser: probe-verified tap refresh (fresh token from live embed when all tokens dead), prism same-file freshest-URL.
+
 ## 0.12.201
 - Alt-token retry (same-file signed URLs as silent failover), config-list provider scoping, shield same-site + cosmetic fixes, max-refresh browser, prism altUrls merge.
 

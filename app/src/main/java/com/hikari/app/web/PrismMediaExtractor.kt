@@ -485,6 +485,10 @@ object PrismMediaExtractor {
         else -> 0
     }
 
+    /** True when both URLs name the same file on the same host (token/query
+     *  differences ignored) — used to find a freshly re-signed URL. */
+    fun sameFile(a: String, b: String): Boolean = sameHostAndPath(a, b)
+
     private fun sameHostAndPath(a: String, b: String): Boolean {
         val ua = runCatching { URI(a) }.getOrNull() ?: return false
         val ub = runCatching { URI(b) }.getOrNull() ?: return false
