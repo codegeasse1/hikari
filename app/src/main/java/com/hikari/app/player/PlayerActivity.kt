@@ -1197,6 +1197,13 @@ class PlayerActivity : ComponentActivity() {
      *  the server at this index cannot replay stale tokens. */
     private val altsTried = HashMap<Int, MutableSet<String>>()
 
+    /** Session cookies for captured streams (see [SessionCookieInterceptor]). */
+    private val sessionCookies = SessionCookieInterceptor()
+
+    /** Page URLs already sent through the universal extractor this session
+     *  (one attempt each — a second failure then fails over normally). */
+    private val pageResolveTried = HashSet<String>()
+
     /**
      * A file host signs every request with a fresh token, so one video can
      * arrive as several URLs of which only some work for this session. When
@@ -5915,6 +5922,50 @@ class PlayerActivity : ComponentActivity() {
     private fun exoView(name: String): View? {
         val id = resources.getIdentifier(name, "id", packageName)
         return if (id != 0) findViewById<View>(id) else null
+    }
+
+    // ---- Buffering state on the centre button ---------------------------
+    // The control view only swaps in its own buffering spinner, and it does
+    // so late; the play/pause glyph must become a spinner the moment the
+    // stream buffers, whatever the controls are doing. A small tick loop
+    // re-asserts it because media3 also writes that same ImageView.
+    private var bufferingIconOn = false
+
+    private val bufferingIconTick = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null && p.playbackState == Player.STATE_BUFFERING) {
+                applyCenterBuffering(true)
+                bufferingWatchdog.postDelayed(this, 400L)
+            } else {
+                applyCenterBuffering(false)
+            }
+        }
+    }
+
+    private fun forceCenterBuffering(on: Boolean) {
+        if (on == bufferingIconOn) {
+            // Still re-assert once: media3 may have overwritten the drawable.
+            if (on) applyCenterBuffering(true)
+            return
+        }
+        bufferingIconOn = on
+        bufferingWatchdog.removeCallbacks(bufferingIconTick)
+        applyCenterBuffering(on)
+        if (on) bufferingWatchdog.postDelayed(bufferingIconTick, 400L)
+    }
+
+    private fun applyCenterBuffering(on: Boolean) {
+        val btn = exoView("exo_play_pause") as? android.widget.ImageButton ?: return
+        runCatching {
+            if (on) {
+                btn.setImageResource(R.drawable.hikari_buffering)
+            } else {
+                btn.setImageResource(
+                    if (player?.isPlaying == true) R.drawable.hikari_pause else R.drawable.hikari_play
+                )
+            }
+        }
     }
 
     // ---- Player UI style (Settings → Customize → Player UI style) -----------
@@ -16344,6 +16395,41 @@ class PlayerActivity : ComponentActivity() {
                 if (id != 0) com.hikari.app.telegram.Td.prewarm(id)
             }
         }
+        // A PAGE, not a file: mixdrop/hubcloud/any player page. Resolve it to
+        // the file it actually plays before handing anything to ExoPlayer —
+        // this is the "server failed / container unsupported" class.
+        if (pageResolveTried.add(src.url) &&
+            com.hikari.app.cs3.UniversalExtractor.isPage(src.url)
+        ) {
+            lifecycleScope.launch {
+                val found = withContext(Dispatchers.IO) {
+                    val a = runCatching {
+                        com.hikari.app.cs3.EmbedFileResolver.resolve(src.url, src.headers["Referer"])
+                    }.getOrDefault(emptyList())
+                    if (a.isNotEmpty()) a else runCatching {
+                        com.hikari.app.cs3.UniversalExtractor.resolve(src.url, src.headers["Referer"])
+                    }.getOrDefault(emptyList())
+                }
+                val best = found.firstOrNull()
+                if (best != null) {
+                    sources = sources.toMutableList().also { list ->
+                        list[currentIndex] = list[currentIndex].copy(
+                            url = best.url,
+                            headers = list[currentIndex].headers + best.headers,
+                            isM3u8 = best.isM3u8,
+                            isMpd = best.isMpd,
+                        )
+                    }
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "page resolved \"${src.name}\" -> ${best.name}",
+                    )
+                }
+                playDirect(currentIndex)
+            }
+            return
+        }
+
         // Remember what we've actually handed to ExoPlayer this session — a
         // later re-extraction usually repeats most of these URLs, and freshIndex
         // must not pick one we already know dies.
@@ -16473,6 +16559,14 @@ class PlayerActivity : ComponentActivity() {
             }.getOrNull()
             if (!jarCookie.isNullOrBlank()) baseHeaders = baseHeaders + ("Cookie" to jarCookie)
         }
+        // Browser client hints / fetch metadata captured from the page must
+        // not be replayed here: an anti-hotlink check compares them with the
+        // UA, and a mixed set answers 403 for every header variant. The
+        // reference client forwards only UA / Referer / Origin / Cookie /
+        // Authorization / x-* — do the same.
+        if (!isCs3Source && src.providerId.isBlank()) {
+            baseHeaders = CapturedHeaders.forPlayback(baseHeaders)
+        }
         val mandatoryRef2 = runCatching {
             com.hikari.app.cs3.Cs3MainApiProvider.isRefererMandatory(src.url)
         }.getOrDefault(false)
@@ -16528,6 +16622,14 @@ class PlayerActivity : ComponentActivity() {
         playbackClient = playbackClient.newBuilder()
             .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
             .build()
+        // Captured streams lose every Set-Cookie sent on a redirect hop (the
+        // okhttp data source keeps no jar). Merge them back in, the way the
+        // reference client's session-cookie interceptor does.
+        if (!isCs3Source && src.providerId.isBlank()) {
+            playbackClient = playbackClient.newBuilder()
+                .addInterceptor(sessionCookies)
+                .build()
+        }
         // Local downloads read off the filesystem through DefaultDataSource
         // (which handles file:// and any local .m3u8's relative segment paths);
         // network sources keep the header-aware OkHttp factory.
@@ -16749,10 +16851,13 @@ class PlayerActivity : ComponentActivity() {
         // colour transfer is not known until prepare() has run; onTracksChanged
         // refines it to the exact SDR/HDR effect list a moment later.
         ContentRepository.setPlaybackYielding(true)
-        // Park background sweeps for the next 25s: a video needs the radio,
-        // the CPU and the heap to itself while it fills its buffer. (Sweeps
-        // check this window before every provider ask.)
-        runCatching { ContentRepository.quietFor(25_000L) }
+        // A playing video owns the radio, the CPU and the heap. Background
+        // server sweeps were still booting providers and issuing 45s-timeout
+        // requests behind playback (the "buffers every 2 seconds, and it is
+        // searching behind it" report) — cancel them outright and keep the
+        // window parked for as long as a video is likely to run.
+        runCatching { ContentRepository.cancelAllSweeps() }
+        runCatching { ContentRepository.quietFor(30 * 60_000L) }
         if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
             (!enhanceIsNatural(enhancePresetKey) || fsrConfig() != null)
         ) {
@@ -20010,6 +20115,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private val listener = object : Player.Listener {
+        // Centre icon follows the stream state, not just the control view's
+        // own visibility: while BUFFERING the pause glyph is replaced by a
+        // spinning ring (the reported "it shows pause while buffering, and
+        // only shows buffering after the controls hide").
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            forceCenterBuffering(playbackState == Player.STATE_BUFFERING)
+        }
+
         // Auto-rotate to match the video: landscape videos play landscape,
         // portrait videos play portrait — once, per source. After that the
         // rotate button is entirely in the user's hands.
@@ -20100,6 +20213,7 @@ class PlayerActivity : ComponentActivity() {
         // while playback is paused (or before it has started).
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playHint?.visibility = if (isPlaying) View.GONE else View.VISIBLE
+            if (!isPlaying) forceCenterBuffering(false)
             syncDualAudio()
             // A pipeline arm deferred while paused (see [armPipelineForKey]):
             // the renderer is live again, so arm it now.

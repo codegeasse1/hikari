@@ -84,6 +84,32 @@ object FallbackResolver {
                 )
             }
         }
+        // A page the site's own player resolves (mixdrop / hubcloud / any
+        // player page): turn it into its real file before searching embeds.
+        if (UniversalExtractor.isPage(pageUrl)) {
+            val pre = runCatching {
+                EmbedFileResolver.resolve(pageUrl, null) +
+                    UniversalExtractor.resolve(pageUrl, null, allowHeadless = false)
+            }.getOrDefault(emptyList())
+            if (pre.isNotEmpty()) {
+                val map = LinkedHashMap<String, RawStream>()
+                for (s in pre) {
+                    map.putIfAbsent(
+                        s.url,
+                        RawStream(
+                            url = s.url,
+                            referer = s.headers["Referer"] ?: pageUrl,
+                            name = s.name,
+                            quality = Qualities.Unknown.value,
+                            isM3u8 = s.isM3u8,
+                            headers = s.headers,
+                            isMpd = s.isMpd,
+                        ),
+                    )
+                }
+                return toSources(map, emptyList())
+            }
+        }
         val html = runCatching {
             app.get(pageUrl, referer = pageUrl).text
         }.getOrNull() ?: return emptyList()
@@ -303,6 +329,28 @@ object FallbackResolver {
         runCatching {
             withTimeoutOrNull(6_000) {
                 loadExtractor(embedUrl, pageUrl, { }, { addRaw(it, pageUrl, raws) })
+            }
+        }
+
+        // Still nothing: this page may build its URL in JavaScript. Mine it
+        // generically (no headless here — the caller has its own capture).
+        if (raws.isEmpty()) {
+            val uni = runCatching {
+                UniversalExtractor.resolve(embedUrl, pageUrl, allowHeadless = false)
+            }.getOrDefault(emptyList())
+            for (s in uni) {
+                raws.putIfAbsent(
+                    s.url,
+                    RawStream(
+                        url = s.url,
+                        referer = s.headers["Referer"] ?: embedUrl,
+                        name = s.name,
+                        quality = Qualities.Unknown.value,
+                        isM3u8 = s.isM3u8,
+                        headers = s.headers,
+                        isMpd = s.isMpd,
+                    ),
+                )
             }
         }
 

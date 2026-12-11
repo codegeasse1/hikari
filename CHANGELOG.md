@@ -1,3 +1,8 @@
+## 0.12.204
+- Universal page-to-file: MixDrop/HubCloud embed resolver + generic JS-mine/headless extractor wired into player, probe and fallback (page URLs resolve before Exo sees them).
+- Captured-header hygiene: browser client-hints dropped (UA/Referer/Origin/Cookie/Auth/x-* only) + redirect Set-Cookie session jar merged back.
+- Playback owns the device: sweeps cancelled outright + 30min quiet window, centre button spinner re-asserted on buffering state.
+
 ## 0.12.203
 - Player buffers deeper (90/300s, 45s back-buffer, 48-128MB heap bank) + session-cookie attach for web captures + slower-edge probe budgets + banner-ad threshold widen.
 - Browser refreshes stale (>90s) captures from the live page before play + faster 3.5s probe wait.

@@ -1,0 +1,260 @@
+package com.hikari.app.cs3
+
+import com.hikari.app.data.Logs
+import com.hikari.app.data.StreamSource
+import com.hikari.app.net.Http
+import com.hikari.app.web.PrismMediaExtractor
+import java.net.URI
+import java.util.Locale
+
+/**
+ * Page-to-file resolvers for the two embed families where the playable URL is
+ * NOT the page URL:
+ *
+ *  - **MixDrop class** (mixdrop / mxdrop / mdy mirrors, files delivered from
+ *    `*.mxcontent.net`): the embed page `/e/<id>` runs a packed player script
+ *    that assigns `MDCore.wurl = "https://…mxcontent.net/v2/<id>.mp4?s=…"`.
+ *    That signed URL is only accepted when the request carries the embed
+ *    host as Referer — which is why handing ExoPlayer the bare URL (or the
+ *    page URL) answers 403.
+ *
+ *  - **HubCloud class** (hubcloud / hubcdn / hubdrive): the page carries a
+ *    `#download` button (or `var url = '…'`) that opens a second page listing
+ *    the real mirrors (pixeldrain, fsl, r2.cloudflarestorage, hubcdn, .mkv).
+ *    The page URL itself is never a video, so playing it fails with a
+ *    container/parse error.
+ *
+ * Both are ordinary HTTP jobs with the site's own UA/Referer, written fresh
+ * here rather than delegated to a plugin.
+ */
+object EmbedFileResolver {
+
+    private val DESKTOP_UA = Http.UA
+
+    private val MIXDROP_HINTS = listOf(
+        "mixdrop", "mxdrop", "mdy.", "mixdrop.co", "mxcontent",
+    )
+
+    private val HUBCLOUD_HINTS = listOf("hubcloud", "hubcdn", "hubdrive", "hubstream", "hubcloud.php")
+
+    private val VIDEO_EXT = listOf(
+        ".mp4", ".mkv", ".webm", ".m4v", ".mov", ".avi", ".m3u8", ".mpd",
+    )
+
+    fun hostOf(url: String?): String? = runCatching {
+        URI(url ?: return@runCatching null).host?.lowercase(Locale.ROOT)
+    }.getOrNull()
+
+    private fun pathOf(url: String): String = runCatching {
+        URI(url).path.orEmpty().lowercase(Locale.ROOT)
+    }.getOrDefault(url.lowercase(Locale.ROOT))
+
+    /** A MixDrop-style page (or a bare mxcontent file we should re-resolve). */
+    fun isMixDropLink(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        if (MIXDROP_HINTS.any { h.contains(it) }) return true
+        return false
+    }
+
+    fun isHubCloudLink(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        if (!HUBCLOUD_HINTS.any { h.contains(it) }) return false
+        // A direct media file on the same host is already playable.
+        val path = pathOf(url)
+        return VIDEO_EXT.none { path.endsWith(it) }
+    }
+
+    fun isSupportedPage(url: String): Boolean = isMixDropLink(url) || isHubCloudLink(url)
+
+    /**
+     * Resolves [url] (a page) into playable sources. [referer] is the page
+     * that embedded it; used only for the site's own fetch, never as the
+     * media Referer (that must be the embed host root).
+     */
+    suspend fun resolve(url: String, referer: String?): List<StreamSource> {
+        if (!url.startsWith("http", true)) return emptyList()
+        return when {
+            isMixDropLink(url) -> resolveMixDrop(url, referer)
+            isHubCloudLink(url) -> resolveHubCloud(url, referer)
+            else -> emptyList()
+        }
+    }
+
+    // ---- MixDrop -------------------------------------------------------
+
+    private suspend fun resolveMixDrop(url: String, referer: String?): List<StreamSource> {
+        // Fetch the EMBED page exactly like a browser document: the player
+        // script is served only to a document-style request.
+        val pageHeaders = mapOf(
+            "User-Agent" to DESKTOP_UA,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to (originOf(url) ?: referer ?: "").ifBlank { originOf(url).orEmpty() },
+        ).filterValues { it.isNotBlank() }
+
+        val html = runCatching { Http.getStringQuiet(url, pageHeaders) }.getOrNull()
+        if (html.isNullOrBlank()) {
+            Logs.log("Embed", "mixdrop: page fetch failed ${hostOf(url) ?: "?"}")
+            return emptyList()
+        }
+
+        val unpacked = runCatching {
+            PrismMediaExtractor.normalizeEscapedText(PrismMediaExtractor.unpackAllPacked(html))
+        }.getOrDefault(html)
+
+        val candidates = LinkedHashSet<String>()
+        Regex("""MDCore\.wurl\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .findAll(unpacked).forEach { candidates += it.groupValues[1] }
+        Regex("""wurl\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .findAll(unpacked).forEach { candidates += it.groupValues[1] }
+        Regex("""https?://[^\s"'<>\\]+mxcontent\.net[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+            .findAll(unpacked).forEach { candidates += it.value }
+
+        val origin = originRootOf(url)
+        val out = ArrayList<StreamSource>()
+        for (raw in candidates) {
+            var u = raw.trim().replace("\\/", "/")
+            if (u.startsWith("//")) u = "https:$u"
+            if (!u.startsWith("http", true)) continue
+            if (!u.contains("mxcontent", true) && !u.contains(".mp4", true)) continue
+            if (out.any { it.url == u }) continue
+            val headers = LinkedHashMap<String, String>()
+            if (!origin.isNullOrBlank()) headers["Referer"] = origin
+            headers["User-Agent"] = DESKTOP_UA
+            out += StreamSource(
+                name = streamName(u),
+                url = u,
+                headers = headers,
+                isM3u8 = u.contains(".m3u8", true),
+                isMpd = u.contains(".mpd", true),
+            )
+        }
+        Logs.log(
+            "Embed",
+            "mixdrop: ${out.size} candidate(s) from ${hostOf(url) ?: "?"}",
+        )
+        return out
+    }
+
+    // ---- HubCloud ------------------------------------------------------
+
+    private suspend fun resolveHubCloud(url: String, referer: String?): List<StreamSource> {
+        val pageHeaders = mapOf(
+            "User-Agent" to DESKTOP_UA,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+        ) + listOfNotNull(referer?.takeIf { it.isNotBlank() }?.let { "Referer" to it }).toMap()
+
+        val first = runCatching { Http.getStringQuiet(url, pageHeaders) }.getOrNull()
+        if (first.isNullOrBlank()) {
+            Logs.log("Embed", "hubcloud: page fetch failed ${hostOf(url) ?: "?"}")
+            return emptyList()
+        }
+
+        // The page either IS the link list, or carries the "download" hop.
+        val hops = LinkedHashSet<String>()
+        if (url.contains("hubcloud.php", true)) hops += url
+        Regex("""id=["']download["'][^>]*href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .findAll(first).forEach { hops += it.groupValues[1] }
+        Regex("""href=["']([^"']+)["'][^>]*id=["']download["']""", RegexOption.IGNORE_CASE)
+            .findAll(first).forEach { hops += it.groupValues[1] }
+        Regex("""var\s+url\s*=\s*['"]([^'"]+)['"]""")
+            .findAll(first).forEach { hops += it.groupValues[1] }
+
+        val base = originRootOf(url).orEmpty()
+        val pages = ArrayList<String>()
+        for (h in hops) {
+            var full = h.trim().replace("\\/", "/")
+            if (full.startsWith("//")) full = "https:$full"
+            if (full.startsWith("/")) full = base.trimEnd('/') + full
+            if (!full.startsWith("http", true)) continue
+            if (full == url) continue
+            pages += full
+        }
+
+        val candidates = LinkedHashSet<String>()
+        fun scan(text: String) {
+            Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE).findAll(text).forEach { m ->
+                var u = m.groupValues[1].trim().replace("\\/", "/")
+                if (u.startsWith("//")) u = "https:$u"
+                if (u.startsWith("/")) u = base.trimEnd('/') + u
+                if (!u.startsWith("http", true)) return@forEach
+                val l = u.lowercase(Locale.ROOT)
+                val interesting = l.contains("pixeldrain") || l.contains("fsl") ||
+                    l.contains("cloudflarestorage") || l.contains("hubcdn") ||
+                    l.contains("googleusercontent") || VIDEO_EXT.any { l.substringBefore('?').endsWith(it) }
+                if (interesting) candidates += u
+            }
+        }
+
+        scan(first)
+        for (p in pages.take(2)) {
+            val body = runCatching { Http.getStringQuiet(p, pageHeaders) }.getOrNull() ?: continue
+            scan(body)
+            // A second hop ("hubcloud.php?…") may hold the list itself.
+            if (candidates.isEmpty()) {
+                Regex("""id=["']download["'][^>]*href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .findAll(body).forEach { m ->
+                        var f = m.groupValues[1].trim()
+                        if (f.startsWith("/")) f = base.trimEnd('/') + f
+                        if (f.startsWith("http", true)) {
+                            runCatching { Http.getStringQuiet(f, pageHeaders) }.getOrNull()?.let { scan(it) }
+                        }
+                    }
+            }
+        }
+
+        val out = ArrayList<StreamSource>()
+        for (raw in candidates) {
+            val u = normalizeMirror(raw)
+            if (out.any { it.url == u }) continue
+            val headers = LinkedHashMap<String, String>()
+            headers["Referer"] = url
+            headers["User-Agent"] = DESKTOP_UA
+            out += StreamSource(
+                name = streamName(u),
+                url = u,
+                headers = headers,
+                isM3u8 = u.contains(".m3u8", true),
+                isMpd = u.contains(".mpd", true),
+            )
+            if (out.size >= 6) break
+        }
+        Logs.log("Embed", "hubcloud: ${out.size} candidate(s) from ${hostOf(url) ?: "?"}")
+        return out
+    }
+
+    /** pixeldrain /u/<id> and /file/<id> become the direct API download. */
+    private fun normalizeMirror(url: String): String {
+        val l = url.lowercase(Locale.ROOT)
+        if (l.contains("pixeldrain") && !l.contains("/api/")) {
+            val id = runCatching { URI(url).path.substringAfterLast('/') }.getOrNull().orEmpty()
+            if (id.isNotBlank()) {
+                val host = if (l.contains("pixeldrain.dev")) "https://pixeldrain.dev" else "https://pixeldrain.com"
+                return "$host/api/file/$id?download"
+            }
+        }
+        return url
+    }
+
+    private fun streamName(url: String): String {
+        val h = hostOf(url) ?: return "File"
+        val host = when {
+            h.contains("pixeldrain") -> "PixelDrain"
+            h.contains("cloudflarestorage") -> "Cloudflare R2"
+            h.contains("fsl") -> "FSL"
+            h.contains("mxcontent") -> "MixDrop"
+            h.contains("hubcdn") -> "HubCDN"
+            h.contains("hubcloud") -> "HubCloud"
+            else -> h
+        }
+        return "$host ${if (url.contains(".mkv", true)) "MKV" else if (url.contains(".mp4", true)) "MP4" else "File"}"
+    }
+
+    private fun originOf(url: String): String? = runCatching {
+        val u = URI(url)
+        if (u.scheme == null || u.authority == null) null else "${u.scheme}://${u.authority}"
+    }.getOrNull()
+
+    private fun originRootOf(url: String): String? = originOf(url)?.let { "$it/" }
+}

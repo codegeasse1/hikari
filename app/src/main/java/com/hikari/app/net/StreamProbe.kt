@@ -280,6 +280,31 @@ object StreamProbe {
             // already detects a real challenge for itself and records it, so
             // nothing is lost by trying.
             cached(url)?.let { return@withContext it }
+            // MixDrop-class embeds and HubCloud pages are not videos: their
+            // playable URL only exists after the page's own script/hop chain
+            // runs. Resolve them here, once, with the right Referer.
+            if (com.hikari.app.cs3.EmbedFileResolver.isSupportedPage(url)) {
+                val srcs = runCatching {
+                    com.hikari.app.cs3.EmbedFileResolver.resolve(url, headers["Referer"])
+                }.getOrDefault(emptyList())
+                val best = srcs.firstOrNull()
+                if (best != null) {
+                    val mime = when {
+                        best.isM3u8 -> MimeTypes.APPLICATION_M3U8
+                        best.isMpd -> MimeTypes.APPLICATION_MPD
+                        else -> null
+                    }
+                    val res = Resolved(best.url, mime, best.headers)
+                    cache[url] = res
+                    cacheAt[url] = System.currentTimeMillis()
+                    persist()
+                    com.hikari.app.data.Logs.log(
+                        "Probe",
+                        "embed resolved host=$host -> ${best.name}",
+                    )
+                    return@withContext res
+                }
+            }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
@@ -314,6 +339,29 @@ object StreamProbe {
                             "yt-dlp resolved host=$host in ${System.currentTimeMillis() - t0}ms",
                         )
                         resolved = Resolved(yt, null)
+                    }
+                }
+                // Nothing from the direct walk: this may be an ordinary page
+                // whose player builds the URL in JS. Mine it (and, if needed,
+                // let it run headless once).
+                if (resolved == null && com.hikari.app.cs3.UniversalExtractor.isPage(url)) {
+                    val srcs = runCatching {
+                        withTimeoutOrNull(25_000L) {
+                            com.hikari.app.cs3.UniversalExtractor.resolve(url, headers["Referer"])
+                        }
+                    }.getOrNull()
+                    val best = srcs?.firstOrNull()
+                    if (best != null) {
+                        val mime = when {
+                            best.isM3u8 -> MimeTypes.APPLICATION_M3U8
+                            best.isMpd -> MimeTypes.APPLICATION_MPD
+                            else -> null
+                        }
+                        resolved = Resolved(best.url, mime, best.headers)
+                        com.hikari.app.data.Logs.log(
+                            "Probe",
+                            "page resolved host=$host -> ${best.name}",
+                        )
                     }
                 }
                 if (resolved != null) {
