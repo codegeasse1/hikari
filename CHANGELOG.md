@@ -1,3 +1,7 @@
+## 0.12.205
+- Crash/stall fixes: no 120Hz request in player (browser-only), right-sized Exo bank (45/120s, 32-64MB heap), mxcontent refresh via embed page, buffering diagnostics to log.
+- WebView teardown: skip saveState/JS/stop-then-posted-destroy on finish, only live attached tabs serialise — fixes back-press freeze and black-screen wedges.
+
 ## 0.12.204
 - Universal page-to-file: MixDrop/HubCloud embed resolver + generic JS-mine/headless extractor wired into player, probe and fallback (page URLs resolve before Exo sees them).
 - Captured-header hygiene: browser client-hints dropped (UA/Referer/Origin/Cookie/Auth/x-* only) + redirect Set-Cookie session jar merged back.

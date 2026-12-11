@@ -67,6 +67,41 @@ object EmbedFileResolver {
     fun isSupportedPage(url: String): Boolean = isMixDropLink(url) || isHubCloudLink(url)
 
     /**
+     * A signed `*.mxcontent.net/v2/<id>.mp4?s=…` URL cannot be refreshed on
+     * its own: the signature is minted by the embed page `/e/<id>`, which is
+     * where the player script writes `MDCore.wurl`. This rebuilds those embed
+     * candidates from the file URL (using the page that referred it plus the
+     * known mirrors) and resolves them. Returns empty when the embed page
+     * refuses us too.
+     */
+    suspend fun resolveMixDropFile(fileUrl: String, referer: String?): List<StreamSource> {
+        if (!fileUrl.contains("mxcontent", true)) return emptyList()
+        val id = fileIdOf(fileUrl) ?: return emptyList()
+        val hosts = LinkedHashSet<String>()
+        runCatching { URI(referer ?: "").host?.lowercase(Locale.ROOT) }.getOrNull()
+            ?.takeIf { it.isNotBlank() }?.let { hosts += it }
+        hosts += listOf("mxdrop.click", "miixdrop.net", "mixdrop.co", "mixdrop.to")
+        for (h in hosts) {
+            val page = "https://$h/e/$id"
+            val got = runCatching { resolveMixDrop(page, referer) }.getOrDefault(emptyList())
+            if (got.isNotEmpty()) {
+                Logs.log("Embed", "mixdrop: refreshed via $page (${got.size})")
+                return got
+            }
+        }
+        Logs.log("Embed", "mixdrop: embed refresh failed for id=$id")
+        return emptyList()
+    }
+
+    /** `/v2/<id>.mp4` (and `/e/<id>`) → `id`. */
+    private fun fileIdOf(url: String): String? {
+        val path = runCatching { URI(url).path }.getOrNull() ?: return null
+        val seg = path.split('/').lastOrNull { it.isNotBlank() } ?: return null
+        val id = seg.substringBefore('.')
+        return id.takeIf { it.length >= 6 && it.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' } }
+    }
+
+    /**
      * Resolves [url] (a page) into playable sources. [referer] is the page
      * that embedded it; used only for the site's own fetch, never as the
      * media Referer (that must be the embed host root).

@@ -1204,6 +1204,9 @@ class PlayerActivity : ComponentActivity() {
      *  (one attempt each — a second failure then fails over normally). */
     private val pageResolveTried = HashSet<String>()
 
+    /** Signed mxcontent URLs already sent through their embed page once. */
+    private val mxEmbedTried = HashSet<String>()
+
     /**
      * A file host signs every request with a fresh token, so one video can
      * arrive as several URLs of which only some work for this session. When
@@ -2716,7 +2719,12 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyMaxRefreshRate()
+        // NOTE: the player does NOT request 120 Hz. A 2160p HEVC stream on a
+        // 120 Hz window makes the display pipeline chase frames the decoder
+        // cannot produce on this SoC, which reads as constant stutter and
+        // buffer refills. media3 already matches the stream's own frame rate
+        // (VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS); 120 Hz stays a
+        // UI-only request in the browser (WebViewActivity).
         // Re-run hardware TV detection before the View-based player decides its loading layout.
         // The main activity normally does this already, but the player can be entered directly
         // (including after an activity/process restore), so its cinematic TV cover must never
@@ -5922,6 +5930,81 @@ class PlayerActivity : ComponentActivity() {
     private fun exoView(name: String): View? {
         val id = resources.getIdentifier(name, "id", packageName)
         return if (id != 0) findViewById<View>(id) else null
+    }
+
+    // ---- Buffering diagnostics ------------------------------------------
+    // Every rebuffer, its length, buffer depth and the decoder in use are
+    // written to the shared log, so a "it buffers every 2 seconds" report is
+    // measurable from the exported log instead of guessed at.
+    private var traceRebuffers = 0
+    private var traceRebufferMs = 0L
+    private var traceBufferingSince = 0L
+    private var tracePlaySince = 0L
+    private var traceLastState = Player.STATE_IDLE
+
+    private val bufferTraceTick = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p == null || isFinishing || isDestroyed) return
+            runCatching {
+                val posSec = p.currentPosition / 1000
+                val aheadMs = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)
+                val dur = p.duration.takeIf { it > 0 }
+                val pct = if (dur != null) (p.bufferedPosition * 100 / dur).coerceIn(0, 100) else -1
+                com.hikari.app.data.Logs.log(
+                    "Buffer",
+                    "state=${stateName(p.playbackState)} pos=${posSec}s ahead=${aheadMs / 1000}s" +
+                        (if (pct >= 0) " buf=${pct}%" else "") +
+                        " playing=${p.isPlaying} speed=${p.playbackParameters.speed}" +
+                        " rebuffers=$traceRebuffers/${traceRebufferMs / 1000}s" +
+                        " decoder=${videoDecoderName ?: "?"} src=${sources.getOrNull(currentIndex)?.name?.take(40) ?: "?"}",
+                )
+            }
+            bufferingWatchdog.postDelayed(this, IFACE_BUFFER_LOG_MS)
+        }
+    }
+
+    private fun tracePlaybackState(state: Int) {
+        val p = player ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (state == Player.STATE_BUFFERING && traceLastState != Player.STATE_BUFFERING) {
+            traceRebuffers++
+            traceBufferingSince = now
+            if (tracePlaySince == 0L) tracePlaySince = now
+        }
+        if (traceLastState == Player.STATE_BUFFERING && state != Player.STATE_BUFFERING) {
+            if (traceBufferingSince > 0L) {
+                val waited = now - traceBufferingSince
+                traceRebufferMs += waited
+                com.hikari.app.data.Logs.log(
+                    "Buffer",
+                    "rebuffer ${traceRebuffers} ended after ${waited}ms" +
+                        " (total ${traceRebufferMs}ms) at pos=${p.currentPosition / 1000}s" +
+                        " ahead=${((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)) / 1000}s" +
+                        " decoder=${videoDecoderName ?: "?"}",
+                )
+            }
+            traceBufferingSince = 0L
+        }
+        if (state != traceLastState) {
+            com.hikari.app.data.Logs.log(
+                "Buffer",
+                "state ${stateName(traceLastState)} -> ${stateName(state)}" +
+                    " pos=${p.currentPosition / 1000}s" +
+                    " ahead=${((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)) / 1000}s" +
+                    " playing=${p.isPlaying} speed=${p.playbackParameters.speed}" +
+                    " rebuffers=$traceRebuffers",
+            )
+        }
+        traceLastState = state
+    }
+
+    private fun stateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "idle"
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        Player.STATE_ENDED -> "ended"
+        else -> "?$state"
     }
 
     // ---- Buffering state on the centre button ---------------------------
@@ -16018,23 +16101,24 @@ class PlayerActivity : ComponentActivity() {
     private fun buildLoadControl(isTd: Boolean = false): DefaultLoadControl =
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                // Large steady-state bank: 6-15 Mbps streams on a throttled
-                // phone must never drain the buffer (the "rebuffers every
-                // 2 seconds" report was a 30s/32 MB bank with a 1.5s
-                // resume-after-rebuffer, i.e. it spent the whole video
-                // re-priming).
-                if (isTd) 120_000 else 90_000,    // minBufferMs — deep bank
-                if (isTd) 300_000 else 300_000,   // maxBufferMs — keep pulling ahead
+                // A real bank, but sized to THIS device: 45s is enough to ride
+                // out a slow CDN edge, and a bounded lookahead means the
+                // download stops once the bank is full instead of saturating
+                // the link and the heap for the whole film (the previous
+                // 90s/300s/128 MB figures were over-sized for a 512 MB heap
+                // and caused their own churn).
+                if (isTd) 75_000 else 45_000,    // minBufferMs
+                if (isTd) 150_000 else 120_000,  // maxBufferMs
                 1_000,    // bufferForPlaybackMs — start after ~1s
-                if (isTd) 10_000 else 6_000,      // resume after a real re-fill
+                if (isTd) 8_000 else 4_000,      // resume after a real re-fill
             )
-            .setBackBuffer(45_000, true)
+            .setBackBuffer(30_000, true)
             .setTargetBufferBytes(
-                // Memory-class scaled and generous: the player keeps fetching
-                // at whatever the link gives until this bank is full, which
-                // is what "use the whole internet speed" means for playback.
-                (Runtime.getRuntime().maxMemory() / 5)
-                    .coerceIn(48L * 1024 * 1024, 128L * 1024 * 1024)
+                // ~1/10 of the heap (32-64 MB here): deep enough for a 4K
+                // stream, small enough that the buffer never fights the
+                // decoder and the 791-provider library for memory.
+                (Runtime.getRuntime().maxMemory() / 10)
+                    .coerceIn(32L * 1024 * 1024, 64L * 1024 * 1024)
                     .toInt()
             )
             .build()
@@ -16395,6 +16479,40 @@ class PlayerActivity : ComponentActivity() {
                 if (id != 0) com.hikari.app.telegram.Td.prewarm(id)
             }
         }
+        // A signed mxcontent link cannot be refreshed by tweaking headers: its
+        // signature comes from the embed page's player script (MDCore.wurl).
+        // Re-read that page once and play the fresh URL; if it refuses, the
+        // normal attempt/failover below still runs.
+        if (mxEmbedTried.add(src.url) && src.url.contains("mxcontent", true)) {
+            lifecycleScope.launch {
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.hikari.app.cs3.EmbedFileResolver.resolveMixDropFile(
+                            src.url,
+                            src.headers["Referer"],
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val best = fresh.firstOrNull()
+                if (best != null) {
+                    sources = sources.toMutableList().also { list ->
+                        list[currentIndex] = list[currentIndex].copy(
+                            url = best.url,
+                            headers = list[currentIndex].headers + best.headers,
+                            isM3u8 = best.isM3u8,
+                            isMpd = best.isMpd,
+                        )
+                    }
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "mxdrop embed refreshed \"${src.name}\" -> ${best.name}",
+                    )
+                }
+                playDirect(currentIndex)
+            }
+            return
+        }
+
         // A PAGE, not a file: mixdrop/hubcloud/any player page. Resolve it to
         // the file it actually plays before handing anything to ExoPlayer —
         // this is the "server failed / container unsupported" class.
@@ -19015,6 +19133,9 @@ class PlayerActivity : ComponentActivity() {
      *  start must not be blacklisted earlier than it used to be. */
     private val firstFrameMs: Long = 25_000L
 
+    /** How often the buffer trace writes a line while the player is open. */
+    private val IFACE_BUFFER_LOG_MS: Long = 2_000L
+
     /** A rendition whose startup legitimately takes longer than a plain
      *  1080p H.264: 4K, HEVC, HDR10/Dolby Vision. Its first bytes (a huge
      *  moov/init segment) routinely need well past the 7s dud-server check,
@@ -20121,6 +20242,7 @@ class PlayerActivity : ComponentActivity() {
         // only shows buffering after the controls hide").
         override fun onPlaybackStateChanged(playbackState: Int) {
             forceCenterBuffering(playbackState == Player.STATE_BUFFERING)
+            tracePlaybackState(playbackState)
         }
 
         // Auto-rotate to match the video: landscape videos play landscape,
@@ -22665,6 +22787,9 @@ class PlayerActivity : ComponentActivity() {
         // activity reference (throws "No activity" otherwise).
         com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this)
         registerThermalListener()
+        // Periodic buffer trace (see bufferTraceTick).
+        bufferingWatchdog.removeCallbacks(bufferTraceTick)
+        bufferingWatchdog.postDelayed(bufferTraceTick, IFACE_BUFFER_LOG_MS)
     }
 
     /**
@@ -22698,6 +22823,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        bufferingWatchdog.removeCallbacks(bufferTraceTick)
         // Persist the final position as soon as the activity goes to the
         // background (home button, lock screen, app switch) — onDestroy may
         // come later or never (background process death).

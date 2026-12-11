@@ -455,10 +455,20 @@ class WebViewActivity : ComponentActivity() {
      * including its in-page history — instead of the start URL.
      */
     override fun onSaveInstanceState(outState: Bundle) {
+        // On the way OUT (back / close / finish) Chromium's saveState() is
+        // pure teardown cost on the main thread and can block the UI long
+        // enough to look frozen. Rotation/config changes still save normally.
+        if (isFinishing) {
+            super.onSaveInstanceState(outState)
+            return
+        }
         super.onSaveInstanceState(outState)
         if (autoCloseWhenCloudflarePassed || addonConfig) return
         runCatching {
+            // Only live, attached WebViews can serialise a history bundle; a
+            // tab flagged for rebuild has already been destroyed.
             val saveTabs = tabs.take(MAX_SAVED_TABS)
+                .filter { !it.needsRebuild && runCatching { it.webView.isAttachedToWindow }.getOrDefault(false) }
             outState.putInt(STATE_TAB_COUNT, saveTabs.size)
             outState.putInt(STATE_ACTIVE_TAB, activeTabIndex.coerceIn(0, (saveTabs.size - 1).coerceAtLeast(0)))
             saveTabs.forEachIndexed { i, t ->
@@ -1891,6 +1901,11 @@ class WebViewActivity : ComponentActivity() {
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                // Never try to rebuild a WebView while the screen is going
+                // away: creating one during teardown is what wedges the app
+                // into a black screen when Back/close triggers a renderer
+                // crash.
+                if (isFinishing || isDestroyed) return true
                 if (autoCloseWhenCloudflarePassed) {
                     verifyDone = true
                     runCatching { finish() }
@@ -4252,6 +4267,10 @@ class WebViewActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         runCatching { CookieManager.getInstance().flush() }
+        // Closing: do not run JS across every tab (each evaluateJavascript is
+        // a synchronous IPC round trip to a renderer that is about to die —
+        // that is the "back pressed, app froze" stall).
+        if (isFinishing) return
         tabs.forEach { t ->
             runCatching { t.webView.onPause() }
             runCatching {
@@ -4273,6 +4292,13 @@ class WebViewActivity : ComponentActivity() {
             runCatching { CookieManager.getInstance().flush() }
             runCatching { setResult(RESULT_OK) }
         }
+        // Stop the renderer BEFORE the window goes away: a WebView still
+        // loading while its host Activity finishes is a classic Chromium
+        // black-screen/hang. stopLoading is cheap and non-blocking.
+        runCatching {
+            cancelChainWalk()
+            tabs.forEach { t -> runCatching { t.webView.stopLoading() } }
+        }
         super.finish()
     }
 
@@ -4285,16 +4311,24 @@ class WebViewActivity : ComponentActivity() {
             runCatching { ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(NOOP_SW_CLIENT) }
         }
         runCatching { CookieManager.getInstance().flush() }
-        tabs.forEach { t ->
+        // Detach every WebView here, but let Chromium tear them down AFTER
+        // this activity has gone: destroying 6 WebViews synchronously on the
+        // main thread is the multi-second freeze on close. The view tree is
+        // already detached by then, so the posted destroy is safe.
+        val dying = tabs.toList()
+        tabs.clear()
+        dying.forEach { t ->
             cancelLoadWatchdog(t)
             runCatching {
                 t.webView.stopLoading()
                 t.webView.webViewClient = WebViewClient()
                 t.webView.webChromeClient = null
-                t.webView.destroy()
+                (t.webView.parent as? ViewGroup)?.removeView(t.webView)
             }
         }
-        tabs.clear()
+        Handler(Looper.getMainLooper()).post {
+            dying.forEach { t -> runCatching { t.webView.destroy() } }
+        }
         CloudflareVerifier.onVerifyViewClosed(verifyHost)
         super.onDestroy()
     }
