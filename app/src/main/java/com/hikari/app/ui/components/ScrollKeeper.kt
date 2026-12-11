@@ -81,8 +81,36 @@ private const val RESTORE_WAIT_MS = 10_000L
 
 private const val FOLLOW_MS = 15_000L
 
+private const val SCROLL_DEBUG_LOG = false
+
 private fun scrollLog(msg: String) {
+    // Per-scroll-event logging on the main thread is itself scroll jank;
+    // the anchor save/restore machinery stays, the chatter goes.
+    if (!SCROLL_DEBUG_LOG) return
     runCatching { Logs.log("Scroll", msg) }
+}
+
+/** Feeds PosterLoader's mid-fling decode pause while this list/grid scrolls. */
+@Composable
+private fun pausePostersWhileScrolling(state: androidx.compose.foundation.lazy.LazyListState) {
+    LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }
+            .collect { scrolling -> com.hikari.app.ui.PosterLoader.scrollPaused = scrolling }
+    }
+    DisposableEffect(state) {
+        onDispose { com.hikari.app.ui.PosterLoader.scrollPaused = false }
+    }
+}
+
+@Composable
+private fun pausePostersWhileScrollingGrid(state: LazyGridState) {
+    LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }
+            .collect { scrolling -> com.hikari.app.ui.PosterLoader.scrollPaused = scrolling }
+    }
+    DisposableEffect(state) {
+        onDispose { com.hikari.app.ui.PosterLoader.scrollPaused = false }
+    }
 }
 
 @Composable
@@ -109,6 +137,7 @@ fun keptListState(
     }
     val keysNow = rememberUpdatedState(itemKeys)
     val needMoreNow = rememberUpdatedState(onNeedMore)
+    pausePostersWhileScrolling(state)
     LaunchedEffect(key) {
         if (fresh) return@LaunchedEffect
         val s = ScrollKeeper.load(key)
@@ -228,6 +257,7 @@ fun keptGridState(
     }
     val keysNow = rememberUpdatedState(itemKeys)
     val needMoreNow = rememberUpdatedState(onNeedMore)
+    pausePostersWhileScrollingGrid(state)
     LaunchedEffect(key) {
         if (fresh) return@LaunchedEffect
         val s = ScrollKeeper.load(key)

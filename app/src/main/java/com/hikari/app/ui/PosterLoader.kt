@@ -21,7 +21,15 @@ object PosterLoader {
      *  grid still renders them ([model] resolves the token back to bytes). */
     private const val CACHE_TOKEN = "data:cache/"
 
-    private const val DISK_BUDGET_BYTES = 400L * 1024 * 1024
+    private const val DISK_BUDGET_BYTES = 192L * 1024 * 1024
+
+    /** Set by the scrolling lists (ScrollKeeper) while a fling is in
+     *  progress: poster prep pauses so decode churn never competes with
+     *  the scroll itself. Cells already composed keep their Coil bitmaps;
+     *  deferred posters simply prep on the next composition after the
+     *  scroll settles. */
+    @Volatile
+    var scrollPaused: Boolean = false
 
     // Keep Coil request identity stable for persisted poster models across recompositions.
     private val fileRequests = ConcurrentHashMap<String, ImageRequest>()
@@ -36,7 +44,7 @@ object PosterLoader {
     /** Bounded worker pool: decodes are heavy (multi-MB buffers) and running
      *  them two-at-a-time keeps the memory churn low and predictable instead of
      *  a hundred parallel allocations. */
-    private val prepExecutor = Executors.newFixedThreadPool(8) { r ->
+    private val prepExecutor = Executors.newFixedThreadPool(4) { r ->
         Thread(r, "hikari-poster-prep").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
@@ -367,6 +375,9 @@ object PosterLoader {
     }
 
     private fun schedulePrep(u: String, name: String) {
+        // Mid-fling: don't start new decodes at all (and don't record an
+        // attempt — the next composition after the scroll settles retries).
+        if (scrollPaused) return
         val now = System.currentTimeMillis()
         // Failure backoff ONLY (keyed by hash, never by the full data URI): a
         // hash lands in [lastAttempt] when its previous decode FAILED. The

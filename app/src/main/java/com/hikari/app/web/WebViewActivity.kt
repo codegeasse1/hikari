@@ -69,6 +69,7 @@ import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.hikari.app.HikariApp
 import com.hikari.app.cs3.FallbackResolver
@@ -92,6 +93,8 @@ import com.hikari.app.ui.AccentStore
 import com.hikari.app.ui.AppFonts
 import com.hikari.app.ui.UiScale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -2647,9 +2650,26 @@ class WebViewActivity : ComponentActivity() {
 
     // ---- Prism Video Picker Sheet -------------------------------------
 
+    /**
+     * Locks a sheet open expanded and non-draggable: with the default
+     * draggable behavior, a finger-down scroll starting at the top of the
+     * sheet's content dismisses the whole sheet instead of scrolling the
+     * content underneath it (the reported "scrolling closes the dialog").
+     * Close stays available via outside tap / system back.
+     */
+    private fun configureSheetDialog(dlg: BottomSheetDialog) {
+        runCatching {
+            dlg.behavior.isDraggable = false
+            dlg.behavior.skipCollapsed = true
+            dlg.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        dlg.setCanceledOnTouchOutside(true)
+    }
+
     private fun openPrismVideoSheet() {
         val tab = currentTab ?: return
         val dlg = BottomSheetDialog(this)
+        configureSheetDialog(dlg)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0E1324.toInt())
@@ -2712,22 +2732,39 @@ class WebViewActivity : ComponentActivity() {
             listBox.removeAllViews()
             val allItems = allPlayableItems()
             val families = PrismMediaExtractor.groupStreams(allItems)
-            if (families.isEmpty()) {
+            // One card per host+kind: token variants of the same video from
+            // one host are a single link for display purposes (the best
+            // family wins; the rest still ride along as player failover).
+            val displayFamilies = run {
+                val bestByHostKind = HashMap<String, PrismMediaExtractor.StreamFamily>()
+                for (fam in families) {
+                    val k = urlHost(fam.primary.url).lowercase(Locale.ROOT) + "|" + fam.primary.kind
+                    val prev = bestByHostKind[k]
+                    if (prev == null || (fam.primary.size ?: 0L) > (prev.primary.size ?: 0L)) {
+                        bestByHostKind[k] = fam
+                    }
+                }
+                families.filter { fam ->
+                    val k = urlHost(fam.primary.url).lowercase(Locale.ROOT) + "|" + fam.primary.kind
+                    bestByHostKind[k] === fam
+                }
+            }
+            if (displayFamilies.isEmpty()) {
                 statusTv.text = if (scanning) I18n.t("Extracting video streams from page…")
                 else I18n.t("No video stream detected yet — start playing the video on the page, then tap again.")
                 playBestBtn.visibility = View.GONE
                 return
             }
-            statusTv.text = if (scanning) "${families.size} stream(s) found · checking qualities…"
-            else "${families.size} stream(s) ready · tap quality to play, or ⬇ to download"
+            statusTv.text = if (scanning) "${displayFamilies.size} stream(s) found · checking qualities…"
+            else "${displayFamilies.size} stream(s) ready · tap quality to play, or ⬇ to download"
             playBestBtn.visibility = View.VISIBLE
             playBestBtn.setOnClickListener {
-                val primary = families.first().primary
+                val primary = displayFamilies.first().primary
                 dlg.dismiss()
                 launchPlayerWithItems(primary, allItems, extraSubs + tab.subtitles.values)
             }
 
-            families.forEach { fam ->
+            displayFamilies.forEach { fam ->
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     background = pillBg(0xFF171F3A.toInt(), 0x28FFFFFF, 14)
@@ -2895,6 +2932,47 @@ class WebViewActivity : ComponentActivity() {
                 }
 
                 val snapshot = withContext(Dispatchers.Main) { allPlayableItems() }
+
+                // Verify-before-show: tokenized file hosts hand out a fresh
+                // signed URL per request, so one video can sniff as 10+
+                // links of which only the newest actually works. Probe every
+                // non-live candidate (bounded parallelism, hard timeouts)
+                // and drop the dead ones from the tab list — the picker and
+                // the player then only ever see links that answer. Live
+                // network captures are kept unprobed (the WebView just
+                // fetched them successfully).
+                val toVerify = snapshot.filter { !it.live }.take(20)
+                if (toVerify.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        if (dlg.isShowing) statusTv.text = "Checking ${toVerify.size} link(s) actually work…"
+                    }
+                    val verifiedKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+                    coroutineScope {
+                        toVerify.map { item ->
+                            async {
+                                val probed = runCatching {
+                                    PrismMediaExtractor.probeStreamSafe(item.url, item.headers)
+                                }.getOrNull()
+                                if (probed != null) {
+                                    verifiedKeys.add(item.key)
+                                    verifiedKeys.add(probed.key)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (tab === currentTab) {
+                            var kept = tab.mediaList.filter { it.live || it.key in verifiedKeys }
+                            // Every probe failed (e.g. a host that refuses
+                            // Range requests): keep the first few guesses
+                            // rather than showing nothing at all.
+                            if (kept.isEmpty()) kept = tab.mediaList.take(3)
+                            tab.mediaList = kept
+                            updateVideoBadges()
+                        }
+                    }
+                }
+
                 for (item in snapshot.filter {
                     it.kind == PrismMediaExtractor.MediaKind.HLS || it.kind == PrismMediaExtractor.MediaKind.DASH
                 }.take(4)) {
@@ -2915,7 +2993,21 @@ class WebViewActivity : ComponentActivity() {
         allItems: List<PrismMediaExtractor.MediaItem>,
         subtitles: List<SubtitleSource>,
     ) {
-        val ordered = (listOf(primary) + allItems).distinctBy { it.url }.filter { it.url.startsWith("http", true) }
+        // One main link per host+kind (plus one failover): token variants of
+        // the same file from one host must not flood the player's server
+        // list as 10+ near-identical dead entries.
+        val seenHostKind = HashMap<String, Int>()
+        val ordered = (listOf(primary) + allItems)
+            .distinctBy { it.url }
+            .filter { it.url.startsWith("http", true) }
+            .filter { item ->
+                val k = urlHost(item.url).lowercase(Locale.ROOT) + "|" + item.kind
+                val n = seenHostKind[k] ?: 0
+                if (n >= 2) false else {
+                    seenHostKind[k] = n + 1
+                    true
+                }
+            }
         if (ordered.isEmpty()) {
             Toast.makeText(this, I18n.t("No playable video found"), Toast.LENGTH_SHORT).show()
             return
@@ -3056,6 +3148,7 @@ class WebViewActivity : ComponentActivity() {
         val tab = currentTab ?: return
         val app = applicationContext as HikariApp
         val dlg = BottomSheetDialog(this)
+        configureSheetDialog(dlg)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0E1324.toInt())
@@ -3626,6 +3719,7 @@ class WebViewActivity : ComponentActivity() {
 
     private fun openTabSwitcherSheet() {
         val dlg = BottomSheetDialog(this)
+        configureSheetDialog(dlg)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0E1324.toInt())

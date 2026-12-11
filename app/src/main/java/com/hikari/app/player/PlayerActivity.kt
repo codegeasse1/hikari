@@ -6640,6 +6640,10 @@ class PlayerActivity : ComponentActivity() {
         hdr: Boolean,
         fsr: FsrConfig?,
     ): List<Effect> {
+        // Thermal shedding: while the device is throttling, no effect pass
+        // at all (the plain decoded picture) until it cools down — effects
+        // are the first thing to cut to keep playback + scrolling smooth.
+        if (thermalShedEffects) return emptyList()
         val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr) else emptyList()
         return if (fsr != null) base + FsrUpscaler(fsr) else base
     }
@@ -15890,8 +15894,8 @@ class PlayerActivity : ComponentActivity() {
     private fun buildLoadControl(isTd: Boolean = false): DefaultLoadControl =
         DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isTd) 90_000 else 50_000,   // minBufferMs — steady-state bank for smooth playback
-                if (isTd) 180_000 else 120_000, // maxBufferMs — generous lookahead without heap pressure
+                if (isTd) 60_000 else 30_000,   // minBufferMs — steady-state bank for smooth playback
+                if (isTd) 120_000 else 75_000,  // maxBufferMs — lookahead sized to leave the UI its memory
                 800,      // bufferForPlaybackMs — snappy start & seek resume
                 if (isTd) 6_000 else 1_500,     // bufferForPlaybackAfterRebufferMs — fast resume after rebuffer
             )
@@ -15899,8 +15903,10 @@ class PlayerActivity : ComponentActivity() {
             .setTargetBufferBytes(
                 // Scale media buffer to device heap cleanly so high-bitrate 4K/HEVC
                 // streams avoid RUNNING_CRITICAL memory trim stalls during playback.
-                (Runtime.getRuntime().maxMemory() / 10)
-                    .coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024)
+                // Capped at 32 MB: every extra MB banked here is an MB the
+                // scrolling UI pays for in GC pauses after the player closes.
+                (Runtime.getRuntime().maxMemory() / 12)
+                    .coerceIn(12L * 1024 * 1024, 32L * 1024 * 1024)
                     .toInt()
             )
             .build()
@@ -22247,11 +22253,45 @@ class PlayerActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    @Volatile private var thermalShedEffects = false
+    private val thermalListener = object : android.os.PowerManager.OnThermalStatusChangedListener {
+        override fun onThermalStatusChanged(status: Int) {
+            val shed = status >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+            if (shed && !thermalShedEffects) {
+                thermalShedEffects = true
+                runCatching { player?.setVideoEffects(emptyList()) }
+                runCatching {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "thermal status $status — effects shed until cool",
+                    )
+                }
+            } else if (!shed) {
+                thermalShedEffects = false
+            }
+        }
+    }
+
+    private fun registerThermalListener() {
+        runCatching {
+            getSystemService(android.os.PowerManager::class.java)
+                ?.addThermalStatusListener(mainExecutor, thermalListener)
+        }
+    }
+
+    private fun unregisterThermalListener() {
+        runCatching {
+            getSystemService(android.os.PowerManager::class.java)
+                ?.removeThermalStatusListener(thermalListener)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         // The CloudStream Torrent engine resolves its cache dir from the
         // activity reference (throws "No activity" otherwise).
         com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this)
+        registerThermalListener()
     }
 
     /**
@@ -22309,6 +22349,12 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // Kill already-running probe HTTP calls (not just their coroutines)
+        // so dead-host sockets stop burning threads/CPU the moment the
+        // player closes, instead of finishing 20-45s later behind the
+        // next screen and making scrolling feel laggy.
+        runCatching { StreamProbe.cancelInFlight() }
+        runCatching { unregisterThermalListener() }
         runCatching { enhanceStudioDialog?.dismiss() }
         enhanceStudioDialog = null
         // Dub audio: free the engine only if it was ever created (it is lazy).

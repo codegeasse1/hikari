@@ -479,6 +479,17 @@ object PrismMediaExtractor {
         else -> 0
     }
 
+    private fun sameHostAndPath(a: String, b: String): Boolean {
+        val ua = runCatching { URI(a) }.getOrNull() ?: return false
+        val ub = runCatching { URI(b) }.getOrNull() ?: return false
+        val ha = ua.host?.lowercase(Locale.ROOT).orEmpty()
+        val hb = ub.host?.lowercase(Locale.ROOT).orEmpty()
+        if (ha.isEmpty() || ha != hb) return false
+        val pa = ua.rawPath.orEmpty()
+        val pb = ub.rawPath.orEmpty()
+        return pa.isNotEmpty() && pa == pb && pa != "/"
+    }
+
     private fun headerScore(headers: Map<String, String>): Int {
         var s = headers.size
         if (headers.keys.any { it.equals("Cookie", true) }) s += 2
@@ -507,7 +518,18 @@ object PrismMediaExtractor {
         ) {
             return list
         }
-        val idx = list.indexOfFirst { it.key == item.key }
+        var idx = list.indexOfFirst { it.key == item.key }
+        if (idx < 0) {
+            // Token-variant dedupe: file hosts (mxcontent/freefile class)
+            // sign every request with a fresh token, so the SAME file
+            // arrives as a dozen URLs differing only in the query. Same
+            // host + same path + same kind = same file: merge into the
+            // existing entry (freshest live token wins) instead of
+            // accumulating one dead link per sniff.
+            idx = list.indexOfFirst { existing ->
+                existing.kind == item.kind && sameHostAndPath(existing.url, item.url)
+            }
+        }
         if (idx >= 0) {
             val prev = list[idx]
             // A live capture's headers are the exact ones the player used;
@@ -524,14 +546,18 @@ object PrismMediaExtractor {
             val mergedQuality = if (item.live) (item.quality ?: prev.quality) else (prev.quality ?: item.quality)
             val mergedMime = prev.mime ?: item.mime
             val mergedLive = prev.live || item.live
+            // Freshest token wins the URL slot (identity key stays the
+            // first-seen one so dedupe references remain stable).
+            val mergedUrl = if (item.live || !prev.live) item.url else prev.url
             if (mergedSize == prev.size && mergedHeaders == prev.headers &&
                 mergedQuality == prev.quality && mergedMime == prev.mime &&
-                mergedLive == prev.live
+                mergedLive == prev.live && mergedUrl == prev.url
             ) {
                 return list
             }
             val next = list.toMutableList()
             next[idx] = prev.copy(
+                url = mergedUrl,
                 size = mergedSize,
                 headers = mergedHeaders,
                 quality = mergedQuality,

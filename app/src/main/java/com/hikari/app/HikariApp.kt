@@ -827,8 +827,23 @@ class HikariApp : Application() {
     /** Everything re-fetchable the app holds in RAM. Disk copies are untouched,
      *  so the cost is a re-read on the next visit, not a lost page. */
     private fun dropMemoryCaches(deep: Boolean) {
-        runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
-        runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
+        // Shallow relief trims the image cache to half instead of clearing
+        // it: a full clear makes every visible poster re-decode on the next
+        // scroll (the post-playback scroll lag), while half still frees
+        // real pressure. Only the deep/hard path empties everything.
+        runCatching {
+            val cache = coil.Coil.imageLoader(this).memoryCache
+            if (deep) {
+                cache?.clear()
+            } else {
+                val half = (cache?.size ?: 0) / 2
+                if (half > 0) cache?.trimToSize(half) else cache?.clear()
+            }
+        }
+        runCatching {
+            if (deep) com.hikari.app.ui.PosterLoader.clearTransient()
+            else com.hikari.app.ui.PosterLoader.clearMemory()
+        }
         runCatching { com.hikari.app.data.ContentRepository.trimMemory(deep) }
         runCatching { com.hikari.app.data.MetaCache.clearMemory() }
         runCatching { com.hikari.app.data.DetailSnapshotCache.clearMemory() }
@@ -1257,9 +1272,9 @@ class HikariApp : Application() {
                     val cap = if (com.hikari.app.data.PerfMode.tvDevice) {
                         (heap / 12).coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024)
                     } else if (heap <= 384L * 1024 * 1024) {
-                        48L * 1024 * 1024
+                        32L * 1024 * 1024
                     } else {
-                        (heap / 6).coerceIn(32L * 1024 * 1024, 128L * 1024 * 1024)
+                        (heap / 10).coerceIn(24L * 1024 * 1024, 64L * 1024 * 1024)
                     }
                     coil.memory.MemoryCache.Builder(this@HikariApp)
                         .maxSizeBytes(cap.toInt())

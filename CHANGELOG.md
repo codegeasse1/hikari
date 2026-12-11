@@ -1,3 +1,6 @@
+## 0.12.200
+- Smoothness: thermal effect shedding, diet-order search (dead providers last), warmer diet gate, buffer/heap retune, sheet scroll fix, token-dedupe prism families, half-clear image cache, fling-paused poster decode, quiet scroll keeper.
+
 ## 0.12.199
 - Media stack: media3 1.11.1 (smoothstreaming + rtsp + session), HLS playlist cleaner, SampleGuard extractor caps, LinkChainWalker tap-through, WebViewActivity 212KB rework, download + probe + fallback hardening.
 

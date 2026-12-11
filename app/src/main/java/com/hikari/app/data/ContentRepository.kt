@@ -1125,6 +1125,19 @@ class ContentRepository(private val manager: ProviderManager) {
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
 
+    /**
+     * Diet order for a search pass: the origin first, then providers that
+     * answered last time; providers whose last recorded outcome was a
+     * no-answer (✗…) go last, so pool slots and wave starts go to live
+     * engines first and dead/slow ones are asked in the tail — still
+     * asked, in the same pass, just not ahead of working ones. Stable:
+     * existing family order (nuvio/stremio priority) is kept within groups.
+     */
+    private fun dietOrder(originId: String): Comparator<ContentProvider> = compareBy(
+        { p: ContentProvider -> if (p.config.id == originId) 0 else 1 },
+        { p: ContentProvider -> if ((providerOutcome[p.config.id] ?: "").startsWith("✗")) 1 else 0 },
+    )
+
     private fun nuvioOrder(originId: String): Comparator<ContentProvider> = compareBy(
         { p: ContentProvider -> if (p.config.id == originId) 0 else 1 },
         { p: ContentProvider ->
@@ -2364,7 +2377,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val all = manager.providers.value.filter { it.config.enabled }
             if (passScope != null) {
                 val have = all.mapTo(HashSet()) { it.config.id }
-                val late = passScope.filter { it !in have }.take(24)
+                val late = passScope.filter { it !in have }.take(64)
                 if (late.isNotEmpty() && onProgress != null) {
                     HikariApp.instance.appScope.launch(Dispatchers.IO) {
                         val sem = kotlinx.coroutines.sync.Semaphore(8)
@@ -2549,6 +2562,7 @@ class ContentRepository(private val manager: ProviderManager) {
             // no wave, no head start: equal parallel loading for every engine.
             val targets = (primaryTargets + nuvioTargets + stremioTargets)
                 .distinctBy { it.config.id }
+                .sortedWith(dietOrder(item.providerId))
             val stremioPrimaryIds = (if (originless) primaryTargets else stremioTargets)
                 .filter { it.config.type == ProviderType.STREMIO }
                 .mapTo(HashSet()) { it.config.id }
@@ -2799,8 +2813,9 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
                 val sameEngineIds = sameEngine.map { it.config.id }.toHashSet()
                 val searchQueue = java.util.ArrayDeque<ContentProvider>()
-                sameEngine.forEach { searchQueue.add(it) }
-                lateTargets.forEach { searchQueue.add(it) }
+                val dietCmp = dietOrder(item.providerId)
+                sameEngine.sortedWith(dietCmp).forEach { searchQueue.add(it) }
+                lateTargets.sortedWith(dietCmp).forEach { searchQueue.add(it) }
                 var waveSize = CROSS_EXT_WAVE_START
                 var lastWaveAt = started
                 var waveDone = 0

@@ -278,6 +278,18 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                     )
                     return@launch
                 }
+                // Diet: warming never competes with user-facing work. While
+                // an interactive window (search/page load) is open, the
+                // warmer waits (bounded, so a wedged window can't starve
+                // it forever) instead of instantiating extensions behind
+                // the user's scrolling and searching.
+                if (ProviderGate.interactiveActive()) {
+                    var waitedMs = 0L
+                    while (ProviderGate.interactiveActive() && waitedMs < 10_000L) {
+                        kotlinx.coroutines.delay(200L)
+                        waitedMs += 200L
+                    }
+                }
                 val known = synchronized(demandLock) {
                     _providers.value.any { it.config.id == config.id }
                 } || batch.any { it.config.id == config.id }
