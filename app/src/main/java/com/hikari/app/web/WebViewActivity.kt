@@ -2794,15 +2794,23 @@ class WebViewActivity : ComponentActivity() {
             val cands = listOf(item.url) + item.altUrls
             val allDead = cands.isNotEmpty() && cands.all { it in probedDead }
             val frame = item.frameUrl
-            if (!allDead || frame.isNullOrBlank() || !tab.url.startsWith("http")) {
+            // A webview-captured signed link is only valid for its session:
+            // one minted more than ~90s ago is what 403s at the player. Take
+            // a FRESH capture from the live page right before launching —
+            // what a browser reload does, and what the reference client always
+            // does because it plays the capture from the tap itself.
+            val stale = System.currentTimeMillis() - item.ts > 90_000L
+            val needsFresh = (allDead || (stale && !item.live)) &&
+                !frame.isNullOrBlank() && tab.url.startsWith("http")
+            if (!needsFresh) {
                 dlg.dismiss()
                 launchPlayerWithItems(item, allPlayableItems(), extraSubs + tab.subtitles.values)
                 return
             }
-            statusTv.text = I18n.t("Link expired — refreshing it from the page…")
+            statusTv.text = I18n.t("Refreshing the link from the page…")
             uiHandler.post { probeIframeLive(tab, frame) }
             lifecycleScope.launch(Dispatchers.IO) {
-                delay(5_000L)
+                delay(3_500L)
                 val refreshed = withContext(Dispatchers.Main) {
                     val match = tab.mediaList.firstOrNull { c ->
                         PrismMediaExtractor.sameFile(item.url, c.url) ||

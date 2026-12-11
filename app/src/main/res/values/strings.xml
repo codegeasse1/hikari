@@ -39,6 +39,7 @@
     <string name="player_external">External</string>
     <string name="cd_external_player">Open in external player</string>
     <string name="cd_back">Back</string>
+    <string name="cd_buffering">Buffering</string>
     <string name="cd_add_to_library">Add to library</string>
     <string name="cd_download">Download</string>
     <string name="cd_pip">Picture-in-picture</string>

@@ -537,6 +537,21 @@
           android:padding="9dp"
           android:background="@drawable/player_play_ring" />
 
+      <!-- Buffering spinner, drawn ON TOP of the play/pause button:
+           media3 shows/hides this view (id exo_buffering) while the stream
+           buffers, so the centre shows a spinning ring instead of a pause
+           icon during a stall. -->
+      <ImageView
+          android:id="@id/exo_buffering"
+          android:layout_width="52dp"
+          android:layout_height="52dp"
+          android:padding="15dp"
+          android:background="@drawable/player_play_ring"
+          android:scaleType="centerInside"
+          android:src="@drawable/hikari_buffering"
+          android:contentDescription="@string/cd_buffering"
+          android:visibility="gone" />
+
       <FrameLayout
           android:layout_width="34dp"
           android:layout_height="34dp"

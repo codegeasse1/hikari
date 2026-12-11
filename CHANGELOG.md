@@ -1,3 +1,8 @@
+## 0.12.203
+- Player buffers deeper (90/300s, 45s back-buffer, 48-128MB heap bank) + session-cookie attach for web captures + slower-edge probe budgets + banner-ad threshold widen.
+- Browser refreshes stale (>90s) captures from the live page before play + faster 3.5s probe wait.
+- Centre button shows spinning ring while buffering (new hikari_buffering drawables + cd_buffering string).
+
 ## 0.12.202
 - Playback-first: 25s sweep quiet window + warmer yields while video plays, bigger Exo bank (60/180s, 32-96MB heap-scaled) + banner-ad clip auto-skip.
 - Shield: same-site never blocked, images/fonts/media only blocked from explicit ad networks, curated AD_NETWORKS.

@@ -15972,18 +15972,18 @@ class PlayerActivity : ComponentActivity() {
                 // 2 seconds" report was a 30s/32 MB bank with a 1.5s
                 // resume-after-rebuffer, i.e. it spent the whole video
                 // re-priming).
-                if (isTd) 90_000 else 60_000,    // minBufferMs
-                if (isTd) 180_000 else 180_000,  // maxBufferMs
+                if (isTd) 120_000 else 90_000,    // minBufferMs — deep bank
+                if (isTd) 300_000 else 300_000,   // maxBufferMs — keep pulling ahead
                 1_000,    // bufferForPlaybackMs — start after ~1s
-                if (isTd) 8_000 else 5_000,      // bufferForPlaybackAfterRebufferMs — never resume on 1.5s
+                if (isTd) 10_000 else 6_000,      // resume after a real re-fill
             )
-            .setBackBuffer(30_000, true)
+            .setBackBuffer(45_000, true)
             .setTargetBufferBytes(
-                // Memory-class scaled (a 512 MB-heap phone gets up to 64 MB,
-                // bigger devices 96 MB) — enough to ride out a slow CDN edge,
-                // still leaving the UI its share.
-                (Runtime.getRuntime().maxMemory() / 8)
-                    .coerceIn(32L * 1024 * 1024, 96L * 1024 * 1024)
+                // Memory-class scaled and generous: the player keeps fetching
+                // at whatever the link gives until this bank is full, which
+                // is what "use the whole internet speed" means for playback.
+                (Runtime.getRuntime().maxMemory() / 5)
+                    .coerceIn(48L * 1024 * 1024, 128L * 1024 * 1024)
                     .toInt()
             )
             .build()
@@ -16458,8 +16458,21 @@ class PlayerActivity : ComponentActivity() {
         // (see loopbackQueryHeaders) — default to them so both server
         // families (query-respecting and header-forwarding) are served.
         // Explicit video headers still win (overlay order).
-        val baseHeaders = if (isCs3Source) cleanHeaders
+        var baseHeaders = if (isCs3Source) cleanHeaders
             else loopbackQueryHeaders(src.url).let { if (it.isEmpty() || !isLoopbackHost(src.url)) cleanHeaders else it + cleanHeaders }
+        // WebView-captured media: signed URLs of the mxcontent/mixdrop class
+        // are validated against the session cookie the page holds. The
+        // sniffer often cannot see that cookie in requestHeaders, so attach
+        // the jar's cookie for THIS url right before playback (exactly what
+        // a real browser sends, and what the reference client does).
+        if (!isCs3Source && src.providerId.isBlank() &&
+            baseHeaders.keys.none { it.equals("Cookie", true) }
+        ) {
+            val jarCookie = runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(src.url)
+            }.getOrNull()
+            if (!jarCookie.isNullOrBlank()) baseHeaders = baseHeaders + ("Cookie" to jarCookie)
+        }
         val mandatoryRef2 = runCatching {
             com.hikari.app.cs3.Cs3MainApiProvider.isRefererMandatory(src.url)
         }.getOrDefault(false)
@@ -18550,8 +18563,11 @@ class PlayerActivity : ComponentActivity() {
             // is still fetching the moov atom of a multi-GB file, so it gets
             // 14s before the same check — the "same episode skipped the first
             // time, played the second" report.
-            heavy -> 14_000L
-            else -> 7_000L
+            heavy -> 24_000L
+            // 18s, not 7s: a slow-but-alive CDN edge routinely needs more
+            // than 7s to send its first byte, and skipping it there was
+            // "the server had the video but it skipped".
+            else -> 18_000L
         }
         val task = Runnable {
             watchdogTask = null
@@ -18566,10 +18582,10 @@ class PlayerActivity : ComponentActivity() {
                 // If bytes ARE arriving (bufferedPosition > 0) — or this is a
                 // 4K/HDR rendition that is simply big — give it the remainder
                 // up to 20s once before condemning it.
-                if (waitBudget == null && !torrent && !telegram && budget < 20_000L &&
+                if (waitBudget == null && !torrent && !telegram && budget < 30_000L &&
                     (p.bufferedPosition > 0L || heavy)
                 ) {
-                    scheduleBufferingWatchdog(20_000L - budget)
+                    scheduleBufferingWatchdog(30_000L - budget)
                     return@Runnable
                 }
                 promptSlowServer(torrent, budget / 1000)
@@ -18760,7 +18776,7 @@ class PlayerActivity : ComponentActivity() {
                 stallHeaderWalks++
                 headerVariant = nextVariant
                 // The re-try itself is bounded shorter than a first attempt.
-                nextWatchdogBudgetMs = 9_000L
+                nextWatchdogBudgetMs = 12_000L
                 noSubsRetry = false
                 com.hikari.app.data.Logs.log(
                     "Player",
@@ -18892,7 +18908,7 @@ class PlayerActivity : ComponentActivity() {
      *  old mime-gated watchdog used — the change is that EVERY source is now
      *  watched, not that the budget moved: a server that is merely slow to
      *  start must not be blacklisted earlier than it used to be. */
-    private val firstFrameMs: Long = 20_000L
+    private val firstFrameMs: Long = 25_000L
 
     /** A rendition whose startup legitimately takes longer than a plain
      *  1080p H.264: 4K, HEVC, HDR10/Dolby Vision. Its first bytes (a huge
@@ -19913,7 +19929,7 @@ class PlayerActivity : ComponentActivity() {
             // <video> tag the real stream uses (no host list can tell them
             // apart). Reject it here by the decoded size and walk on —
             // never let an ad play as a server.
-            if (w in 1..320 && h in 1..280) {
+            if (w in 1..480 && h in 1..270) {
                 bufferingWatchdog.post { rejectAdClip(w, h) }
             }
             return

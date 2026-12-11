@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spinning ring shown ON the centre button while the player buffers, so
+     the pause icon never sits there as if playback were healthy. media3
+     toggles the view with id @id/exo_buffering (show_buffering=when_playing). -->
+<animated-rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/hikari_spinner_ring"
+    android:pivotX="50%"
+    android:pivotY="50%"
+    android:fromDegrees="0"
+    android:toDegrees="360"
+    android:duration="900" />
