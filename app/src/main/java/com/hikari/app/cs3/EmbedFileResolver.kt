@@ -6,6 +6,7 @@ import com.hikari.app.net.Http
 import com.hikari.app.web.PrismMediaExtractor
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Page-to-file resolvers for the two embed families where the playable URL is
@@ -28,6 +29,11 @@ import java.util.Locale
  * here rather than delegated to a plugin.
  */
 object EmbedFileResolver {
+
+    /** File ids already refreshed once this session: a second refresh for
+     *  the same id mints another signed URL for the same file, so it must
+     *  not run again (this was the unending refresh loop). */
+    private val refreshedIds = ConcurrentHashMap.newKeySet<String>()
 
     private val DESKTOP_UA = Http.UA
 
@@ -77,6 +83,9 @@ object EmbedFileResolver {
     suspend fun resolveMixDropFile(fileUrl: String, referer: String?): List<StreamSource> {
         if (!fileUrl.contains("mxcontent", true)) return emptyList()
         val id = fileIdOf(fileUrl) ?: return emptyList()
+        // One refresh per file id per session: each refresh mints a NEW
+        // signed URL for the SAME file, and re-refreshing that URL loops.
+        if (!refreshedIds.add(id)) return emptyList()
         val hosts = LinkedHashSet<String>()
         runCatching { URI(referer ?: "").host?.lowercase(Locale.ROOT) }.getOrNull()
             ?.takeIf { it.isNotBlank() }?.let { hosts += it }
@@ -94,7 +103,7 @@ object EmbedFileResolver {
     }
 
     /** `/v2/<id>.mp4` (and `/e/<id>`) → `id`. */
-    private fun fileIdOf(url: String): String? {
+    fun fileIdOf(url: String): String? {
         val path = runCatching { URI(url).path }.getOrNull() ?: return null
         val seg = path.split('/').lastOrNull { it.isNotBlank() } ?: return null
         val id = seg.substringBefore('.')

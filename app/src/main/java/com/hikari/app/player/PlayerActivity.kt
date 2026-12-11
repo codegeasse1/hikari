@@ -1207,6 +1207,10 @@ class PlayerActivity : ComponentActivity() {
     /** Signed mxcontent URLs already sent through their embed page once. */
     private val mxEmbedTried = HashSet<String>()
 
+    /** MixDrop file ids already refreshed once: each refresh mints a NEW
+     *  signed URL for the SAME file, and re-refreshing that URL loops. */
+    private val mxRefreshedIds = HashSet<String>()
+
     /**
      * A file host signs every request with a fresh token, so one video can
      * arrive as several URLs of which only some work for this session. When
@@ -16346,6 +16350,8 @@ class PlayerActivity : ComponentActivity() {
                 1 -> if (mandatoryRef) base else base.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
                 2 -> if (mandatoryRef) base.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
                 3, 4 -> if (mandatoryRef) base else headersWithReferer(base, alternateRefererFor(headerVariant, src, base))
+                5 -> headersWithVlcUa(base)
+                6 -> headersSelfBrowser(base, src)
                 else -> base
             }
             val ua = uaFor(headers)
@@ -16483,16 +16489,20 @@ class PlayerActivity : ComponentActivity() {
         // signature comes from the embed page's player script (MDCore.wurl).
         // Re-read that page once and play the fresh URL; if it refuses, the
         // normal attempt/failover below still runs.
-        if (mxEmbedTried.add(src.url) && src.url.contains("mxcontent", true)) {
+        val mxId = runCatching { com.hikari.app.cs3.EmbedFileResolver.fileIdOf(src.url) }.getOrNull()
+        val mxFirst = if (mxId != null) mxRefreshedIds.add(mxId) else true
+        if (mxFirst && mxEmbedTried.add(src.url) && src.url.contains("mxcontent", true)) {
             lifecycleScope.launch {
-                val fresh = withContext(Dispatchers.IO) {
-                    runCatching {
-                        com.hikari.app.cs3.EmbedFileResolver.resolveMixDropFile(
-                            src.url,
-                            src.headers["Referer"],
-                        )
-                    }.getOrDefault(emptyList())
-                }
+                val fresh = withTimeoutOrNull(8_000L) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            com.hikari.app.cs3.EmbedFileResolver.resolveMixDropFile(
+                                src.url,
+                                src.headers["Referer"],
+                            )
+                        }.getOrDefault(emptyList())
+                    }
+                } ?: emptyList()
                 val best = fresh.firstOrNull()
                 if (best != null) {
                     sources = sources.toMutableList().also { list ->
@@ -16517,18 +16527,22 @@ class PlayerActivity : ComponentActivity() {
         // the file it actually plays before handing anything to ExoPlayer —
         // this is the "server failed / container unsupported" class.
         if (pageResolveTried.add(src.url) &&
+            !com.hikari.app.net.StreamProbe.isConfidentFile(src.url) &&
             com.hikari.app.cs3.UniversalExtractor.isPage(src.url)
         ) {
             lifecycleScope.launch {
-                val found = withContext(Dispatchers.IO) {
-                    val a = runCatching {
-                        com.hikari.app.cs3.EmbedFileResolver.resolve(src.url, src.headers["Referer"])
-                    }.getOrDefault(emptyList())
-                    if (a.isNotEmpty()) a else runCatching {
-                        com.hikari.app.cs3.UniversalExtractor.resolve(src.url, src.headers["Referer"])
-                    }.getOrDefault(emptyList())
-                }
+                val found = withTimeoutOrNull(8_000L) {
+                    withContext(Dispatchers.IO) {
+                        val a = runCatching {
+                            com.hikari.app.cs3.EmbedFileResolver.resolve(src.url, src.headers["Referer"])
+                        }.getOrDefault(emptyList())
+                        if (a.isNotEmpty()) a else runCatching {
+                            com.hikari.app.cs3.UniversalExtractor.resolve(src.url, src.headers["Referer"])
+                        }.getOrDefault(emptyList())
+                    }
+                } ?: emptyList()
                 val best = found.firstOrNull()
+                if (best != null) runCatching { com.hikari.app.cs3.UniversalExtractor.markFile(best.url) }
                 if (best != null) {
                     sources = sources.toMutableList().also { list ->
                         list[currentIndex] = list[currentIndex].copy(
@@ -16692,6 +16706,8 @@ class PlayerActivity : ComponentActivity() {
             1 -> if (mandatoryRef2) baseHeaders else baseHeaders.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
             2 -> if (mandatoryRef2) baseHeaders.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
             3, 4 -> if (mandatoryRef2) baseHeaders else headersWithReferer(baseHeaders, alternateRefererFor(headerVariant, src, baseHeaders))
+            5 -> headersWithVlcUa(baseHeaders)
+            6 -> headersSelfBrowser(baseHeaders, src)
             else -> baseHeaders
         }
         val ua = uaFor(sourceHeaders)
@@ -20283,6 +20299,12 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onRenderedFirstFrame() {
             renderedFirstFrame = true
+            // Remember the header profile that unlocked this host, so the
+            // next tap on it tries the winner first (learned-host order).
+            runCatching {
+                val u = sources.getOrNull(currentIndex)?.url.orEmpty()
+                if (u.isNotBlank()) com.hikari.app.net.HeaderLadder.learn(u, ladderStepForVariants())
+            }
             inPlaceSeekRecoveries = 0
             applySubtitlePosition(subtitlePosition)
             // A frame rendered: any software-prefer escalation armed for
@@ -20737,7 +20759,7 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
 
-            // A 403 after all three header variants is usually a stale signed
+            // A 403 after all header variants is usually a stale signed
             // playlist, not a dead mirror. Re-run the attached detail search
             // before walking the other rows. Closing/reopening the app used to
             // "fix" this because it happened to obtain a fresh signed URL.
@@ -21106,13 +21128,17 @@ class PlayerActivity : ComponentActivity() {
      * Header-walk steps for one server:
      *  0 full captured headers · 1 minus Referer/Origin · 2 bare ·
      *  3 alternate Referer = the media file's own origin ·
-     *  4 alternate Referer = the captured page's origin.
+     *  4 alternate Referer = the captured page's origin ·
+     *  5 VLC player UA · 6 the host's own web player.
      * Steps 3/4 exist because many stream CDNs accept a *different* Referer
      * than the one we sniffed (they want the file host's own root, or the
      * page's root rather than a deep watch URL). Without them such a server
      * 403s on every variant and is reported dead although the file is fine.
      */
-    private val HEADER_VARIANT_MAX = 4
+    private val HEADER_VARIANT_MAX = 6
+
+    /** Player-identity UA some stream panels whitelist. */
+    private val VLC_UA = "VLC/3.6.4 LibVLC/3.6.4"
 
     private fun originRootOf(url: String?): String? {
         if (url.isNullOrBlank()) return null
@@ -21138,6 +21164,42 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             else -> null
+        }
+    }
+
+    /** [base] as the VLC player: some panels only serve their own player. */
+    private fun headersWithVlcUa(base: Map<String, String>): Map<String, String> {
+        val out = LinkedHashMap(base)
+        out.entries.removeAll { it.key.startsWith("Sec-Fetch", true) }
+        out["User-Agent"] = VLC_UA
+        return out
+    }
+
+    /** [base] as the file host's own web player: desktop UA plus the
+     *  host's own root as Referer/Origin (what its web player sends). */
+    private fun headersSelfBrowser(base: Map<String, String>, src: PlayerSource?): Map<String, String> {
+        val out = LinkedHashMap(base)
+        out["User-Agent"] = Http.UA
+        val self = originRootOf(src?.url)
+        if (self != null) {
+            out["Referer"] = self
+            out["Origin"] = self.trimEnd('/')
+        }
+        if (out.keys.none { it.equals("Accept", true) }) out["Accept"] = "*/*"
+        return out
+    }
+
+    /** Header-ladder step matching the current retry variants, for the
+     *  learned-host record (see onRenderedFirstFrame). */
+    private fun ladderStepForVariants(): com.hikari.app.net.HeaderLadder.Step {
+        if (uaVariant == 1) return com.hikari.app.net.HeaderLadder.Step.PLAYER_UA
+        return when (headerVariant) {
+            1 -> com.hikari.app.net.HeaderLadder.Step.NO_REFERER
+            3 -> com.hikari.app.net.HeaderLadder.Step.SELF_REFERER
+            4 -> com.hikari.app.net.HeaderLadder.Step.SITE_REFERER
+            5 -> com.hikari.app.net.HeaderLadder.Step.VLC_UA
+            6 -> com.hikari.app.net.HeaderLadder.Step.SELF_BROWSER
+            else -> com.hikari.app.net.HeaderLadder.Step.BROWSER
         }
     }
 

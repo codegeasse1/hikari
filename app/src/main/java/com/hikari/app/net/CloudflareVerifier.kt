@@ -205,6 +205,12 @@ object CloudflareVerifier {
         verifiedTick++
         if (host == null) return
         synchronized(lock) { inFlight[host]?.countDown() }
-        if (clearanceFor("https://$host/") != null) clearBlocked(host)
+        if (clearanceFor("https://$host/") != null) {
+            clearBlocked(host)
+            // A solved challenge unpins the host everywhere: the probe's
+            // own challenge record must drop too, or the host stays skipped
+            // after the user verified.
+            runCatching { StreamProbe.clearChallenge(host) }
+        }
     }
 }

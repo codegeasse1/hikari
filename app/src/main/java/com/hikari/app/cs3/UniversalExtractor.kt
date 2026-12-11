@@ -9,6 +9,7 @@ import com.hikari.app.web.PrismMediaExtractor
 import java.net.URI
 import android.util.Base64
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Site-agnostic page → video extraction.
@@ -31,6 +32,33 @@ import java.util.Locale
  * ever receives sources that answered.
  */
 object UniversalExtractor {
+
+    /** File URLs already mined from a page: never treated as pages again. */
+    private val resolvedFiles = ConcurrentHashMap.newKeySet<String>()
+
+    /** Marks [url] as a known playable file (skips future page walks). */
+    fun markFile(url: String) {
+        if (url.startsWith("http", true)) {
+            resolvedFiles.add(url)
+            if (resolvedFiles.size > 2000) runCatching { resolvedFiles.clear() }
+        }
+    }
+
+    /** True when [url] was mined as a playable file before. */
+    fun isResolvedFile(url: String): Boolean = url in resolvedFiles
+
+    /** Hosts whose links are files even without a media extension
+     *  (signed downloads, API downloads, presigned object URLs). */
+    private val FILE_HOSTS = listOf(
+        "pixeldrain", "cloudflarestorage", "r2.dev", "amazonaws",
+        "googleusercontent", "fsl", "hubcdn", "mxcontent",
+    )
+
+    /** Path signals that a URL is a player/embed page worth mining. */
+    private val PAGE_SIGNALS = listOf(
+        "/e/", "/embed", "/player", "/watch", "/v/", "/video/",
+        ".html", ".php", "hubcloud.php",
+    )
 
     private val DOC_HEADERS = mapOf(
         "User-Agent" to Http.UA,
@@ -60,16 +88,29 @@ object UniversalExtractor {
     )
     private val AT_BOB = Regex("""atob\(\s*["']([A-Za-z0-9+/=]{16,})["']\s*\)""")
 
-    /** True when this URL is a page, not a media file (the only case worth mining). */
+    /** True when this URL is a page, not a media file (the only case worth mining).
+     *  File hosts (signed/API/presigned downloads) are files even without a
+     *  media extension, so they never enter the page walk. */
     fun isPage(url: String): Boolean {
         if (!url.startsWith("http", true)) return false
+        if (isResolvedFile(url)) return false
         val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
         if (MEDIA_EXT.containsMatchIn(path)) return false
         if (url.contains("m3u8", true) || url.contains(".mpd", true)) return false
+        val lower = url.lowercase(Locale.ROOT)
+        if (FILE_HOSTS.any { lower.contains(it) }) {
+            if (lower.contains("/api/") || lower.contains("videoplayback") ||
+                lower.contains("mime=video") || lower.contains("download") ||
+                lower.contains("token") || lower.contains("sig") ||
+                lower.contains("expires") || lower.contains("x-amz-")
+            ) return false
+            if (PAGE_SIGNALS.none { lower.contains(it) }) return false
+        }
         return true
     }
 
     suspend fun resolve(pageUrl: String, referer: String? = null, allowHeadless: Boolean = true): List<StreamSource> {
+        if (isResolvedFile(pageUrl)) return emptyList()
         if (!isPage(pageUrl)) return emptyList()
         val host = runCatching { URI(pageUrl).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return emptyList()
         val ref = referer?.takeIf { it.isNotBlank() } ?: "${originOf(pageUrl) ?: ""}/"
@@ -91,6 +132,7 @@ object UniversalExtractor {
             }.getOrNull()
             val u = captured?.url?.takeIf { it.startsWith("http", true) }
             if (u != null) {
+                markFile(u)
                 Logs.log("Extract", "universal: headless capture $host -> ${runCatching { URI(u).host }.getOrDefault("?")}")
                 val hdrs = LinkedHashMap<String, String>()
                 captured.headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) hdrs[k] = v }
@@ -172,6 +214,7 @@ object UniversalExtractor {
                 isM3u8 = probed.kind == PrismMediaExtractor.MediaKind.HLS,
                 isMpd = probed.kind == PrismMediaExtractor.MediaKind.DASH,
             )
+            markFile(probed.url)
             if (out.size >= 4) break
         }
         return out

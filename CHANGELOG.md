@@ -1,3 +1,9 @@
+## 0.12.206
+- Instant start: confident file links (media extensions, download/API/signed URLs) play with no probe wait; mined file URLs are pinned so they never re-enter the page walk.
+- Server refresh loop fixed: each file id refreshes once per session, and page/embed resolves are bounded (8s) so a tap never hangs.
+- File-host coverage: tighter page-vs-file classification (signed/API/presigned downloads are files), content-first media sniffing (MP4/MKV/WebM/FLV/audio frames/MPEG-PS) with image/font guard, one bare-header retry on refused probes, and new VLC + own-web-player profile steps with learned-host ordering.
+- Challenge hosts unpin after verification: a solved check clears the probe's skip record too, so previously blocked hosts play.
+
 ## 0.12.205
 - Crash/stall fixes: no 120Hz request in player (browser-only), right-sized Exo bank (45/120s, 32-64MB heap), mxcontent refresh via embed page, buffering diagnostics to log.
 - WebView teardown: skip saveState/JS/stop-then-posted-destroy on finish, only live attached tabs serialise — fixes back-press freeze and black-screen wedges.

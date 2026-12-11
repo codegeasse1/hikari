@@ -86,6 +86,13 @@ object StreamProbe {
         runCatching { cacheFile()?.delete() }
     }
 
+    /** Drops the extra blocklists FreshPlay owns (resolved-file pins live
+     *  in their own owners). Kept for the player, which re-extracts every
+     *  server on a manual refresh. */
+    fun clearStaleResolutions(urls: Iterable<String>) {
+        for (u in urls) invalidate(u)
+    }
+
     /** True when a probe has already reached [url] and been told it is dead. */
     fun knownBad(url: String): Boolean = url.isNotBlank() && url in badUrls
 
@@ -105,6 +112,19 @@ object StreamProbe {
         if (host.isBlank()) return
         challengeHosts.add(host)
         if (challengeHosts.size > 300) runCatching { challengeHosts.clear() }
+    }
+
+    /** Drops a host's challenge record (called once its clearance is in
+     *  hand, so a verified host plays instead of staying skipped). */
+    fun clearChallenge(host: String?) {
+        val h = host?.lowercase()?.trim() ?: return
+        if (h.isBlank()) return
+        challengeHosts.remove(h)
+    }
+
+    /** Drops every challenge record (fresh-play reset path). */
+    fun clearAllChallenges() {
+        challengeHosts.clear()
     }
 
     private const val MAX_DEPTH = 3
@@ -407,6 +427,31 @@ object StreamProbe {
     private fun isLoopbackUrl(url: String): Boolean = hostOf(url)?.lowercase()
         ?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
 
+    /** Hosts whose links are files even without a media extension
+     *  (signed downloads, API downloads, presigned object URLs). */
+    private val FILE_HOSTS = listOf(
+        "pixeldrain", "cloudflarestorage", "r2.dev", "amazonaws",
+        "googleusercontent", "fsl", "hubcdn", "mxcontent",
+    )
+
+    /** True when [url] is a confident direct-file link: a media extension,
+     *  a manifest/query marker, or a file-host download/API/presigned URL.
+     *  Such links play instantly (no probe wait); the player's own error
+     *  ladder still retries headers when the host refuses. */
+    fun isConfidentFile(url: String): Boolean {
+        if (url.isBlank()) return false
+        val lower = url.lowercase()
+        if (lower.contains(".m3u8") || lower.contains(".mpd")) return true
+        if (hasMediaExtension(url)) return true
+        if (lower.contains("videoplayback") || lower.contains("mime=video")) return true
+        if (lower.contains("/api/file")) return true
+        return FILE_HOSTS.any { lower.contains(it) } &&
+            (lower.contains("/api/") || lower.contains("download") ||
+                lower.contains("token") || lower.contains("sig") ||
+                lower.contains("expires") || lower.contains("x-amz-") ||
+                lower.contains("videoplayback") || lower.contains("mime=video"))
+    }
+
     /** True when a source URL needs probing: an http(s) non-torrent that isn't
      *  already flagged HLS/DASH and has no media extension ExoPlayer's own
      *  extractors could sniff. */
@@ -425,6 +470,9 @@ object StreamProbe {
         if (isM3u8 || isMpd) return false
         if (url.contains(".m3u8", true) || url.contains(".mpd", true)) return false
         if (url.contains("master.txt", true)) return false
+        // Confident file links (API/presigned/signed downloads, media
+        // extensions) go straight to the player with no probe wait.
+        if (isConfidentFile(url)) return false
         return !hasMediaExtension(url)
     }
 
@@ -604,6 +652,13 @@ object StreamProbe {
             if ((trimmed.startsWith("<?xml") && head.contains("<MPD")) || ct.contains("dash+xml")) {
                 return Resolved(url, MimeTypes.APPLICATION_MPD)
             }
+            // Images, fonts and stylesheets are never video: a CDN pixel or
+            // webfont must not be handed to the player as a "video".
+            if (MediaSniff.isImageOrFont(r.headers["Content-Type"], rawBytes)) {
+                deadHtmlUrls.add(url)
+                if (deadHtmlUrls.size > 2000) runCatching { deadHtmlUrls.clear() }
+                return null
+            }
             val looksDirectBinaryVideo =
                 ct.startsWith("video/") || ct.startsWith("audio/") ||
                     trimmed.startsWith("ftyp") || trimmed.startsWith("\u0000\u0000\u0000\u0018ftyp") ||
@@ -624,7 +679,9 @@ object StreamProbe {
                         rawBytes[8] == 'A'.code.toByte() && rawBytes[9] == 'V'.code.toByte() &&
                         rawBytes[10] == 'I'.code.toByte()) ||
                     // MPEG-TS sync packets (0x47 every 188 bytes)
-                    (rawBytes.size >= 189 && rawBytes[0] == 0x47.toByte() && rawBytes[188] == 0x47.toByte())
+                    (rawBytes.size >= 189 && rawBytes[0] == 0x47.toByte() && rawBytes[188] == 0x47.toByte()) ||
+                    // Extended content sniff (MP4 boxes, audio frames, MPEG-PS).
+                    MediaSniff.isMediaBytes(rawBytes)
             if (looksDirectBinaryVideo) {
                 return Resolved(url, null)
             }
@@ -736,6 +793,22 @@ object StreamProbe {
         if (!first.isSuccessful && sendRange && (first.code == 403 || first.code == 405 || first.code == 416)) {
             runCatching { first.close() }
             return exec(buildReq(false))
+        }
+        // A refused media request is as often a header problem as a dead
+        // link: retry once with no Referer/Origin before condemning the
+        // URL (bounded, single retry, no walk here).
+        if (!first.isSuccessful && (first.code == 401 || first.code == 403 || first.code == 428) &&
+            headers.keys.any { it.equals("Referer", ignoreCase = true) || it.equals("Origin", ignoreCase = true) }
+        ) {
+            runCatching { first.close() }
+            val b2 = okhttp3.Request.Builder().url(url).header("User-Agent", Http.UA)
+            if (sendRange) b2.header("Range", RANGE_BYTES)
+            headers.forEach { (k, v) ->
+                if (!k.equals("Referer", ignoreCase = true) && !k.equals("Origin", ignoreCase = true) &&
+                    !k.equals("Range", ignoreCase = true)
+                ) b2.header(k, v)
+            }
+            return exec(b2.build())
         }
         return first
     }
