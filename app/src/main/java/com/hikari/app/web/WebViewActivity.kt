@@ -343,9 +343,27 @@ class WebViewActivity : ComponentActivity() {
         return adEngine?.isSiteWhitelisted(pageHost) == true
     }
 
+    /**
+     * Ask the window for the panel's highest refresh rate (120Hz-class).
+     * Android only grants it when the system display setting allows it and
+     * the device is not throttling; the app can request, never force.
+     */
+    private fun applyMaxRefreshRate() {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val dm = windowManager.defaultDisplay ?: return@runCatching
+            val maxRate = dm.supportedModes.maxOfOrNull { it.refreshRate } ?: return@runCatching
+            if (maxRate <= 60.5f) return@runCatching
+            val attrs = window.attributes
+            attrs.preferredRefreshRate = maxRate
+            window.attributes = attrs
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.requestFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
+        applyMaxRefreshRate()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
@@ -979,11 +997,17 @@ class WebViewActivity : ComponentActivity() {
             setOnClickListener {
                 val tab = currentTab ?: return@setOnClickListener
                 val host = currentPageHost(tab) ?: return@setOnClickListener
+                // Optimistic: mark it whitelisted in memory and repaint now,
+                // then persist — the error screen's retry no longer waits on
+                // a DataStore write before it turns the shield off.
+                manualWhiteImmediate = manualWhiteImmediate + host
+                manualBlackImmediate = manualBlackImmediate - host
+                updateChromeState()
+                retryCurrentTab()
                 lifecycleScope.launch(Dispatchers.IO) {
-                    AdBlocker.addToWhitelist(applicationContext as HikariApp, host)
-                    manualWhiteImmediate = manualWhiteImmediate + host
-                    manualBlackImmediate = manualBlackImmediate - host
-                    withContext(Dispatchers.Main) { retryCurrentTab() }
+                    runCatching { AdBlocker.addToWhitelist(applicationContext as HikariApp, host) }
+                    val rebuilt = AdBlocker.currentEngineOrNull()
+                    if (rebuilt != null) adEngine = rebuilt
                 }
             }
         }
@@ -1595,6 +1619,15 @@ class WebViewActivity : ComponentActivity() {
                     val targetHost = WebPageShield.hostOf(targetUrl).orEmpty()
                     val curHost = currentPageHost(tab)
                     if (targetHost.isNotEmpty() && isManuallyBlacklisted(targetHost)) return@attach true
+                    // Same site = the site's own navigation (e.g.
+                    // simpcity.cr -> simpcity.cr/violet/page1). A filter
+                    // rule matching the page's OWN host must never turn the
+                    // site's internal pages into "ads" — every page of the
+                    // site the user is on always opens. Cross-site ad
+                    // popups are untouched by this.
+                    if (targetHost.isNotEmpty() && WebPageShield.sameSite(curHost, targetUrl)) {
+                        return@attach false
+                    }
                     val eng = adEngine
                     if (!isSiteWhitelistedNow(curHost) && eng != null && eng.enabled && targetHost.isNotEmpty()) {
                         eng.evaluate(
@@ -2123,6 +2156,24 @@ class WebViewActivity : ComponentActivity() {
     private fun emptyBlockResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
+    /** Blocked-response type by what the request was: an ad SCRIPT must come
+     *  back as valid (empty) JavaScript so the page's own loader does not
+     *  throw and retry in a loop; everything else gets an empty body. */
+    private fun blockedResponseFor(request: WebResourceRequest): WebResourceResponse {
+        val dest = runCatching { request.requestHeaders }
+            .getOrNull()?.entries
+            ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
+            ?.lowercase(Locale.ROOT).orEmpty()
+        val u = request.url?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        val isScript = dest == "script" || u.endsWith(".js") ||
+            request.requestHeaders?.get("Accept")?.contains("javascript", true) == true
+        return if (isScript) {
+            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        } else {
+            emptyBlockResponse()
+        }
+    }
+
     private fun recordBlockedEvent(tab: BrowserTab, url: String, host: String, kind: String, reason: String = "") {
         // Persistent decision log (the exported app log previously contained
         // no blocker decisions at all, making "why was X blocked" unanswerable).
@@ -2167,7 +2218,7 @@ class WebViewActivity : ComponentActivity() {
                 currentTab?.let { updateShieldBadge(it) }
             }
             shieldBadgeTask = r
-            uiHandler.postDelayed(r, 250L)
+            uiHandler.postDelayed(r, 150L)
         }
     }
 
@@ -2301,7 +2352,7 @@ class WebViewActivity : ComponentActivity() {
         // Blacklist check first (O(1) HashSet, zero lag)
         if (isManuallyBlacklisted(host)) {
             recordBlockedEvent(tab, u, host, "ad")
-            return emptyBlockResponse()
+            return blockedResponseFor(request)
         }
 
         val siteWhitelisted = isSiteWhitelistedNow(curHost)
@@ -2323,7 +2374,7 @@ class WebViewActivity : ComponentActivity() {
                 )
                 if (dec.action == AdBlocker.Action.BLOCK) {
                     recordBlockedEvent(tab, u, host, "ad", "${dec.reason}:${dec.rule?.take(60) ?: ""}")
-                    return emptyBlockResponse()
+                    return blockedResponseFor(request)
                 }
             }
         }
@@ -2941,33 +2992,53 @@ class WebViewActivity : ComponentActivity() {
                 // the player then only ever see links that answer. Live
                 // network captures are kept unprobed (the WebView just
                 // fetched them successfully).
-                val toVerify = snapshot.filter { !it.live }.take(20)
+                // Order the token variants by "which one answers", never
+                // delete: a probe can only prove a token dead for OUR client,
+                // and the player's session may still accept another. Each
+                // entry keeps its other tokens (altUrls), so one displayed
+                // link still carries every candidate to the player.
+                val toVerify = snapshot.filter { !it.live && (!it.altUrls.isEmpty() || it.size == null) }
+                    .take(12)
                 if (toVerify.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
                         if (dlg.isShowing) statusTv.text = "Checking ${toVerify.size} link(s) actually work…"
                     }
-                    val verifiedKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+                    val verifiedUrl = java.util.Collections.synchronizedMap(HashMap<String, Int>())
+                    var budget = java.util.concurrent.atomic.AtomicInteger(24)
                     coroutineScope {
                         toVerify.map { item ->
                             async {
-                                val probed = runCatching {
-                                    PrismMediaExtractor.probeStreamSafe(item.url, item.headers)
-                                }.getOrNull()
-                                if (probed != null) {
-                                    verifiedKeys.add(item.key)
-                                    verifiedKeys.add(probed.key)
+                                val candidates = (listOf(item.url) + item.altUrls).take(3)
+                                for ((pos, u) in candidates.withIndex()) {
+                                    if (budget.get() <= 0) break
+                                    budget.decrementAndGet()
+                                    val ok = runCatching {
+                                        PrismMediaExtractor.probeStreamSafe(u, item.headers)
+                                    }.getOrNull() != null
+                                    if (ok) {
+                                        verifiedUrl[u] = pos
+                                        break
+                                    }
                                 }
                             }
                         }.awaitAll()
                     }
                     withContext(Dispatchers.Main) {
                         if (tab === currentTab) {
-                            var kept = tab.mediaList.filter { it.live || it.key in verifiedKeys }
-                            // Every probe failed (e.g. a host that refuses
-                            // Range requests): keep the first few guesses
-                            // rather than showing nothing at all.
-                            if (kept.isEmpty()) kept = tab.mediaList.take(3)
-                            tab.mediaList = kept
+                            // Put the answering token first on each entry, and
+                            // entries that answered ahead of the rest. Ordering
+                            // only — nothing is removed.
+                            tab.mediaList = tab.mediaList
+                                .map { it ->
+                                    val all = (listOf(it.url) + it.altUrls)
+                                    val best = all.minByOrNull { u -> verifiedUrl[u] ?: Int.MAX_VALUE }
+                                    if (best != null && best != it.url) {
+                                        it.copy(url = best, altUrls = all.filter { u -> u != best })
+                                    } else it
+                                }
+                                .sortedByDescending { it ->
+                                    (listOf(it.url) + it.altUrls).any { u -> verifiedUrl.containsKey(u) }
+                                }
                             updateVideoBadges()
                         }
                     }
@@ -2993,21 +3064,13 @@ class WebViewActivity : ComponentActivity() {
         allItems: List<PrismMediaExtractor.MediaItem>,
         subtitles: List<SubtitleSource>,
     ) {
-        // One main link per host+kind (plus one failover): token variants of
-        // the same file from one host must not flood the player's server
-        // list as 10+ near-identical dead entries.
-        val seenHostKind = HashMap<String, Int>()
+        // One source per file: addMedia has already merged the same file's
+        // token variants into one entry (url + altUrls), so the player's
+        // server list shows one row per different file and the player itself
+        // retries the other tokens of that file before giving up on it.
         val ordered = (listOf(primary) + allItems)
             .distinctBy { it.url }
             .filter { it.url.startsWith("http", true) }
-            .filter { item ->
-                val k = urlHost(item.url).lowercase(Locale.ROOT) + "|" + item.kind
-                val n = seenHostKind[k] ?: 0
-                if (n >= 2) false else {
-                    seenHostKind[k] = n + 1
-                    true
-                }
-            }
         if (ordered.isEmpty()) {
             Toast.makeText(this, I18n.t("No playable video found"), Toast.LENGTH_SHORT).show()
             return
@@ -3041,6 +3104,9 @@ class WebViewActivity : ComponentActivity() {
                     .put("isM3u8", item.kind == PrismMediaExtractor.MediaKind.HLS || item.url.contains(".m3u8", true))
                     .put("isMpd", item.kind == PrismMediaExtractor.MediaKind.DASH || item.url.contains(".mpd", true))
                     .put("isSs", item.kind == PrismMediaExtractor.MediaKind.SMOOTH || PrismMediaExtractor.isSmoothStreamingUrl(item.url))
+                    // Other signed tokens of this same file: the player
+                    // retries them silently when the first one 403s.
+                    .put("alts", JSONArray().apply { item.altUrls.take(8).forEach { put(it) } })
                     .put("subtitles", subsJson),
             )
         }
@@ -3308,22 +3374,33 @@ class WebViewActivity : ComponentActivity() {
                     powerBtn.background = pillBg(0xFF4ADE80.toInt(), 0, 12)
                 }
                 powerBtn.setOnClickListener {
+                    // OPTIMISTIC: the toggle is a memory flag first. Flip it,
+                    // repaint the sheet and re-arm the live page on THIS
+                    // frame, then persist in the background. The button used
+                    // to sit unchanged for the whole store+engine round trip,
+                    // which read as "nothing happened" and invited repeat taps.
                     if (siteWhitelisted) {
                         manualWhiteImmediate = manualWhiteImmediate - host
                     } else {
                         manualWhiteImmediate = manualWhiteImmediate + host
                         manualBlackImmediate = manualBlackImmediate - host
                     }
+                    val nowWhite = !siteWhitelisted
+                    runCatching { injectUBlockShield(tab.webView, tab) }
+                    renderSheet()
+                    updateChromeState()
+                    Toast.makeText(
+                        this@WebViewActivity,
+                        if (nowWhite) "Whitelisted $host — active immediately" else "Shield active on $host",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val nowWhite = AdBlocker.toggleSiteWhitelist(app, host)
-                        adEngine = AdBlocker.currentEngineOrNull() ?: adEngine
+                        runCatching { AdBlocker.toggleSiteWhitelist(app, host) }
+                        val rebuilt = AdBlocker.currentEngineOrNull()
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                this@WebViewActivity,
-                                if (nowWhite) "Whitelisted $host — active immediately" else "Shield active on $host",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            updateChromeState()
+                            if (rebuilt != null) adEngine = rebuilt
+                            // One reload after the store write, so the page
+                            // re-runs with the final rule set; no UI wait.
                             tab.webView.reload()
                             renderSheet()
                         }
@@ -4329,6 +4406,21 @@ class WebViewActivity : ComponentActivity() {
         private inline fun <T> safe(tag: String, block: () -> T): T? =
             runCatching { block() }.onFailure { android.util.Log.w("HikariBridge", "$tag failed", it) }.getOrNull()
 
+        /** Host-specific cosmetic rules for this page, as a ready CSS sheet.
+         *  Called from the document-start shield in EVERY frame, so the ad
+         *  cells are hidden before first paint (see WebPageShield). */
+        @android.webkit.JavascriptInterface
+        fun cosmeticCss(): String = runCatching {
+            val host = currentPageHost(tab) ?: return@runCatching ""
+            val engine = adEngine ?: return@runCatching ""
+            // "-" means "shield off for this page": the document-start script
+            // removes its sheet instead of falling back to the generic one.
+            if (!engine.enabled || isSiteWhitelistedNow(host)) return@runCatching "-"
+            val sels = engine.cosmeticSelectorsFor(host)
+            if (sels.isEmpty()) "" else
+                sels.joinToString(",") + "{display:none!important;}"
+        }.getOrDefault("")
+
         @android.webkit.JavascriptInterface
         fun onPrismMedia(json: String) {
             safe("onPrismMedia") {
@@ -4469,6 +4561,16 @@ class WebViewActivity : ComponentActivity() {
                 uiHandler.post {
                     blockedSelectors.add(selector)
                     (applicationContext as HikariApp).elementBlocks = blockedSelectors.toList()
+                    // Hide it on the live page NOW (no reload, no wait) and
+                    // leave picker mode in the same frame, so the "Block"
+                    // affordance never lingers after the tap.
+                    runCatching { injectElementBlocker(tab.webView) }
+                    runCatching {
+                        tab.webView.evaluateJavascript(
+                            "(function(){try{window.__hikariBlockerActive=false;window.__hikariPendingEl=null;}catch(e){}})()",
+                            null,
+                        )
+                    }
                     Toast.makeText(this@WebViewActivity, I18n.t("Element hidden"), Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch(Dispatchers.IO) {
                         runCatching { (applicationContext as HikariApp).store.addElementBlock(selector) }

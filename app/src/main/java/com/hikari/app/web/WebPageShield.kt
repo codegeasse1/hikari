@@ -122,6 +122,10 @@ object WebPageShield {
         val t = targetUrl.trim()
         if (!t.startsWith("http://", true) && !t.startsWith("https://", true)) return false
         if (isAdTarget) return false
+        // The site's own pages always open (see the isAd lambda): a
+        // same-site window is navigation, never a pop-up, regardless of
+        // which script opened it.
+        if (sameSite(currentUrl, t)) return true
         if (fromForeignScript) return false
         if (tap == null || nowMs - tap.at !in 0..TAP_WINDOW_MS) return explicitAllow
         if (sameSite(currentUrl, t)) return true
@@ -224,12 +228,28 @@ object WebPageShield {
         shieldHandlers.remove(view)?.let { h -> runCatching { h.remove() } }
     }
 
-    fun script(strict: List<String>): String =
-        DOCUMENT_START_JS.replace(
-            "__STRICT__",
-            strict.filter { s -> s.all { it.isLetterOrDigit() || it == '.' || it == '-' } }
-                .joinToString(",") { "'$it'" },
-        )
+    fun script(strict: List<String>): String {
+        val genericCss = runCatching {
+            val sels = com.hikari.app.net.AdBlocker.BUILTIN_COSMETIC_SELECTORS +
+                listOf(
+                    ".ad-container", ".ad-wrapper", ".ad-slot", ".adsbox", ".adsbygoogle",
+                    "[id^=\"google_ads\"]", "[id^=\"div-gpt-ad\"]", "[class*=\"sponsored\"]",
+                    "[class*=\"advert\"]", "[id*=\"banner-ad\"]", "[class*=\"popunder\"]",
+                    "iframe[src*=\"doubleclick\"]", "iframe[src*=\"/ads/\"]",
+                )
+            sels.filter { it.isNotBlank() && !it.contains('"') && !it.contains('\\') }
+                .joinToString(",") + "{display:none!important;}"
+        }.getOrDefault("")
+        val cssLiteral = "\"" + genericCss
+            .replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+        return DOCUMENT_START_JS
+            .replace(
+                "__STRICT__",
+                strict.filter { s -> s.all { it.isLetterOrDigit() || it == '.' || it == '-' } }
+                    .joinToString(",") { "'$it'" },
+            )
+            .replace("__COSMETIC__", cssLiteral)
+    }
 
     private const val DOCUMENT_START_JS = """(function(){try{
 if(window.__hikariPageShield)return;window.__hikariPageShield=1;
@@ -238,7 +258,84 @@ var post=function(o){try{if(top&&window.HikariShield)HikariShield.postMessage(JS
 var here=location.host;
 var site=function(h){h=(h||'').toLowerCase().split(':')[0].replace(/^www\./,'');var p=h.split('.');return p.length>2?p.slice(-2).join('.'):h;};
 var STRICT=[__STRICT__].indexOf(site(here))>=0;
+// ---- Cosmetic ad hiding, in EVERY frame, before first paint -----------
+// Visible ads are won with element hiding, not host lists: the ad cell may
+// be served from a random first-party domain no list knows, but its
+// selector is always ad-shaped. Installed at document-start for all frames,
+// so nothing flashes before it hides; the bridge supplies this page's
+// host-specific rules, the constant in it is the generic fallback.
+var cosmeticCss=function(){
+  var css='';
+  try{ if(window.HikariBridge&&HikariBridge.cosmeticCss) css=HikariBridge.cosmeticCss()||''; }catch(e){}
+  if(!css) css=__COSMETIC__;
+  return css;
+};
+var applyCosmetic=function(){
+  try{
+    if(window.__hikariShieldDisabled)return;
+    var css=cosmeticCss();
+    if(css==='-'){var old=document.getElementById('hikari-ds-cosmetic');if(old)old.remove();return;}
+    if(!css)return;
+    if(!document.documentElement)return;
+    var st=document.getElementById('hikari-ds-cosmetic');
+    if(!st){st=document.createElement('style');st.id='hikari-ds-cosmetic';(document.head||document.documentElement).appendChild(st);}
+    if(st.textContent!==css)st.textContent=css;
+  }catch(e){}
+};
+applyCosmetic();
+document.addEventListener('DOMContentLoaded',applyCosmetic);
+setInterval(applyCosmetic,3000);
 var foreignNow=0;
+// ---- Ad scriptlet guards: ad scripts may popup()/confirm() spam; a real
+// page action is never from a foreign script, so silence those only.
+try{
+  var oa=window.alert,oc=window.confirm,op=window.prompt;
+  window.alert=function(){ if(foreignNow>0)return; return oa.apply(window,arguments); };
+  window.confirm=function(){ if(foreignNow>0)return true; return oc.apply(window,arguments); };
+  window.prompt=function(){ if(foreignNow>0)return null; return op.apply(window,arguments); };
+}catch(e){}
+// Player-cover ads: a fixed/absolute layer over the video carrying a
+// foreign iframe/img or ad copy. Removed without touching the player's own
+// controls (those live inside the element that contains the video).
+var killVideoCovers=function(){
+  try{
+    if(window.__hikariShieldDisabled)return;
+    var vids=document.querySelectorAll('video');
+    if(!vids.length||!document.body)return;
+    for(var vi=0;vi<vids.length;vi++){
+      var v=vids[vi];var r=v.getBoundingClientRect();
+      if(r.width<120||r.height<80)continue;
+      var kids=document.body.children;
+      for(var i=0;i<kids.length;i++){
+        var el=kids[i];
+        if(el===v||el.contains(v))continue;
+        var cs=getComputedStyle(el);
+        if(cs.position!=='fixed'&&cs.position!=='absolute')continue;
+        if(parseInt(cs.zIndex||'0',10)<50)continue;
+        var er=el.getBoundingClientRect();
+        var ovx=Math.min(r.right,er.right)-Math.max(r.left,er.left);
+        var ovy=Math.min(r.bottom,er.bottom)-Math.max(r.top,er.top);
+        if(ovx<=0||ovy<=0)continue;
+        if(ovx*ovy<r.width*r.height*0.6)continue;
+        var media=el.querySelectorAll('iframe,img');
+        var foreign=false;
+        for(var k=0;k<media.length;k++){
+          var s=(media[k].src||media[k].currentSrc||'');
+          if(!s)continue;
+          try{var a=document.createElement('a');a.href=s;
+            var hh=a.host.replace(/^www\./,''),hh2=location.host.replace(/^www\./,'');
+            if(hh&&hh!==hh2)foreign=true;}catch(e){}
+        }
+        var txt=(el.innerText||'').slice(0,120);
+        if(foreign||/sponsor|advert|promo|unmute|play now|ad closed/i.test(txt)){
+          el.style.setProperty('display','none','important');
+          el.style.setProperty('pointer-events','none','important');
+        }
+      }
+    }
+  }catch(e){}
+};
+setInterval(killVideoCovers,4000);
 var TAPS={click:1,mousedown:1,mouseup:1,pointerdown:1,pointerup:1,touchstart:1,touchend:1,auxclick:1};
 var fromOther=function(){try{
   var s=document.currentScript;var src=(s&&s.src)||'';

@@ -41,6 +41,12 @@ object PrismMediaExtractor {
         val headers: Map<String, String> = emptyMap(),
         val name: String = "",
         val frameUrl: String? = null,
+        /** Every other signed URL of the SAME file (same host + path, other
+         *  token/expiry). File hosts (mxcontent/freefile class) rotate
+         *  tokens per request, so several URLs exist for one video and only
+         *  one of them is valid for the player's session. Kept here so the
+         *  picker can show ONE entry while the player still tries them all. */
+        val altUrls: List<String> = emptyList(),
         /** True when captured live from a real WebView request (exact
          *  Referer/Origin/Cookie/User-Agent the CDN expects). Static HTML
          *  scrapes produce thin guessed headers that get HTTP 403 on
@@ -549,15 +555,26 @@ object PrismMediaExtractor {
             // Freshest token wins the URL slot (identity key stays the
             // first-seen one so dedupe references remain stable).
             val mergedUrl = if (item.live || !prev.live) item.url else prev.url
+            // …and every other token of this same file is kept as a retry
+            // URL inside the entry (newest first, capped), so one displayed
+            // link still carries all the working candidates.
+            val mergedAlts = (
+                if (item.live || !prev.live) listOf(prev.url) + prev.altUrls
+                else listOf(item.url) + item.altUrls + prev.altUrls
+                )
+                .filter { it.isNotBlank() && it != mergedUrl }
+                .distinct()
+                .take(8)
             if (mergedSize == prev.size && mergedHeaders == prev.headers &&
                 mergedQuality == prev.quality && mergedMime == prev.mime &&
-                mergedLive == prev.live && mergedUrl == prev.url
+                mergedLive == prev.live && mergedUrl == prev.url && mergedAlts == prev.altUrls
             ) {
                 return list
             }
             val next = list.toMutableList()
             next[idx] = prev.copy(
                 url = mergedUrl,
+                altUrls = mergedAlts,
                 size = mergedSize,
                 headers = mergedHeaders,
                 quality = mergedQuality,

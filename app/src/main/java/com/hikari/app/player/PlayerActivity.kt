@@ -233,6 +233,9 @@ class PlayerActivity : ComponentActivity() {
         val extractionId: String = "",
         /** SmoothStreaming (.ism/.isml) manifest source. */
         val isSs: Boolean = false,
+        /** Other signed tokens of the same file, tried in order when the
+         *  current one is refused (see [tryNextAlt]). */
+        val alts: List<String> = emptyList(),
     ) {
         /** Identity across every merge/dedup in the player (see
          *  [StreamSource.identityKey]): hash + file index for torrents, and
@@ -1189,6 +1192,42 @@ class PlayerActivity : ComponentActivity() {
      *  [freshIndex] uses this to avoid handing back a URL we know is dead. */
     private val triedUrls = HashSet<String>()
 
+    /** Signed-link tokens already attempted, per source index (see
+     *  [tryNextAlt]). A set, not a queue, so a later search that replaces
+     *  the server at this index cannot replay stale tokens. */
+    private val altsTried = HashMap<Int, MutableSet<String>>()
+
+    /**
+     * A file host signs every request with a fresh token, so one video can
+     * arrive as several URLs of which only some work for this session. When
+     * the current URL is refused, this swaps in the next token of the SAME
+     * file and replays it — the user still sees one server row, while the
+     * player quietly walks through every candidate before declaring the
+     * server dead.
+     */
+    private fun tryNextAlt(): Boolean {
+        val src = sources.getOrNull(currentIndex) ?: return false
+        if (src.alts.isEmpty()) return false
+        val tried = altsTried.getOrPut(currentIndex) { HashSet() }
+        tried.add(src.url)
+        val url = src.alts.firstOrNull {
+            it.isNotBlank() && it.startsWith("http", true) && it !in tried
+        } ?: return false
+        tried.add(url)
+        sources = sources.toMutableList().also { it[currentIndex] = src.copy(url = url) }
+        triedUrls.remove(url)
+        headerVariant = 0
+        runCatching {
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "same file \"${src.name}\": trying another signed link " +
+                    "(${src.alts.count { it in tried }} of ${src.alts.size} tried)",
+            )
+        }
+        playDirect(currentIndex)
+        return true
+    }
+
     /** URLs already given one fresh-extraction recovery this session. Keyed by
      *  URL (not a single global counter), so one dead server cannot consume the
      *  recovery budget of every other server on the list. */
@@ -1312,6 +1351,7 @@ class PlayerActivity : ComponentActivity() {
         episodeId = episodeId,
         extractionId = extractionId,
         isSs = isSs,
+        alts = alts,
     )
 
     /** The inverse of [toPlayerSource]: a player source as a data-layer source,
@@ -1342,6 +1382,7 @@ class PlayerActivity : ComponentActivity() {
         episodeId = episodeId,
         extractionId = extractionId,
         isSs = isSs,
+        alts = alts,
     )
 
     /** Which header set the CURRENT source is being tried with, when a CDN
@@ -1363,6 +1404,16 @@ class PlayerActivity : ComponentActivity() {
      *  before the server is abandoned. CS3 excluded (verbatim parity, like
      *  the header walk above). */
     private var uaVariant = 0
+
+    /** Referer variants already tried for a server that STALLED (never
+     *  answered), so a dead one cannot eat many watchdogs (see
+     *  [promptSlowServer]). Reset whenever the server changes. */
+    private var stallHeaderWalks = 0
+
+    /** One-shot watchdog budget for the NEXT attempt (a Referer re-try of a
+     *  stalled server): short, so a dead link cannot eat a full 14s window
+     *  on every variant. Cleared as soon as a watchdog consumes it. */
+    private var nextWatchdogBudgetMs: Long? = null
 
     /** Reference UA, matching the bundled media3 (see libs.versions.toml). */
     private val exoPlayerUa = "ExoPlayerLib/1.7.1"
@@ -2642,8 +2693,23 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Request the panel's highest refresh rate (see WebViewActivity's twin):
+     *  honoured only when the system display setting allows it. */
+    private fun applyMaxRefreshRate() {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val dm = windowManager.defaultDisplay ?: return@runCatching
+            val maxRate = dm.supportedModes.maxOfOrNull { it.refreshRate } ?: return@runCatching
+            if (maxRate <= 60.5f) return@runCatching
+            val attrs = window.attributes
+            attrs.preferredRefreshRate = maxRate
+            window.attributes = attrs
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyMaxRefreshRate()
         // Re-run hardware TV detection before the View-based player decides its loading layout.
         // The main activity normally does this already, but the player can be entered directly
         // (including after an activity/process restore), so its cinematic TV cover must never
@@ -3668,6 +3734,11 @@ class PlayerActivity : ComponentActivity() {
                     episodeId = o.optString("episodeId"),
                     extractionId = o.optString("extractionId"),
                     isSs = o.optBoolean("isSs"),
+                    alts = o.optJSONArray("alts")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { j ->
+                            arr.optString(j).takeIf { it.startsWith("http", true) }
+                        }
+                    }.orEmpty(),
                 )
                 }.getOrNull()
             }
@@ -4119,7 +4190,7 @@ class PlayerActivity : ComponentActivity() {
         // different mirror) that may need a completely different header set, so
         // restoring the remembered variant there could pin the player to the
         // wrong variant and skip the full → no-Referer → none walk entirely.
-        if (last != null && byUrl >= 0) headerVariant = last.headerVariant.coerceIn(0, 2)
+        if (last != null && byUrl >= 0) headerVariant = last.headerVariant.coerceIn(0, HEADER_VARIANT_MAX)
         return when {
             byUrl >= 0 -> byUrl
             byName >= 0 -> byName
@@ -15405,6 +15476,8 @@ class PlayerActivity : ComponentActivity() {
         if (index != currentIndex) {
             headerVariant = 0
             uaVariant = 0
+            stallHeaderWalks = 0
+            nextWatchdogBudgetMs = null
             // A DIFFERENT server: the one attempt at a restart it is allowed
             // (see [firstFrameRetried]) resets with it. Staying on the same
             // server (a retry after an error, a restart) keeps the flag.
@@ -16133,6 +16206,7 @@ class PlayerActivity : ComponentActivity() {
             val headers = if (isCs3Probe) clean else when (headerVariant) {
                 1 -> if (mandatoryRef) base else base.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
                 2 -> if (mandatoryRef) base.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
+                3, 4 -> if (mandatoryRef) base else headersWithReferer(base, alternateRefererFor(headerVariant, src, base))
                 else -> base
             }
             val ua = uaFor(headers)
@@ -16388,6 +16462,7 @@ class PlayerActivity : ComponentActivity() {
         val sourceHeaders = if (isCs3Source) cleanHeaders else when (headerVariant) {
             1 -> if (mandatoryRef2) baseHeaders else baseHeaders.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
             2 -> if (mandatoryRef2) baseHeaders.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
+            3, 4 -> if (mandatoryRef2) baseHeaders else headersWithReferer(baseHeaders, alternateRefererFor(headerVariant, src, baseHeaders))
             else -> baseHeaders
         }
         val ua = uaFor(sourceHeaders)
@@ -16753,7 +16828,13 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         firstFrameTask = frameTask
-        bufferingWatchdog.postDelayed(frameTask, firstFrameMs)
+        // A 4K/HDR rendition starts slower than 1080p H.264: give it 30s to
+        // draw its first frame instead of 20s, so the hard "no picture" walk
+        // does not throw away a stream that was still initialising.
+        bufferingWatchdog.postDelayed(
+            frameTask,
+            if (heavyRendition(src)) (firstFrameMs * 3 / 2) else firstFrameMs,
+        )
         scheduleBufferingWatchdog()
 
         if (noSubsRetry) return@playDirectInner
@@ -18450,14 +18531,18 @@ class PlayerActivity : ComponentActivity() {
         // A live channel gets the live budget, not the file budget — and, more
         // importantly, a different ANSWER when it runs out (see the task below).
         val liveHint = isLiveSource(sources.getOrNull(currentIndex))
-        val budget = waitBudget ?: when {
+        val heavy = heavyRendition(sources.getOrNull(currentIndex))
+        val oneShot = if (waitBudget == null) nextWatchdogBudgetMs.also { nextWatchdogBudgetMs = null } else null
+        val budget = waitBudget ?: oneShot ?: when {
             liveHint -> liveStartBudgetMs
             torrent -> 50_000L
             telegram -> com.hikari.app.telegram.TdFileDataSource.PLAYER_START_BUDGET_MS
             // 7s with zero bytes = dud server (the 0.12.194 behaviour users
-            // were used to). The task below extends this one-shot to the full
-            // 20s only when bytes ARE arriving (bufferedPosition > 0), so a
-            // slow-but-alive CDN is not condemned at 7s.
+            // were used to). A 4K/HDR/HEVC rendition is not a dud at 7s: it
+            // is still fetching the moov atom of a multi-GB file, so it gets
+            // 14s before the same check — the "same episode skipped the first
+            // time, played the second" report.
+            heavy -> 14_000L
             else -> 7_000L
         }
         val task = Runnable {
@@ -18470,10 +18555,11 @@ class PlayerActivity : ComponentActivity() {
                     retryLiveStart(budget)
                     return@Runnable
                 }
-                // If bytes ARE arriving (bufferedPosition > 0) and we only ran
-                // the fast 7s check, give it the remainder up to 20s once.
+                // If bytes ARE arriving (bufferedPosition > 0) — or this is a
+                // 4K/HDR rendition that is simply big — give it the remainder
+                // up to 20s once before condemning it.
                 if (waitBudget == null && !torrent && !telegram && budget < 20_000L &&
-                    p.bufferedPosition > 0L
+                    (p.bufferedPosition > 0L || heavy)
                 ) {
                     scheduleBufferingWatchdog(20_000L - budget)
                     return@Runnable
@@ -18617,18 +18703,6 @@ class PlayerActivity : ComponentActivity() {
             retryLiveStart(liveStartBudgetMs)
             return
         }
-        // This server is a dud: nothing has played after its whole budget. Mark
-        // it — the URL as tried (so no failover hands it back) and its HOST as
-        // failed for the session (the same mirror serves every quality of the
-        // same file, and the start-index pick consults this). The user's report
-        // was exactly this: "if server not responding then skip it".
-        sources.getOrNull(currentIndex)?.let { src ->
-            if (!src.isTorrent && !src.local && src.url.isNotBlank()) {
-                triedUrls.add(src.url)
-                val h = mirrorHostOf(src.url)
-                if (h.isNotBlank()) deadHosts.add(h)
-            }
-        }
         if (currentIndex + 1 >= sources.size) {
             // Nothing left to walk to — YET. A player that has just opened is            // routinely holding one server while the search is still working
             // (the detail screen opens it on the first hit and the cross pass +
@@ -18663,6 +18737,33 @@ class PlayerActivity : ComponentActivity() {
         // servers instead of playing" that was reported. Bounded
         // ([maxSilentSkips]) so a list of slow-but-alive servers still gets
         // the old question rather than being walked through blind.
+        // A STALL is not an answer. Before skipping this server, walk the
+        // Referer variants of the SAME server (alternate referers), because
+        // a wrong Referer on some CDNs makes the request HANG instead of
+        // returning 403 — the case "it tried once without referer and then
+        // the time ran out". Two attempts max, per server.
+        val stallSrc = sources.getOrNull(currentIndex)
+        val cs3Stall = stallSrc?.providerId?.startsWith("cs3|") == true
+        if (!torrent && !cs3Stall && !isLiveSource(stallSrc) && stallSrc?.local != true &&
+            !renderedFirstFrame && stallHeaderWalks < 2 && headerVariant < HEADER_VARIANT_MAX
+        ) {
+            val nextVariant = if (headerVariant < 3) 3 else headerVariant + 1
+            if (nextVariant in 3..HEADER_VARIANT_MAX) {
+                stallHeaderWalks++
+                headerVariant = nextVariant
+                // The re-try itself is bounded shorter than a first attempt.
+                nextWatchdogBudgetMs = 9_000L
+                noSubsRetry = false
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "stalled \"${stallSrc?.name ?: "?"}\" — trying Referer variant " +
+                        "$nextVariant/$HEADER_VARIANT_MAX before skipping " +
+                        "(walk $stallHeaderWalks/2)",
+                )
+                playSource(currentIndex)
+                return
+            }
+        }
         if (!torrent && !renderedFirstFrame && liveSessionId != null &&
             !liveSearchDone && silentSkips < maxSilentSkips
         ) {
@@ -18670,6 +18771,11 @@ class PlayerActivity : ComponentActivity() {
             if (next >= 0) {
                 silentSkips++
                 noSubsRetry = false
+                // A silent skip is NOT a condemnation: nothing is added to
+                // triedUrls or deadHosts, so a slower mirror (or the very same
+                // link on a warm connection) can still be handed the file a
+                // moment later — the reported "it skipped, then it played"
+                // instead becomes "it plays", and the mirror stays usable.
                 Toast.makeText(this, I18n.t("Video stuck — trying next server"), Toast.LENGTH_SHORT).show()
                 com.hikari.app.data.Logs.log(
                     "Player",
@@ -18678,6 +18784,17 @@ class PlayerActivity : ComponentActivity() {
                 )
                 playSource(next)
                 return
+            }
+        }
+        // Reached only when this server is really being given up on (a dialog
+        // or the error panel follows): mark it tried and its HOST dead for the
+        // session. The same mirror serves every quality of one file, and the
+        // start-index pick consults this.
+        sources.getOrNull(currentIndex)?.let { src ->
+            if (!src.isTorrent && !src.local && src.url.isNotBlank()) {
+                triedUrls.add(src.url)
+                val h = mirrorHostOf(src.url)
+                if (h.isNotBlank()) deadHosts.add(h)
             }
         }
         if (slowDialog != null) return
@@ -18768,6 +18885,19 @@ class PlayerActivity : ComponentActivity() {
      *  watched, not that the budget moved: a server that is merely slow to
      *  start must not be blacklisted earlier than it used to be. */
     private val firstFrameMs: Long = 20_000L
+
+    /** A rendition whose startup legitimately takes longer than a plain
+     *  1080p H.264: 4K, HEVC, HDR10/Dolby Vision. Its first bytes (a huge
+     *  moov/init segment) routinely need well past the 7s dud-server check,
+     *  which is why the same file "skipped once, played the next time".
+     *  Name/URL are all the player has before the first track is parsed. */
+    private fun heavyRendition(src: PlayerSource?): Boolean {
+        if (src == null) return false
+        val s = (src.name + " " + src.url).lowercase(java.util.Locale.ROOT)
+        return s.contains("2160") || s.contains("4k") || s.contains("hdr") ||
+            s.contains("dvhe") || s.contains("dolby vision") || s.contains("hevc") ||
+            s.contains("h.265") || s.contains("h265") || s.contains("2160p")
+    }
 
     /** How often the first-frame watchdog re-checks a source that has not
      *  reached READY yet. */
@@ -20266,15 +20396,32 @@ class PlayerActivity : ComponentActivity() {
             val web403Ladder = httpStatus == 403 &&
                 sources.getOrNull(currentIndex)?.providerId?.isBlank() == true
             if (!isCs3Failed && (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue) &&
-                headerVariant < 2 && !terminalHostFailure && (!noLadderStatus || web403Ladder)
+                !terminalHostFailure
             ) {
-                headerVariant++
-                // Silent retry — same server, next header set down. The only
-                // message the user sees is "Server failed — trying next" once
-                // this server is finally abandoned.
-                noSubsRetry = false
-                playSource(currentIndex)
-                return
+                // A 403 on a PROVIDER source normally skips the
+                // drop-Referer steps (they only produce more 403s) — but it
+                // is exactly the case an ALTERNATE Referer fixes, so jump
+                // straight to step 3 instead of giving the server up.
+                if (httpStatus == 403 && !web403Ladder && !headerIssue && headerVariant < 3) {
+                    headerVariant = 3
+                    noSubsRetry = false
+                    playSource(currentIndex)
+                    return
+                }
+                // 403/404-class statuses suppress the drop-Referer steps, not
+                // the alternate-Referer ones (already inside that walk).
+                val refererStep = headerVariant >= 3
+                if (headerVariant < HEADER_VARIANT_MAX &&
+                    (!noLadderStatus || web403Ladder || refererStep)
+                ) {
+                    headerVariant++
+                    // Silent retry — same server, next header set. The only
+                    // message the user sees is "Server failed — trying next"
+                    // once this server is finally abandoned.
+                    noSubsRetry = false
+                    playSource(currentIndex)
+                    return
+                }
             }
             // The reference-UA pass (see uaVariant): some stream CDNs serve
             // the reference app and refuse a browser UA on media URLs — the
@@ -20540,6 +20687,9 @@ class PlayerActivity : ComponentActivity() {
      * before reporting failure.
      */
     private fun failoverFromCurrent(details: String, code: Int, headerIssue: Boolean) {
+        // Before giving up on this server, retry the other signed tokens of
+        // the same file (see [tryNextAlt]). One visible row, all candidates.
+        if (tryNextAlt()) return
         // Like CloudStream: never strand the user — keep trying the next
         // server automatically on every failure. The ONE exception is a server
         // the user picked themselves in the chooser: silently sliding onto a
@@ -20660,6 +20810,60 @@ class PlayerActivity : ComponentActivity() {
         ?: runCatching { Uri.parse(u).host }.getOrNull()
         ?: runCatching { java.net.URI(u).host }.getOrNull())?.lowercase()
         ?.let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" } == true
+
+    /**
+     * Header-walk steps for one server:
+     *  0 full captured headers · 1 minus Referer/Origin · 2 bare ·
+     *  3 alternate Referer = the media file's own origin ·
+     *  4 alternate Referer = the captured page's origin.
+     * Steps 3/4 exist because many stream CDNs accept a *different* Referer
+     * than the one we sniffed (they want the file host's own root, or the
+     * page's root rather than a deep watch URL). Without them such a server
+     * 403s on every variant and is reported dead although the file is fine.
+     */
+    private val HEADER_VARIANT_MAX = 4
+
+    private fun originRootOf(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return runCatching {
+            val u = java.net.URI(url)
+            if (u.scheme == null || u.authority == null) null else "${u.scheme}://${u.authority}/"
+        }.getOrNull()
+    }
+
+    /** Referer for steps 3/4, or null when there is nothing better to try. */
+    private fun alternateRefererFor(variant: Int, src: PlayerSource?, base: Map<String, String>): String? {
+        if (src == null) return null
+        val mediaOrigin = originRootOf(src.url)
+        return when (variant) {
+            3 -> mediaOrigin
+            4 -> {
+                val captured = base.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+                val pageOrigin = originRootOf(captured)
+                when {
+                    pageOrigin == null -> mediaOrigin
+                    pageOrigin == mediaOrigin -> null
+                    else -> pageOrigin
+                }
+            }
+            else -> null
+        }
+    }
+
+    /** [base] with Referer/Origin replaced by [referer]. */
+    private fun headersWithReferer(base: Map<String, String>, referer: String?): Map<String, String> {
+        if (referer == null) return base
+        val out = LinkedHashMap<String, String>()
+        base.forEach { (k, v) ->
+            if (!k.equals("Referer", true) && !k.equals("Origin", true)) out[k] = v
+        }
+        out["Referer"] = referer
+        runCatching {
+            val u = java.net.URI(referer)
+            if (u.scheme != null && u.authority != null) out["Origin"] = "${u.scheme}://${u.authority}"
+        }
+        return out
+    }
 
     /** The UA the request carries: the extractor's own when it declares one,
      *  else ours — except on the reference-UA pass (see [uaVariant]), which

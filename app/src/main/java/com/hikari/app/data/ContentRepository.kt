@@ -2266,8 +2266,13 @@ class ContentRepository(private val manager: ProviderManager) {
     }
 
     fun scopeAllowedIds(item: MediaItem): Set<String>? {
-        val all = manager.providers.value.filter { it.config.enabled }
-        val origin = manager.byId(item.providerId)
+        // Enumerate from the INSTALLED CONFIG list, not the warmed provider
+        // list: scoping by what happens to be instantiated is exactly how a
+        // loading cap used to make installed providers disappear from
+        // search. Configs are always complete; ids are all this function
+        // needs, and the pass demand-loads whatever is not warm yet.
+        val allCfg = manager.configs().filter { it.enabled }
+        val originCfg = allCfg.firstOrNull { it.id == item.providerId }
         val trackerBacked = item.providerId.lowercase() in setOf(
             "anilist", "simkl", "mal", "kitsu", "shikimori", "trakt"
         )
@@ -2275,43 +2280,43 @@ class ContentRepository(private val manager: ProviderManager) {
             if (!SearchScope.trackerSearchAll) return emptySet()
             val families = SearchScope.trackerFamilies
             val selected = SearchScope.trackerProviders
-            return all.filter { it.config.enabled && (it.config.type.name in families || it.config.id in selected) }
-                .map { it.config.id }.toSet()
+            return allCfg.filter { it.type.name in families || it.id in selected }
+                .map { it.id }.toSet()
         }
         val originIsIptv = com.hikari.app.data.IptvMark.of(item)
         val originIsException = originIsIptv || SearchScope.isException(item.providerId)
         val oneShot = SearchScope.oneShotOriginOnly?.takeIf { it == item.providerId }
         if (oneShot == null && !originIsException && SearchScope.allExtensions) return null
         val out = HashSet<String>()
-        if (origin != null && origin.config.enabled) {
-            out += origin.config.id
+        if (originCfg != null) {
+            out += originCfg.id
             if (oneShot == null) {
-                if (SearchScope.family(origin.config.type)) {
-                    all.filter { it.config.type == origin.config.type }.forEach { out += it.config.id }
+                if (SearchScope.family(originCfg.type)) {
+                    allCfg.filter { it.type == originCfg.type }.forEach { out += it.id }
                 } else {
-                    val picked = SearchScope.pickedIdsFor(origin.config.type)
+                    val picked = SearchScope.pickedIdsFor(originCfg.type)
                     if (picked.isEmpty()) {
-                        all.filter { it.config.type == origin.config.type }.forEach { out += it.config.id }
+                        allCfg.filter { it.type == originCfg.type }.forEach { out += it.id }
                     } else {
-                        all.filter { it.config.type == origin.config.type && it.config.id in picked }.forEach { out += it.config.id }
+                        allCfg.filter { it.type == originCfg.type && it.id in picked }.forEach { out += it.id }
                     }
                 }
-                if (origin.config.type == ProviderType.NUVIO && SearchScope.nuvioFamily) {
-                    all.filter { it.config.type == ProviderType.NUVIO }.forEach { out += it.config.id }
+                if (originCfg.type == ProviderType.NUVIO && SearchScope.nuvioFamily) {
+                    allCfg.filter { it.type == ProviderType.NUVIO }.forEach { out += it.id }
                 }
-                if (origin.config.type == ProviderType.STREMIO && SearchScope.stremioFamily) {
-                    all.filter { it.config.type == ProviderType.STREMIO }.forEach { out += it.config.id }
+                if (originCfg.type == ProviderType.STREMIO && SearchScope.stremioFamily) {
+                    allCfg.filter { it.type == ProviderType.STREMIO }.forEach { out += it.id }
                 }
             }
         } else if (!originIsIptv) {
             // No usable origin (a TMDB/Home row): every family whose toggle is
             // ON is included, exactly like the origin branch — Hikari, CS3,
             // SkyStream, Sora, Anymex, Vega, Zangetsu, Aniyomi, Stremio, Nuvio.
-            all.forEach { p ->
-                val type = p.config.type
+            allCfg.forEach { p ->
+                val type = p.type
                 val picked = SearchScope.pickedIdsFor(type)
-                if (SearchScope.family(type) || picked.isEmpty() || p.config.id in picked) {
-                    out += p.config.id
+                if (SearchScope.family(type) || picked.isEmpty() || p.id in picked) {
+                    out += p.id
                 }
             }
         }
@@ -2377,7 +2382,11 @@ class ContentRepository(private val manager: ProviderManager) {
             val all = manager.providers.value.filter { it.config.enabled }
             if (passScope != null) {
                 val have = all.mapTo(HashSet()) { it.config.id }
-                val late = passScope.filter { it !in have }.take(64)
+                // EVERY provider in the scope that is not warm yet gets
+                // demand-loaded and asked in this background wave (8 at a
+                // time) — no cap, because a cap is what used to swallow
+                // installed providers. Results stream in as they land.
+                val late = passScope.filter { it !in have }
                 if (late.isNotEmpty() && onProgress != null) {
                     HikariApp.instance.appScope.launch(Dispatchers.IO) {
                         val sem = kotlinx.coroutines.sync.Semaphore(8)

@@ -1,3 +1,6 @@
+## 0.12.201
+- Alt-token retry (same-file signed URLs as silent failover), config-list provider scoping, shield same-site + cosmetic fixes, max-refresh browser, prism altUrls merge.
+
 ## 0.12.200
 - Smoothness: thermal effect shedding, diet-order search (dead providers last), warmer diet gate, buffer/heap retune, sheet scroll fix, token-dedupe prism families, half-clear image cache, fling-paused poster decode, quiet scroll keeper.
 

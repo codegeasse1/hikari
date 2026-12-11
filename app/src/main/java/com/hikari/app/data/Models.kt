@@ -390,6 +390,10 @@ data class StreamSource(
     /** True for a SmoothStreaming (.ism/.isml) manifest source. RTSP sources
      *  need no flag — the rtsp:// scheme selects the RTSP player factory. */
     val isSs: Boolean = false,
+    /** Other signed URLs of the SAME file (rotating tokens/expiry, e.g.
+     *  mxcontent/freefile). The player retries them silently when the first
+     *  one is rejected, so one displayed server still has every candidate. */
+    val alts: List<String> = emptyList(),
 ) {
     /** True when this row was extracted for the exact title/episode in
      *  [mediaId]/[episodeId] etc. Unstamped rows (blank id) are legacy rows and
