@@ -381,7 +381,7 @@ object StreamProbe {
     }
 
     private val MEDIA_EXTENSIONS = listOf(
-        ".mp4", ".webm", ".mkv", ".flv", ".avi", ".mov", ".m4v", ".m4s",
+        ".mp4", ".webm", ".mkv", ".flv", ".avi", ".mov", ".m4v", ".m4s", ".ism", ".isml",
         ".ts", ".mp3", ".aac", ".ogg", ".ogv", ".m4a", ".wav", ".flac",
         ".3gp", ".mpg", ".mpeg", ".opus", ".wmv",
     )
@@ -410,13 +410,16 @@ object StreamProbe {
     fun apply(src: StreamSource, resolved: Resolved): StreamSource {
         val m3u8 = resolved.mime == MimeTypes.APPLICATION_M3U8
         val mpd = resolved.mime == MimeTypes.APPLICATION_MPD
-        if (resolved.url == src.url && src.isM3u8 == m3u8 && src.isMpd == mpd &&
+        val ss = resolved.mime == "application/vnd.ms-sstr+xml" ||
+            PrismMediaExtractor.isSmoothStreamingUrl(resolved.url)
+        if (resolved.url == src.url && src.isM3u8 == m3u8 && src.isMpd == mpd && src.isSs == ss &&
             resolved.headers == null
         ) return src
         return src.copy(
             url = resolved.url,
             isM3u8 = m3u8,
             isMpd = mpd,
+            isSs = ss,
             headers = resolved.headers ?: src.headers,
         )
     }

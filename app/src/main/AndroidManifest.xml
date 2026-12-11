@@ -435,7 +435,7 @@ android:name=".player.PlayerActivity"
             android:name=".web.WebViewActivity"
             android:exported="false"
             android:hardwareAccelerated="true"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|locale|layoutDirection|fontScale|density"
             android:theme="@style/Theme.Hikari.App" />
 
         <!-- CloudStream plugins name com.lagradost.cloudstream3.MainActivity when

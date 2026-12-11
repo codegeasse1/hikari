@@ -387,6 +387,9 @@ data class StreamSource(
     /** One id per extraction pass, so late servers from an older pass can be
      *  rejected by the player. */
     val extractionId: String = "",
+    /** True for a SmoothStreaming (.ism/.isml) manifest source. RTSP sources
+     *  need no flag — the rtsp:// scheme selects the RTSP player factory. */
+    val isSs: Boolean = false,
 ) {
     /** True when this row was extracted for the exact title/episode in
      *  [mediaId]/[episodeId] etc. Unstamped rows (blank id) are legacy rows and

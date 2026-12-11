@@ -61,7 +61,7 @@ object Http {
         )
     }
 
-    fun getQuiet(url: String, headers: Map<String, String> = emptyMap()): Response {
+    private fun buildQuietRequest(url: String, headers: Map<String, String>): Request {
         // Clone-site host moves (see CloneHosts): scrape the new host.
         val eff = com.hikari.app.data.CloneHosts.rewriteGlobal(url) ?: url
         val builder = Request.Builder().url(eff).header("User-Agent", UA)
@@ -81,7 +81,25 @@ object Http {
                     }
                 }
         }
-        return quietClient.newCall(builder.build()).execute()
+        return builder.build()
+    }
+
+    fun getQuiet(url: String, headers: Map<String, String> = emptyMap()): Response =
+        quietClient.newCall(buildQuietRequest(url, headers)).execute()
+
+    /** [getQuiet] with a HARD whole-call timeout. Probes of dead/slow hosts
+     *  otherwise block a thread for the full 20s connect + 30s read socket
+     *  timeouts (coroutine withTimeoutOrNull cannot interrupt a blocking
+     *  read), which is what made server resolution hang 30-45s. */
+    fun getQuietTimed(url: String, headers: Map<String, String> = emptyMap(), timeoutSec: Int = 8): Response {
+        val t = timeoutSec.coerceIn(3, 30)
+        val timed = quietClient.newBuilder()
+            .connectTimeout(minOf(10, t).toLong(), TimeUnit.SECONDS)
+            .readTimeout(t.toLong(), TimeUnit.SECONDS)
+            .callTimeout(t.toLong(), TimeUnit.SECONDS)
+            .writeTimeout(t.toLong(), TimeUnit.SECONDS)
+            .build()
+        return timed.newCall(buildQuietRequest(url, headers)).execute()
     }
 
     /** [getQuiet] as text, null for any non-2xx (so a guessed page URL that

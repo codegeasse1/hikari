@@ -132,6 +132,7 @@ import com.hikari.app.net.NetTuning
 import com.hikari.app.net.PlayerHttp
 import com.hikari.app.net.SlowNetTip
 import com.hikari.app.net.StreamProbe
+import com.hikari.app.web.PrismMediaExtractor
 import com.hikari.app.tracker.TrackerSync
 import com.hikari.app.tv.TvInput
 import com.hikari.app.tv.TvMode
@@ -230,6 +231,8 @@ class PlayerActivity : ComponentActivity() {
         val episode: Int = 0,
         val episodeId: String = "",
         val extractionId: String = "",
+        /** SmoothStreaming (.ism/.isml) manifest source. */
+        val isSs: Boolean = false,
     ) {
         /** Identity across every merge/dedup in the player (see
          *  [StreamSource.identityKey]): hash + file index for torrents, and
@@ -1308,6 +1311,7 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
+        isSs = isSs,
     )
 
     /** The inverse of [toPlayerSource]: a player source as a data-layer source,
@@ -1337,6 +1341,7 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
+        isSs = isSs,
     )
 
     /** Which header set the CURRENT source is being tried with, when a CDN
@@ -3662,6 +3667,7 @@ class PlayerActivity : ComponentActivity() {
                     episode = o.optInt("episode", 0),
                     episodeId = o.optString("episodeId"),
                     extractionId = o.optString("extractionId"),
+                    isSs = o.optBoolean("isSs"),
                 )
                 }.getOrNull()
             }
@@ -16417,6 +16423,13 @@ class PlayerActivity : ComponentActivity() {
                 playbackClient = playbackClient.newBuilder().addInterceptor(inter).build()
             }
         }
+        // Strip ad breaks spliced into HLS media playlists (foreign-segment
+        // groups behind discontinuities) before the extractor ever sees them.
+        // newBuilder() copies, so the shared base client is never mutated and
+        // retries/failovers do not stack duplicate interceptors.
+        playbackClient = playbackClient.newBuilder()
+            .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
+            .build()
         // Local downloads read off the filesystem through DefaultDataSource
         // (which handles file:// and any local .m3u8's relative segment paths);
         // network sources keep the header-aware OkHttp factory.
@@ -16443,9 +16456,14 @@ class PlayerActivity : ComponentActivity() {
         // session manager; without it ExoPlayer opens the encrypted manifest
         // with no keys and renders a black screen while the timeline still runs.
         val drmManager = buildDrmSessionManager(src.drm, dataSourceFactory)
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
+        // SampleGuard caps every extractor sample (and clamps bogus
+        // max-input-size claims) so a corrupt container degrades to a
+        // dropped frame instead of an OutOfMemoryError killing playback.
+        val extractorsFactory = SampleGuardExtractorsFactory(
+            DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setConstantBitrateSeekingAlwaysEnabled(true)
+        )
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             // Ride out transient CDN hiccups quietly — a fresh connection and a
             // Range-resumed read — instead of letting one dropped socket tear
@@ -19593,6 +19611,12 @@ class PlayerActivity : ComponentActivity() {
         src.isM3u8 || src.url.contains(".m3u8", true) || src.url.contains("master.txt", true) ->
             MimeTypes.APPLICATION_M3U8
         src.isMpd || src.url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
+        // SmoothStreaming + RTSP: explicit mime so the factory picks the
+        // right media-source implementation even for extensionless URLs.
+        src.isSs || PrismMediaExtractor.isSmoothStreamingUrl(src.url) ->
+            "application/vnd.ms-sstr+xml"
+        src.url.startsWith("rtsp://", true) || src.url.startsWith("rtsps://", true) ->
+            "application/x-rtsp"
         else -> null
     }
 

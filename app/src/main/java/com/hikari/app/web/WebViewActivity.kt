@@ -93,6 +93,7 @@ import com.hikari.app.ui.AppFonts
 import com.hikari.app.ui.UiScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -150,7 +151,12 @@ class WebViewActivity : ComponentActivity() {
         var mediaList: List<PrismMediaExtractor.MediaItem> = emptyList()
         val subtitles = LinkedHashMap<String, SubtitleSource>()
         val probedKeys = ConcurrentHashMap.newKeySet<String>()
+        val liveKeys = ConcurrentHashMap.newKeySet<String>()
         val probedIframes = ConcurrentHashMap.newKeySet<String>()
+        /** Hosts caught serving popups/popunders on this page. Any media
+         *  sniffed from them afterwards is an ad creative by definition,
+         *  and media already collected from them is purged retroactively. */
+        val popupBlockedHosts = ConcurrentHashMap.newKeySet<String>()
         val activeProbes = AtomicInteger(0)
         val blockedHosts = LinkedHashSet<String>()
         val allowedHosts = LinkedHashSet<String>()
@@ -234,6 +240,11 @@ class WebViewActivity : ComponentActivity() {
     private var hideProgressTask: Runnable? = null
     private var hideSnackTask: Runnable? = null
     private var shieldBadgeTask: Runnable? = null
+    private var chainPollTask: Runnable? = null
+    @Volatile private var chainWalkEnabled = true
+    private var chainTapCount = 0
+    private var chainDeadlineMs = 0L
+    private var chainSnackShown = false
     private var activePopupProbe: WebView? = null
     private var popupProbeTimeoutTask: Runnable? = null
     @Volatile private var lastUserTouchAtMs = 0L
@@ -312,6 +323,16 @@ class WebViewActivity : ComponentActivity() {
             adEngine?.manualBlocked?.let { AdBlocker.matches(host, it) } == true
     }
 
+    /** True when [url]'s host was caught serving a popup/popunder on this
+     *  tab's page (see recordBlockedEvent). The page's own host never
+     *  counts, so a whitelisted/same-host site keeps its real video. */
+    private fun isPopupBlockedHost(tab: BrowserTab, url: String): Boolean {
+        if (tab.popupBlockedHosts.isEmpty()) return false
+        val h = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+        if (h.isEmpty() || h == currentPageHost(tab)) return false
+        return tab.popupBlockedHosts.any { h == it || h.endsWith(".$it") }
+    }
+
     private fun isSiteWhitelistedNow(pageHost: String?): Boolean {
         if (!adEnabled) return true
         if (pageHost.isNullOrBlank()) return false
@@ -371,7 +392,17 @@ class WebViewActivity : ComponentActivity() {
         adEngine = AdBlocker.fastEngine()
 
         buildBrowserUi()
-        openInitialTab(initialWebView, startUrl, initialTitle)
+        // Same-page return: if this activity is being recreated (process
+        // death while the player was in front, or a config change the
+        // manifest does not absorb), restore the exact tabs/history the
+        // user was on instead of reloading the intent's start URL (the
+        // homepage) from scratch. Verify/addon flows always start fresh.
+        val restoredState = savedInstanceState != null &&
+            !autoCloseWhenCloudflarePassed && !addonConfig &&
+            restoreTabs(savedInstanceState, initialWebView)
+        if (!restoredState) {
+            openInitialTab(initialWebView, startUrl, initialTitle)
+        }
         if (!autoCloseWhenCloudflarePassed &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
@@ -394,6 +425,71 @@ class WebViewActivity : ComponentActivity() {
                 handleBackNavigation()
             }
         })
+    }
+
+    /**
+     * Persists every tab's URL/title/desktop flag plus its WebView history
+     * bundle, so returning from the player (or coming back after the
+     * process was killed under memory pressure) lands on the SAME page —
+     * including its in-page history — instead of the start URL.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (autoCloseWhenCloudflarePassed || addonConfig) return
+        runCatching {
+            val saveTabs = tabs.take(MAX_SAVED_TABS)
+            outState.putInt(STATE_TAB_COUNT, saveTabs.size)
+            outState.putInt(STATE_ACTIVE_TAB, activeTabIndex.coerceIn(0, (saveTabs.size - 1).coerceAtLeast(0)))
+            saveTabs.forEachIndexed { i, t ->
+                outState.putString("tab_url_$i", t.url)
+                outState.putString("tab_title_$i", t.title)
+                outState.putBoolean("tab_desktop_$i", t.desktopMode)
+                val tb = Bundle()
+                runCatching {
+                    t.webView.saveState(tb)
+                    outState.putBundle("tab_state_$i", tb)
+                }
+            }
+        }
+    }
+
+    /** Rebuilds tabs saved by [onSaveInstanceState]. Returns false when
+     *  there is nothing usable to restore (caller opens the start URL).
+     *  Consumes [firstWebView] for the first restored tab so no WebView
+     *  is leaked on the fresh-open path. */
+    private fun restoreTabs(state: Bundle?, firstWebView: WebView): Boolean {
+        if (state == null) return false
+        val count = state.getInt(STATE_TAB_COUNT, 0)
+        if (count <= 0) return false
+        var usedFirst = false
+        for (i in 0 until count) {
+            val url = state.getString("tab_url_$i").orEmpty()
+            if (url.isBlank()) continue
+            val wv = if (!usedFirst) {
+                usedFirst = true
+                firstWebView
+            } else {
+                runCatching { WebView(this) }.getOrNull() ?: continue
+            }
+            val tab = BrowserTab(nextTabId.getAndIncrement(), wv).apply {
+                this.url = url
+                this.title = state.getString("tab_title_$i").orEmpty().ifBlank { url }
+                this.desktopMode = state.getBoolean("tab_desktop_$i", false)
+            }
+            configureTabWebView(tab)
+            tabs.add(tab)
+            // Restore full back/forward history when available; switchToTab
+            // falls back to loading the saved URL when the restored
+            // WebView has no current page (state lost under pressure).
+            state.getBundle("tab_state_$i")?.let { tb ->
+                runCatching { wv.restoreState(tb) }
+            }
+        }
+        if (tabs.isEmpty()) return false
+        val active = state.getInt(STATE_ACTIVE_TAB, 0).coerceIn(0, tabs.lastIndex)
+        switchToTab(active)
+        Logs.log("WebView", "restored ${tabs.size} tab(s) after recreate (active=$active url=${tabs[active].url.take(90)})")
+        return true
     }
 
     private fun handleBackNavigation() {
@@ -1638,6 +1734,8 @@ class WebViewActivity : ComponentActivity() {
                     tab.mediaList = emptyList()
                     tab.subtitles.clear()
                     tab.probedKeys.clear()
+                    tab.liveKeys.clear()
+                    tab.popupBlockedHosts.clear()
                     tab.probedIframes.clear()
                     tab.blockedHosts.clear()
                     tab.allowedHosts.clear()
@@ -1693,6 +1791,7 @@ class WebViewActivity : ComponentActivity() {
                 }
 
                 injectUBlockShield(view, tab)
+                if (tab === currentTab) startChainWalk(tab)
                 if (!isSiteWhitelistedNow(currentPageHost(tab))) {
                     runCatching { view?.evaluateJavascript(WebPageShield.CLEAN_ANNOYANCES_JS, null) }
                 }
@@ -2035,6 +2134,30 @@ class WebViewActivity : ComponentActivity() {
             if (tab.blockedEvents.size >= 40) tab.blockedEvents.removeAt(0)
             tab.blockedEvents.add(BlockedEvent(url, host, kind, reason))
         }
+        // Popup/popunder host caught red-handed: remember it for this page
+        // and retroactively purge any "video" already sniffed from it —
+        // click-hijack domains inject their 300x250 ad clip through the
+        // same host, which is how ad videos reached the picker/player.
+        // The page's own host is exempt (a same-host popup must not nuke
+        // the site's real media).
+        if (kind == "popup" && host.isNotBlank() && host != currentPageHost(tab)) {
+            if (tab.popupBlockedHosts.add(host)) {
+                uiHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    val kept = tab.mediaList.filter { item ->
+                        val ih = urlHost(item.url).lowercase(Locale.ROOT)
+                        ih != host && !ih.endsWith(".$host")
+                    }
+                    if (kept.size != tab.mediaList.size) {
+                        tab.mediaList = kept
+                        if (tab === currentTab) {
+                            updateVideoBadges()
+                            activeVideoRefresh?.invoke()
+                        }
+                    }
+                }
+            }
+        }
         if (tab === currentTab && shieldBadgeTask == null) {
             val r = Runnable {
                 shieldBadgeTask = null
@@ -2213,6 +2336,7 @@ class WebViewActivity : ComponentActivity() {
             val directKind = PrismMediaExtractor.classifyMedia(u, null, null)
             if (directKind == PrismMediaExtractor.MediaKind.HLS ||
                 directKind == PrismMediaExtractor.MediaKind.DASH ||
+                directKind == PrismMediaExtractor.MediaKind.SMOOTH ||
                 directKind == PrismMediaExtractor.MediaKind.VIDEO ||
                 directKind == PrismMediaExtractor.MediaKind.AUDIO
             ) {
@@ -2284,8 +2408,11 @@ class WebViewActivity : ComponentActivity() {
     /** Loads an embed/iframe page in a throwaway live WebView so its player
      *  JS actually runs (session cookies, token XHRs) and the real media
      *  file request can be sniffed — a plain-HTTP HTML scrape cannot see
-     *  tokenized file URLs. Bounded: 1×1 view, 12s hard timeout, entry
-     *  gated by tab.probedIframes. */
+     *  tokenized file URLs. Bounded: 1×1 view, 20s hard timeout, entry
+     *  gated by tab.probedIframes. The parent page goes along as Referer
+     *  and file-host embeds run under the desktop UA — many file hosts
+     *  answer a mobile UA with an app-wall interstitial and reject media
+     *  requests whose Referer/UA pair doesn't match the embed session. */
     private fun probeIframeLive(tab: BrowserTab, iframeUrl: String) {
         if (isFinishing || isDestroyed) return
         val probe = runCatching { WebView(this) }.getOrNull() ?: return
@@ -2299,12 +2426,14 @@ class WebViewActivity : ComponentActivity() {
                 probe.destroy()
             }
         }
+        val earlyIframeHost = runCatching { URI(iframeUrl).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+        val isFileHostEmbed = FILE_HOST_HINTS.any { earlyIframeHost.contains(it) }
         probe.visibility = View.INVISIBLE
         probe.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            userAgentString = effectiveUaForTab(tab)
+            userAgentString = if (tab.desktopMode || isFileHostEmbed) Http.UA else effectiveUaForTab(tab)
         }
         probe.addJavascriptInterface(HikariJsBridge(tab), "HikariBridge")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -2313,7 +2442,7 @@ class WebViewActivity : ComponentActivity() {
             }
         }
         webContainer.addView(probe, FrameLayout.LayoutParams(1, 1))
-        uiHandler.postDelayed({ cleanup() }, 12_000L)
+        uiHandler.postDelayed({ cleanup() }, 20_000L)
         val iframeHost = runCatching { URI(iframeUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
         probe.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -2361,7 +2490,11 @@ class WebViewActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
-                uiHandler.postDelayed({ cleanup() }, 4_000L)
+                // Nudge the embed's player to actually start: many players
+                // only request the tokenized stream/manifest after a play
+                // gesture, which a headless probe never makes on its own.
+                runCatching { view?.evaluateJavascript(PRISM_PLAY_NUDGE_JS, null) }
+                uiHandler.postDelayed({ cleanup() }, 6_000L)
             }
 
             override fun onReceivedError(
@@ -2372,7 +2505,85 @@ class WebViewActivity : ComponentActivity() {
                 if (request?.isForMainFrame == true) cleanup()
             }
         }
-        runCatching { probe.loadUrl(iframeUrl) }.onFailure { cleanup() }
+        val parentRef = tab.url.ifBlank { startUrl }
+        runCatching {
+            if (parentRef.isNotBlank()) probe.loadUrl(iframeUrl, mapOf("Referer" to parentRef))
+            else probe.loadUrl(iframeUrl)
+        }.onFailure { cleanup() }
+    }
+
+    // ---- Link-chain walker ---------------------------------------------
+    // On link-shortener chain pages: wait out the site's own timer, then
+    // tap its Continue/Get Link button with a real touch. First poll exits
+    // immediately on non-chain pages (scan reports chain=false), so this
+    // costs one JS evaluation per finished page load.
+
+    private fun startChainWalk(tab: BrowserTab) {
+        cancelChainWalk()
+        if (!chainWalkEnabled || autoCloseWhenCloudflarePassed || addonConfig) return
+        if (!isBrowserChromeEnabled()) return
+        chainTapCount = 0
+        chainSnackShown = false
+        chainDeadlineMs = SystemClock.elapsedRealtime() + CHAIN_WALK_TIMEOUT_MS
+        pollChainStep(tab)
+    }
+
+    private fun cancelChainWalk() {
+        chainPollTask?.let { uiHandler.removeCallbacks(it) }
+        chainPollTask = null
+    }
+
+    private fun pollChainStep(tab: BrowserTab) {
+        if (isFinishing || isDestroyed || !chainWalkEnabled) return
+        if (tab !== currentTab) return
+        if (SystemClock.elapsedRealtime() > chainDeadlineMs || chainTapCount >= MAX_CHAIN_TAPS) {
+            cancelChainWalk()
+            return
+        }
+        runCatching {
+            tab.webView.evaluateJavascript(LinkChainWalker.SCAN_JS) { result ->
+                if (isFinishing || isDestroyed || !chainWalkEnabled || tab !== currentTab) return@evaluateJavascript
+                val scan = LinkChainWalker.parse(result)
+                if (scan == null || !scan.chain) {
+                    cancelChainWalk()
+                    return@evaluateJavascript
+                }
+                if (scan.ready && scan.vw > 0 && scan.vh > 0 && chainTapCount < MAX_CHAIN_TAPS) {
+                    chainTapCount++
+                    chainDeadlineMs = SystemClock.elapsedRealtime() + CHAIN_WALK_TIMEOUT_MS
+                    if (!chainSnackShown) {
+                        chainSnackShown = true
+                        showTransientSnack(
+                            I18n.t("Following link chain — the site's own timer runs as-is"),
+                            I18n.t("Stop"),
+                        ) {
+                            chainWalkEnabled = false
+                            cancelChainWalk()
+                        }
+                    }
+                    tapWebViewAt(tab, scan)
+                }
+                val r = Runnable { pollChainStep(tab) }
+                chainPollTask = r
+                uiHandler.postDelayed(r, CHAIN_POLL_MS)
+            }
+        }
+    }
+
+    private fun tapWebViewAt(tab: BrowserTab, scan: LinkChainWalker.Scan) {
+        val wv = tab.webView
+        if (wv.width <= 0 || wv.height <= 0) return
+        val x = (wv.width * (scan.x / scan.vw)).toFloat().coerceIn(0f, wv.width.toFloat())
+        val y = (wv.height * (scan.y / scan.vh)).toFloat().coerceIn(0f, wv.height.toFloat())
+        runCatching {
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            wv.dispatchTouchEvent(down)
+            down.recycle()
+            val up = MotionEvent.obtain(now, now + 90L, MotionEvent.ACTION_UP, x, y, 0)
+            wv.dispatchTouchEvent(up)
+            up.recycle()
+        }
     }
 
     private fun registerDetectedMedia(
@@ -2385,7 +2596,10 @@ class WebViewActivity : ComponentActivity() {
         frameUrl: String? = null,
     ) {
         val key = PrismMediaExtractor.mediaKey(url)
-        if (!tab.probedKeys.add(key)) return
+        // Live captures have their OWN key set: a static scrape/probe that
+        // claimed this key first (probedKeys) must never block the real
+        // WebView-session capture with the exact CDN headers.
+        if (!tab.liveKeys.add(key)) return
         val ref = frameUrl?.takeIf { it.isNotBlank() } ?: tab.url.ifBlank { startUrl }
         // Use the UA this WebView actually sends (settings.userAgentString,
         // which configureTabWebView sets per tab) — signed CDN URLs are
@@ -2403,12 +2617,14 @@ class WebViewActivity : ComponentActivity() {
             headers = headers,
             name = PrismMediaExtractor.mediaName(url, kind),
             frameUrl = ref,
+            live = true,
         )
         addMediaToTab(tab, item)
     }
 
     private fun addMediaToTab(tab: BrowserTab, item: PrismMediaExtractor.MediaItem) {
         if (autoCloseWhenCloudflarePassed || addonConfig) return
+        if (isPopupBlockedHost(tab, item.url)) return
         uiHandler.post {
             if (isFinishing || isDestroyed) return@post
             val updated = PrismMediaExtractor.addMedia(tab.mediaList, item)
@@ -2732,6 +2948,7 @@ class WebViewActivity : ComponentActivity() {
                     .put("headers", headersJson)
                     .put("isM3u8", item.kind == PrismMediaExtractor.MediaKind.HLS || item.url.contains(".m3u8", true))
                     .put("isMpd", item.kind == PrismMediaExtractor.MediaKind.DASH || item.url.contains(".mpd", true))
+                    .put("isSs", item.kind == PrismMediaExtractor.MediaKind.SMOOTH || PrismMediaExtractor.isSmoothStreamingUrl(item.url))
                     .put("subtitles", subsJson),
             )
         }
@@ -3838,6 +4055,7 @@ class WebViewActivity : ComponentActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        cancelChainWalk()
         cleanupPopupProbe()
         shieldBadgeTask = null
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
@@ -4045,6 +4263,42 @@ class WebViewActivity : ComponentActivity() {
                     addSubtitleToTab(tab, u, "Sub", headers)
                     return@safe
                 }
+                // Probe-before-offer for DOM/element guesses: a progressive
+                // VIDEO candidate with unknown size is only a guess (element
+                // src, data-src, player config). Prove it with a bounded
+                // Range probe (magic bytes + Content-Range total) before it
+                // reaches the picker — ad creatives and poster files die
+                // here. Network-intercept captures (registerDetectedMedia)
+                // skip this: the WebView already proved them by fetching.
+                // Manifests (HLS/DASH/SMOOTH) and known-size files are
+                // offered immediately, already gated by size in addMedia.
+                if (kind == PrismMediaExtractor.MediaKind.VIDEO && size == null) {
+                    val probeKey = PrismMediaExtractor.mediaKey(u)
+                    if (!tab.probedKeys.add(probeKey)) return@safe
+                    if (tab.activeProbes.get() >= 3) return@safe
+                    tab.activeProbes.incrementAndGet()
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try {
+                            val probed = PrismMediaExtractor.probeStreamSafe(u, headers)
+                            if (probed != null &&
+                                (probed.kind == PrismMediaExtractor.MediaKind.VIDEO ||
+                                    probed.kind == PrismMediaExtractor.MediaKind.HLS ||
+                                    probed.kind == PrismMediaExtractor.MediaKind.DASH ||
+                                    probed.kind == PrismMediaExtractor.MediaKind.SMOOTH) &&
+                                !PrismMediaExtractor.looksLikeAdMedia(probed.url, currentPageHost(tab))
+                            ) {
+                                tab.liveKeys.add(probeKey)
+                                tab.liveKeys.add(probed.key)
+                                addMediaToTab(tab, probed.copy(live = true, frameUrl = frameUrl))
+                            }
+                            // null verdict = not a whole media file: drop the guess.
+                        } finally {
+                            tab.activeProbes.decrementAndGet()
+                        }
+                    }
+                    return@safe
+                }
+                tab.liveKeys.add(PrismMediaExtractor.mediaKey(u))
                 addMediaToTab(
                     tab,
                     PrismMediaExtractor.MediaItem(
@@ -4057,6 +4311,7 @@ class WebViewActivity : ComponentActivity() {
                         headers = headers,
                         name = PrismMediaExtractor.mediaName(u, kind),
                         frameUrl = frameUrl,
+                        live = true,
                     ),
                 )
             }
@@ -4088,11 +4343,19 @@ class WebViewActivity : ComponentActivity() {
                 // WebView must hop to it.)
                 uiHandler.post { probeIframeLive(tab, iframeUrl) }
                 lifecycleScope.launch(Dispatchers.IO) {
+                    // Grace period: let the live-session probe win the race.
+                    // Its captured URL + headers are the ones the CDN will
+                    // accept; a same-key static scrape landing first used
+                    // to poison the entry (wrong Referer -> HTTP 403).
+                    delay(2_500L)
                     val hdrs = buildHeadersFromRequest(iframeUrl, tab.url, null, effectiveUaForTab(tab))
                     val html = runCatching { Http.getStringQuiet(iframeUrl, hdrs) }.getOrNull() ?: return@launch
                     val bundle = PrismMediaExtractor.extractFromHtml(html, iframeUrl, tab.url)
                     bundle.subtitles.forEach { addSubtitleToTab(tab, it.url, it.lang, it.headers) }
-                    for (m in bundle.items) addMediaToTab(tab, m)
+                    for (m in bundle.items) {
+                        if (m.key in tab.liveKeys) continue
+                        addMediaToTab(tab, m)
+                    }
                 }
             }
         }
@@ -4178,8 +4441,35 @@ class WebViewActivity : ComponentActivity() {
         private const val VERIFY_NO_CHALLENGE_POLLS = 12
         private const val MAX_RENDER_RESTARTS = 2
         private const val MAX_TABS = 6
+        private const val MAX_SAVED_TABS = 6
+        private const val STATE_TAB_COUNT = "hikari_tab_count"
+        private const val STATE_ACTIVE_TAB = "hikari_tab_active"
         private const val LOAD_STALL_MS = 18_000L
         private const val POPUP_PROBE_TIMEOUT_MS = 1_800L
+        private const val CHAIN_POLL_MS = 2_500L
+        private const val CHAIN_WALK_TIMEOUT_MS = 120_000L
+        private const val MAX_CHAIN_TAPS = 6
+
+        /** File-host embeds that gate their player on a desktop UA and a
+         *  parent-page Referer (mobile UA gets an app-wall instead). */
+        private val FILE_HOST_HINTS = listOf(
+            "mxcontent", "mixdrop", "mxdrop", "filemoon", "streamwish",
+            "vidhide", "dood", "streamtape", "filelions", "mp4upload",
+            "supervideo", "upstream", "fzmovies", "hubcloud",
+        )
+
+        /** Forces embed players to start loading their stream inside the
+         *  live probe: clicks the usual big-play affordances and calls
+         *  play() (muted) on media elements, so tokenized manifest/file
+         *  requests fire where the sniffer can see them. */
+        private const val PRISM_PLAY_NUDGE_JS = """
+            (function(){try{
+            var sels='.jwplayer .jw-display-icon-container,.vjs-big-play-button,.plyr__control--overlaid,.play-button,#playbtn,.player-btn';
+            document.querySelectorAll(sels).forEach(function(b){try{b.click()}catch(e){}});
+            document.querySelectorAll('button[aria-label]').forEach(function(b){try{var a=(b.getAttribute('aria-label')||'').toLowerCase();if(a.indexOf('play')>=0)b.click();}catch(e){}});
+            document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=true;var p=m.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});
+            }catch(e){}})();
+        """
 
         /**
          * Placeholder kept for the injection call sites: intentionally does

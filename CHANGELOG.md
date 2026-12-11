@@ -1,3 +1,6 @@
+## 0.12.199
+- Media stack: media3 1.11.1 (smoothstreaming + rtsp + session), HLS playlist cleaner, SampleGuard extractor caps, LinkChainWalker tap-through, WebViewActivity 212KB rework, download + probe + fallback hardening.
+
 ## 0.12.198
 - Full port: compact HostSet blocklist index, WebPageShield document-start shield + popup/hijack guard, HeadlessCapture bounded off-screen embed capture, FallbackResolver headless + prism pipeline, webkit hardening, AppStore host-list defaults.
 

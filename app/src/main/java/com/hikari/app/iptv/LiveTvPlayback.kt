@@ -27,6 +27,7 @@ object LiveTvPlayback {
                     .put("headers", JSONObject(s.headers))
                     .put("isM3u8", s.isM3u8)
                     .put("isMpd", s.isMpd)
+                    .put("isSs", s.isSs)
                     .put("isTorrent", s.isTorrent)
                     .put("provider", s.provider)
                     .put("providerId", s.providerId)

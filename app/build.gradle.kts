@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 24
        targetSdk = 34
-        versionCode = 587
-        versionName = "0.12.198"
+        versionCode = 588
+        versionName = "0.12.199"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -252,12 +252,17 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.dash)
+    // SmoothStreaming (.ism/.isml manifests) + RTSP live sources: without these
+    // two artifacts ExoPlayer's DefaultMediaSourceFactory cannot open those
+    // URLs at all ("unsupported type") even though the URLs are valid.
+    implementation(libs.androidx.media3.exoplayer.smoothstreaming)
+    implementation(libs.androidx.media3.exoplayer.rtsp)
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui)
     // HIKari music: lock-screen / notification controls for the music player (same version as the rest of media3).
-    implementation("androidx.media3:media3-session:1.7.1")
+    implementation("androidx.media3:media3-session:1.11.1")
     implementation(libs.androidx.media3.effect)
-    implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")
+    implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.18.0")
     implementation(libs.androidx.splashscreen)
     // Bundled baseline-profile reader (startup/JIT profile ships in the APK ÃÂ¢ÃÂÃÂ
     // sideloaded installs get no Play cloud profiles, so this is what makes

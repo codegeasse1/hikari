@@ -1128,7 +1128,10 @@ object DownloadEngine {
     )
 
     private fun parsePlaylist(text: String, baseUrl: String): Playlist {
-        val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        // Same ad-break stripping as playback: saved files must not contain
+        // the spliced foreign ad groups either. Masters pass through untouched.
+        val effectiveText = com.hikari.app.net.HlsPlaylistCleaner.clean(text, baseUrl).text
+        val lines = effectiveText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
         val variants = ArrayList<Variant>()
         val audios = ArrayList<AudioRendition>()
         val segments = ArrayList<Segment>()

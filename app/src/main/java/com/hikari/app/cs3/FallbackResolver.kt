@@ -11,6 +11,9 @@ import com.hikari.app.web.HeadlessCapture
 import com.hikari.app.web.PrismMediaExtractor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -53,6 +56,34 @@ object FallbackResolver {
     )
 
     suspend fun resolve(pageUrl: String): List<StreamSource> {
+        // Direct-file shortcut: when the provider already handed us a real
+        // file/manifest URL there is nothing to scrape — fetching it as
+        // "HTML" only wastes 10-30s and can hang on a dead host. Play it now.
+        val directKind = PrismMediaExtractor.classifyMedia(pageUrl, null, null)
+        if (directKind == PrismMediaExtractor.MediaKind.VIDEO ||
+            directKind == PrismMediaExtractor.MediaKind.HLS ||
+            directKind == PrismMediaExtractor.MediaKind.DASH ||
+            directKind == PrismMediaExtractor.MediaKind.SMOOTH
+        ) {
+            val u = cleanUrl(pageUrl)
+            if (u != null) {
+                val uName = streamNameFor(u)
+                return toSources(
+                    linkedMapOf(
+                        u to RawStream(
+                            url = u,
+                            referer = pageUrl,
+                            name = uName,
+                            quality = Qualities.Unknown.value,
+                            isM3u8 = directKind == PrismMediaExtractor.MediaKind.HLS,
+                            headers = mapOf("Referer" to pageUrl, "User-Agent" to Http.UA),
+                            isMpd = directKind == PrismMediaExtractor.MediaKind.DASH,
+                        )
+                    ),
+                    emptyList(),
+                )
+            }
+        }
         val html = runCatching {
             app.get(pageUrl, referer = pageUrl).text
         }.getOrNull() ?: return emptyList()
@@ -88,7 +119,18 @@ object FallbackResolver {
                                 }
                             })
                         } else emptyList()
-                        (jobs + megaJobs).forEach { it.await() }
+                        // First success wins: stop the moment any embed has
+                        // produced a playable source and cancel the rest,
+                        // instead of awaiting every job to its full timeout
+                        // (which pinned resolution at ~20s even when one
+                        // server answered in 2s).
+                        val allJobs = jobs + megaJobs
+                        var pollMs = 0L
+                        while (pollMs < 16_000L && rawsSync.isEmpty() && allJobs.any { it.isActive }) {
+                            delay(120L)
+                            pollMs += 120L
+                        }
+                        allJobs.forEach { it.cancel() }
                     }
                 }
             }
@@ -166,6 +208,7 @@ object FallbackResolver {
             subtitles = subs.distinctBy { it.url },
             isM3u8 = r.isM3u8 || r.url.contains(".m3u8", true) || r.url.contains("master.txt", true),
             isMpd = r.isMpd || r.url.contains(".mpd", true),
+            isSs = PrismMediaExtractor.isSmoothStreamingUrl(r.url),
         )
     }
 
@@ -176,10 +219,61 @@ object FallbackResolver {
         subs: MutableList<SubtitleSource>,
         depth: Int = 0,
     ) {
+        // Direct-file shortcut (same reasoning as resolve()): an embed URL
+        // that already IS a file/manifest must not be fetched as a page.
+        // This is the slow path behind dead embed hosts (30s+ socket waits).
+        val directKind = PrismMediaExtractor.classifyMedia(embedUrl, null, null)
+        if (directKind == PrismMediaExtractor.MediaKind.VIDEO ||
+            directKind == PrismMediaExtractor.MediaKind.HLS ||
+            directKind == PrismMediaExtractor.MediaKind.DASH ||
+            directKind == PrismMediaExtractor.MediaKind.SMOOTH
+        ) {
+            val u = cleanUrl(embedUrl)
+            if (u != null) {
+                raws.putIfAbsent(
+                    u,
+                    RawStream(
+                        url = u,
+                        referer = pageUrl,
+                        name = streamNameFor(u),
+                        quality = Qualities.Unknown.value,
+                        isM3u8 = directKind == PrismMediaExtractor.MediaKind.HLS,
+                        headers = mapOf("Referer" to pageUrl, "User-Agent" to Http.UA),
+                        isMpd = directKind == PrismMediaExtractor.MediaKind.DASH,
+                    ),
+                )
+            }
+            return
+        }
         val html = runCatching { app.get(embedUrl, referer = pageUrl).text }.getOrNull()
         if (html.isNullOrBlank()) {
             if (depth == 0) captureViaHeadless(embedUrl, pageUrl, raws)
             return
+        }
+        // A race loser cancelled by first-success polling stops here instead
+        // of grinding through every remaining stage.
+        runCatching { currentCoroutineContext().ensureActive() }
+
+        // Meta-refresh / JS redirect chain: follow the page's own redirect
+        // one hop at a time (bounded by depth) before scanning this page.
+        val refreshTarget = findRefreshTarget(html, embedUrl)
+        if (refreshTarget != null && refreshTarget != embedUrl && depth < 2) {
+            runCatching {
+                withTimeoutOrNull(8_000) {
+                    resolveEmbed(refreshTarget, embedUrl, raws, subs, depth + 1)
+                }
+            }
+            if (raws.isNotEmpty()) return
+        }
+
+        // MediaFire file pages carry the real download URL in the page
+        // (download button href / JS variable) — grab it directly.
+        if (isMediaFireHost(embedUrl)) {
+            val dl = mediaFireDownloadUrl(html, embedUrl)
+            if (dl != null) {
+                addRaw(dl, embedUrl, streamNameFor(dl), raws)
+                if (raws.isNotEmpty()) return
+            }
         }
 
         val scanReferer = if (isLuluHost(embedUrl)) baseOf(embedUrl) + "/" else embedUrl
@@ -205,15 +299,16 @@ object FallbackResolver {
             runCatching { rumbleExtract(embedUrl, raws) }
         }
 
+        runCatching { currentCoroutineContext().ensureActive() }
         runCatching {
             withTimeoutOrNull(6_000) {
                 loadExtractor(embedUrl, pageUrl, { }, { addRaw(it, pageUrl, raws) })
             }
         }
 
-        // Follow 1 level of nested player iframes if nothing landed yet.
-        if (raws.isEmpty() && depth == 0 && bundle.iframes.isNotEmpty()) {
-            for (nested in bundle.iframes.take(2)) {
+        // Follow nested player iframes (up to two levels) if nothing landed.
+        if (raws.isEmpty() && depth < 2 && bundle.iframes.isNotEmpty()) {
+            for (nested in bundle.iframes.take(3)) {
                 if (nested != embedUrl) {
                     runCatching {
                         withTimeoutOrNull(6_000) {
@@ -263,6 +358,11 @@ object FallbackResolver {
         referer: String,
         raws: MutableMap<String, RawStream>,
     ) {
+        // Banner/pre-roll ad clips (known size < 2 MB progressive video)
+        // must never reach the server list as a "playable" source.
+        if (m.kind == PrismMediaExtractor.MediaKind.VIDEO && m.size != null &&
+            m.size < PrismMediaExtractor.MIN_VIDEO_MEDIA_BYTES
+        ) return
         val u = cleanUrl(m.url) ?: return
         val baseName = streamNameFor(u)
         val qLabel = m.quality?.let { " $it" }.orEmpty()
@@ -286,6 +386,59 @@ object FallbackResolver {
         return PrismMediaExtractor.normalizeEscapedText(PrismMediaExtractor.unpackAllPacked(html))
     }
 
+    /** Probe priority: obvious manifests first, direct video files next. */
+    private fun candidateRank(u: String): Int {
+        val l = u.lowercase()
+        return when {
+            l.contains(".m3u8") || l.contains("master.txt") -> 4
+            l.contains(".mpd") || l.contains(".ism") || l.contains(".isml") -> 4
+            l.contains(".mp4") || l.contains(".mkv") || l.contains(".webm") ||
+                l.contains(".m4v") || l.contains(".mov") -> 3
+            l.contains("/hls/") || l.contains("/dash/") || l.contains("playlist") ||
+                l.contains("manifest") -> 2
+            l.contains("/video") || l.contains("stream") -> 1
+            else -> 0
+        }
+    }
+
+    /** The page's own redirect target (meta refresh or JS location
+     *  assignment), resolved against the page URL. */
+    private fun findRefreshTarget(html: String, baseUrl: String): String? {
+        val meta = Regex(
+            """<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*url\s*=\s*([^"'>\s]+)""",
+            RegexOption.IGNORE_CASE,
+        ).find(html)?.groupValues?.getOrNull(1)
+        val js = Regex(
+            """(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE,
+        ).find(html)?.groupValues?.getOrNull(1)
+        val raw = (meta ?: js)?.trim()?.trimEnd('"', '\'', ';')?.takeIf { it.isNotBlank() } ?: return null
+        if (raw.startsWith("javascript")) return null
+        return runCatching { fixUrl(raw, baseUrl) }.getOrNull()?.takeIf { it.startsWith("http") }
+    }
+
+    private fun isMediaFireHost(url: String): Boolean =
+        runCatching { java.net.URI(url).host?.lowercase()?.contains("mediafire") == true }
+            .getOrDefault(false)
+
+    /** The real download URL a MediaFire file page publishes (download
+     *  button href or JS variable), resolved against the page. */
+    private fun mediaFireDownloadUrl(html: String, baseUrl: String): String? {
+        val patterns = listOf(
+            Regex("""(?:download_url|downloadUrl|dlink|direct_link|directLink)\s*[:=]\s*["'](https?://[^"']+)["']"""),
+            Regex("""<a[^>]*href="(https://download[^"]+)"[^>]*>(?:(?!</a>).){0,120}?(?:download|Download)"""),
+            Regex("""<a[^>]*(?:id|class)=["'][^"']*download[^"']*["'][^>]*href="([^"]+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<a[^>]*href="([^"]+)"[^>]*(?:id|class)=["'][^"']*download[^"']*["']""", RegexOption.IGNORE_CASE),
+        )
+        for (p in patterns) {
+            val m = p.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (m.isBlank()) continue
+            val resolved = runCatching { fixUrl(m, baseUrl) }.getOrNull() ?: continue
+            if (cleanUrl(resolved) != null) return resolved
+        }
+        return null
+    }
+
     private suspend fun scanForUrls(text: String, referer: String, raws: MutableMap<String, RawStream>) {
         for (m in M3U8_RE.findAll(text)) addRaw(m.value, referer, streamNameFor(m.value), raws)
         for (m in TXT_RE.findAll(text)) addRaw(m.value, referer, streamNameFor(m.value), raws)
@@ -306,8 +459,12 @@ object FallbackResolver {
                         .containsMatchIn(u)
             }
             .distinct()
+            // Rank before capping: manifest-looking URLs first, then direct
+            // video files, then everything else — the 8-probe budget goes to
+            // the candidates most likely to be the real stream.
+            .sortedByDescending { u -> candidateRank(u) }
             .take(8)
-        for (u in candidates) {
+        for ((index, u) in candidates.withIndex()) {
             val probed = runCatching {
                 kotlinx.coroutines.withTimeoutOrNull(3_500) {
                     val origin = runCatching {
@@ -319,11 +476,24 @@ object FallbackResolver {
                         if (!origin.isNullOrBlank()) put("Origin", origin)
                         put("User-Agent", Http.UA)
                     }
+                    // Header retry: a 403/null first answer often means the
+                    // CDN rejected our Origin pair, not that the URL is
+                    // wrong. One retry without Origin (bounded, first few
+                    // candidates only) before discarding the candidate.
                     PrismMediaExtractor.probeStreamSafe(u, hdrs)
+                        ?: if (index < 4) {
+                            PrismMediaExtractor.probeStreamSafe(
+                                u,
+                                mapOf("Referer" to referer, "User-Agent" to Http.UA),
+                            )
+                        } else {
+                            null
+                        }
                 }
             }.getOrNull() ?: continue
             if (probed.kind == PrismMediaExtractor.MediaKind.HLS ||
                 probed.kind == PrismMediaExtractor.MediaKind.DASH ||
+                probed.kind == PrismMediaExtractor.MediaKind.SMOOTH ||
                 probed.kind == PrismMediaExtractor.MediaKind.VIDEO
             ) {
                 addPrismItem(probed, referer, raws)

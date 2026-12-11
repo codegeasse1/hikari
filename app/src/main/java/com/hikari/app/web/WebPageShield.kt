@@ -275,8 +275,21 @@ EventTarget.prototype.removeEventListener=function(type,fn,opt){
   var w=fn&&wraps.get(fn);
   return rem.call(this,type,w||fn,opt);
 };
+var yuBack=function(){try{
+var d=document,w=window;
+var set=function(h){try{Object.defineProperty(d,'hidden',{configurable:true,get:function(){return h}});Object.defineProperty(d,'visibilityState',{configurable:true,get:function(){return h?'hidden':'visible'}});}catch(e){}};
+set(true);try{w.dispatchEvent(new Event('blur'));d.dispatchEvent(new Event('visibilitychange'));}catch(e){}
+setTimeout(function(){set(false);try{d.dispatchEvent(new Event('visibilitychange'));w.dispatchEvent(new Event('focus'));w.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));}catch(e){}
+setTimeout(function(){try{delete d.hidden;delete d.visibilityState;}catch(e){}},50);},300);
+}catch(e){}};
 var safeSink=function(u){
-  try{return {closed:false,focus:function(){},blur:function(){},close:function(){this.closed=true;},location:{href:u||''}};}catch(e){return null;}
+  try{
+    setTimeout(yuBack,1200);
+    return {closed:false,opener:window,name:'',document:null,
+      location:{href:String(u||'about:blank'),replace:function(){},assign:function(){}},
+      close:function(){this.closed=true;},focus:function(){},blur:function(){},
+      postMessage:function(){},addEventListener:function(){},removeEventListener:function(){}};
+  }catch(e){return null;}
 };
 var origOpen=window.open;
 var guardedOpen=function(u){

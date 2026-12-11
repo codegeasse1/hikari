@@ -20,10 +20,16 @@ import java.util.Locale
 object PrismMediaExtractor {
 
     const val MIN_DIRECT_MEDIA_BYTES: Long = 64L * 1024L
+
+    /** Progressive VIDEO files smaller than this are banner/pre-roll ads
+     *  (300x250 creatives are a few hundred KB), never a real episode/movie
+     *  file. Audio keeps the small 64 KB floor — real audio is legitimately
+     *  small. Manifests (HLS/DASH) are exempt at every size. */
+    const val MIN_VIDEO_MEDIA_BYTES: Long = 2_000_000L
     private const val PROBE_BYTES_CAP = 4096
     private const val MANIFEST_BYTES_CAP = 2 * 1024 * 1024
 
-    enum class MediaKind { HLS, DASH, VIDEO, AUDIO, SUBTITLE, SEGMENT }
+    enum class MediaKind { HLS, DASH, SMOOTH, VIDEO, AUDIO, SUBTITLE, SEGMENT }
 
     data class MediaItem(
         val key: String,
@@ -35,6 +41,11 @@ object PrismMediaExtractor {
         val headers: Map<String, String> = emptyMap(),
         val name: String = "",
         val frameUrl: String? = null,
+        /** True when captured live from a real WebView request (exact
+         *  Referer/Origin/Cookie/User-Agent the CDN expects). Static HTML
+         *  scrapes produce thin guessed headers that get HTTP 403 on
+         *  signed/tokenized file hosts, so live always wins on merge. */
+        val live: Boolean = false,
         val ts: Long = System.currentTimeMillis(),
     )
 
@@ -69,6 +80,7 @@ object PrismMediaExtractor {
         "application/mpegurl",
     )
     private val DASH_MIMES = setOf("application/dash+xml")
+    private val SMOOTH_MIMES = setOf("application/vnd.ms-sstr+xml")
     private val SEGMENT_MIMES = setOf("video/mp2t", "video/iso.segment", "audio/iso.segment")
     private val SUBTITLE_MIMES = setOf(
         "text/vtt",
@@ -177,6 +189,12 @@ object PrismMediaExtractor {
         contentType: String? = null,
         resourceType: String? = null,
     ): MediaKind? {
+        // RTSP live sources bypass the http-only sniffer filter: the player
+        // (not the WebView) is what plays them, selected by scheme.
+        val lowerUrl = url.trim().lowercase(Locale.ROOT)
+        if (lowerUrl.startsWith("rtsp://") || lowerUrl.startsWith("rtsps://")) {
+            return MediaKind.VIDEO
+        }
         if (isIgnoredMediaUrl(url)) return null
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val ext = fileExtension(url)
@@ -199,6 +217,9 @@ object PrismMediaExtractor {
         ) {
             return MediaKind.DASH
         }
+        if (mime in SMOOTH_MIMES || isSmoothStreamingUrl(url)) {
+            return MediaKind.SMOOTH
+        }
         if (mime in SEGMENT_MIMES || ext in SEGMENT_EXTS) {
             if (mime.startsWith("text/html") || mime.startsWith("image/")) return null
             return MediaKind.SEGMENT
@@ -210,6 +231,16 @@ object PrismMediaExtractor {
             if (ext in AUDIO_EXTS) return MediaKind.AUDIO
         }
         return null
+    }
+
+    /** SmoothStreaming manifest URL: .ism/.isml file, or a /manifest path
+     *  under an .ism/.isml segment (a bare /manifest alone is ambiguous —
+     *  HLS/DASH hosts use it too, so it never counts by itself). */
+    fun isSmoothStreamingUrl(url: String): Boolean {
+        val path = (runCatching { URI(url).path }.getOrNull()
+            ?: url.substringBefore('?').substringBefore('#')).lowercase(Locale.ROOT)
+        if (path.endsWith(".ism") || path.endsWith(".isml")) return true
+        return (path.contains(".ism/") || path.contains(".isml/")) && path.endsWith("/manifest")
     }
 
     fun shouldProbeUrl(url: String, headers: Map<String, String>? = null): Boolean {
@@ -243,7 +274,8 @@ object PrismMediaExtractor {
             (path.contains(".mp4") || path.contains(".m4v") || path.contains(".mkv") ||
                 path.contains(".webm") || lower.contains("mime=video") || lower.contains("videoplayback"))
         ) return true
-        return path.contains(".m3u8") || path.contains(".mpd") || path.contains(".mp4") ||
+        return path.contains(".m3u8") || path.contains(".mpd") || path.endsWith(".ism") ||
+            path.endsWith(".isml") || path.contains(".mp4") ||
             path.contains(".webm") || path.contains(".mkv") || path.contains(".mov") ||
             path.contains(".m4v") || path.endsWith("/master.txt") ||
             lower.contains("videoplayback") || lower.contains("/hls/") ||
@@ -353,7 +385,7 @@ object PrismMediaExtractor {
         }
         val parts = ArrayList<String>(3)
         parts.add(m.quality ?: when (m.kind) {
-            MediaKind.HLS, MediaKind.DASH -> "Stream"
+            MediaKind.HLS, MediaKind.DASH, MediaKind.SMOOTH -> "Stream"
             MediaKind.AUDIO -> "Audio"
             else -> "Video"
         })
@@ -441,16 +473,36 @@ object PrismMediaExtractor {
     private fun kindRank(k: MediaKind): Int = when (k) {
         MediaKind.HLS -> 3
         MediaKind.DASH -> 3
+        MediaKind.SMOOTH -> 3
         MediaKind.VIDEO -> 2
         MediaKind.AUDIO -> 1
         else -> 0
     }
 
+    private fun headerScore(headers: Map<String, String>): Int {
+        var s = headers.size
+        if (headers.keys.any { it.equals("Cookie", true) }) s += 2
+        if (headers.keys.any { it.equals("Referer", true) }) s += 1
+        if (headers.keys.any { it.equals("Origin", true) }) s += 1
+        if (headers.keys.any { it.equals("User-Agent", true) }) s += 1
+        return s
+    }
+
     fun addMedia(list: List<MediaItem>, item: MediaItem, maxItems: Int = 100): List<MediaItem> {
         if (item.kind == MediaKind.SUBTITLE) return list
-        val hasManifest = list.any { it.kind == MediaKind.HLS || it.kind == MediaKind.DASH }
+        val hasManifest = list.any {
+            it.kind == MediaKind.HLS || it.kind == MediaKind.DASH || it.kind == MediaKind.SMOOTH
+        }
         if (item.kind == MediaKind.SEGMENT && hasManifest) return list
+        // Small progressive VIDEO = ad creative, drop it (2 MB floor).
+        // AUDIO keeps the 64 KB floor; HLS/DASH are exempt.
+        if (item.kind == MediaKind.VIDEO && item.size != null &&
+            item.size < MIN_VIDEO_MEDIA_BYTES
+        ) {
+            return list
+        }
         if (item.kind != MediaKind.HLS && item.kind != MediaKind.DASH &&
+            item.kind != MediaKind.SMOOTH && item.kind != MediaKind.VIDEO &&
             item.size != null && item.size < MIN_DIRECT_MEDIA_BYTES
         ) {
             return list
@@ -458,12 +510,23 @@ object PrismMediaExtractor {
         val idx = list.indexOfFirst { it.key == item.key }
         if (idx >= 0) {
             val prev = list[idx]
-            val mergedHeaders = if (prev.headers.isEmpty()) item.headers else prev.headers
+            // A live capture's headers are the exact ones the player used;
+            // a static scrape's are guesses. Live wins outright, and a
+            // richer header set beats a thinner one — never let a scrape
+            // that raced in first poison the entry with a wrong Referer.
+            val mergedHeaders = when {
+                item.live && !prev.live -> item.headers
+                prev.live && !item.live -> prev.headers
+                headerScore(item.headers) > headerScore(prev.headers) -> item.headers
+                else -> prev.headers
+            }
             val mergedSize = maxOf(prev.size ?: 0L, item.size ?: 0L).takeIf { it > 0L }
-            val mergedQuality = prev.quality ?: item.quality
+            val mergedQuality = if (item.live) (item.quality ?: prev.quality) else (prev.quality ?: item.quality)
             val mergedMime = prev.mime ?: item.mime
+            val mergedLive = prev.live || item.live
             if (mergedSize == prev.size && mergedHeaders == prev.headers &&
-                mergedQuality == prev.quality && mergedMime == prev.mime
+                mergedQuality == prev.quality && mergedMime == prev.mime &&
+                mergedLive == prev.live
             ) {
                 return list
             }
@@ -473,6 +536,7 @@ object PrismMediaExtractor {
                 headers = mergedHeaders,
                 quality = mergedQuality,
                 mime = mergedMime,
+                live = mergedLive,
             )
             return next
         }
@@ -497,7 +561,10 @@ object PrismMediaExtractor {
         }
         probeHeaders["Range"] = "bytes=0-${PROBE_BYTES_CAP - 1}"
 
-        val resp = runCatching { Http.getQuiet(url, probeHeaders) }.getOrNull() ?: return null
+        // Hard 8s call timeout: the shared client's 20s/30s socket timeouts
+        // kept dead/slow candidates alive for 30-45s (a coroutine
+        // withTimeoutOrNull cannot interrupt a blocking socket read).
+        val resp = runCatching { Http.getQuietTimed(url, probeHeaders, 8) }.getOrNull() ?: return null
         return resp.use { r ->
             if (!r.isSuccessful) return@use null
             val finalUrl = r.request.url.toString()
@@ -526,6 +593,7 @@ object PrismMediaExtractor {
                 headTrim.startsWith("#EXTM3U") || headTrim.contains("#EXT-X-") -> MediaKind.HLS
                 ct in HLS_MIMES -> MediaKind.HLS
                 ct in DASH_MIMES || headLower.contains("<mpd") -> MediaKind.DASH
+                ct in SMOOTH_MIMES || headLower.contains("<smoothstreamingmedia") -> MediaKind.SMOOTH
                 headTrim.startsWith("WEBVTT") || ct in SUBTITLE_MIMES -> MediaKind.SUBTITLE
                 ct.startsWith("video/") -> MediaKind.VIDEO
                 ct.startsWith("audio/") -> MediaKind.AUDIO
@@ -534,7 +602,11 @@ object PrismMediaExtractor {
                 else -> classifyMedia(finalUrl, ct, "media")
             } ?: return@use null
 
-            if (kind != MediaKind.HLS && kind != MediaKind.DASH && kind != MediaKind.SUBTITLE) {
+            if (kind == MediaKind.VIDEO) {
+                if (size != null && size < MIN_VIDEO_MEDIA_BYTES) return@use null
+            } else if (kind != MediaKind.HLS && kind != MediaKind.DASH &&
+                kind != MediaKind.SMOOTH && kind != MediaKind.SUBTITLE
+            ) {
                 if (size != null && size < MIN_DIRECT_MEDIA_BYTES) return@use null
             }
 
@@ -546,7 +618,7 @@ object PrismMediaExtractor {
                 url = finalUrl,
                 kind = kind,
                 mime = ct.ifBlank { null },
-                size = if (kind == MediaKind.HLS || kind == MediaKind.DASH) null else size,
+                size = if (kind == MediaKind.HLS || kind == MediaKind.DASH || kind == MediaKind.SMOOTH) null else size,
                 quality = qualityFromUrl(finalUrl),
                 headers = cleanHeaders,
                 name = mediaName(finalUrl, kind),
@@ -585,7 +657,7 @@ object PrismMediaExtractor {
         val headers = LinkedHashMap<String, String>(item.headers)
         if (!headers.keys.any { it.equals("User-Agent", true) }) headers["User-Agent"] = Http.UA
         val text = runCatching {
-            Http.getQuiet(item.url, headers).use { r ->
+            Http.getQuietTimed(item.url, headers, 10).use { r ->
                 if (!r.isSuccessful) return@use null
                 val src = r.body?.source() ?: return@use null
                 val bytes = ByteArray(MANIFEST_BYTES_CAP)
@@ -1067,11 +1139,11 @@ object PrismMediaExtractor {
             }
             if(bytes.length>=12){
               var box=String.fromCharCode(bytes[4],bytes[5],bytes[6],bytes[7]);
-              if(box==='ftyp'&&(!cl||cl>=65536)){
+              if(box==='ftyp'&&(!cl||cl>=2000000)){
                 sendMedia(u,ct||'video/mp4',cl,{Referer:location.href,Origin:location.origin});
                 return;
               }
-              if(bytes[0]===0x1A&&bytes[1]===0x45&&bytes[2]===0xDF&&bytes[3]===0xA3&&(!cl||cl>=65536)){
+              if(bytes[0]===0x1A&&bytes[1]===0x45&&bytes[2]===0xDF&&bytes[3]===0xA3&&(!cl||cl>=2000000)){
                 sendMedia(u,ct||'video/webm',cl,{Referer:location.href,Origin:location.origin});
                 return;
               }
