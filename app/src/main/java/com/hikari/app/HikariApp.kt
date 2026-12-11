@@ -836,8 +836,7 @@ class HikariApp : Application() {
             if (deep) {
                 cache?.clear()
             } else {
-                val half = (cache?.size ?: 0) / 2
-                if (half > 0) cache?.trimToSize(half) else cache?.clear()
+                cache?.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
             }
         }
         runCatching {
