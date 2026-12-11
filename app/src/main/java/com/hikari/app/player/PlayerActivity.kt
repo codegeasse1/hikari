@@ -97,6 +97,7 @@ import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
@@ -16118,7 +16119,7 @@ class PlayerActivity : ComponentActivity() {
                 } catch (_: Throwable) { }
             }
             val headers = if (isCs3Probe) clean else when (headerVariant) {
-                1 -> if (mandatoryRef) base else base.filterKeys { !it.equals("Referer", ignoreCase = true) }
+                1 -> if (mandatoryRef) base else base.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
                 2 -> if (mandatoryRef) base.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
                 else -> base
             }
@@ -16373,7 +16374,7 @@ class PlayerActivity : ComponentActivity() {
             com.hikari.app.cs3.Cs3MainApiProvider.isRefererMandatory(src.url)
         }.getOrDefault(false)
         val sourceHeaders = if (isCs3Source) cleanHeaders else when (headerVariant) {
-            1 -> if (mandatoryRef2) baseHeaders else baseHeaders.filterKeys { !it.equals("Referer", ignoreCase = true) }
+            1 -> if (mandatoryRef2) baseHeaders else baseHeaders.filterKeys { !it.equals("Referer", ignoreCase = true) && !it.equals("Origin", ignoreCase = true) }
             2 -> if (mandatoryRef2) baseHeaders.filterKeys { it.equals("Referer", ignoreCase = true) || it.equals("User-Agent", ignoreCase = true) } else emptyMap()
             else -> baseHeaders
         }
@@ -16442,7 +16443,10 @@ class PlayerActivity : ComponentActivity() {
         // session manager; without it ExoPlayer opens the encrypted manifest
         // with no keys and renders a black screen while the timeline still runs.
         val drmManager = buildDrmSessionManager(src.drm, dataSourceFactory)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             // Ride out transient CDN hiccups quietly — a fresh connection and a
             // Range-resumed read — instead of letting one dropped socket tear
             // the whole player down, while still failing FAST on terminal ones

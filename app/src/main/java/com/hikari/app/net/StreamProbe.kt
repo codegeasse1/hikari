@@ -124,8 +124,8 @@ object StreamProbe {
 
     /** Probe budgets, scaled up while the Settings "Slow connection mode"
      *  toggle is on (see [NetTuning]). */
-    private val RESOLVE_TIMEOUT_MS get() = NetTuning.timeout(12_000L)
-    private val SHARED_WAIT_MS get() = NetTuning.timeout(14_000L)
+    private val RESOLVE_TIMEOUT_MS get() = NetTuning.timeout(6_000L)
+    private val SHARED_WAIT_MS get() = NetTuning.timeout(7_500L)
     private const val CACHE_FILE = "stream_probe_cache.json"
     private const val CACHE_MAX = 400
     private const val CACHE_TTL_MS = 5 * 60 * 1000L
@@ -171,14 +171,20 @@ object StreamProbe {
      *  rebuilt (from the shared playback pool) whenever the slow-connection
      *  toggle flips — otherwise a client cached for a fast connection would
      *  keep its short 6s/8s budgets after the user enabled slow mode. */
+    private val probeDispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 24
+        maxRequestsPerHost = 6
+    }
+
     @Volatile
     private var clientCache: OkHttpClient? = null
 
     private val client: OkHttpClient
         get() = clientCache ?: synchronized(this) {
             clientCache ?: PlayerHttp.client.newBuilder()
-                .connectTimeout(NetTuning.timeout(6_000L), TimeUnit.MILLISECONDS)
-                .readTimeout(NetTuning.timeout(8_000L), TimeUnit.MILLISECONDS)
+                .dispatcher(probeDispatcher)
+                .connectTimeout(NetTuning.timeout(4_500L), TimeUnit.MILLISECONDS)
+                .readTimeout(NetTuning.timeout(6_000L), TimeUnit.MILLISECONDS)
                 .build()
                 .also { clientCache = it }
         }
@@ -290,21 +296,17 @@ object StreamProbe {
                 }
                 var resolved: Resolved? = null
                 try {
-                    resolved = withTimeoutOrNull(RESOLVE_TIMEOUT_MS + 8_000L) { task.await() }
+                    resolved = withTimeoutOrNull(RESOLVE_TIMEOUT_MS + 1_500L) { task.await() }
                 } catch (_: Throwable) { resolved = null }
                 if (task.isActive) {
                     task.cancel()
                     cancelInFlight(url)
                 }
-                // Last resort for page/embed URLs the walk and the embed
-                // scrape could not resolve (MixDrop-class hosts, sites whose
-                // player builds the file URL dynamically): yt-dlp extraction.
-                // Bounded and serialized inside YtDlpExtractor; the caller
-                // (probeAndPlay) only waits briefly and applies a late
-                // answer when it lands.
+                // Bounded quick fallback for unresolved embed/token hosts so we
+                // never block switching to working servers for 35+ seconds.
                 if (resolved == null && isYtDlpCandidate(url)) {
                     val yt = runCatching {
-                        withTimeoutOrNull(35_000L) { YtDlpExtractor.extractBest(url, headers) }
+                        withTimeoutOrNull(6_000L) { YtDlpExtractor.extractBest(url, headers) }
                     }.getOrNull()
                     if (!yt.isNullOrBlank()) {
                         com.hikari.app.data.Logs.log(

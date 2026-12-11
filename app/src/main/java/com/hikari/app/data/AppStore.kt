@@ -3929,7 +3929,8 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
     }
 
     private fun parseHostLists(s: String?): List<AdBlocker.HostList> {
-        if (s.isNullOrBlank()) return emptyList()
+        if (s == null) return AdBlocker.defaultHostLists()
+        if (s.isBlank()) return emptyList()
         return try {
             val arr = JSONArray(s)
             (0 until arr.length()).mapNotNull { i ->

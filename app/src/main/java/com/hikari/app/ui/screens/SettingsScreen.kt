@@ -126,6 +126,8 @@ import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -164,6 +166,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -210,6 +213,7 @@ import com.hikari.app.ui.components.ChoiceDialog
 import com.hikari.app.ui.components.ChoiceItem
 import com.hikari.app.ui.components.ChoiceRow
 import com.hikari.app.ui.components.GlassCard
+import com.hikari.app.web.WebPageShield
 import com.hikari.app.ui.components.GlassShape
 import com.hikari.app.ui.components.HeroStyles
 import com.hikari.app.ui.components.MultiChoiceDialog
@@ -8884,23 +8888,31 @@ private fun AdBlockingCard(app: HikariApp) {
     val lists by app.store.adListsFlow().collectAsState(initial = emptyList())
     val blockList by app.store.adBlockFlow().collectAsState(initial = emptyList())
     val whiteList by app.store.adWhiteFlow().collectAsState(initial = emptyList())
+    val configVersion by AdBlocker.configVersion.collectAsState()
+
     var updating by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
-    var showAddListDialog by remember { mutableStateOf(false) }
-    var newBlockDomain by remember { mutableStateOf("") }
-    var newWhiteDomain by remember { mutableStateOf("") }
+    var blockText by remember(blockList) { mutableStateOf(blockList.joinToString("\n")) }
+    var whiteText by remember(whiteList) { mutableStateOf(whiteList.joinToString("\n")) }
     var pastedHostsText by remember { mutableStateOf("") }
+    var pastedEdited by remember { mutableStateOf(false) }
+    var customListUrl by remember { mutableStateOf("") }
+
+    val activeRulesCount = remember(enabled, lists, blockList, whiteList, configVersion) {
+        AdBlocker.currentEngineOrNull()?.totalRulesCount ?: 0
+    }
 
     SettingsSection(
         id = "privacy.ad-blocking",
         icon = Icons.Filled.Block,
-        title = tr("Ad Blocking (uBlock Engine)"),
+        title = tr("Hikari Ad Block"),
         summary = if (!enabled) tr("Off")
-        else tr("On") + " · " + lists.size + " " + (if (lists.size == 1) tr("list") else tr("lists")),
+        else tr("On") + " · " + lists.size + " " + (if (lists.size == 1) tr("list") else tr("lists")) +
+            (if (activeRulesCount > 0) " · $activeRulesCount rules" else ""),
     ) {
         SettingsToggle(
             label = tr("Block ads, popups & trackers"),
-            supporting = tr("uBlock filter lists, cosmetic hiding & popup shield in WebView"),
+            supporting = tr("uBlock Origin engine, hosts blocklists & script shield in WebView"),
             checked = enabled,
             onCheckedChange = {
                 scope.launch {
@@ -8916,119 +8928,236 @@ private fun AdBlockingCard(app: HikariApp) {
             Spacer(Modifier.height(10.dp))
 
             Text(
-                tr("uBlock & Hosts filter lists"),
+                tr("Requests to domains on the block list are stopped everywhere (all their subdomains too). The allow list always wins. You can also paste a whole hosts file (StevenBlack hosts, AdAway, ...) — or grab a big blocklist with one tap."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                tr("Block these domains (one per line)"),
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = blockText,
+                onValueChange = { blockText = it },
+                placeholder = { Text("ads.example.com\ntracker.example.net") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                shape = GlassShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                minLines = 4,
+                maxLines = 8,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                tr("Always allow these domains — whitelist (one per line)"),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = whiteText,
+                onValueChange = { whiteText = it },
+                placeholder = { Text("example.com\npayments.example.net") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                shape = GlassShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                minLines = 4,
+                maxLines = 8,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                tr("Hosts-file blocklist — paste any hosts file here"),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = pastedHostsText,
+                onValueChange = {
+                    pastedHostsText = it
+                    pastedEdited = true
+                },
+                placeholder = {
+                    Text("0.0.0.0 ads.example.com\n127.0.0.1 tracker.example.net\n# lines starting with # are ignored")
+                },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                shape = GlassShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                minLines = 4,
+                maxLines = 8,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            val quickPresets = remember {
+                val wanted = listOf(
+                    "StevenBlack",
+                    "AdAway",
+                    "HaGeZi Multi",
+                    "EasyList",
+                    "uBlock Origin Filters",
+                    "AdGuard Base",
+                    "EasyPrivacy",
+                )
+                wanted.mapNotNull { w -> AdBlocker.PRESETS.firstOrNull { it.name.contains(w, ignoreCase = true) } } +
+                    AdBlocker.PRESETS.filter { p -> wanted.none { p.name.contains(it, ignoreCase = true) } }
+            }
+
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AdBlocker.PRESETS.forEach { preset ->
+                quickPresets.forEach { preset ->
                     val isAdded = lists.any { it.url == preset.url }
-                    OutlinedButton(
+                    val chipLabel = when {
+                        preset.name == "StevenBlack" -> "StevenBlack hosts"
+                        preset.name == "AdAway" -> "AdAway hosts"
+                        else -> preset.name
+                    }
+                    FilterChip(
+                        selected = isAdded,
                         onClick = {
                             val next = if (isAdded) {
                                 lists.filterNot { it.url == preset.url }
                             } else {
                                 lists.filterNot { it.url == preset.url } + preset
                             }
+                            updating = !isAdded
+                            updateStatus = if (!isAdded) "Importing ${preset.name}…" else "${preset.name} removed"
                             scope.launch(Dispatchers.IO) {
                                 runCatching { app.store.setAdLists(next) }
-                                if (!isAdded) {
-                                    runCatching { AdBlocker.download(preset.url, context) }
-                                }
+                                val imported = if (!isAdded) {
+                                    runCatching { AdBlocker.download(preset.url, context) }.getOrDefault(emptySet()).size
+                                } else 0
                                 AdBlocker.notifyChanged()
+                                withContext(Dispatchers.Main) {
+                                    updating = false
+                                    if (!isAdded) {
+                                        updateStatus = if (imported > 0) {
+                                            "${preset.name} active ($imported hosts + filter rules)"
+                                        } else {
+                                            "${preset.name} enabled"
+                                        }
+                                    }
+                                }
                             }
                         },
-                        shape = GlassShape,
-                    ) {
-                        Text((if (isAdded) "✓ " else "+ ") + preset.name)
-                    }
+                        label = { Text((if (isAdded) "✓ " else "") + chipLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = { showAddListDialog = true }) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(tr("Add custom list URL"))
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                tr("Paste a whole hosts file (StevenBlack, AdAway, HaGeZi…)"),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                value = pastedHostsText,
-                onValueChange = { pastedHostsText = it },
-                placeholder = { Text(tr("0.0.0.0 ads.example.com")) },
-                shape = GlassShape,
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
-                maxLines = 6,
-            )
-            TextButton(
-                onClick = {
-                    val text = pastedHostsText
-                    pastedHostsText = ""
-                    if (text.isNotBlank()) {
+            ) {
+                OutlinedTextField(
+                    value = customListUrl,
+                    onValueChange = { customListUrl = it },
+                    placeholder = { Text(tr("or paste a hosts-file URL and tap Import")) },
+                    singleLine = true,
+                    shape = GlassShape,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val u = customListUrl.trim()
+                        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) {
+                            updateStatus = "Enter a valid http(s) hosts or filter URL"
+                            return@Button
+                        }
+                        customListUrl = ""
+                        updating = true
+                        updateStatus = "Importing $u…"
                         scope.launch(Dispatchers.IO) {
-                            val domains = AdBlocker.parseHosts(text)
-                            if (domains.isNotEmpty()) {
-                                AdBlocker.writeCache(context, AdBlocker.PASTED_HOSTS_URL, text)
+                            val domains = runCatching { AdBlocker.download(u, context) }.getOrDefault(emptySet())
+                            val hostLabel = WebPageShield.hostOf(u) ?: "Custom list"
+                            val cur = runCatching { app.store.adLists() }.getOrDefault(emptyList())
+                            val next = cur.filterNot { it.url == u } + AdBlocker.HostList(hostLabel, u)
+                            runCatching { app.store.setAdLists(next) }
+                            AdBlocker.notifyChanged()
+                            withContext(Dispatchers.Main) {
+                                updating = false
+                                updateStatus = if (domains.isNotEmpty()) {
+                                    "Imported ${domains.size} hosts from $hostLabel"
+                                } else {
+                                    "List added ($hostLabel)"
+                                }
+                            }
+                        }
+                    },
+                    enabled = !updating,
+                    shape = GlassShape,
+                ) {
+                    Text(tr("Import"))
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        val parsedBlocks = blockText.lineSequence()
+                            .map { AdBlocker.normalizeDomain(it) }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .toList()
+                        val parsedWhites = whiteText.lineSequence()
+                            .map { AdBlocker.normalizeDomain(it) }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .toList()
+                        val pasted = pastedHostsText
+                        val shouldSavePasted = pastedEdited && pasted.isNotBlank()
+                        pastedEdited = false
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { app.store.setAdBlock(parsedBlocks) }
+                            runCatching { app.store.setAdWhite(parsedWhites) }
+                            var hostsAdded = 0
+                            if (shouldSavePasted) {
+                                hostsAdded = AdBlocker.parseHosts(pasted).size
+                                AdBlocker.writeCache(context, AdBlocker.PASTED_HOSTS_URL, pasted)
                                 val cur = runCatching { app.store.adLists() }.getOrDefault(emptyList())
                                 val next = cur.filterNot { it.url == AdBlocker.PASTED_HOSTS_URL } +
                                     AdBlocker.HostList("Pasted hosts", AdBlocker.PASTED_HOSTS_URL)
                                 runCatching { app.store.setAdLists(next) }
-                                AdBlocker.notifyChanged()
+                            }
+                            AdBlocker.notifyChanged()
+                            withContext(Dispatchers.Main) {
+                                if (shouldSavePasted) pastedHostsText = ""
+                                updateStatus = buildString {
+                                    append("Saved · ${parsedBlocks.size} blocked, ${parsedWhites.size} whitelisted")
+                                    if (hostsAdded > 0) append(", +$hostsAdded pasted hosts")
+                                }
                             }
                         }
-                    }
-                },
-                enabled = pastedHostsText.isNotBlank(),
-            ) {
-                Text(tr("Import pasted hosts"))
-            }
-            lists.forEach { list ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    },
+                    shape = GlassShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(list.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            list.url,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = {
-                        val next = lists.filterNot { it.url == list.url }
-                        scope.launch {
-                            app.store.setAdLists(next)
-                            AdBlocker.notifyChanged()
-                        }
-                    }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Remove ${list.name}",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Text(tr("Save"))
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
+
+                OutlinedButton(
                     onClick = {
                         updating = true
-                        updateStatus = null
+                        updateStatus = "Updating ${lists.size} lists…"
                         scope.launch(Dispatchers.IO) {
                             val total = runCatching { AdBlocker.refreshAll(lists, context) }
                                 .getOrDefault(emptySet()).size
@@ -9042,195 +9171,71 @@ private fun AdBlockingCard(app: HikariApp) {
                             }
                         }
                     },
-                    enabled = !updating && lists.isNotEmpty()
+                    enabled = !updating && lists.isNotEmpty(),
+                    shape = GlassShape,
                 ) {
                     if (updating) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
                         Text(tr("Updating…"))
                     } else {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(tr("Update lists"))
                     }
                 }
             }
+
             if (updateStatus != null) {
+                Spacer(Modifier.height(6.dp))
                 Text(
                     updateStatus!!,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                tr("Manual blacklist"),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                tr("Always block this domain (takes effect immediately)"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = newBlockDomain,
-                    onValueChange = { newBlockDomain = it },
-                    placeholder = { Text(tr("ads.example.com")) },
-                    singleLine = true,
-                    shape = GlassShape,
-                    modifier = Modifier.weight(1f)
+            if (lists.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr("Active filter lists") + " (${lists.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = {
-                    val raw = newBlockDomain
-                    newBlockDomain = ""
-                    scope.launch(Dispatchers.IO) {
-                        AdBlocker.addToBlacklist(app, raw)
-                    }
-                }) { Text(tr("Add")) }
-            }
-            blockList.forEach { domain ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        domain,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = {
-                        scope.launch(Dispatchers.IO) { AdBlocker.removeFromBlacklist(app, domain) }
-                    }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Unblock $domain",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                tr("Whitelist"),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                tr("Whitelist a blocked site or domain — unblocks immediately"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = newWhiteDomain,
-                    onValueChange = { newWhiteDomain = it },
-                    placeholder = { Text(tr("video-site.example.com")) },
-                    singleLine = true,
-                    shape = GlassShape,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = {
-                    val raw = newWhiteDomain
-                    newWhiteDomain = ""
-                    scope.launch(Dispatchers.IO) {
-                        AdBlocker.addToWhitelist(app, raw)
-                    }
-                }) { Text(tr("Add")) }
-            }
-            whiteList.forEach { domain ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        domain,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = {
-                        scope.launch(Dispatchers.IO) { AdBlocker.removeFromWhitelist(app, domain) }
-                    }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Remove $domain from whitelist",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
+                lists.forEach { list ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(list.name, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                list.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        IconButton(onClick = {
+                            val next = lists.filterNot { it.url == list.url }
+                            scope.launch {
+                                app.store.setAdLists(next)
+                                AdBlocker.notifyChanged()
+                            }
+                        }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "Remove ${list.name}",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-
-    if (showAddListDialog) {
-        var name by remember { mutableStateOf("") }
-        var url by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddListDialog = false },
-            title = { Text(tr("Add blocklist")) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text(tr("Name")) },
-                        shape = GlassShape,
-                        singleLine = true
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text(tr("uBlock / EasyList / Hosts URL")) },
-                        shape = GlassShape,
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val u = url.trim()
-                    if (name.isNotBlank() && u.startsWith("http")) {
-                        val list = AdBlocker.HostList(name.trim(), u)
-                        val next = lists.filterNot { it.url == u } + list
-                        showAddListDialog = false
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { app.store.setAdLists(next) }
-                            runCatching { AdBlocker.download(u, context) }
-                            AdBlocker.notifyChanged()
-                        }
-                    } else {
-                        showAddListDialog = false
-                    }
-                }) { Text(tr("Add")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddListDialog = false }) { Text(tr("Cancel")) }
-            }
-        )
     }
 }
 

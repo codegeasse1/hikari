@@ -3,9 +3,11 @@ package com.hikari.app.cs3
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.hikari.app.HikariApp
 import com.hikari.app.data.StreamSource
 import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
+import com.hikari.app.web.HeadlessCapture
 import com.hikari.app.web.PrismMediaExtractor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -66,12 +68,12 @@ object FallbackResolver {
         val needsMegaPlay = isMegaPlayPage(pageUrl)
         if (embeds.isNotEmpty() || needsMegaPlay) {
             runCatching {
-                withTimeoutOrNull(18_000) {
+                withTimeoutOrNull(22_000) {
                     coroutineScope {
                         val jobs = embeds.map { embed ->
                             async {
                                 runCatching {
-                                    withTimeoutOrNull(12_000) {
+                                    withTimeoutOrNull(16_000) {
                                         resolveEmbed(embed, pageUrl, rawsSync, subsSync)
                                     }
                                 }
@@ -121,6 +123,9 @@ object FallbackResolver {
                     withTimeoutOrNull(7_000) {
                         loadExtractor(pageUrl, pageUrl, { }, { addRaw(it, pageUrl, raws) })
                     }
+                }
+                if (raws.isEmpty()) {
+                    captureViaHeadless(pageUrl, pageUrl, rawsSync)
                 }
             }
         }
@@ -172,7 +177,10 @@ object FallbackResolver {
         depth: Int = 0,
     ) {
         val html = runCatching { app.get(embedUrl, referer = pageUrl).text }.getOrNull()
-        if (html.isNullOrBlank()) return
+        if (html.isNullOrBlank()) {
+            if (depth == 0) captureViaHeadless(embedUrl, pageUrl, raws)
+            return
+        }
 
         val scanReferer = if (isLuluHost(embedUrl)) baseOf(embedUrl) + "/" else embedUrl
         val bundle = PrismMediaExtractor.extractFromHtml(html, embedUrl, scanReferer)
@@ -198,7 +206,7 @@ object FallbackResolver {
         }
 
         runCatching {
-            withTimeoutOrNull(10_000) {
+            withTimeoutOrNull(6_000) {
                 loadExtractor(embedUrl, pageUrl, { }, { addRaw(it, pageUrl, raws) })
             }
         }
@@ -215,6 +223,39 @@ object FallbackResolver {
                 }
             }
         }
+
+        // Live headless capture fallback for JS/token-protected embed pages
+        // (e.g. MixDrop / dynamic tokenized CDNs that static HTTP scrapes miss).
+        if (raws.isEmpty() && depth == 0) {
+            captureViaHeadless(embedUrl, pageUrl, raws)
+        }
+    }
+
+    private suspend fun captureViaHeadless(
+        targetUrl: String,
+        referer: String?,
+        raws: MutableMap<String, RawStream>,
+    ) {
+        val captured = runCatching {
+            HeadlessCapture.capture(HikariApp.instance, targetUrl, referer, timeoutMs = 9_500L)
+        }.getOrNull() ?: return
+        val u = cleanUrl(captured.url) ?: return
+        val q = PrismMediaExtractor.qualityHeight(captured.quality).takeIf { it > 0 } ?: Qualities.Unknown.value
+        val baseName = streamNameFor(u)
+        val name = captured.quality?.let { "$baseName $it" } ?: baseName
+        val ref = captured.headers["Referer"] ?: captured.headers["referer"] ?: targetUrl
+        raws.putIfAbsent(
+            u,
+            RawStream(
+                url = u,
+                referer = ref,
+                name = name,
+                quality = q,
+                isM3u8 = captured.isM3u8 || u.contains(".m3u8", true) || u.contains("master.txt", true),
+                headers = captured.headers,
+                isMpd = captured.isMpd || u.contains(".mpd", true),
+            ),
+        )
     }
 
     private fun addPrismItem(
@@ -443,6 +484,7 @@ object FallbackResolver {
             .trim().trimEnd('"', '\'', ',', ';', ')', '}')
         if (!u.startsWith("http://") && !u.startsWith("https://")) return null
         if (JUNK.any { u.contains(it, ignoreCase = true) }) return null
+        if (PrismMediaExtractor.isIgnoredMediaUrl(u) || PrismMediaExtractor.looksLikeAdMedia(u)) return null
         return u
     }
 

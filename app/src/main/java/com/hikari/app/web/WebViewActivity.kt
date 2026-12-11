@@ -65,6 +65,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.hikari.app.HikariApp
 import com.hikari.app.cs3.FallbackResolver
@@ -147,6 +151,7 @@ class WebViewActivity : ComponentActivity() {
         val subtitles = LinkedHashMap<String, SubtitleSource>()
         val probedKeys = ConcurrentHashMap.newKeySet<String>()
         val probedIframes = ConcurrentHashMap.newKeySet<String>()
+        val activeProbes = AtomicInteger(0)
         val blockedHosts = LinkedHashSet<String>()
         val allowedHosts = LinkedHashSet<String>()
         val blockedEvents = ArrayList<BlockedEvent>()
@@ -367,6 +372,21 @@ class WebViewActivity : ComponentActivity() {
 
         buildBrowserUi()
         openInitialTab(initialWebView, startUrl, initialTitle)
+        if (!autoCloseWhenCloudflarePassed &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+        ) {
+            runCatching {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                    object : ServiceWorkerClientCompat() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                            val tab = currentTab ?: return null
+                            return interceptWebRequest(tab, request)
+                        }
+                    },
+                )
+            }
+        }
         observeSettingsAndAdBlockerAsync(forceTranslate)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -1444,6 +1464,64 @@ class WebViewActivity : ComponentActivity() {
 
         wv.addJavascriptInterface(HikariJsBridge(tab), "HikariBridge")
 
+        if (!autoCloseWhenCloudflarePassed && !addonConfig) {
+            WebPageShield.bind(wv, object : WebPageShield.Host {
+                override fun openTab(url: String, background: Boolean) {
+                    uiHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        val ph = WebPageShield.hostOf(url)
+                        if (ph != null && isManuallyBlacklisted(ph)) {
+                            recordBlockedEvent(tab, url, ph, "popup")
+                            return@post
+                        }
+                        if (isBrowserChromeEnabled()) openNewTab(url, ph ?: url, tab.desktopMode)
+                        else tab.webView.loadUrl(url)
+                    }
+                }
+
+                override fun onPopupHeld(url: String) {
+                    recordBlockedEvent(tab, url, WebPageShield.hostOf(url).orEmpty(), "popup", "shield-open")
+                }
+
+                override fun onHijackHeld(url: String) {
+                    recordBlockedEvent(tab, url, WebPageShield.hostOf(url).orEmpty(), "redirect", "shield-hijack")
+                }
+            })
+            WebPageShield.attach(
+                view = wv,
+                context = this,
+                pageUrl = { tab.url.ifBlank { startUrl } },
+                isWhitelisted = { h -> isSiteWhitelistedNow(h) },
+                isAd = { targetUrl ->
+                    val targetHost = WebPageShield.hostOf(targetUrl).orEmpty()
+                    val curHost = currentPageHost(tab)
+                    if (targetHost.isNotEmpty() && isManuallyBlacklisted(targetHost)) return@attach true
+                    val eng = adEngine
+                    if (!isSiteWhitelistedNow(curHost) && eng != null && eng.enabled && targetHost.isNotEmpty()) {
+                        eng.evaluate(
+                            url = targetUrl,
+                            reqHost = targetHost,
+                            pageHost = curHost,
+                            type = "document",
+                            isMainFrame = true,
+                            isPopup = true,
+                            isMedia = false,
+                        ).action == AdBlocker.Action.BLOCK
+                    } else false
+                },
+                blockPopups = { popupProtection },
+                isExplicitAllow = { targetUrl ->
+                    val h = WebPageShield.hostOf(targetUrl).orEmpty()
+                    h.isNotEmpty() && (h in popupAllowHosts || isSearchOrAuthInfra(h) || adEngine?.isHostWhitelisted(h) == true)
+                },
+            )
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(wv, PrismMediaExtractor.PRISM_SNIFFER_JS, setOf("*"))
+                }
+            }
+        }
+
         wv.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             findCountLabel?.text = if (numberOfMatches > 0) "${activeMatchOrdinal + 1}/$numberOfMatches" else "0/0"
         }
@@ -1498,6 +1576,22 @@ class WebViewActivity : ComponentActivity() {
                 }
 
                 if (!verifyAllowRedirects && !addonConfig && !siteWhitelisted && targetHost.isNotEmpty()) {
+                    if (popupProtection && WebPageShield.isPopunderLoader(u)) {
+                        recordBlockedEvent(tab, u, targetHost, "popup", "popunder-loader")
+                        return true
+                    }
+                    if (redirectProtection && WebPageShield.isTapHijack(
+                            currentUrl = tab.url,
+                            targetUrl = u,
+                            tap = WebPageShield.lastTap(view),
+                            nowMs = System.currentTimeMillis(),
+                            isServerRedirect = request.isRedirect,
+                        )
+                    ) {
+                        rememberBlockedRedirect(tab, u)
+                        recordBlockedEvent(tab, u, targetHost, "redirect", "tap-hijack")
+                        return true
+                    }
                     val engine = adEngine
                     if (engine != null && engine.enabled) {
                         val dec = engine.evaluate(
@@ -1532,75 +1626,7 @@ class WebViewActivity : ComponentActivity() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest,
-            ): WebResourceResponse? {
-                val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
-                if (scheme != "http" && scheme != "https") return null
-                val u = request.url.toString()
-                val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
-                if (host.isEmpty()) return null
-                if (isCloudflareInfra(u)) return null
-
-                if (request.isForMainFrame && PromoGuard.isDonationUrl(u)) {
-                    recordBlockedEvent(tab, u, host, "ad")
-                    return emptyBlockResponse()
-                }
-
-                val curHost = currentPageHost(tab)
-
-                // Blacklist check first (O(1) HashSet, zero lag)
-                if (isManuallyBlacklisted(host)) {
-                    recordBlockedEvent(tab, u, host, "ad")
-                    return emptyBlockResponse()
-                }
-
-                val siteWhitelisted = isSiteWhitelistedNow(curHost)
-                val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
-                    AdBlocker.isMediaLike(request)
-
-                if (!siteWhitelisted && adEnabled) {
-                    val engine = adEngine
-                    if (engine != null) {
-                        val reqType = AdBlocker.requestType(request)
-                        val dec = engine.evaluate(
-                            url = u,
-                            reqHost = host,
-                            pageHost = curHost,
-                            type = reqType,
-                            isMainFrame = request.isForMainFrame,
-                            isPopup = false,
-                            isMedia = isMedia,
-                        )
-                        if (dec.action == AdBlocker.Action.BLOCK) {
-                            recordBlockedEvent(tab, u, host, "ad", "${dec.reason}:${dec.rule?.take(60) ?: ""}")
-                            return emptyBlockResponse()
-                        }
-                    }
-                }
-
-                if (curHost != null && !isSameSite(host, curHost)) {
-                    synchronized(tab.allowedHosts) {
-                        if (tab.allowedHosts.size < 60) tab.allowedHosts.add(host)
-                    }
-                }
-
-                // Passive zero-overhead Prism video sniffing (no competing background downloads!)
-                if (!autoCloseWhenCloudflarePassed && !addonConfig && !PrismMediaExtractor.isIgnoredMediaUrl(u)) {
-                    val directKind = PrismMediaExtractor.classifyMedia(u, null, null)
-                    if (directKind == PrismMediaExtractor.MediaKind.HLS ||
-                        directKind == PrismMediaExtractor.MediaKind.DASH ||
-                        directKind == PrismMediaExtractor.MediaKind.VIDEO ||
-                        directKind == PrismMediaExtractor.MediaKind.AUDIO
-                    ) {
-                        if (!PrismMediaExtractor.looksLikeAdMedia(u, curHost)) {
-                            registerDetectedMedia(tab, u, request.requestHeaders, directKind)
-                        }
-                    } else if (directKind == PrismMediaExtractor.MediaKind.SUBTITLE) {
-                        val hdrs = buildHeadersFromRequest(u, tab.url, request.requestHeaders, effectiveUaForTab(tab))
-                        addSubtitleToTab(tab, u, "Sub", hdrs)
-                    }
-                }
-                return null
-            }
+            ): WebResourceResponse? = interceptWebRequest(tab, request)
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val u = url.orEmpty()
@@ -1667,6 +1693,9 @@ class WebViewActivity : ComponentActivity() {
                 }
 
                 injectUBlockShield(view, tab)
+                if (!isSiteWhitelistedNow(currentPageHost(tab))) {
+                    runCatching { view?.evaluateJavascript(WebPageShield.CLEAN_ANNOYANCES_JS, null) }
+                }
                 if (autoCloseWhenCloudflarePassed) {
                     if (translateEnabled) view?.evaluateJavascript(TRANSLATE_JS, null)
                     injectElementBlocker(view)
@@ -2125,6 +2154,107 @@ class WebViewActivity : ComponentActivity() {
 
     // ---- Prism Passive Sniffing & On-Demand Extraction ----
 
+    private fun interceptWebRequest(
+        tab: BrowserTab,
+        request: WebResourceRequest,
+    ): WebResourceResponse? {
+        val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val u = request.url.toString()
+        val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
+        if (host.isEmpty()) return null
+        if (isCloudflareInfra(u)) return null
+
+        if (request.isForMainFrame && PromoGuard.isDonationUrl(u)) {
+            recordBlockedEvent(tab, u, host, "ad")
+            return emptyBlockResponse()
+        }
+
+        val curHost = currentPageHost(tab)
+
+        // Blacklist check first (O(1) HashSet, zero lag)
+        if (isManuallyBlacklisted(host)) {
+            recordBlockedEvent(tab, u, host, "ad")
+            return emptyBlockResponse()
+        }
+
+        val siteWhitelisted = isSiteWhitelistedNow(curHost)
+        val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
+            AdBlocker.isMediaLike(request)
+
+        if (!siteWhitelisted && adEnabled) {
+            val engine = adEngine
+            if (engine != null) {
+                val reqType = AdBlocker.requestType(request)
+                val dec = engine.evaluate(
+                    url = u,
+                    reqHost = host,
+                    pageHost = curHost,
+                    type = reqType,
+                    isMainFrame = request.isForMainFrame,
+                    isPopup = false,
+                    isMedia = isMedia,
+                )
+                if (dec.action == AdBlocker.Action.BLOCK) {
+                    recordBlockedEvent(tab, u, host, "ad", "${dec.reason}:${dec.rule?.take(60) ?: ""}")
+                    return emptyBlockResponse()
+                }
+            }
+        }
+
+        if (curHost != null && !isSameSite(host, curHost)) {
+            synchronized(tab.allowedHosts) {
+                if (tab.allowedHosts.size < 60) tab.allowedHosts.add(host)
+            }
+        }
+
+        // Passive Prism sniffing + bounded Range magic-byte probe for extensionless streams
+        if (!autoCloseWhenCloudflarePassed && !addonConfig && !PrismMediaExtractor.isIgnoredMediaUrl(u)) {
+            val directKind = PrismMediaExtractor.classifyMedia(u, null, null)
+            if (directKind == PrismMediaExtractor.MediaKind.HLS ||
+                directKind == PrismMediaExtractor.MediaKind.DASH ||
+                directKind == PrismMediaExtractor.MediaKind.VIDEO ||
+                directKind == PrismMediaExtractor.MediaKind.AUDIO
+            ) {
+                if (!PrismMediaExtractor.looksLikeAdMedia(u, curHost)) {
+                    registerDetectedMedia(tab, u, request.requestHeaders, directKind)
+                }
+            } else if (directKind == PrismMediaExtractor.MediaKind.SUBTITLE) {
+                val hdrs = buildHeadersFromRequest(u, tab.url, request.requestHeaders, effectiveUaForTab(tab))
+                addSubtitleToTab(tab, u, "Sub", hdrs)
+            } else if (directKind == null &&
+                isMedia &&
+                !PrismMediaExtractor.looksLikeAdMedia(u, curHost) &&
+                tab.probedKeys.size < 48 &&
+                tab.activeProbes.get() < 3
+            ) {
+                val key = PrismMediaExtractor.mediaKey(u)
+                if (tab.probedKeys.add(key)) {
+                    val hdrs = buildHeadersFromRequest(u, tab.url, request.requestHeaders, effectiveUaForTab(tab))
+                    tab.activeProbes.incrementAndGet()
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try {
+                            val probed = PrismMediaExtractor.probeStreamSafe(u, hdrs)
+                            if (probed != null &&
+                                probed.kind != PrismMediaExtractor.MediaKind.SEGMENT &&
+                                !PrismMediaExtractor.looksLikeAdMedia(probed.url, curHost)
+                            ) {
+                                if (probed.kind == PrismMediaExtractor.MediaKind.SUBTITLE) {
+                                    addSubtitleToTab(tab, probed.url, "Sub", hdrs)
+                                } else {
+                                    addMediaToTab(tab, probed)
+                                }
+                            }
+                        } finally {
+                            tab.activeProbes.decrementAndGet()
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     private fun buildHeadersFromRequest(
         url: String,
         referer: String?,
@@ -2176,6 +2306,12 @@ class WebViewActivity : ComponentActivity() {
             mediaPlaybackRequiresUserGesture = false
             userAgentString = effectiveUaForTab(tab)
         }
+        probe.addJavascriptInterface(HikariJsBridge(tab), "HikariBridge")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(probe, PrismMediaExtractor.PRISM_SNIFFER_JS, setOf("*"))
+            }
+        }
         webContainer.addView(probe, FrameLayout.LayoutParams(1, 1))
         uiHandler.postDelayed({ cleanup() }, 12_000L)
         val iframeHost = runCatching { URI(iframeUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
@@ -2192,17 +2328,6 @@ class WebViewActivity : ComponentActivity() {
                 if (isManuallyBlacklisted(host)) return emptyBlockResponse()
                 val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
                     AdBlocker.isMediaLike(request)
-                if (isMedia) {
-                    val kind = PrismMediaExtractor.classifyMedia(u, null, null)
-                    if (kind != null &&
-                        kind != PrismMediaExtractor.MediaKind.SEGMENT &&
-                        kind != PrismMediaExtractor.MediaKind.SUBTITLE &&
-                        !PrismMediaExtractor.looksLikeAdMedia(u, iframeHost)
-                    ) {
-                        registerDetectedMedia(tab, u, request.requestHeaders, kind)
-                    }
-                    return null
-                }
                 val engine = adEngine
                 if (engine != null && engine.enabled && !isSiteWhitelistedNow(iframeHost)) {
                     val dec = engine.evaluate(
@@ -2212,9 +2337,20 @@ class WebViewActivity : ComponentActivity() {
                         type = AdBlocker.requestType(request),
                         isMainFrame = request.isForMainFrame,
                         isPopup = false,
-                        isMedia = false,
+                        isMedia = isMedia,
                     )
                     if (dec.action == AdBlocker.Action.BLOCK) return emptyBlockResponse()
+                }
+                if (isMedia) {
+                    val kind = PrismMediaExtractor.classifyMedia(u, null, null)
+                    if (kind != null &&
+                        kind != PrismMediaExtractor.MediaKind.SEGMENT &&
+                        kind != PrismMediaExtractor.MediaKind.SUBTITLE &&
+                        !PrismMediaExtractor.looksLikeAdMedia(u, iframeHost)
+                    ) {
+                        registerDetectedMedia(tab, u, request.requestHeaders, kind, frameUrl = iframeUrl)
+                    }
+                    return null
                 }
                 return null
             }
@@ -2246,10 +2382,11 @@ class WebViewActivity : ComponentActivity() {
         kind: PrismMediaExtractor.MediaKind,
         mime: String? = null,
         size: Long? = null,
+        frameUrl: String? = null,
     ) {
         val key = PrismMediaExtractor.mediaKey(url)
         if (!tab.probedKeys.add(key)) return
-        val ref = tab.url.ifBlank { startUrl }
+        val ref = frameUrl?.takeIf { it.isNotBlank() } ?: tab.url.ifBlank { startUrl }
         // Use the UA this WebView actually sends (settings.userAgentString,
         // which configureTabWebView sets per tab) — signed CDN URLs are
         // often bound to the exact browser request that produced them.
@@ -2821,6 +2958,14 @@ class WebViewActivity : ComponentActivity() {
                 if (white) AdBlocker.addToWhitelist(app, norm) else AdBlocker.addToBlacklist(app, norm)
                 adEngine = AdBlocker.currentEngineOrNull() ?: adEngine
                 withContext(Dispatchers.Main) {
+                    if (!white) {
+                        tab.mediaList = tab.mediaList.filterNot { m ->
+                            val mh = WebPageShield.hostOf(m.url)
+                            mh != null && AdBlocker.matches(mh, setOf(norm))
+                        }
+                        updateVideoBadges()
+                        activeVideoRefresh?.invoke()
+                    }
                     updateChromeState()
                     if (reload) tab.webView.reload()
                     if (dismissAfter) dlg.dismiss() else activeUblockRefresh?.invoke()
@@ -3082,12 +3227,115 @@ class WebViewActivity : ComponentActivity() {
                         redirectProtection = on
                         lifecycleScope.launch(Dispatchers.IO) { app.store.setWebviewRedirect(on) }
                     })
+                    val siteForStrict = host.ifBlank { WebPageShield.hostOf(tab.url).orEmpty() }
+                    if (siteForStrict.isNotBlank()) {
+                        val isStrict = WebPageShield.level(this, siteForStrict) == WebPageShield.Level.STRICT
+                        bodyBox.addView(toggleRow("Strict Tap Shield (${WebPageShield.siteKey(siteForStrict)})", isStrict) { on ->
+                            WebPageShield.setLevel(
+                                this,
+                                siteForStrict,
+                                if (on) WebPageShield.Level.STRICT else WebPageShield.Level.STANDARD,
+                            )
+                            WebPageShield.installDocumentStartScript(tab.webView, this)
+                            tab.webView.reload()
+                        })
+                    }
                     bodyBox.addView(toggleRow("Desktop Mode (This Tab)", tab.desktopMode) { on ->
                         tab.desktopMode = on
                         tab.webView.settings.userAgentString = effectiveUaForTab(tab)
                         tab.webView.reload()
                         dlg.dismiss()
                     })
+
+                    bodyBox.addView(sectionHeader("Hosts & Filter Lists"))
+                    val quickPresets = listOf(
+                        AdBlocker.PRESETS.first { it.name.contains("StevenBlack") },
+                        AdBlocker.PRESETS.first { it.name.contains("AdAway") },
+                        AdBlocker.PRESETS.first { it.name.contains("HaGeZi") },
+                        AdBlocker.PRESETS.first { it.name == "EasyList" },
+                        AdBlocker.PRESETS.first { it.name.contains("uBlock Origin") },
+                        AdBlocker.PRESETS.first { it.name.contains("AdGuard Base") },
+                    )
+                    val presetWrap = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                    }
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val activeLists = runCatching { app.store.adLists() }.getOrDefault(emptyList())
+                        withContext(Dispatchers.Main) {
+                            presetWrap.removeAllViews()
+                            quickPresets.forEach { preset ->
+                                val enabledPreset = activeLists.any { it.url == preset.url }
+                                presetWrap.addView(toggleRow(preset.name, enabledPreset) { on ->
+                                    lifecycleScope.launch(Dispatchers.IO) {
+                                        val now = runCatching { app.store.adLists() }.getOrDefault(emptyList()).toMutableList()
+                                        if (on) {
+                                            if (now.none { it.url == preset.url }) {
+                                                now += preset
+                                                AdBlocker.download(preset.url, app)
+                                            }
+                                        } else {
+                                            now.removeAll { it.url == preset.url }
+                                        }
+                                        app.store.setAdLists(now)
+                                        AdBlocker.notifyChanged()
+                                        adEngine = AdBlocker.currentEngineOrNull() ?: adEngine
+                                        withContext(Dispatchers.Main) { renderSheet() }
+                                    }
+                                })
+                            }
+                            val urlRow = LinearLayout(this@WebViewActivity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, dp(4), 0, dp(4))
+                            }
+                            val urlInput = EditText(this@WebViewActivity).apply {
+                                hint = "Hosts/filter URL to import"
+                                setHintTextColor(0x88FFFFFF.toInt())
+                                setTextColor(Color.WHITE)
+                                textSize = 12.5f
+                                setSingleLine(true)
+                                background = pillBg(0xFF171F3A.toInt(), 0x33FFFFFF, 10)
+                                setPadding(dp(10), dp(8), dp(10), dp(8))
+                            }
+                            val importBtn = TextView(this@WebViewActivity).apply {
+                                text = "Import"
+                                textSize = 12f
+                                typeface = Typeface.DEFAULT_BOLD
+                                setTextColor(accentInk)
+                                background = pillBg(accentStart, 0, 10)
+                                setPadding(dp(12), dp(8), dp(12), dp(8))
+                                isClickable = true
+                                setOnClickListener {
+                                    val u = urlInput.text?.toString()?.trim().orEmpty()
+                                    if (!u.startsWith("http", true)) {
+                                        Toast.makeText(this@WebViewActivity, "Enter a valid URL", Toast.LENGTH_SHORT).show()
+                                        return@setOnClickListener
+                                    }
+                                    urlInput.setText("")
+                                    lifecycleScope.launch(Dispatchers.IO) {
+                                        val downloaded = AdBlocker.download(u, app)
+                                        val now = runCatching { app.store.adLists() }.getOrDefault(emptyList()).toMutableList()
+                                        val label = WebPageShield.hostOf(u) ?: "Custom Hosts"
+                                        if (now.none { it.url == u }) now += AdBlocker.HostList(label, u)
+                                        app.store.setAdLists(now)
+                                        AdBlocker.notifyChanged()
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(
+                                                this@WebViewActivity,
+                                                "Imported ${downloaded.size} entries",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            renderSheet()
+                                        }
+                                    }
+                                }
+                            }
+                            urlRow.addView(urlInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                            urlRow.addView(importBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(6) })
+                            presetWrap.addView(urlRow)
+                        }
+                    }
+                    bodyBox.addView(presetWrap)
 
                     bodyBox.addView(sectionHeader("Cosmetic Element Blocker"))
                     bodyBox.addView(domainActionRow(
@@ -3592,6 +3840,9 @@ class WebViewActivity : ComponentActivity() {
         uiHandler.removeCallbacksAndMessages(null)
         cleanupPopupProbe()
         shieldBadgeTask = null
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
+            runCatching { ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(NOOP_SW_CLIENT) }
+        }
         runCatching { CookieManager.getInstance().flush() }
         tabs.forEach { t ->
             cancelLoadWatchdog(t)
@@ -3920,6 +4171,9 @@ class WebViewActivity : ComponentActivity() {
     }
 
     companion object {
+        private val NOOP_SW_CLIENT = object : ServiceWorkerClientCompat() {
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = null
+        }
         private const val FILE_CHOOSER_REQUEST = 4001
         private const val VERIFY_NO_CHALLENGE_POLLS = 12
         private const val MAX_RENDER_RESTARTS = 2

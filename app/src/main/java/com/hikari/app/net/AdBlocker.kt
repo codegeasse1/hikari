@@ -20,13 +20,26 @@ object AdBlocker {
         HostList("uBlock Annoyances", "https://ublockorigin.github.io/uAssets/filters/annoyances.txt"),
         HostList("uBlock Badware", "https://ublockorigin.github.io/uAssets/filters/badware.txt"),
         HostList("EasyList", "https://easylist.to/easylist/easylist.txt"),
-        HostList("AdGuard Base", "https://filters.adtidy.org/android/filters/2.txt"),
+        HostList("EasyPrivacy", "https://easylist.to/easylist/easyprivacy.txt"),
+        HostList("AdGuard Base", "https://filters.adtidy.org/android/filters/2_optimized.txt"),
+        HostList("AdGuard Mobile Ads", "https://filters.adtidy.org/android/filters/11_optimized.txt"),
         HostList("OISD Big", "https://big.oisd.nl/abp"),
         HostList("HaGeZi Multi", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt"),
         HostList("StevenBlack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
         HostList("AdAway", "https://adaway.org/hosts.txt"),
         HostList("yoyo.org", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"),
     )
+
+    private val DEFAULT_URLS = setOf(
+        "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        "https://easylist.to/easylist/easylist.txt",
+        "https://easylist.to/easylist/easyprivacy.txt",
+        "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+        "https://adaway.org/hosts.txt",
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+    )
+
+    fun defaultHostLists(): List<HostList> = PRESETS.filter { it.url in DEFAULT_URLS }
 
     /** Built-in defaults — base protection even with no lists configured. */
     val BUILTIN = listOf(
@@ -68,12 +81,19 @@ object AdBlocker {
     fun cacheFile(context: Context, url: String): File =
         File(cacheDir(context), url.hashCode().toLong().toString(16) + ".txt")
 
-    /** Pseudo-list URL for hosts text the user pastes in Settings (Nova-style
-     *  import). Cached under this stable key like any downloaded list. */
+    fun cacheIndexFile(context: Context, url: String): File =
+        File(cacheDir(context), url.hashCode().toLong().toString(16) + ".idx")
+
+    /** Pseudo-list URL for hosts text the user pastes in Settings (one-tap
+     *  hosts import). Cached under this stable key like any downloaded list. */
     const val PASTED_HOSTS_URL = "hikari://pasted-hosts"
 
     fun writeCache(context: Context, url: String, text: String) {
-        runCatching { cacheFile(context, url).writeText(text) }
+        val f = cacheFile(context, url)
+        runCatching { f.writeText(text) }
+        val hs = HostSet(128)
+        for (dom in parseHosts(text)) hs.add(dom)
+        if (hs.size > 0) hs.writeIndex(cacheIndexFile(context, url))
         notifyChanged()
     }
 
@@ -128,6 +148,11 @@ object AdBlocker {
         }
         if (domains.isNotEmpty() || hasAdblockRules) {
             runCatching { cacheFile(context, url).writeText(text) }
+            if (domains.isNotEmpty()) {
+                val hs = HostSet(domains.size)
+                for (dom in domains) hs.add(dom)
+                hs.writeIndex(cacheIndexFile(context, url))
+            }
             notifyChanged()
         }
         domains
@@ -384,9 +409,24 @@ object AdBlocker {
         val rule: String? = null,
     )
 
+    private val KNOWN_MEDIA_CDNS = listOf(
+        "freefile", "mxcontent", "filemoon", "streamwish", "mixdrop", "mxdrop",
+        "vidhide", "streamtape", "dood", "filelions", "vidsrc", "supervideo",
+        "mp4upload", "upstream", "cloudflarestorage", "pixeldrain", "hubcloud",
+        "storage.googleapis", "googlevideo", "scdn.st", "cdn.cr", "kwik",
+        "b-cdn", "bunny", "videodexvino", "homechefrecipes", "bright67",
+    )
+
+    fun isKnownMediaCdn(host: String): Boolean {
+        if (host.isBlank()) return false
+        val h = host.lowercase()
+        return KNOWN_MEDIA_CDNS.any { h.contains(it) }
+    }
+
     data class Engine(
         val enabled: Boolean,
         val blockedDomains: Set<String>,
+        val blockedHostSet: HostSet,
         val whitelistDomains: Set<String>,
         val docWhitelistDomains: Set<String>,
         val manualBlocked: Set<String>,
@@ -443,7 +483,9 @@ object AdBlocker {
         fun isHostBlacklisted(host: String?): Boolean {
             if (host.isNullOrBlank()) return false
             if (isHostWhitelisted(host)) return false
-            return matches(host, manualBlocked) || matches(host, blockedDomains)
+            return matches(host, manualBlocked) ||
+                blockedHostSet.matchesHostOrParent(host) ||
+                matches(host, blockedDomains)
         }
 
         fun evaluate(
@@ -457,10 +499,8 @@ object AdBlocker {
         ): Decision {
             if (!enabled) return Decision(Action.ALLOW, "disabled")
 
-            // 1. A whitelisted PAGE disables blocking on that page entirely
-            // (uBlock dynamic-whitelist semantics): whitelisting a site must
-            // unlock its player/video domains immediately, even if one of
-            // them was blacklisted or is in a hosts list.
+            // 1. A whitelisted PAGE or HOST always wins immediately
+            // (even over hosts lists and manual blacklists).
             if (isSiteWhitelisted(pageHost)) {
                 return Decision(Action.ALLOW, "site-whitelisted")
             }
@@ -471,15 +511,18 @@ object AdBlocker {
                 return Decision(Action.ALLOW, "host-whitelisted")
             }
             // Same-site main-frame navigation (user taps abc.com -> abc/page1)
-            // is never blocked by list rules. Only a manual blacklist of the
-            // target (above) or the popup path may stop a navigation.
-            if (isMainFrame && type == "document" && !pageHost.isNullOrBlank() &&
-                reqHost.isNotBlank() && sameParty(reqHost, pageHost)
-            ) {
+            // and same-site resources are never blocked by third-party filter lists.
+            val sameSite = !pageHost.isNullOrBlank() && reqHost.isNotBlank() && sameParty(reqHost, pageHost)
+            if (sameSite && isMainFrame && type == "document") {
                 return Decision(Action.ALLOW, "same-site-navigation")
             }
 
-            // 2. Filter-list @@ exception rules checked early for whitelisted/auth CDNs.
+            // 2. Popunder loader pattern check (random CloudFront query-only loaders).
+            if (com.hikari.app.web.WebPageShield.isPopunderLoader(url)) {
+                return Decision(Action.BLOCK, "popunder-loader", reqHost)
+            }
+
+            // 3. Filter-list @@ exception rules checked early for whitelisted/auth CDNs.
             if (reqHost.isNotBlank() && hostExceptionRules.isNotEmpty()) {
                 var h = reqHost.trim().trimEnd('.').lowercase()
                 while (h.isNotEmpty()) {
@@ -504,16 +547,16 @@ object AdBlocker {
                 }
             }
 
-            // 3. $important rules.
+            // 4. $important rules.
             for (rule in importantBlockedRules) {
                 if (ruleMatches(rule, url, reqHost, pageHost, type)) {
-                    if (!isMedia || rule.isPopup) {
+                    if (!isMedia || rule.isPopup || !isKnownMediaCdn(reqHost)) {
                         return Decision(Action.BLOCK, "important-rule", rule.raw)
                     }
                 }
             }
 
-            // 4. Popup-specific rules ($popup).
+            // 5. Popup-specific rules ($popup).
             if (isPopup) {
                 for (r in popupBlockedRules) {
                     if (ruleMatches(r, url, reqHost, pageHost, type)) {
@@ -522,17 +565,22 @@ object AdBlocker {
                 }
             }
 
-            // Never break actual video/audio streams from generic hostlists.
-            if (isMedia && !isPopup && !isMainFrame) {
-                return Decision(Action.ALLOW, "media-protected")
+            // Protect genuine video CDNs and first-party media streams, while
+            // still allowing ad-network hosts to be blocked when they serve
+            // 300x250 video ads (e.g. xcisisoq.in).
+            if (isMedia && !isPopup && !isMainFrame && (sameSite || isKnownMediaCdn(reqHost))) {
+                return Decision(Action.ALLOW, "media-cdn-protected")
             }
 
-            // 5. O(1) domain hashset check.
-            if (reqHost.isNotBlank() && matches(reqHost, blockedDomains)) {
-                return Decision(Action.BLOCK, "blocked-domain", reqHost)
+            // 6. O(1) compact HostSet + domain hashset check (third-party only so
+            // site's own assets never break).
+            if (!sameSite && reqHost.isNotBlank()) {
+                if (blockedHostSet.matchesHostOrParent(reqHost) || matches(reqHost, blockedDomains)) {
+                    return Decision(Action.BLOCK, "blocked-domain", reqHost)
+                }
             }
 
-            // 6. O(1) host-indexed uBlock/EasyList rules.
+            // 7. O(1) host-indexed uBlock/EasyList rules.
             if (reqHost.isNotBlank() && hostBlockedRules.isNotEmpty()) {
                 var h = reqHost.trim().trimEnd('.').lowercase()
                 while (h.isNotEmpty()) {
@@ -548,6 +596,10 @@ object AdBlocker {
                     if (dot < 0) break
                     h = h.substring(dot + 1)
                 }
+            }
+
+            if (isMedia && !isPopup && !isMainFrame) {
+                return Decision(Action.ALLOW, "media-protected")
             }
 
             // 7. Token-bucketed general pattern rules (zero-allocation 4-char lookup).
@@ -745,9 +797,12 @@ object AdBlocker {
         val manualWhiteSet = manualWhite.map { normEntry(it) }.filter { it.isNotBlank() }.toSet()
         val manualBlockSet = manualBlock.map { normEntry(it) }.filter { it.isNotBlank() && it !in manualWhiteSet }.toSet()
 
-        val blockedDomains = HashSet<String>(BUILTIN.size + manualBlockSet.size + 4096)
+        val blockedDomains = HashSet<String>(BUILTIN.size + manualBlockSet.size + 64)
         blockedDomains.addAll(BUILTIN)
         blockedDomains.addAll(manualBlockSet)
+        val blockedHostSet = HostSet(BUILTIN.size + manualBlockSet.size + 4096)
+        for (d in BUILTIN) blockedHostSet.add(d)
+        for (d in manualBlockSet) blockedHostSet.add(d)
 
         val whitelistDomains = HashSet<String>(manualWhiteSet.size + 64)
         whitelistDomains.addAll(manualWhiteSet)
@@ -837,6 +892,27 @@ object AdBlocker {
             for (list in lists) {
                 val file = cacheFile(context, list.url)
                 if (!file.exists()) continue
+                val idxFile = cacheIndexFile(context, list.url)
+                val cachedIdx = if (idxFile.exists() && idxFile.lastModified() >= file.lastModified()) {
+                    HostSet.readIndex(idxFile)
+                } else null
+                // Pure hosts-file lists without adblock pattern/cosmetic markers
+                // load directly from the binary .idx cache in milliseconds!
+                val isPureHostsFile = cachedIdx != null && runCatching {
+                    file.bufferedReader().useLines { headLines ->
+                        headLines.take(60).none { l ->
+                            val t = l.trim()
+                            t.startsWith("||") || t.contains("##") || t.contains("#@#") || t.startsWith("@@") || t.startsWith("[Adblock")
+                        }
+                    }
+                }.getOrDefault(false)
+                if (isPureHostsFile && cachedIdx != null) {
+                    blockedHostSet.addAll(cachedIdx)
+                    totalRulesCount += cachedIdx.size
+                    continue
+                }
+                val perListSet = if (cachedIdx == null) HostSet(256) else null
+                cachedIdx?.let { blockedHostSet.addAll(it) }
                 runCatching {
                     file.bufferedReader().useLines { ls ->
                         ls.forEach { l ->
@@ -905,7 +981,9 @@ object AdBlocker {
                             if (line.startsWith("||") && !line.contains('$') && !line.contains('*') && !line.contains('/')) {
                                 val dom = line.substring(2).trimEnd('^', '|').trim().trimEnd('.').lowercase()
                                 if (isValidDomain(dom)) {
-                                    blockedDomains.add(dom)
+                                    blockedHostSet.add(dom)
+                                    perListSet?.add(dom)
+                                    if (blockedDomains.size < 25_000) blockedDomains.add(dom)
                                     totalRulesCount++
                                     return@forEach
                                 }
@@ -936,7 +1014,9 @@ object AdBlocker {
                                     val host = if (isIp(parts[0])) parts.getOrNull(1) else parts.firstOrNull()
                                     val h = host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
                                     if (isValidDomain(h)) {
-                                        blockedDomains.add(h)
+                                        blockedHostSet.add(h)
+                                        perListSet?.add(h)
+                                        if (blockedDomains.size < 25_000) blockedDomains.add(h)
                                         totalRulesCount++
                                         return@forEach
                                     }
@@ -952,6 +1032,9 @@ object AdBlocker {
                             }
                         }
                     }
+                }
+                if (perListSet != null && perListSet.size > 0) {
+                    perListSet.writeIndex(idxFile)
                 }
             }
         }
@@ -969,6 +1052,7 @@ object AdBlocker {
         return Engine(
             enabled = enabled,
             blockedDomains = blockedDomains,
+            blockedHostSet = blockedHostSet,
             whitelistDomains = whitelistDomains,
             docWhitelistDomains = docWhitelistDomains,
             manualBlocked = manualBlockSet,

@@ -1,3 +1,6 @@
+## 0.12.198
+- Full port: compact HostSet blocklist index, WebPageShield document-start shield + popup/hijack guard, HeadlessCapture bounded off-screen embed capture, FallbackResolver headless + prism pipeline, webkit hardening, AppStore host-list defaults.
+
 ## 0.12.197
 - Playback resolve: embed-page resolution (walk + packed-JS unpack + media-candidate follow), yt-dlp last-resort extraction (bundled -J probe, serialized, 30s timeout), WebView-sourced /e/ URLs probe before play, embed Referer carried into playback; live iframe probing in throwaway WebView (12s cap).
 - Ads/shield: every block logs rule+reason, This-Page rows show reason/rule, Allowed grouped by domain, font/CDN labels; ad hosts blocked from video list (media CDNs exempt), embed-ID-as-file URLs ignored.

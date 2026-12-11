@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 24
        targetSdk = 34
-        versionCode = 586
-        versionName = "0.12.197"
+        versionCode = 587
+        versionName = "0.12.198"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -226,6 +226,7 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.26.0")
     implementation("com.github.recloudstream:torrentserver:7861970")
     implementation(libs.androidx.core.ktx)
+    implementation("androidx.webkit:webkit:1.12.1")
     // CloudStream plugins cast `app` to androidx.appcompat.app.AppCompatActivity
     // (MovieBox/Phisher repo do it in load()); the app must ship the real
     // AppCompat classes AND MainActivity must be an AppCompatActivity for that
