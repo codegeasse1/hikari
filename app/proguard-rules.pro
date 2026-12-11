@@ -451,3 +451,11 @@
 -dontwarn com.github.luben.**
 -dontwarn org.brotli.**
 -dontwarn org.objectweb.**
+
+# ---------------------------------------------------------------------------
+# youtubedl-android (yt-dlp fallback in StreamProbe): the python runtime and
+# extractor glue are reached by name/reflection, so shrinking must keep them.
+# ---------------------------------------------------------------------------
+-keep class com.yausername.youtubedl_android.** { *; }
+-dontwarn com.yausername.**
+-dontwarn org.schabi.newpipe.extractor.**

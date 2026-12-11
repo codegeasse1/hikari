@@ -1,3 +1,7 @@
+## 0.12.197
+- Playback resolve: embed-page resolution (walk + packed-JS unpack + media-candidate follow), yt-dlp last-resort extraction (bundled -J probe, serialized, 30s timeout), WebView-sourced /e/ URLs probe before play, embed Referer carried into playback; live iframe probing in throwaway WebView (12s cap).
+- Ads/shield: every block logs rule+reason, This-Page rows show reason/rule, Allowed grouped by domain, font/CDN labels; ad hosts blocked from video list (media CDNs exempt), embed-ID-as-file URLs ignored.
+
 ## 0.12.196
 - Ad-block engine fix: single decision everywhere (whitelist + same-site + www-equivalence honored), caps raised, badfilter supported, HaGeZi Multi preset + pasted-hosts import; browser shield stops eating same-site clicks, logs every block, uses live UA; WebViewResolver + site previews use shared engine.
 - Player: 7s zero-byte watchdog, first-picture probe wait 1.5s, 403 header/UA retry ladder for WebView media + webPlay diagnostics.

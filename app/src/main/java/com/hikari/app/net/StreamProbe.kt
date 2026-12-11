@@ -3,6 +3,7 @@ package com.hikari.app.net
 import androidx.media3.common.MimeTypes
 import com.hikari.app.HikariApp
 import com.hikari.app.data.StreamSource
+import com.hikari.app.web.PrismMediaExtractor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,13 @@ object StreamProbe {
 
     /** The resolved form of a stream URL: what to actually play, and the mime
      *  to force (HLS/DASH) or null to let ExoPlayer sniff a normal container. */
-    data class Resolved(val url: String, val mime: String?)
+    data class Resolved(
+        val url: String,
+        val mime: String?,
+        /** Headers the resolved URL must be played with (embed-page Referer
+         *  for tokenized file-host CDNs); null keeps the source's headers. */
+        val headers: Map<String, String>? = null,
+    )
 
     private val badUrls = ConcurrentHashMap.newKeySet<String>()
 
@@ -289,6 +296,24 @@ object StreamProbe {
                     task.cancel()
                     cancelInFlight(url)
                 }
+                // Last resort for page/embed URLs the walk and the embed
+                // scrape could not resolve (MixDrop-class hosts, sites whose
+                // player builds the file URL dynamically): yt-dlp extraction.
+                // Bounded and serialized inside YtDlpExtractor; the caller
+                // (probeAndPlay) only waits briefly and applies a late
+                // answer when it lands.
+                if (resolved == null && isYtDlpCandidate(url)) {
+                    val yt = runCatching {
+                        withTimeoutOrNull(35_000L) { YtDlpExtractor.extractBest(url, headers) }
+                    }.getOrNull()
+                    if (!yt.isNullOrBlank()) {
+                        com.hikari.app.data.Logs.log(
+                            "Probe",
+                            "yt-dlp resolved host=$host in ${System.currentTimeMillis() - t0}ms",
+                        )
+                        resolved = Resolved(yt, null)
+                    }
+                }
                 if (resolved != null) {
                     cache[url] = resolved
                     cacheAt[url] = System.currentTimeMillis()
@@ -383,8 +408,15 @@ object StreamProbe {
     fun apply(src: StreamSource, resolved: Resolved): StreamSource {
         val m3u8 = resolved.mime == MimeTypes.APPLICATION_M3U8
         val mpd = resolved.mime == MimeTypes.APPLICATION_MPD
-        if (resolved.url == src.url && src.isM3u8 == m3u8 && src.isMpd == mpd) return src
-        return src.copy(url = resolved.url, isM3u8 = m3u8, isMpd = mpd)
+        if (resolved.url == src.url && src.isM3u8 == m3u8 && src.isMpd == mpd &&
+            resolved.headers == null
+        ) return src
+        return src.copy(
+            url = resolved.url,
+            isM3u8 = m3u8,
+            isMpd = mpd,
+            headers = resolved.headers ?: src.headers,
+        )
     }
 
     /** Warms the cache for every source that needs resolution, a few at a time,
@@ -461,6 +493,14 @@ object StreamProbe {
                 if (r.code >= 500 || r.code == 404 || r.code == 410) {
                     badUrls.add(url)
                     if (badUrls.size > 2000) runCatching { badUrls.clear() }
+                }
+                // Generalized embed resolution: file-host URLs often point at
+                // an embed PAGE (or a guessed file URL that 404s), while the
+                // real tokenized file URL lives in the page's packed JS.
+                // Fetch the page, unpack, and follow its media candidates.
+                if (depth == 0) {
+                    val viaEmbed = embedResolve(url, headers, deadline)
+                    if (viaEmbed != null) return viaEmbed
                 }
                 return null
             }
@@ -567,6 +607,12 @@ object StreamProbe {
                     "dead-end host=${hostOf(url) ?: "-"} " +
                         "ct=${r.headers["Content-Type"] ?: "-"}",
                 )
+                // The head-sniff found no candidates (packed JS with the real
+                // URL may sit past HEAD_BYTES): one full-page embed attempt.
+                if (depth == 0) {
+                    val viaEmbed = embedResolve(url, headers, deadline)
+                    if (viaEmbed != null) return viaEmbed
+                }
                 return null
             }
             if (depth == 0 && candidates.size > 1) {
@@ -639,6 +685,86 @@ object StreamProbe {
             return exec(buildReq(false))
         }
         return first
+    }
+
+    private fun isYtDlpCandidate(url: String): Boolean {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        if (isLoopbackUrl(url)) return false
+        if (url.contains("/embed", ignoreCase = true) || url.contains("/e/", ignoreCase = true)) return true
+        return !hasMediaExtension(url)
+    }
+
+    /** The embed-page form of a file-host URL: same URL with query/fragment
+     *  and any trailing media extension stripped (/e/<id>.mp4 -> /e/<id>). */
+    private fun embedPageGuess(url: String): String {
+        var u = url.substringBefore('?').substringBefore('#')
+        val exts = listOf(".m3u8", ".mpd", ".html") + MEDIA_EXTENSIONS
+        val ext = exts.firstOrNull { u.endsWith(it, ignoreCase = true) }
+        if (ext != null) u = u.dropLast(ext.length)
+        return u
+    }
+
+    private fun fetchPageText(pageUrl: String, headers: Map<String, String>, deadline: Long): String? {
+        val resp = get(pageUrl, headers, sendRange = false) ?: return null
+        resp.use { r ->
+            if (!r.isSuccessful) return null
+            val body = r.body ?: return null
+            val cap = 1_500_000
+            val buf = ByteArray(cap)
+            var read = 0
+            try {
+                val input = body.byteStream()
+                while (read < buf.size) {
+                    if (System.currentTimeMillis() > deadline) break
+                    val n = input.read(buf, read, buf.size - read)
+                    if (n < 0) break
+                    read += n
+                }
+            } catch (_: Throwable) {
+                return null
+            }
+            if (read == 0) return null
+            return String(buf, 0, read, Charsets.UTF_8)
+        }
+    }
+
+    /** Generalized embed resolution (all file-host style servers, not one
+     *  brand): fetch the embed page full-text, unpack packed JS and scrape
+     *  every media candidate, then follow each candidate with the normal
+     *  walk. Depth-0 only, deadline-bound, never throws. */
+    private fun embedResolve(url: String, headers: Map<String, String>, deadline: Long): Resolved? {
+        val pageUrls = LinkedHashSet<String>()
+        pageUrls.add(embedPageGuess(url))
+        pageUrls.add(url)
+        for (pageUrl in pageUrls) {
+            if (System.currentTimeMillis() > deadline) return null
+            val html = fetchPageText(pageUrl, headers, deadline) ?: continue
+            if (html.isBlank()) continue
+            val cands = LinkedHashSet<String>()
+            runCatching {
+                PrismMediaExtractor.extractFromHtml(html, pageUrl, headers["Referer"])
+                    .items.forEach { cands.add(it.url) }
+            }
+            cands.addAll(candidates(html, pageUrl))
+            // The real file request is made by the embed page's player, so
+            // its Referer is the embed page — tokenized CDNs check exactly
+            // that. Carry it into both the verification fetch and playback.
+            val candHeaders = headers.filterKeys { !it.equals("Referer", ignoreCase = true) } +
+                ("Referer" to pageUrl)
+            for (c in cands) {
+                if (c == url || c == pageUrl) continue
+                if (System.currentTimeMillis() > deadline) return null
+                val res = follow(c, candHeaders, 1, deadline)
+                if (res != null) {
+                    com.hikari.app.data.Logs.log(
+                        "Probe",
+                        "embed-resolve hit from=${hostOf(pageUrl) ?: "-"} to=${hostOf(c) ?: "-"}",
+                    )
+                    return Resolved(res.url, res.mime, candHeaders)
+                }
+            }
+        }
+        return null
     }
 
     /** Finds the media-looking URLs inside a wrapper page's head and ranks them

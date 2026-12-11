@@ -15987,8 +15987,14 @@ class PlayerActivity : ComponentActivity() {
             }
             // Extension-local proxy URLs are never probed: their ?url= tokens
             // are single-use, and a probe burns the token the play needs.
+            // WebView-sourced embed-style URLs (/e/<id>…) are guesses until
+            // resolved: route them through the probe (embed scrape + yt-dlp
+            // fallback in StreamProbe) instead of handing ExoPlayer a URL
+            // that 404s. Direct media files keep the instant path.
+            val embedLikeWeb = src.providerId.isBlank() &&
+                runCatching { java.net.URI(src.url).path.orEmpty() }.getOrDefault("").contains("/e/")
             val needsProbe = !src.torrentStream && !isLoopbackHost(src.url) &&
-                StreamProbe.needsResolve(src.url, src.isTorrent, src.isM3u8, src.isMpd)
+                (embedLikeWeb || StreamProbe.needsResolve(src.url, src.isTorrent, src.isM3u8, src.isMpd))
             if (needsProbe) {
                 probeAndPlay(index)
                 return

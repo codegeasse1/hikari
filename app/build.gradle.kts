@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 24
        targetSdk = 34
-        versionCode = 585
-        versionName = "0.12.196"
+        versionCode = 586
+        versionName = "0.12.197"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -233,6 +233,10 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
+    // yt-dlp fallback extraction for embed/page URLs the direct walk and
+    // embed scrape cannot resolve (StreamProbe last resort). Extraction
+    // only (-J probe); the ffmpeg artifact is deliberately not included.
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)

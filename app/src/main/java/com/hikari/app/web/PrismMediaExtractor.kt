@@ -95,6 +95,20 @@ object PrismMediaExtractor {
     private val SUBTITLE_EXTS = setOf("VTT", "SRT", "ASS", "SSA")
     private val SEGMENT_EXTS = setOf("TS", "M4S", "M4F", "CMFV", "CMFA")
 
+    /** Embed-page IDs dressed as files (/e/<32 hex>.mp4): the real file URL
+     *  is tokenized inside the live player session; these guesses 404. */
+    private val EMBED_ID_FILE_RE =
+        Regex("""/e/[0-9a-f]{32}\.(mp4|m3u8|mpd|webm|mkv|mov|m4v)$""")
+
+    /** Hosts that legitimately serve the real video even though filter lists
+     *  often contain them — never ad-filtered by the engine-host check. */
+    private val MEDIA_CDN_HINTS = listOf(
+        "freefile", "mxcontent", "filemoon", "streamwish", "mixdrop", "mxdrop",
+        "vidhide", "streamtape", "dood", "filelions", "vidsrc", "supervideo",
+        "mp4upload", "upstream", "cloudflarestorage", "pixeldrain", "hubcloud",
+        "storage.googleapis", "googlevideo",
+    )
+
     private val AD_MEDIA_HINTS = listOf(
         "doubleclick.net", "googlesyndication.com", "imasdk.googleapis.com",
         "/vast.xml", "/vmap", "/preroll", "/midroll", "/video-ads/",
@@ -110,6 +124,8 @@ object PrismMediaExtractor {
         val host = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
         if (host.isEmpty()) return true
         if (host.endsWith("googlevideo.com")) return true
+        val pathOnly = lower.substringBefore('?').substringBefore('#')
+        if (EMBED_ID_FILE_RE.containsMatchIn(pathOnly)) return true
         return false
     }
 
@@ -120,6 +136,13 @@ object PrismMediaExtractor {
             if (eng.enabled) {
                 val h = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
                 if (eng.isSiteWhitelisted(pageHost) || eng.isHostWhitelisted(h)) return false
+                // Ad-network hosts (blocked by the lists) serving "media"
+                // are ad creatives (e.g. 300x250 banners), not the video —
+                // unless the host is a known media CDN, which lists also
+                // contain and whose files must stay playable.
+                if (h.isNotEmpty() && eng.isHostBlacklisted(h) &&
+                    MEDIA_CDN_HINTS.none { h.contains(it) }
+                ) return true
             }
         }
         val lower = url.lowercase(Locale.ROOT)

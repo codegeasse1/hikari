@@ -119,6 +119,7 @@ class WebViewActivity : ComponentActivity() {
         val url: String,
         val host: String,
         val kind: String,
+        val reason: String = "",
         val ts: Long = System.currentTimeMillis(),
     )
 
@@ -1509,7 +1510,7 @@ class WebViewActivity : ComponentActivity() {
                             isMedia = false,
                         )
                         if (dec.action == AdBlocker.Action.BLOCK) {
-                            recordBlockedEvent(tab, u, targetHost, "ad")
+                            recordBlockedEvent(tab, u, targetHost, "ad", "${dec.reason}:${dec.rule?.take(60) ?: ""}")
                             return true
                         }
                     }
@@ -1570,7 +1571,7 @@ class WebViewActivity : ComponentActivity() {
                             isMedia = isMedia,
                         )
                         if (dec.action == AdBlocker.Action.BLOCK) {
-                            recordBlockedEvent(tab, u, host, "ad")
+                            recordBlockedEvent(tab, u, host, "ad", "${dec.reason}:${dec.rule?.take(60) ?: ""}")
                             return emptyBlockResponse()
                         }
                     }
@@ -1840,7 +1841,7 @@ class WebViewActivity : ComponentActivity() {
                         if (dec?.action == AdBlocker.Action.BLOCK ||
                             (dec == null && AdBlocker.matchesPatternUrl(u, curHost))
                         ) {
-                            recordBlockedEvent(tab, u, ph, "popup")
+                            recordBlockedEvent(tab, u, ph, "popup", "${dec?.reason ?: ""}:${dec?.rule?.take(60) ?: ""}")
                             return
                         }
                     }
@@ -1991,10 +1992,10 @@ class WebViewActivity : ComponentActivity() {
     private fun emptyBlockResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
-    private fun recordBlockedEvent(tab: BrowserTab, url: String, host: String, kind: String) {
+    private fun recordBlockedEvent(tab: BrowserTab, url: String, host: String, kind: String, reason: String = "") {
         // Persistent decision log (the exported app log previously contained
         // no blocker decisions at all, making "why was X blocked" unanswerable).
-        Logs.log("WebView", "blocked kind=$kind host=${host.ifBlank { "-" }} url=${url.take(120)}")
+        Logs.log("WebView", "blocked kind=$kind host=${host.ifBlank { "-" }} reason=${reason.take(90).ifBlank { "-" }} url=${url.take(120)}")
         tab.blockedCount.incrementAndGet()
         if (host.isNotBlank()) {
             synchronized(tab.blockedHosts) {
@@ -2003,7 +2004,7 @@ class WebViewActivity : ComponentActivity() {
         }
         synchronized(tab.blockedEvents) {
             if (tab.blockedEvents.size >= 40) tab.blockedEvents.removeAt(0)
-            tab.blockedEvents.add(BlockedEvent(url, host, kind))
+            tab.blockedEvents.add(BlockedEvent(url, host, kind, reason))
         }
         if (tab === currentTab && shieldBadgeTask == null) {
             val r = Runnable {
@@ -2148,6 +2149,94 @@ class WebViewActivity : ComponentActivity() {
         val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         if (!cookie.isNullOrBlank() && !out.keys.any { it.equals("Cookie", true) }) out["Cookie"] = cookie
         return out
+    }
+
+    /** Loads an embed/iframe page in a throwaway live WebView so its player
+     *  JS actually runs (session cookies, token XHRs) and the real media
+     *  file request can be sniffed — a plain-HTTP HTML scrape cannot see
+     *  tokenized file URLs. Bounded: 1×1 view, 12s hard timeout, entry
+     *  gated by tab.probedIframes. */
+    private fun probeIframeLive(tab: BrowserTab, iframeUrl: String) {
+        if (isFinishing || isDestroyed) return
+        val probe = runCatching { WebView(this) }.getOrNull() ?: return
+        val doneFlag = booleanArrayOf(false)
+        fun cleanup() {
+            if (doneFlag[0]) return
+            doneFlag[0] = true
+            runCatching { webContainer.removeView(probe) }
+            runCatching {
+                probe.stopLoading()
+                probe.destroy()
+            }
+        }
+        probe.visibility = View.INVISIBLE
+        probe.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            userAgentString = effectiveUaForTab(tab)
+        }
+        webContainer.addView(probe, FrameLayout.LayoutParams(1, 1))
+        uiHandler.postDelayed({ cleanup() }, 12_000L)
+        val iframeHost = runCatching { URI(iframeUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
+        probe.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                val u = request.url.toString()
+                val scheme = request.url.scheme?.lowercase(Locale.ROOT)
+                if (scheme != "http" && scheme != "https") return null
+                val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
+                if (host.isEmpty() || isCloudflareInfra(u)) return null
+                if (isManuallyBlacklisted(host)) return emptyBlockResponse()
+                val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
+                    AdBlocker.isMediaLike(request)
+                if (isMedia) {
+                    val kind = PrismMediaExtractor.classifyMedia(u, null, null)
+                    if (kind != null &&
+                        kind != PrismMediaExtractor.MediaKind.SEGMENT &&
+                        kind != PrismMediaExtractor.MediaKind.SUBTITLE &&
+                        !PrismMediaExtractor.looksLikeAdMedia(u, iframeHost)
+                    ) {
+                        registerDetectedMedia(tab, u, request.requestHeaders, kind)
+                    }
+                    return null
+                }
+                val engine = adEngine
+                if (engine != null && engine.enabled && !isSiteWhitelistedNow(iframeHost)) {
+                    val dec = engine.evaluate(
+                        url = u,
+                        reqHost = host,
+                        pageHost = iframeHost,
+                        type = AdBlocker.requestType(request),
+                        isMainFrame = request.isForMainFrame,
+                        isPopup = false,
+                        isMedia = false,
+                    )
+                    if (dec.action == AdBlocker.Action.BLOCK) return emptyBlockResponse()
+                }
+                return null
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+                uiHandler.postDelayed({ cleanup() }, 4_000L)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true) cleanup()
+            }
+        }
+        runCatching { probe.loadUrl(iframeUrl) }.onFailure { cleanup() }
     }
 
     private fun registerDetectedMedia(
@@ -2821,10 +2910,14 @@ class WebViewActivity : ComponentActivity() {
                     if (blockedList.isEmpty()) {
                         bodyBox.addView(mutedHint("No requests blocked on this page."))
                     } else {
+                        val reasonByHost = synchronized(tab.blockedEvents) {
+                            tab.blockedEvents.associate { it.host to it.reason }
+                        }
                         blockedList.forEach { d ->
+                            val why = reasonByHost[d]?.takeIf { it.isNotBlank() }
                             bodyBox.addView(domainActionRow(
                                 label = d,
-                                sub = "Blocked",
+                                sub = if (why != null) "Blocked · $why" else "Blocked",
                                 actionLabel = "Whitelist",
                                 actionColor = 0xFF4ADE80.toInt(),
                                 actionTextColor = Color.BLACK,
@@ -2835,21 +2928,43 @@ class WebViewActivity : ComponentActivity() {
                         }
                     }
 
-                    bodyBox.addView(sectionHeader("Allowed 3rd-Party Domains (${allowedList.size})"))
-                    if (allowedList.isEmpty()) {
+                    // Group by registrable-ish domain (www.x and x are one row),
+                    // label what the host actually is, and stop offering a
+                    // blind Blacklist tap on fonts or on the CDN serving this
+                    // page's video.
+                    val allowedGrouped = allowedList.groupBy { it.removePrefix("www.") }
+                    bodyBox.addView(sectionHeader("Allowed 3rd-Party Domains (${allowedGrouped.size})"))
+                    if (allowedGrouped.isEmpty()) {
                         bodyBox.addView(mutedHint("None observed."))
                     } else {
-                        allowedList.forEach { d ->
-                            bodyBox.addView(domainActionRow(
-                                label = d,
-                                sub = "Allowed",
-                                actionLabel = "Blacklist",
-                                actionColor = 0xFFEF4444.toInt(),
-                                actionTextColor = Color.WHITE,
-                            ) {
-                                applyDomainChange(false, d)
-                                Toast.makeText(this@WebViewActivity, "Blacklisted $d", Toast.LENGTH_SHORT).show()
-                            })
+                        val mediaHosts = tab.mediaList.mapNotNull {
+                            runCatching { URI(it.url).host?.lowercase(Locale.ROOT) }.getOrNull()
+                        }.toSet()
+                        allowedGrouped.forEach { (root, hosts) ->
+                            val isFonts = hosts.any {
+                                it.contains("fonts.") || it.contains("gstatic.com") ||
+                                    it.contains("googleapis.com")
+                            }
+                            val servesMedia = hosts.any { it in mediaHosts }
+                            when {
+                                isFonts -> bodyBox.addView(
+                                    mutedHint("$root — Fonts"))
+                                else -> bodyBox.addView(domainActionRow(
+                                    label = root,
+                                    sub = when {
+                                        servesMedia ->
+                                            "Video CDN on this page — Blacklist may break the video"
+                                        hosts.size > 1 -> "${hosts.size} hosts · Allowed"
+                                        else -> "Allowed"
+                                    },
+                                    actionLabel = "Blacklist",
+                                    actionColor = 0xFFEF4444.toInt(),
+                                    actionTextColor = Color.WHITE,
+                                ) {
+                                    applyDomainChange(false, root)
+                                    Toast.makeText(this@WebViewActivity, "Blacklisted $root", Toast.LENGTH_SHORT).show()
+                                })
+                            }
                         }
                     }
                 }
@@ -3715,6 +3830,12 @@ class WebViewActivity : ComponentActivity() {
                     (isManuallyBlacklisted(fHost) || adEngine?.evaluate(iframeUrl, fHost, pageHost, "subdocument", false, false, false)?.action == AdBlocker.Action.BLOCK)
                 ) return@safe
                 if (!tab.probedIframes.add(iframeUrl)) return@safe
+                // Live-session sniff first: real player JS + cookies produce
+                // the true tokenized file URL (the HTTP scrape below cannot,
+                // which is the MixDrop-class 404). Both dedupe by media key.
+                // (JS-bridge callbacks run off the main thread; creating a
+                // WebView must hop to it.)
+                uiHandler.post { probeIframeLive(tab, iframeUrl) }
                 lifecycleScope.launch(Dispatchers.IO) {
                     val hdrs = buildHeadersFromRequest(iframeUrl, tab.url, null, effectiveUaForTab(tab))
                     val html = runCatching { Http.getStringQuiet(iframeUrl, hdrs) }.getOrNull() ?: return@launch
