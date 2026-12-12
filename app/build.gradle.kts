@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hikari.app"
-        minSdk = 24
+        minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
         versionCode = 603
         versionName = "0.12.214"

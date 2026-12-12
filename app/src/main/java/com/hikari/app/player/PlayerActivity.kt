@@ -3638,8 +3638,8 @@ class PlayerActivity : ComponentActivity() {
 
         // Picture-in-picture: explicit pip button (top bar) plus YouTube-style
         // auto-enter when the user leaves the player with video playing (12+).
-        // minSdk is 24, so the whole feature is gated on SDK >= 26 (API 26
-        // introduced PiP).
+        // minSdk is 26 (libmpv needs it), so PiP (API 26+) is always available;
+        // the SDK check below stays as a guard.
         val pipBtn = findViewById<TextView>(R.id.pip_btn)
         if (Build.VERSION.SDK_INT >= 26) {
             pipBtn?.setOnClickListener { enterPip() }

@@ -135,6 +135,7 @@ carries it with no change (see docs/RELEASING.md's backup note).
 - **Reset** (in the header, only when there is something to reset) clears the
   document (`AppStore.clearWatchStats`).
 
-No `java.time` anywhere: the app has no core-library desugaring (minSdk 24), so
+No `java.time` anywhere: the app has no core-library desugaring (minSdk 26 now, so
+`java.time` would work natively — the calendar work just hasn't been migrated), so
 the calendar work is `java.util.Calendar` + `java.text` formatting, exactly like
 `DetailScreen.formatReleaseDate`.
