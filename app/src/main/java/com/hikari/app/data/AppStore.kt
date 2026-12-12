@@ -287,6 +287,16 @@ class AppStore(private val ctx: Context) {
         val PLAYER_PINCH_ZOOM = booleanPreferencesKey("playerPinchZoom")
 
         val PLAYER_DECODER_MODE = stringPreferencesKey("playerDecoderMode")
+        /** Playback engine for the player (Settings → Player / gear menu):
+         *  "exo" (ExoPlayer) or "mpv" (libmpv). mpv cannot do DRM or
+         *  Telegram/SS sources — those always fall back to Exo per
+         *  [PLAYER_MPV_FAIL_POLICY]. */
+        val PLAYER_ENGINE = stringPreferencesKey("playerEngine")
+        /** What happens when the mpv engine fails or hits something it
+         *  cannot play (DRM, Telegram/SS, hard error): "ask" (dialog every
+         *  time), "always_exo" (flip the engine to Exo and never ask again),
+         *  "mpv_first" (silently retry mpv once, then Exo for that playback). */
+        val PLAYER_MPV_FAIL_POLICY = stringPreferencesKey("playerMpvFailPolicy")
         /** Speed used while the viewer keeps a finger down on the video. */
         val PLAYER_HOLD_SPEED = intPreferencesKey("playerHoldSpeed")
         /** Show the small speed badge while press-and-hold fast-play is active. */
@@ -3441,6 +3451,58 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
             "hw" -> "Hardware only"
             "sw" -> "Software only"
             else -> "Best (auto)"
+        }
+    }
+
+    /** Playback engine: "exo" or "mpv" (see [K.PLAYER_ENGINE]). Anything
+     *  else is ExoPlayer. Read once per playback build, so a change applies
+     *  to the next server, and the engine menu also hot-swaps the live one. */
+    fun playerEngineFlow(): Flow<String> =
+        store.data.map { EngineModes.normalize(it[K.PLAYER_ENGINE]) }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun playerEngine(): String = playerEngineFlow().first()
+
+    suspend fun setPlayerEngine(engine: String) {
+        val clean = EngineModes.normalize(engine)
+        write("PLAYER_ENGINE") { it[K.PLAYER_ENGINE] = clean }
+    }
+
+    object EngineModes {
+        fun normalize(mode: String?): String = when (mode) {
+            "mpv" -> "mpv"
+            else -> "exo"
+        }
+
+        fun label(mode: String): String = when (normalize(mode)) {
+            "mpv" -> "MPV (smooth decoding)"
+            else -> "ExoPlayer (default)"
+        }
+    }
+
+    /** mpv failure policy (see [K.PLAYER_MPV_FAIL_POLICY]): "ask" shows the
+     *  DRM/failure dialog every time, "always_exo" flips the engine to Exo
+     *  permanently on the first mpv failure, "mpv_first" silently retries
+     *  mpv once per playback and then uses Exo for that playback. */
+    fun mpvFailPolicyFlow(): Flow<String> =
+        store.data.map { MpvFailPolicies.normalize(it[K.PLAYER_MPV_FAIL_POLICY]) }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun mpvFailPolicy(): String = mpvFailPolicyFlow().first()
+
+    suspend fun setMpvFailPolicy(policy: String) {
+        val clean = MpvFailPolicies.normalize(policy)
+        write("PLAYER_MPV_FAIL_POLICY") { it[K.PLAYER_MPV_FAIL_POLICY] = clean }
+    }
+
+    object MpvFailPolicies {
+        fun normalize(policy: String?): String = when (policy) {
+            "always_exo", "mpv_first" -> policy
+            else -> "ask"
+        }
+
+        fun label(policy: String): String = when (normalize(policy)) {
+            "always_exo" -> "Always switch to ExoPlayer"
+            "mpv_first" -> "Try MPV first, then ExoPlayer"
+            else -> "Ask every time"
         }
     }
 

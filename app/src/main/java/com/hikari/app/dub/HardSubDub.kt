@@ -14,7 +14,6 @@ import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -38,7 +37,8 @@ import kotlin.coroutines.resumeWithException
 class HardSubDub(
     private val activity: Activity,
     private val view: PlayerView,
-    private val player: () -> ExoPlayer?,
+    private val isPlaying: () -> Boolean,
+    private val surfaceView: () -> View?,
     private val dub: AiDubManager,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -102,8 +102,7 @@ class HardSubDub(
     }
 
     private suspend fun tick() {
-        val p = player() ?: return
-        if (!p.isPlaying) return
+        if (!isPlaying()) return
         // A real subtitle track is talking: never double it.
         if (System.currentTimeMillis() - dub.providerCueAt < 2000) {
             hideOverlay()
@@ -136,7 +135,7 @@ class HardSubDub(
     }
 
     private suspend fun captureBand(): Bitmap? {
-        val sv: View = view.videoSurfaceView ?: return null
+        val sv: View = surfaceView() ?: return null
         val w = sv.width
         val h = sv.height
         if (w < 48 || h < 48) return null

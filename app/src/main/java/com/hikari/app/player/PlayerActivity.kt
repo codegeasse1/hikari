@@ -75,6 +75,7 @@ import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DataSource
@@ -320,6 +321,215 @@ class PlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
     private var playerView: PlayerView? = null
+    // ---- MPV engine (see MpvEngine) -------------------------------------------
+    // The player builds exactly one engine per source: ExoPlayer (default) or
+    // libmpv (when Settings → Player / gear menu picks MPV). Every control
+    // above reads through the helpers below, so the whole Hikari UI —
+    // gestures, sheets, dual audio, dub, watchdogs — behaves identically.
+    private var mpv: MpvEngine? = null
+    /** Effective engine for the live build ("exo" or "mpv"). */
+    private var engineMode: String = "exo"
+    /** One-shot engine override ("exo just this once" from the mpv fallback). */
+    private var engineOverrideOnce: String? = null
+    /** The user's stored engine choice (loaded at start, kept live). */
+    private var prefEngine: String = "exo"
+    /** Stored mpv-failure policy ("ask" | "always_exo" | "mpv_first"). */
+    private var prefMpvPolicy: String = "ask"
+    /** Latest mpv track list (for the sheets) + the media3 view of it. */
+    private var mpvTracks: List<MpvEngine.MpvTrack> = emptyList()
+    /** Shadow track-selection params while the mpv engine is live: every
+     *  existing mutation helper writes here, and [applyTrackParams] translates
+     *  the result to mpv sid/aid/vid (see MpvSelectionBridge). */
+    private var mpvShadowParams: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
+    /** mpv_first policy already consumed for this playback (no retry loop). */
+    private var mpvFallbackArmed: Boolean = false
+    /** Dual-audio donor on the mpv engine (mirrors [dualPlayer] for Exo). */
+    private var mpvDonor: MpvEngine? = null
+    private var mpvDonorTracks: List<MpvEngine.MpvTrack> = emptyList()
+    /** Shadow track params for the mpv donor (mirrors the donor's real params on Exo). */
+    private var mpvDonorParams: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
+
+    private fun useMpv(): Boolean = engineMode == "mpv" && mpv != null
+    private fun posMs(): Long =
+        if (useMpv()) (mpv?.state?.posMs ?: 0L) else (player?.currentPosition ?: 0L)
+    private fun durMs(): Long =
+        if (useMpv()) (mpv?.state?.durMs ?: 0L).coerceAtLeast(0L)
+        else (player?.duration?.takeIf { it > 0L } ?: 0L)
+    private fun playingNow(): Boolean =
+        if (useMpv()) (mpv?.state?.playing == true) else (player?.isPlaying == true)
+    private fun mainPlayWhenReadyNow(): Boolean =
+        if (useMpv()) (mpv?.state?.playing == true) else (player?.playWhenReady == true)
+    private fun isLiveNow(): Boolean =
+        if (useMpv()) {
+            val s = mpv?.state
+            s != null && !s.seekable && s.durMs <= 0L
+        } else {
+            runCatching { player?.isCurrentMediaItemLive == true }.getOrDefault(false)
+        }
+    private fun currentUrlStr(): String? =
+        if (useMpv()) mpv?.lastUrl?.takeIf { it.isNotBlank() }
+        else player?.currentMediaItem?.localConfiguration?.uri?.toString()
+    private fun playbackReadyNow(): Boolean =
+        if (useMpv()) readyFiredMpv else (player?.playbackState == Player.STATE_READY)
+    private fun playbackStateNow(): Int =
+        if (useMpv()) (mpvBridge?.playbackState ?: Player.STATE_IDLE)
+        else (player?.playbackState ?: Player.STATE_IDLE)
+    private var readyFiredMpv: Boolean = false
+    private fun seekableNowMain(): Boolean =
+        if (useMpv()) (mpv?.state?.seekable == true) && durMs() > 0L
+        else {
+            val p = player ?: return false
+            seekableNow(p)
+        }
+    private fun pausePlayback() {
+        if (useMpv()) runCatching { mpv?.pause() } else runCatching { player?.pause() }
+    }
+    private fun resumePlayback() {
+        if (useMpv()) runCatching { mpv?.play() } else runCatching { player?.play() }
+    }
+    private fun seekToMs(ms: Long) {
+        if (useMpv()) runCatching { mpv?.seekTo(ms) } else runCatching { player?.seekTo(ms) }
+    }
+    private fun setVolume01(v: Float) {
+        mpvVolume01 = v.coerceIn(0f, 1f)
+        if (useMpv()) runCatching { mpv?.setVolume01(v) } else runCatching { player?.volume = v }
+    }
+    private fun trackParams(): TrackSelectionParameters =
+        if (useMpv()) mpvShadowParams else (player?.trackSelectionParameters ?: mpvShadowParams)
+    private fun currentTracksObj(): Tracks =
+        if (useMpv()) (mpv?.syntheticTracks(mpvTracks) ?: Tracks(emptyList()))
+        else (player?.currentTracks ?: Tracks(emptyList()))
+    /** First format of a track type, for the codec readout on mpv (whose
+     *  bridge has no loaded media behind its video/audio Format). */
+    private fun trackFormatOf(type: Int): Format? {
+        val g = currentTracksObj().groups.firstOrNull { it.type == type && it.length > 0 }
+            ?: return null
+        return runCatching { g.getTrackFormat(0) }.getOrNull()
+    }
+    private fun applyTrackParams(p: TrackSelectionParameters) {
+        if (useMpv()) {
+            mpvShadowParams = p
+            val m = mpv ?: return
+            runCatching { MpvSelectionBridge.sync(m, p, currentTracksObj(), mpvTracks) }
+        } else {
+            player?.trackSelectionParameters = p
+        }
+    }
+    /** Last UI volume 0..1 (the mpv engine's volume source of truth). */
+    private var mpvVolume01: Float = 1f
+    /** Position stashed at teardown so a same-URL mpv rebuild resumes it. */
+    private var mpvResumeMs: Long = 0L
+    /** URL the live mpv instance was built for (same-URL rebuild check). */
+    private var lastMpvUrl: String = ""
+    /** Any dual-audio donor live (Exo donor or mpv donor). */
+    private fun dualActive(): Boolean = dualPlayer != null || mpvDonor != null
+    private fun dualDonorSeekTo(ms: Long) {
+        dualPlayer?.let { runCatching { it.seekTo(ms) } }
+        runCatching { mpvDonor?.seekTo(ms) }
+    }
+    private fun dualSeekableNow(): Boolean {
+        dualPlayer?.let { return seekableNow(it) }
+        val m = mpvDonor ?: return false
+        return m.state.seekable && m.state.durMs > 0L
+    }
+    private fun dualPickerReadyNow(): Boolean {
+        dualPlayer?.let { return it.playbackState == Player.STATE_READY }
+        return mpvDonor != null
+    }
+    private fun dualTracksObj(): Tracks {
+        dualPlayer?.let { return it.currentTracks }
+        val m = mpvDonor ?: return Tracks(emptyList())
+        return m.syntheticTracks(mpvDonorTracks)
+    }
+    private fun dualPosMs(): Long =
+        dualPlayer?.let { runCatching { it.currentPosition }.getOrDefault(0L) }
+            ?: (mpvDonor?.state?.posMs ?: 0L)
+    private fun dualDurMs(): Long =
+        dualPlayer?.let { runCatching { it.duration }.getOrDefault(0L) }
+            ?: (mpvDonor?.state?.durMs ?: 0L)
+    private fun dualPlayingNow(): Boolean =
+        dualPlayer?.let { it.isPlaying } ?: (mpvDonor?.state?.playing == true)
+    private fun dualPause() {
+        dualPlayer?.let { runCatching { it.pause() } }
+        runCatching { mpvDonor?.pause() }
+    }
+    private fun dualPlay() {
+        dualPlayer?.let { runCatching { it.play() } }
+        runCatching { mpvDonor?.play() }
+    }
+
+    /** Headless ExoPlayer backing the [MpvPlayerBridge]: it never gets a
+     *  media item, so it never decodes anything — it only answers the odds
+     *  and ends of the Player API the bridge does not override itself. */
+    private var mpvHeadless: ExoPlayer? = null
+    /** The Player the PlayerView/PlayerControlView/SubtitleView talk to while
+     *  the mpv engine is live (mirrors mpv state, fans mpv events). */
+    private var mpvBridge: MpvPlayerBridge? = null
+    /** Last MPV speed (the bridge has no other place to keep it). */
+    private var mpvSpeedVar: Float = 1f
+
+    /** Effective engine for a (re)build: the stored choice, unless the
+     *  one-shot mpv-fallback override says Exo just this once. */
+    private fun effectiveEngine(): String =
+        if (engineOverrideOnce != null) engineOverrideOnce!! else prefEngine
+
+    /** True when the main slot currently holds a live engine of either kind. */
+    private fun mainReady(): Boolean =
+        if (useMpv()) mpv != null else player != null
+
+    /** Why this source can never play on mpv (DRM needs MediaDrm, Telegram
+     *  needs TDLib, SmoothStreaming/RTSP need the media3 extractors), or null
+     *  when mpv may try it. */
+    private fun mpvUnsupportedReason(src: PlayerSource): String? = when {
+        src.drm != null -> "protected"
+        src.url.startsWith("hikari-td:") -> "telegram"
+        src.isSs || PrismMediaExtractor.isSmoothStreamingUrl(src.url) -> "smooth"
+        else -> null
+    }
+
+    /** PlayerView's own video surface — mpv renders here, so subtitles, the
+     *  controller, resize modes, shutter and auto-rotate keep working
+     *  untouched on both engines. */
+    private fun videoSurface(): android.view.SurfaceView? =
+        playerView?.videoSurfaceView as? android.view.SurfaceView
+
+    private val mpvHolderCallback = object : android.view.SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+            val s = runCatching { holder.surface }.getOrNull()
+            if (s != null && s.isValid) runCatching { mpv?.attachSurface(s) }
+        }
+
+        override fun surfaceChanged(
+            holder: android.view.SurfaceHolder,
+            format: Int,
+            width: Int,
+            height: Int,
+        ) {
+            val s = runCatching { holder.surface }.getOrNull()
+            if (s != null && s.isValid) runCatching { mpv?.attachSurface(s) }
+        }
+
+        override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+            runCatching { mpv?.attachSurface(null) }
+        }
+    }
+
+    /** Host answering the bridge from activity state (shadow params, volume,
+     *  speed, synthetic tracks). */
+    private val mpvBridgeHost = object : MpvPlayerBridge.Host {
+        override fun mpvTracks(): Tracks = currentTracksObj()
+        override fun mpvParams(): TrackSelectionParameters = trackParams()
+        override fun mpvApplyParams(p: TrackSelectionParameters) = applyTrackParams(p)
+        override fun mpvSpeed(): Float = mpvSpeedVar
+        override fun mpvSetSpeed(s: Float) {
+            mpvSpeedVar = s
+            runCatching { mpv?.setSpeed(s) }
+        }
+
+        override fun mpvVolume(): Float = mpvVolume01
+        override fun mpvSetVolume(v: Float) = setVolume01(v)
+        override fun mpvIsLive(): Boolean = isLiveNow()
+    }
 
     /** AI Dub: speaks subtitles (or burned-in on-video text) in the dub
      *  language with a device or Piper voice, ducking server audio. One
@@ -387,7 +597,7 @@ class PlayerActivity : ComponentActivity() {
                     "Player",
                     "dropped frames total=$dropCount (+$droppedFrames) " +
                         "decoder=${videoDecoderName ?: "?"} " +
-                        "pos=${player?.currentPosition ?: -1}",
+                        "pos=${posMs()}",
                 )
             }
             maybeEscapeSoftwareDecode()
@@ -542,7 +752,7 @@ class PlayerActivity : ComponentActivity() {
         // Torrents resolve through their own engine — a direct rebuild would
         // hand ExoPlayer a magnet it cannot play.
         if (src.isTorrent && (src.infoHash != null || src.url.startsWith("magnet:", ignoreCase = true))) return
-        if (player == null) return
+        if (!mainReady()) return
         hwOnlyDecode = true
         hwOnlyAttemptUrl = url
         com.hikari.app.data.Logs.log(
@@ -567,6 +777,11 @@ class PlayerActivity : ComponentActivity() {
      * rebuilt player forbids software decoders (see `playDirectInner`).
      */
     private fun rebuildPlayerHwOnly() {
+        if (useMpv()) {
+            // No rebuild on mpv: the decoder switches live, position kept.
+            runCatching { mpv?.setHwdec("hw") }
+            return
+        }
         val p = player ?: return
         if (currentIndex !in sources.indices) return
         val position = p.currentPosition
@@ -610,7 +825,7 @@ class PlayerActivity : ComponentActivity() {
         // hand ExoPlayer a magnet it cannot play (same guard as
         // [maybeEscapeSoftwareDecode]).
         if (src.isTorrent && (src.infoHash != null || src.url.startsWith("magnet:", ignoreCase = true))) return false
-        if (player == null) return false
+        if (!mainReady()) return false
         swPreferDecode = true
         swPreferAttemptUrl = url
         com.hikari.app.data.Logs.log(
@@ -636,6 +851,10 @@ class PlayerActivity : ComponentActivity() {
      * rebuilt player PREFERS software video decoders (see `playDirectInner`).
      */
     private fun rebuildPlayerSwPrefer() {
+        if (useMpv()) {
+            runCatching { mpv?.setHwdec("sw") }
+            return
+        }
         val p = player ?: return
         if (currentIndex !in sources.indices) return
         val position = p.currentPosition
@@ -656,6 +875,10 @@ class PlayerActivity : ComponentActivity() {
      * [rebuildPlayerSwPrefer] (same source, position kept, no cover).
      */
     private fun rebuildPlayerCompat() {
+        if (useMpv()) {
+            runCatching { mpv?.setHlsMaxBitrate(1_200_000L) }
+            return
+        }
         val p = player ?: return
         if (currentIndex !in sources.indices) return
         val position = p.currentPosition
@@ -696,7 +919,7 @@ class PlayerActivity : ComponentActivity() {
         // Torrents and progressive files have no renditions to step between.
         if (src.isTorrent) return false
         if (mainMimeOf(src) == null) return false
-        if (player == null) return false
+        if (!mainReady()) return false
         compatDownshift = true
         compatDownshiftAttemptUrl = url
         com.hikari.app.data.Logs.log(
@@ -746,7 +969,7 @@ class PlayerActivity : ComponentActivity() {
         if (url.isBlank() || url == externalOfferUrl) return
         if (isFinishing || isDestroyed) return
         externalOfferUrl = url
-        runCatching { player?.pause() }
+        runCatching { pausePlayback() }
         com.hikari.app.data.Logs.log(
             "Player",
             "no picture from \"${src.name}\" after the full ladder " +
@@ -773,7 +996,7 @@ class PlayerActivity : ComponentActivity() {
                 iconRes = R.drawable.ic_external,
             ) { which ->
                 if (which == 0) openExternalPlayer()
-                else runCatching { player?.play() }
+                else runCatching { resumePlayback() }
             }
         }
     }
@@ -846,6 +1069,11 @@ class PlayerActivity : ComponentActivity() {
      * not force hardware-only: the build below reads the mode itself.
      */
     private fun silentDecoderRebuild() {
+        if (useMpv()) {
+            runCatching { mpv?.setHwdec(decoderMode) }
+            applyQualityMode()
+            return
+        }
         val p = player ?: return
         if (currentIndex !in sources.indices) return
         val position = p.currentPosition
@@ -1656,6 +1884,7 @@ class PlayerActivity : ComponentActivity() {
      * control).
      */
     private fun applyVolumeBoost() {
+        if (useMpv()) runCatching { mpv?.setVolumeBoost(volumeBoostOn) }
         volumeBoostProcessor?.gain = if (volumeBoostOn) 2f else 1f
     }
 
@@ -1981,13 +2210,13 @@ class PlayerActivity : ComponentActivity() {
         com.hikari.app.dub.DubEngine(
             context = applicationContext,
             scope = lifecycleScope,
-            positionMs = { player?.currentPosition ?: 0L },
-            isPlaying = { player?.isPlaying == true },
+            positionMs = { posMs() },
+            isPlaying = { playingNow() },
             offsetMs = { subtitleOffsetMs },
-            setOriginalVolume = { v -> runCatching { player?.volume = v } },
+            setOriginalVolume = { v -> runCatching { setVolume01(v) } },
             onStatus = { msg -> showDubToast(msg) },
-            holdVideo = { runCatching { player?.pause() } },
-            releaseVideo = { runCatching { player?.play() } },
+            holdVideo = { runCatching { pausePlayback() } },
+            releaseVideo = { runCatching { resumePlayback() } },
         )
     }
     private val dubEngine: com.hikari.app.dub.DubEngine get() = dubEngineLazy.value
@@ -2012,7 +2241,7 @@ class PlayerActivity : ComponentActivity() {
         dubScanJob?.cancel()
         dubScanJob = null
         if (dubEngineLazy.isInitialized()) runCatching { dubEngineLazy.value.stop() }
-        runCatching { player?.removeListener(dubCueListener) }
+        runCatching { if (!useMpv()) player?.removeListener(dubCueListener) else dubEngine.feedLive(null) }
     }
 
     private fun stopAiDub() {
@@ -2025,7 +2254,7 @@ class PlayerActivity : ComponentActivity() {
         aiDub.stopSpeech(clearInput = true)
         hardSubDub?.onPlayingChanged(false)
         // AI Dub lowers the video volume while it speaks: give it back.
-        if (wasOn) runCatching { player?.volume = aiDubSavedVolume }
+        if (wasOn) runCatching { setVolume01(aiDubSavedVolume) }
     }
 
     /** The dub popup that is on screen now. A new one REPLACES it, so a burst of
@@ -2057,10 +2286,10 @@ class PlayerActivity : ComponentActivity() {
      * so it is read live as the captions are shown. Null = captions are off.
      */
     private fun dubPlan(): com.hikari.app.dub.DubPlan? {
-        val p = player ?: return null
-        if (p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return null
+        if (!mainReady()) return null
+        if (trackParams().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return null
         var fmt: androidx.media3.common.Format? = null
-        for (g in p.currentTracks.groups) {
+        for (g in currentTracksObj().groups) {
             if (g.type != C.TRACK_TYPE_TEXT) continue
             for (i in 0 until g.length) {
                 if (g.isTrackSelected(i)) fmt = g.getTrackFormat(i)
@@ -2108,7 +2337,7 @@ class PlayerActivity : ComponentActivity() {
                 if (plan != null && !plan.imageBased) {
                     // Dub audio takes over from AI Dub (never both at once).
                     stopAiDub()
-                    player?.removeListener(dubCueListener)
+                    if (!useMpv()) player?.removeListener(dubCueListener) else dubEngine.feedLive(null)
                     dubScanJob?.cancel()
                     dubScanJob = null
                     dubResumeJob?.cancel()
@@ -2149,8 +2378,8 @@ class PlayerActivity : ComponentActivity() {
             saveKey = if (live) null else saveKey,
         )
         if (dubEngine.active && live) {
-            player?.removeListener(dubCueListener)
-            player?.addListener(dubCueListener)
+            if (!useMpv()) player?.removeListener(dubCueListener) else dubEngine.feedLive(null)
+            if (!useMpv()) player?.addListener(dubCueListener)
         }
         if (dubEngine.active) {
             // Remember what runs: another server (after a failure) keeps the same dub going, and
@@ -2217,8 +2446,8 @@ class PlayerActivity : ComponentActivity() {
                 beginDub(run.cues, run.lang, run.mode, run.duck, run.multi, run.live, run.scan, quiet = true)
             }
             if (run.live && dubEngine.active) {
-                player?.removeListener(dubCueListener)
-                player?.addListener(dubCueListener)
+                if (!useMpv()) player?.removeListener(dubCueListener) else dubEngine.feedLive(null)
+                if (!useMpv()) player?.addListener(dubCueListener)
             }
             return
         }
@@ -2238,7 +2467,7 @@ class PlayerActivity : ComponentActivity() {
         dubResumeJob = lifecycleScope.launch {
             // wait until the video has been handed to the player (the voice scan needs its address)
             var waited = 0
-            while (waited < 20 && player?.currentMediaItem == null) {
+            while (waited < 20 && currentUrlStr() == null) {
                 delay(500L)
                 waited++
             }
@@ -2287,7 +2516,7 @@ class PlayerActivity : ComponentActivity() {
             beginDub(cues, lang, mode, duck, multi, false, savedScan, quiet)
             return
         }
-        val url = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+        val url = currentUrlStr()
         val src = sources.getOrNull(currentIndex)
         if (url.isNullOrBlank() || src == null) {
             beginDub(cues, lang, mode, duck, multi, false, null, quiet)
@@ -2350,7 +2579,7 @@ class PlayerActivity : ComponentActivity() {
             showDubToast(I18n.t("A subtitle is already being written. Open the Subtitles list to stop it."))
             return
         }
-        val url = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+        val url = currentUrlStr()
         val src = sources.getOrNull(currentIndex)
         if (url.isNullOrBlank() || src == null) {
             showDubToast(I18n.t("The video is not ready yet. Start it first, then try again."))
@@ -2380,7 +2609,7 @@ class PlayerActivity : ComponentActivity() {
         } else {
             withRef
         }
-        val durationMs = player?.duration?.takeIf { it > 0L } ?: 0L
+        val durationMs = durMs()
         showDubToast(
             I18n.t("Subtitle: listening to the voice. This takes several minutes; the video keeps playing.")
         )
@@ -2753,17 +2982,21 @@ class PlayerActivity : ComponentActivity() {
         hideSystemUi()
 
         playerView = findViewById(R.id.player_view)
+        // MPV renders into the PlayerView's own surface (see [videoSurface]),
+        // so re-created holders (rotation, background return) re-attach it.
+        runCatching {
+            videoSurface()?.holder?.addCallback(mpvHolderCallback)
+        }
         // AI Dub owner: needs a real Context, so it is built here in
         // onCreate — a field initializer would crash in <init> (no Context
         // until the Activity is attached).
         aiDub = AiDubManager(applicationContext).also { m ->
             m.onSpeakingChanged = { speaking ->
-                val p = player
                 if (speaking) {
-                    aiDubSavedVolume = p?.volume ?: 1f
-                    runCatching { p?.volume = 0.12f }
+                    aiDubSavedVolume = if (useMpv()) mpvVolume01 else (player?.volume ?: 1f)
+                    setVolume01(0.12f)
                 } else {
-                    runCatching { if (p != null) p.volume = aiDubSavedVolume }
+                    setVolume01(aiDubSavedVolume)
                 }
             }
             runCatching { m.setTitle(playingTitle, null) }
@@ -3075,6 +3308,23 @@ class PlayerActivity : ComponentActivity() {
                             iconRes = R.drawable.ic_codec, marker = RowMarker.ICON,
                             chevron = true,
                         ),
+                        // Playback engine: ExoPlayer or mpv (same choice as
+                        // Settings → Player). Applies at once; the video
+                        // restarts where it stopped.
+                        GlassOption(
+                            I18n.t("Playback engine"),
+                            com.hikari.app.data.AppStore.EngineModes.label(prefEngine),
+                            iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                            chevron = true,
+                        ),
+                        // What happens when mpv cannot play something (same
+                        // choice as Settings → Player).
+                        GlassOption(
+                            I18n.t("If MPV fails"),
+                            com.hikari.app.data.AppStore.MpvFailPolicies.label(prefMpvPolicy),
+                            iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                            chevron = true,
+                        ),
                     ) + if (externalPlayerRow) {
                         // Hand-off to VLC & co: the last row, so the existing
                         // rows keep their indices whether it shows or not.
@@ -3128,7 +3378,9 @@ class PlayerActivity : ComponentActivity() {
                         }
                         7 -> showCodecOverlay()
                         8 -> showDecoderDialog { openOptions() }
-                        9 -> openExternalPlayer()
+                        9 -> showEngineDialog { openOptions() }
+                        10 -> showMpvPolicyDialog { openOptions() }
+                        11 -> openExternalPlayer()
                     }
                 }
             }
@@ -3179,9 +3431,9 @@ class PlayerActivity : ComponentActivity() {
         // it is reachable without opening a dialog.
         rotateBtn?.setOnClickListener { cycleRotation() }
         skipBtn?.setOnClickListener {
-            val p = player ?: return@setOnClickListener
-            val target = (p.currentPosition + 85_000L).coerceIn(
-                0L, p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+            if (!mainReady()) return@setOnClickListener
+            val target = (posMs() + 85_000L).coerceIn(
+                0L, durMs().takeIf { it > 0L } ?: Long.MAX_VALUE
             )
             seekBoth(target)
         }
@@ -3326,6 +3578,20 @@ class PlayerActivity : ComponentActivity() {
                 )
             }.getOrDefault("auto")
         }
+        // Playback engine (Settings → Player → Video, and the gear menu
+        // below). ExoPlayer until the answer lands.
+        lifecycleScope.launch {
+            prefEngine = runCatching {
+                com.hikari.app.data.AppStore.EngineModes.normalize(
+                    (applicationContext as HikariApp).store.playerEngine()
+                )
+            }.getOrDefault("exo")
+            prefMpvPolicy = runCatching {
+                com.hikari.app.data.AppStore.MpvFailPolicies.normalize(
+                    (applicationContext as HikariApp).store.mpvFailPolicy()
+                )
+            }.getOrDefault("ask")
+        }
         // The volume booster (Settings → Player). Read like the preferences
         // above; if the player already exists by the time the answer lands, the
         // gain goes on immediately, otherwise the player is built with it.
@@ -3345,12 +3611,12 @@ class PlayerActivity : ComponentActivity() {
             }.getOrDefault(true)
             if (!subsDefaultOn && !userPickedSubs) {
                 textOff = true
-                player?.let { p ->
-                    runCatching {
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                runCatching {
+                    applyTrackParams(
+                        trackParams().buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                             .build()
-                    }
+                    )
                 }
             }
         }
@@ -3505,7 +3771,7 @@ class PlayerActivity : ComponentActivity() {
                         // vertical gestures: never while locked, and never when
                         // the user switched swipes off. Not on live streams
                         // (no duration to scrub).
-                        val dur = player?.duration ?: 0L
+                        val dur = durMs()
                         if (swipesEnabled && slideSeekEnabled && !controlsLocked && abs(dx) > slop && abs(dx) > abs(dy) && dur > 0L) {
                             holdSpeedTimer?.let { speedHandler.removeCallbacks(it) }
                             holdSpeedTimer = null
@@ -3523,7 +3789,7 @@ class PlayerActivity : ComponentActivity() {
                             // below; the player itself seeks once, on lift.
                             playerView?.showController()
                             horizontalMode = true
-                            scrubBaseMs = player?.currentPosition ?: 0L
+                            scrubBaseMs = posMs()
                             scrubTargetMs = scrubBaseMs
                             liveScrubActive = true
                             liveScrubTargetMs = scrubTargetMs
@@ -3551,7 +3817,7 @@ class PlayerActivity : ComponentActivity() {
                         // lift will land.
                         val width = playerView?.width?.toFloat()?.takeIf { it > 0f }
                             ?: resources.displayMetrics.widthPixels.toFloat()
-                        val dur = player?.duration ?: 0L
+                        val dur = durMs()
                         if (dur > 0L) {
                             scrubTargetMs = (scrubBaseMs + (event.x - downX) / width * dur * 2f)
                                 .toLong().coerceIn(0L, dur)
@@ -3600,10 +3866,8 @@ class PlayerActivity : ComponentActivity() {
                         // e.g. by the notification shade, so the preview just
                         // goes away).
                         if (event.actionMasked == MotionEvent.ACTION_UP && !controlsLocked) {
-                            player?.let { p ->
-                                val dur = p.duration.takeIf { it > 0L }
-                                if (dur != null) seekBoth(scrubTargetMs.coerceIn(0L, dur))
-                            }
+                            val dur = durMs().takeIf { it > 0L }
+                            if (dur != null) seekBoth(scrubTargetMs.coerceIn(0L, dur))
                         }
                         hideScrubFeedback()
                     }
@@ -4384,15 +4648,18 @@ class PlayerActivity : ComponentActivity() {
             Toast.makeText(this, I18n.t("Picture-in-picture is turned off"), Toast.LENGTH_SHORT).show()
             return
         }
-        val p = player ?: return
-        val hasVideo = p.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+        // Engine-agnostic: on mpv the `player` slot is empty (the bridge feeds
+        // PlayerView), so read tracks/size through the common helpers.
+        if (!mainReady()) return
+        val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
         if (!hasVideo) {
             Toast.makeText(this, I18n.t("No video track to keep in the background"), Toast.LENGTH_SHORT).show()
             return
         }
         val builder = PictureInPictureParams.Builder()
-        val ratio = if (p.videoSize.width > 0 && p.videoSize.height > 0) {
-            Rational(p.videoSize.width, p.videoSize.height)
+        val vs = if (useMpv()) mpvBridge?.videoSize else player?.videoSize
+        val ratio = if (vs != null && vs.width > 0 && vs.height > 0) {
+            Rational(vs.width, vs.height)
         } else Rational(16, 9)
         builder.setAspectRatio(ratio)
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(true)
@@ -4412,7 +4679,7 @@ class PlayerActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT in 26..30) {
             if (inPip || isFinishing) return
-            if (player?.isPlaying == true && isPipAllowedNow()) enterPip()
+            if (playingNow() && isPipAllowedNow()) enterPip()
         }
     }
 
@@ -4503,30 +4770,29 @@ class PlayerActivity : ComponentActivity() {
      * so it keeps the silence and the deferred check finishes.
      */
     private fun pipSilenceForPossibleExpand() {
-        val p = player
-        pipSilenceWasPlaying = p?.isPlaying == true
-        pipSilenceVolume = p?.volume ?: 1f
+        pipSilenceWasPlaying = playingNow()
+        pipSilenceVolume = if (useMpv()) mpvVolume01 else (player?.volume ?: 1f)
         dualPlayer?.let { d ->
             runCatching { d.playWhenReady = false }
             runCatching { d.pause() }
             runCatching { d.volume = 0f }
         }
-        p?.let {
-            runCatching { it.volume = 0f }
-            runCatching { it.playWhenReady = false }
-            runCatching { it.pause() }
-        }
+        runCatching { mpvDonor?.pause() }
+        runCatching { setVolume01(0f) }
+        runCatching { player?.playWhenReady = false }
+        runCatching { pausePlayback() }
     }
 
     /** Puts back exactly what [pipSilenceForPossibleExpand] took: volume first
      *  (so the first restored frame is never loud), then playing state. */
     private fun pipRestoreAfterExpand() {
-        val p = player ?: return
-        runCatching { p.volume = pipSilenceVolume }
+        runCatching { setVolume01(pipSilenceVolume) }
         runCatching { dualPlayer?.volume = 1f }
         if (pipSilenceWasPlaying) {
-            runCatching { p.playWhenReady = true }
+            runCatching { player?.playWhenReady = true }
             runCatching { dualPlayer?.playWhenReady = true }
+            runCatching { resumePlayback() }
+            runCatching { dualPlay() }
         }
     }
 
@@ -4585,6 +4851,99 @@ class PlayerActivity : ComponentActivity() {
             iconRes = R.drawable.ic_codec,
         ) { which ->
             applyDecoderMode(modes.getOrNull(which) ?: "auto")
+            onDone?.invoke()
+        }
+    }
+
+    /** Gear-menu engine pick: ExoPlayer or mpv, applied at once. The video
+     *  rebuilds on the new engine where it stopped (same stash rule as the
+     *  silent decoder rebuild). */
+    private fun showEngineDialog(onDone: (() -> Unit)? = null) {
+        val modes = listOf("exo", "mpv")
+        val options = modes.map { mode ->
+            GlassOption(
+                label = com.hikari.app.data.AppStore.EngineModes.label(mode),
+                sub = when (mode) {
+                    "mpv" -> I18n.t("Smoother decoding; protected videos still use ExoPlayer")
+                    else -> I18n.t("The default player; plays everything")
+                },
+                iconRes = R.drawable.ic_settings,
+                marker = RowMarker.ICON,
+                selected = prefEngine == mode,
+            )
+        }
+        showGlassMenu(
+            I18n.t("Playback engine"),
+            options,
+            hint = I18n.t("Applies at once; the video restarts where you left off."),
+            iconRes = R.drawable.ic_settings,
+        ) { which ->
+            applyEngineMode(modes.getOrNull(which) ?: "exo")
+            onDone?.invoke()
+        }
+    }
+
+    private fun applyEngineMode(mode: String) {
+        val clean = com.hikari.app.data.AppStore.EngineModes.normalize(mode)
+        if (clean == prefEngine) return
+        prefEngine = clean
+        // A fresh explicit pick owns the engine again: a one-shot
+        // Exo-just-this-once override must not survive it.
+        engineOverrideOnce = null
+        lifecycleScope.launch {
+            runCatching {
+                (applicationContext as HikariApp).store.setPlayerEngine(clean)
+            }
+        }
+        com.hikari.app.data.Logs.log("Player", "engine → $clean (hot-swap rebuild)")
+        engineHotSwap()
+    }
+
+    /** Rebuilds the live playback on the newly picked engine, keeping the
+     *  viewer's position. [playDirectInner] owns the teardown and the
+     *  mpv-blocked detour, so this is just the position stash. */
+    private fun engineHotSwap() {
+        if (currentIndex !in sources.indices) return
+        val position = posMs()
+        if (position > 2_000L) {
+            startPositionMs = position
+            seekPending = true
+        }
+        playDirectInner(currentIndex)
+    }
+
+    /** Gear-menu mpv-failure pick: what happens when mpv cannot play
+     *  something (same choice as Settings → Player). */
+    private fun showMpvPolicyDialog(onDone: (() -> Unit)? = null) {
+        val policies = listOf("ask", "always_exo", "mpv_first")
+        val options = policies.map { policy ->
+            GlassOption(
+                label = com.hikari.app.data.AppStore.MpvFailPolicies.label(policy),
+                sub = when (policy) {
+                    "always_exo" -> I18n.t("First MPV failure switches to ExoPlayer for good")
+                    "mpv_first" -> I18n.t("One silent MPV retry, then ExoPlayer on its own")
+                    else -> I18n.t("Choose every time MPV cannot play something")
+                },
+                iconRes = R.drawable.ic_settings,
+                marker = RowMarker.ICON,
+                selected = prefMpvPolicy == policy,
+            )
+        }
+        showGlassMenu(
+            I18n.t("If MPV fails"),
+            options,
+            hint = I18n.t("Protected videos always use ExoPlayer, whatever this says."),
+            iconRes = R.drawable.ic_settings,
+        ) { which ->
+            val clean = com.hikari.app.data.AppStore.MpvFailPolicies.normalize(
+                policies.getOrNull(which),
+            )
+            prefMpvPolicy = clean
+            lifecycleScope.launch {
+                runCatching {
+                    (applicationContext as HikariApp).store.setMpvFailPolicy(clean)
+                }
+            }
             onDone?.invoke()
         }
     }
@@ -4654,7 +5013,12 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applySpeed(speed: Float) {
-        val p = player ?: return
+    if (useMpv()) {
+        mpvSpeedVar = speed
+        runCatching { mpv?.setSpeed(speed) }
+        return
+    }
+    val p = player ?: return
         p.playbackParameters = p.playbackParameters.withSpeed(speed)
     }
 
@@ -4890,12 +5254,17 @@ class PlayerActivity : ComponentActivity() {
      * about the frame on screen.
      */
     private fun codecDetailsText(): String {
-        val p = player ?: return I18n.t("Nothing is playing.")
+        // Engine-agnostic: on mpv the `player` slot is empty (the bridge feeds
+        // PlayerView), so read through whichever Player is live. The bridge's
+        // video/audio Format come from the synthetic track list below, since
+        // its headless delegate never loaded media.
+        val p: Player? = if (useMpv()) mpvBridge else player
+        p ?: return I18n.t("Nothing is playing.")
         val lines = ArrayList<String>(12)
-        val video = p.videoFormat
+        val video = if (useMpv()) trackFormatOf(C.TRACK_TYPE_VIDEO) else p.videoFormat
         lines += I18n.t("VIDEO") + "   " + (video?.let { videoSummary(it) }
             ?: I18n.t("no video track"))
-        val audio = p.audioFormat
+        val audio = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else p.audioFormat
         lines += I18n.t("AUDIO") + "   " + (audio?.let { audioSummary(it) }
             ?: I18n.t("no audio track"))
         val size = p.videoSize
@@ -5051,7 +5420,7 @@ class PlayerActivity : ComponentActivity() {
         if (statsTicker != null) return
         val task = object : Runnable {
             override fun run() {
-                if (player?.isPlaying == true) {
+                if (playingNow()) {
                     watchSecondsPending += STATS_TICK_SECONDS
                     if (!watchItemCounted) {
                         watchItemCounted = true
@@ -5270,7 +5639,9 @@ class PlayerActivity : ComponentActivity() {
 
     /** True when the key was handled here — see [dispatchKeyEvent]. */
     private fun handleTvKey(code: Int): Boolean {
-        val p = player
+        // Engine-agnostic: on mpv the `player` slot is empty (the bridge
+        // feeds PlayerView).
+        val p: Player? = if (useMpv()) mpvBridge else player
         return when (code) {
             android.view.KeyEvent.KEYCODE_DPAD_CENTER,
             android.view.KeyEvent.KEYCODE_ENTER,
@@ -5351,9 +5722,9 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun tvSeek(deltaMs: Long) {
         if (controlsLocked) return
-        val p = player ?: return
-        val target = (p.currentPosition + deltaMs)
-            .coerceIn(0L, p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        if (!mainReady()) return
+        val target = (posMs() + deltaMs)
+            .coerceIn(0L, durMs().takeIf { it > 0L } ?: Long.MAX_VALUE)
         seekBoth(target)
         showSeekFeedback(deltaMs)
     }
@@ -5364,12 +5735,12 @@ class PlayerActivity : ComponentActivity() {
         // Locked = watch only: a stray double-tap (very easy with a thumb
         // resting on the screen) must not jump the position.
         if (controlsLocked) return
-        val p = player ?: return
+        if (!mainReady()) return
         val mid = (playerView?.width ?: resources.displayMetrics.widthPixels) / 2f
         val forward = x >= mid
         val delta = if (forward) 10_000L else -10_000L
-        val target = (p.currentPosition + delta)
-            .coerceIn(0L, p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        val target = (posMs() + delta)
+            .coerceIn(0L, durMs().takeIf { it > 0L } ?: Long.MAX_VALUE)
         seekBoth(target)
         showSeekFeedback(delta)
     }
@@ -5377,7 +5748,7 @@ class PlayerActivity : ComponentActivity() {
     /** Flash the double-tap seek indicator (arrow + +10s/−10s) like YouTube. */
     private fun showSeekFeedback(deltaMs: Long) {
         showScrubFeedback(
-            (player?.currentPosition ?: 0L),
+            posMs(),
             deltaMs,
             flash = true,
         )
@@ -5959,7 +6330,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val bufferTraceTick = object : Runnable {
         override fun run() {
-            val p = player
+            val p: Player? = if (useMpv()) mpvBridge else player
             if (p == null || isFinishing || isDestroyed) return
             runCatching {
                 val posSec = p.currentPosition / 1000
@@ -5980,7 +6351,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun tracePlaybackState(state: Int) {
-        val p = player ?: return
+        val p: Player? = if (useMpv()) mpvBridge else player
+        p ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (state == Player.STATE_BUFFERING && traceLastState != Player.STATE_BUFFERING) {
             traceRebuffers++
@@ -6031,7 +6403,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val bufferingIconTick = object : Runnable {
         override fun run() {
-            val p = player
+            val p: Player? = if (useMpv()) mpvBridge else player
             if (p != null && p.playbackState == Player.STATE_BUFFERING) {
                 applyCenterBuffering(true)
                 bufferingWatchdog.postDelayed(this, 400L)
@@ -6060,7 +6432,7 @@ class PlayerActivity : ComponentActivity() {
                 btn.setImageResource(R.drawable.hikari_buffering)
             } else {
                 btn.setImageResource(
-                    if (player?.isPlaying == true) R.drawable.hikari_pause else R.drawable.hikari_play
+                    if (playingNow()) R.drawable.hikari_pause else R.drawable.hikari_play
                 )
             }
         }
@@ -6889,6 +7261,12 @@ class PlayerActivity : ComponentActivity() {
     /** Applies the Auto/Force-original quality rule to the live player. Safe to
      *  call repeatedly; it only touches the adaptive selection constraints. */
     private fun applyQualityMode() {
+        if (useMpv()) {
+            runCatching {
+                mpv?.setHlsMaxBitrate(if (compatDownshift) 1_200_000L else null)
+            }
+            return
+        }
         val p = player ?: return
         if (compatDownshift) return
         val b = p.trackSelectionParameters.buildUpon()
@@ -6929,6 +7307,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applyVideoEnhance(force: Boolean = false) {
+        if (useMpv()) { applyMpvGrade(); return }
         val p = player ?: return
         val key = enhancePresetKey
         val hdr = isCurrentVideoHdr()
@@ -6984,7 +7363,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** True while the stream on screen is HDR (PQ/HLG, or BT.2020 primaries). */
     private fun isCurrentVideoHdr(): Boolean {
-        val tracks = player?.currentTracks ?: return false
+        val tracks = currentTracksObj().takeIf { it.groups.isNotEmpty() } ?: return false
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_VIDEO) continue
             val mediaGroup = group.mediaTrackGroup
@@ -7052,6 +7431,12 @@ class PlayerActivity : ComponentActivity() {
      *  effect list once the new player knows the tracks. Shared by
      *  [setEnhanceKey] and the custom-preset editor's live preview. */
     private fun armPipelineForKey(key: String, label: String) {
+        if (useMpv()) {
+            // mpv needs no pipeline rebuild: the grade filter swaps live.
+            com.hikari.app.data.Logs.log("Player", "applying video effects $key live (mpv)")
+            applyMpvGrade()
+            return
+        }
         if (player == null || currentIndex !in sources.indices) return
         // Never rebuild while paused: detaching a held decoder surface while
         // paused trips ERROR_CODE_TIMEOUT ("Detaching surface timed out"),
@@ -7084,6 +7469,11 @@ class PlayerActivity : ComponentActivity() {
      * and no loading cover is shown (see [silentEffectsRebuild]).
      */
     private fun rebuildPlayerForEffects() {
+        if (useMpv()) {
+            // No rebuild on mpv: the grade filter swaps live, position kept.
+            applyMpvGrade()
+            return
+        }
         val p = player ?: return
         if (currentIndex !in sources.indices) return
         val src = sources[currentIndex]
@@ -7191,7 +7581,7 @@ class PlayerActivity : ComponentActivity() {
                     // this source was opened on Natural it was never armed, so
                     // reopen the same URL once (position kept) with it armed.
                     if (upscaleMode != FsrMode.OFF && !videoSinkArmed &&
-                        player != null && currentIndex in sources.indices
+                        mainReady() && currentIndex in sources.indices
                     ) {
                         armPipelineForKey(enhancePresetKey, I18n.t("Upscaling"))
                         return@showGlassMenu
@@ -7390,7 +7780,7 @@ class PlayerActivity : ComponentActivity() {
      *  chain heals itself instead of freezing the video. */
     private fun applyPreviewNow(draft: CustomEnhancePreset) {
         previewTask = null
-        if (player == null) return
+        if (!mainReady()) return
         if (!renderedFirstFrame) return
         if (!draft.isNeutral() && !effectsFailedForCurrentVideo && !videoSinkArmed &&
             currentIndex in sources.indices && !previewArmedOnce
@@ -7398,7 +7788,7 @@ class PlayerActivity : ComponentActivity() {
             // Same paused-surface rule as [armPipelineForKey]: never rebuild
             // while paused — skip this finger lift's arm (a later lift after
             // resume retries it) instead of tripping the detach timeout.
-            if (player?.playWhenReady == false) return
+            if (!mainPlayWhenReadyNow()) return
             previewArmedOnce = true
             rebuildPlayerForEffects()
             return
@@ -7419,15 +7809,18 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun watchPreviewStall() {
         val token = ++previewWatchGen
-        val p = player ?: return
-        val pos0 = p.currentPosition
+        if (!mainReady()) return
+        val pos0 = posMs()
         bufferingWatchdog.postDelayed({
             if (token != previewWatchGen) return@postDelayed
-            val q = player ?: return@postDelayed
-            if (!q.isPlaying || q.playbackState != Player.STATE_READY) return@postDelayed
-            if (q.currentPosition - pos0 >= 1000L) return@postDelayed
+            if (useMpv() && mpv == null) return@postDelayed
+            if (!playingNow() || playbackStateNow() != Player.STATE_READY) return@postDelayed
+            if (posMs() - pos0 >= 1000L) return@postDelayed
             runCatching {
-                q.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
+                if (useMpv()) applyMpvGrade()
+                else runCatching {
+                    player?.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
+                }
             }
             Toast.makeText(
                 this, I18n.t("Preview stalled the video — re-applied it"), Toast.LENGTH_SHORT
@@ -12565,8 +12958,7 @@ class PlayerActivity : ComponentActivity() {
     private fun oneLine(s: String): String = s.replace(Regex("\\s+"), " ").trim()
 
     private fun showQualityDialog() {
-        val p = player ?: return
-        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val groups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         val rows = mutableListOf<TrackRow>()
         var overrideSelected = false
         for (group in groups) {
@@ -12578,7 +12970,7 @@ class PlayerActivity : ComponentActivity() {
                     f.width.takeIf { it > 0 }?.let { "${it}px" },
                 ).joinToString(" \u00B7 ").ifBlank { "Track ${i + 1}" }
                 val bitrate = (if (f.averageBitrate > 0) f.averageBitrate else f.bitrate).toLong()
-                if (overrideSelects(p, group, i)) overrideSelected = true
+                if (overrideSelects(trackParams(), group, i)) overrideSelected = true
                 rows.add(
                     TrackRow(
                         label = label,
@@ -12608,7 +13000,7 @@ class PlayerActivity : ComponentActivity() {
                     label = row.label,
                     sub = row.sub,
                     badge = row.badge,
-                    selected = overrideSelected && overrideSelects(p, row.group, row.index),
+                    selected = overrideSelected && overrideSelects(trackParams(), row.group, row.index),
                 )
             )
         }
@@ -12621,16 +13013,20 @@ class PlayerActivity : ComponentActivity() {
             // An explicit pick (Auto included) ends the default quality for this server.
             userPickedQuality = true
             if (which == 0) {
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                    .build()
+                applyTrackParams(
+                    trackParams().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .build()
+                )
             } else {
                 val (group, ti) = indexMap[which] ?: return@showGlassMenu
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setOverrideForType(
-                        TrackSelectionOverride(group.mediaTrackGroup, ImmutableList.of(ti))
-                    )
-                    .build()
+                applyTrackParams(
+                    trackParams().buildUpon()
+                        .setOverrideForType(
+                            TrackSelectionOverride(group.mediaTrackGroup, ImmutableList.of(ti))
+                        )
+                        .build()
+                )
             }
         }
     }
@@ -12642,8 +13038,8 @@ class PlayerActivity : ComponentActivity() {
      * rendering); a remembered [TrackPick] is only the fallback used while a
      * rebuilt track list settles. See [pickedRow] for the fallback half.
      */
-    private fun overrideSelects(player: ExoPlayer, group: Tracks.Group, index: Int): Boolean {
-        val override = player.trackSelectionParameters.overrides[group.mediaTrackGroup]
+    private fun overrideSelects(params: TrackSelectionParameters, group: Tracks.Group, index: Int): Boolean {
+        val override = params.overrides[group.mediaTrackGroup]
             ?: return false
         return override.trackIndices.any { it == index }
     }
@@ -12677,8 +13073,7 @@ class PlayerActivity : ComponentActivity() {
      * fullscreen subtitles no longer sit in the letterbox bar).
      */
     private fun showSubsDialog(waitedForTracks: Boolean = false) {
-        val p = player ?: return
-        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val groups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
         // The text tracks of an HLS/DASH manifest — and the ones a provider
         // attaches while it resolves — only exist in the track list once the
         // media has been parsed. Opening this sheet during the first buffer
@@ -12686,13 +13081,11 @@ class PlayerActivity : ComponentActivity() {
         // subtitles, or nothing at all, which is the "many times subtitle not
         // showing" report. This is the same moment the audio sheet already gives
         // the player before it answers.
-        if (groups.isEmpty() && !waitedForTracks && p.playbackState != Player.STATE_READY) {
+        if (groups.isEmpty() && !waitedForTracks && !playbackReadyNow()) {
             lifecycleScope.launch {
                 for (i in 0 until 12) {
-                    val done = player?.let { pl ->
-                        pl.playbackState == Player.STATE_READY ||
-                            pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
-                    } ?: true
+                    val done = playbackReadyNow() ||
+                        currentTracksObj().groups.any { it.type == C.TRACK_TYPE_TEXT }
                     if (done) break
                     delay(200)
                 }
@@ -12713,7 +13106,7 @@ class PlayerActivity : ComponentActivity() {
                 Toast.LENGTH_SHORT,
             ).show()
         }
-        val params = p.trackSelectionParameters
+        val params = trackParams()
         val textDisabled = params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
 
         // Ask the subtitle addons for this title if they have not been asked
@@ -12741,7 +13134,7 @@ class PlayerActivity : ComponentActivity() {
                     else -> lang ?: trackLabel(f.label ?: f.id, i)
                 }
                 val sub = if (userFile != null) lang else trackSub(primary, f.label, f.id)
-                if (!textDisabled && overrideSelects(p, group, i)) overrideSelected = true
+                if (!textDisabled && overrideSelects(trackParams(), group, i)) overrideSelected = true
                 rows.add(
                     TrackRow(
                         label = primary,
@@ -12852,7 +13245,7 @@ class PlayerActivity : ComponentActivity() {
                     sub = row.sub,
                     badge = row.badge,
                     selected = !textDisabled &&
-                        (overrideSelects(p, row.group, row.index) || row === pickRow),
+                        (overrideSelects(trackParams(), row.group, row.index) || row === pickRow),
                 )
             )
         }
@@ -12880,17 +13273,21 @@ class PlayerActivity : ComponentActivity() {
                     0 -> {
                         textOff = true
                         pickText = null
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                            .build()
+                        applyTrackParams(
+                            trackParams().buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        )
                     }
                     1 -> {
                         textOff = false
                         pickText = null
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                            .build()
+                        applyTrackParams(
+                            trackParams().buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .build()
+                        )
                     }
                     settingsRow -> {
                         dialog.dismiss()
@@ -12931,8 +13328,8 @@ class PlayerActivity : ComponentActivity() {
                         // language the player never took ("says Portuguese,
                         // shows English"). Fresh player AND fresh groups (the
                         // audio sheet already does the instance half of this).
-                        val live = player ?: return@addOptionRow
-                        val liveGroups = live.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                        if (!mainReady()) return@addOptionRow
+                        val liveGroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
                         var targetGroup: Tracks.Group? = null
                         var targetIndex = -1
                         outer@ for (loose in listOf(false, true)) {
@@ -12948,18 +13345,20 @@ class PlayerActivity : ComponentActivity() {
                         }
                         val tg = targetGroup
                         val applied = if (tg != null) {
-                            live.trackSelectionParameters = live.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                .setOverrideForType(
-                                    TrackSelectionOverride(tg.mediaTrackGroup, ImmutableList.of(targetIndex))
-                                )
-                                .build()
+                            applyTrackParams(
+                                trackParams().buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                    .setOverrideForType(
+                                        TrackSelectionOverride(tg.mediaTrackGroup, ImmutableList.of(targetIndex))
+                                    )
+                                    .build()
+                            )
                             // The override must name a group the live player
                             // actually holds — otherwise it is a dead key and
                             // the toast below would be a lie.
-                            live.currentTracks.groups.any { it.mediaTrackGroup === tg.mediaTrackGroup } &&
-                                overrideSelects(live, tg, targetIndex)
+                            currentTracksObj().groups.any { it.mediaTrackGroup === tg.mediaTrackGroup } &&
+                                overrideSelects(trackParams(), tg, targetIndex)
                         } else false
                         // Say what was chosen ONLY when it took effect, and
                         // re-assert it on the next loop pass: a silent pick on
@@ -14348,6 +14747,7 @@ class PlayerActivity : ComponentActivity() {
      *  larger value lifts the subtitles further up off the bottom edge. */
     private fun applySubtitlePosition(fraction: Float, attempt: Int = 0) {
         runCatching {
+            if (useMpv()) runCatching { mpv?.setSubPos01((1f - fraction).coerceIn(0f, 1f)) }
             val v = playerView?.getSubtitleView()
             if (v == null) {
                 // The subtitle view is (re)created around prepare/track changes:
@@ -14426,19 +14826,16 @@ class PlayerActivity : ComponentActivity() {
      * overlaps any other control.
      */
     private fun showAudioDialog(waitedForTracks: Boolean = false) {
-        val p = player ?: return
-        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val groups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         // A manifest's audio renditions are only known once it has been parsed,
         // so opening this sheet during the first buffer used to report a single
         // track — or none at all — on a stream that really carries two. Give
         // the player a moment to finish parsing before answering.
-        if (groups.isEmpty() && !waitedForTracks && p.playbackState != Player.STATE_READY) {
+        if (groups.isEmpty() && !waitedForTracks && !playbackReadyNow()) {
             lifecycleScope.launch {
                 for (i in 0 until 12) {
-                    val done = player?.let { pl ->
-                        pl.playbackState == Player.STATE_READY ||
-                            pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
-                    } ?: true
+                    val done = playbackReadyNow() ||
+                        currentTracksObj().groups.any { it.type == C.TRACK_TYPE_AUDIO }
                     if (done) break
                     delay(200)
                 }
@@ -14455,7 +14852,7 @@ class PlayerActivity : ComponentActivity() {
                 val f = mediaGroup.getFormat(i)
                 val label = languageOf(f.language) ?: trackLabel(f.label ?: f.id, i)
                 val sub = trackSub(label, f.label, f.id)
-                if (overrideSelects(p, group, i)) overrideSelected = true
+                if (overrideSelects(trackParams(), group, i)) overrideSelected = true
                 rows.add(
                     TrackRow(
                         label = label,
@@ -14486,7 +14883,7 @@ class PlayerActivity : ComponentActivity() {
                     label = row.label,
                     sub = row.sub,
                     badge = row.badge,
-                    selected = overrideSelects(p, row.group, row.index) || row === pickRow,
+                    selected = overrideSelects(trackParams(), row.group, row.index) || row === pickRow,
                 )
             )
         }
@@ -14579,12 +14976,12 @@ class PlayerActivity : ComponentActivity() {
                 // Fresh player, not the dialog-time snapshot: a re-resolve
                 // between open and tap swaps the instance, and an override
                 // written to the dead one is exactly a "selected but not
-                // playing" report (the confirm loop below then converges it).
-                (player ?: return@showGlassMenu).let { live ->
-                    live.trackSelectionParameters = live.trackSelectionParameters.buildUpon()
+                if (!mainReady()) return@showGlassMenu
+                applyTrackParams(
+                    trackParams().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                         .build()
-                }
+                )
             } else {
                 val (group, ti) = indexMap[which] ?: return@showGlassMenu
                 userPickedAudio = true
@@ -14599,13 +14996,13 @@ class PlayerActivity : ComponentActivity() {
                 // Fresh player (see above): the override below is best-effort
                 // on a possibly-stale group, and [confirmTrackPick] converges
                 // it onto the live track list by language/label.
-                (player ?: return@showGlassMenu).let { live ->
-                    live.trackSelectionParameters = live.trackSelectionParameters.buildUpon()
+                applyTrackParams(
+                    trackParams().buildUpon()
                         .setOverrideForType(
                             TrackSelectionOverride(group.mediaTrackGroup, ImmutableList.of(ti))
                         )
                         .build()
-                }
+                )
                 // Confirmed until it reads back as active, not fire-and-forget
                 // (see [confirmTrackPick]) — a select that produces no
                 // visible/sonorous change reads as a dead row on a stream with
@@ -14844,10 +15241,10 @@ class PlayerActivity : ComponentActivity() {
         var hs = hardSubDub
         if (hs == null) {
             val pv = playerView ?: return
-            hs = HardSubDub(this, pv, { player }, aiDub)
+            hs = HardSubDub(this, pv, { playingNow() }, { playerView?.videoSurfaceView }, aiDub)
             hardSubDub = hs
         }
-        hs.onPlayingChanged(player?.isPlaying == true)
+        hs.onPlayingChanged(playingNow())
     }
 
 
@@ -14946,7 +15343,7 @@ class PlayerActivity : ComponentActivity() {
     private fun switchAudioVariant(index: Int) {
         if (index == currentIndex || index !in sources.indices) return
         stopDualAudio()
-        val position = player?.currentPosition ?: 0L
+        val position = posMs()
         if (position > 2_000L) {
             // Same film, same place: an audio change must not restart it.
             startPositionMs = position
@@ -14976,7 +15373,7 @@ class PlayerActivity : ComponentActivity() {
      * over each other, and [syncDualAudio] keeps the pair together.
      */
     private fun startDualAudio(audioIndex: Int) {
-        val primary = player ?: return
+        if (!mainReady()) return
         if (audioIndex !in sources.indices || audioIndex == currentIndex) return
         if (!dualAudioUsable(currentIndex) || !dualAudioUsable(audioIndex)) {
             Toast.makeText(
@@ -15052,6 +15449,10 @@ class PlayerActivity : ComponentActivity() {
      *  readable. A fatal donor error releases the pair and gives the video
      *  its sound back — never a muted picture with dead sound. */
     private fun attachDualAudioPlayer(src: PlayerSource, audioIndex: Int) {
+        if (useMpv()) {
+            attachMpvDonorPlayer(src, audioIndex)
+            return
+        }
         val primary = player ?: return
         if (audioIndex !in sources.indices || audioIndex == currentIndex) return
         stopDualAudio()
@@ -15149,7 +15550,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
             })
-            runCatching { primary.volume = 0f }
+            runCatching { setVolume01(0f) }
             startDualSync()
             Toast.makeText(
                 this,
@@ -15171,15 +15572,127 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Ends a dual-audio pairing and gives the video player its sound back. */
+    /** MPV twin of [attachDualAudioPlayer]: a second mpv instance with video
+     *  and subtitles off, playing the donor server for sound only. The main
+     *  mpv instance is muted while it lives (same as the Exo pair). */
+    private fun attachMpvDonorPlayer(src: PlayerSource, audioIndex: Int) {
+        if (audioIndex !in sources.indices || audioIndex == currentIndex) return
+        if (!useMpv() || mpv == null) return
+        stopDualAudio()
+        try {
+            val isCs3Attach = src.providerId.startsWith("cs3|")
+            var donorHeaders = if (isCs3Attach) sanitizeHeaders(src.headers)
+                else withKnownHotlinkReferer(src.url, sanitizeHeaders(src.headers))
+            if (!isCs3Attach && src.providerId.isBlank() &&
+                donorHeaders.keys.none { it.equals("Cookie", true) }
+            ) {
+                runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(src.url)
+                }.getOrNull()?.takeIf { it.isNotBlank() }?.let { donorHeaders = donorHeaders + ("Cookie" to it) }
+            }
+            val ua = donorHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: Http.UA
+            val pos = posMs()
+            val donor = MpvEngine(this)
+            val params = MpvEngine.StartParams(
+                headers = donorHeaders,
+                userAgent = ua,
+                referer = donorHeaders["Referer"],
+                startMs = pos,
+                speed = 1f,
+                volume01 = 1f,
+                decoderMode = "sw",
+            )
+            mpvDonorParams = TrackSelectionParameters.DEFAULT.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            donor.listener = object : MpvEngine.Listener {
+                override fun onReady() {
+                    if (mpvDonor !== donor || dualAudioIndex != audioIndex) return
+                    mpvDonorTracks = donor.tracks()
+                    runCatching {
+                        MpvSelectionBridge.sync(donor, mpvDonorParams, donor.syntheticTracks(mpvDonorTracks), mpvDonorTracks)
+                    }
+                    runCatching { donor.seekTo(pos) }
+                    if (mainPlayWhenReadyNow()) runCatching { donor.play() }
+                }
+
+                override fun onTracksChanged() {
+                    if (mpvDonor !== donor || dualAudioIndex != audioIndex) return
+                    mpvDonorTracks = donor.tracks()
+                    runCatching {
+                        MpvSelectionBridge.sync(donor, mpvDonorParams, donor.syntheticTracks(mpvDonorTracks), mpvDonorTracks)
+                    }
+                }
+
+                override fun onError(msg: String) {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "dual audio error on \"${src.name}\": ${msg.take(220)}",
+                    )
+                    if (dualAudioIndex == audioIndex && tryNextDonorTrack(audioIndex)) {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                I18n.t("Trying compatible audio…"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        return
+                    }
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            I18n.t("Dual audio failed: %s").replace("%s", msg.take(120)),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        if (dualAudioIndex == audioIndex) stopDualAudio()
+                    }
+                }
+            }
+            if (!donor.create(params)) {
+                donor.listener = null
+                runCatching { donor.destroy() }
+                Toast.makeText(this, I18n.t("Dual audio failed: sound server would not start"), Toast.LENGTH_SHORT).show()
+                return
+            }
+            mpvDonor = donor
+            mpvDonorTracks = emptyList()
+            dualAudioIndex = audioIndex
+            dualPickerShownFor = -1
+            dualTriedDonorTracks.clear()
+            donor.load(src.url, params)
+            runCatching { setVolume01(0f) }
+            startDualSync()
+            Toast.makeText(
+                this,
+                I18n.t("Dual audio — sound from %s").replace("%s", src.name),
+                Toast.LENGTH_SHORT,
+            ).show()
+            maybeOfferDualTrackPicker(audioIndex)
+        } catch (t: Throwable) {
+            stopDualAudio()
+            Toast.makeText(
+                this,
+                I18n.t("Dual audio failed: %s").replace("%s", rootMessage(t)),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     private fun stopDualAudio() {
         dualSyncTask?.let { bufferingWatchdog.removeCallbacks(it) }
         dualSyncTask = null
         dualPlayer?.let { runCatching { it.release() } }
         dualPlayer = null
+        runCatching { mpvDonor?.destroy() }
+        mpvDonor = null
+        mpvDonorTracks = emptyList()
+        mpvDonorParams = TrackSelectionParameters.DEFAULT
         dualAudioIndex = -1
         dualPickerShownFor = -1
         dualTriedDonorTracks.clear()
-        runCatching { player?.volume = 1f }
+        runCatching { setVolume01(1f) }
     }
 
     /** The 1s heartbeat that keeps a dual-audio pair together: play/pause
@@ -15189,7 +15702,7 @@ class PlayerActivity : ComponentActivity() {
         val task = object : Runnable {
             override fun run() {
                 syncDualAudio()
-                if (dualPlayer != null) bufferingWatchdog.postDelayed(this, 1000L)
+                if (dualActive()) bufferingWatchdog.postDelayed(this, 1000L)
                 else dualSyncTask = null
             }
         }
@@ -15203,26 +15716,27 @@ class PlayerActivity : ComponentActivity() {
     private var lastDualSeekAt = 0L
 
     private fun seekDualCoalesced(positionMs: Long, force: Boolean = false) {
-        val d = dualPlayer ?: return
+        if (!dualActive()) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && now - lastDualSeekAt < 140L) return
         lastDualSeekAt = now
-        runCatching { d.seekTo(positionMs) }
+        runCatching { dualDonorSeekTo(positionMs) }
     }
 
     private fun syncDualAudio() {
-        val primary = player ?: return
-        val dual = dualPlayer ?: return
+        if (!dualActive()) return
         try {
-            if (dual.playWhenReady != primary.playWhenReady) {
-                dual.playWhenReady = primary.playWhenReady
-            }
-            val diff = primary.currentPosition - dual.currentPosition
-            if (primary.isPlaying) {
-                if (diff > 800L || diff < -800L) seekDualCoalesced(primary.currentPosition)
+            val mainPwr = mainPlayWhenReadyNow()
+            dualPlayer?.let { if (it.playWhenReady != mainPwr) it.playWhenReady = mainPwr }
+            val donorPlaying = dualPlayingNow()
+            if (mainPwr && !donorPlaying) dualPlay()
+            if (!mainPwr && donorPlaying) dualPause()
+            val diff = posMs() - dualPosMs()
+            if (playingNow()) {
+                if (diff > 800L || diff < -800L) seekDualCoalesced(posMs())
             } else {
-                if (dual.isPlaying) dual.pause()
-                if (diff > 1500L || diff < -1500L) seekDualCoalesced(primary.currentPosition)
+                if (dualPlayingNow()) dualPause()
+                if (diff > 1500L || diff < -1500L) seekDualCoalesced(posMs())
             }
         } catch (_: Throwable) {
         }
@@ -15269,15 +15783,12 @@ class PlayerActivity : ComponentActivity() {
         // freeze live skipping entirely.
         val live = runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)
         try {
-            val p = player
-            if (p != null) {
-                val cur = p.currentPosition.coerceAtLeast(0L)
-                // Keep the stable playback position from before a burst of seeks
-                if (preSeekPositionMs <= 0L || nowMs - prevSeekAtMs > 4_000L) {
-                    preSeekPositionMs = cur
-                }
+            val cur = posMs().coerceAtLeast(0L)
+            // Keep the stable playback position from before a burst of seeks
+            if (preSeekPositionMs <= 0L || nowMs - prevSeekAtMs > 4_000L) {
+                preSeekPositionMs = cur
             }
-            if (p != null && !live && !seekableNow(p)) {
+            if (!live && !seekableNowMain()) {
                 // Hold, don't restart: seeking now would jump to 0 and
                 // replay from the top (the HubCloud/Pixeldrain report).
                 heldSeekMs = targetMs.coerceAtLeast(0L)
@@ -15287,23 +15798,24 @@ class PlayerActivity : ComponentActivity() {
                     "Player",
                     "seek held — timeline not seekable yet target=" + targetMs,
                 )
-            } else if (p != null) {
+            } else {
                 heldSeekMs = null
                 holdSinceMs = 0L
-                val clamped = if (!live && p.duration > 0L) targetMs.coerceIn(0L, p.duration) else targetMs.coerceAtLeast(0L)
+                val dur = durMs()
+                val clamped = if (!live && dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
                 lastSeekTargetMs = clamped
-                p.seekTo(clamped)
+                seekToMs(clamped)
             }
         } catch (_: Throwable) { }
         try {
-            val d = dualPlayer
-            if (d != null) {
-                if (!live && !seekableNow(d)) {
+            if (dualActive()) {
+                if (!live && !dualSeekableNow()) {
                     heldSeekMs = targetMs.coerceAtLeast(0L)
                     if (holdSinceMs == 0L) holdSinceMs = android.os.SystemClock.elapsedRealtime()
                 } else {
+                    val ddur = dualDurMs()
                     seekDualCoalesced(
-                        if (!live && d.duration > 0L) targetMs.coerceIn(0L, d.duration) else targetMs,
+                        if (!live && ddur > 0L) targetMs.coerceIn(0L, ddur) else targetMs,
                         force = true,
                     )
                 }
@@ -15315,12 +15827,11 @@ class PlayerActivity : ComponentActivity() {
      *  READY and on timeline changes; true when it consumed one. */
     private fun applyHeldSeek(): Boolean {
         val target = heldSeekMs ?: return false
-        val p = player ?: return false
-        if (!seekableNow(p)) return false
+        if (!seekableNowMain()) return false
         heldSeekMs = null
         holdSinceMs = 0L
-        runCatching { p.seekTo(target) }
-        runCatching { dualPlayer?.let { d -> if (seekableNow(d)) d.seekTo(target) } }
+        runCatching { seekToMs(target) }
+        runCatching { if (dualSeekableNow()) dualDonorSeekTo(target) }
         com.hikari.app.data.Logs.log("Player", "held seek applied target=" + target)
         return true
     }
@@ -15329,12 +15840,39 @@ class PlayerActivity : ComponentActivity() {
      *  same video underneath). Returns true when a switch fired — the caller
      *  must NOT release the pair. Marks the outgoing track tried, so a second
      *  failure keeps walking forward instead of bouncing. */
+    /** Donor-agnostic selection read/write (Exo donor params or the mpv
+     *  donor shadow, kept in sync with the mpv donor — see [setDonorParams]). */
+    private fun donorParamsNow(): TrackSelectionParameters =
+        dualPlayer?.trackSelectionParameters ?: mpvDonorParams
+
+    private fun setDonorParams(p: TrackSelectionParameters) {
+        val exo = dualPlayer
+        if (exo != null) exo.trackSelectionParameters = p
+        else {
+            mpvDonorParams = p
+            val m = mpvDonor ?: return
+            runCatching { MpvSelectionBridge.sync(m, p, dualTracksObj(), mpvDonorTracks) }
+        }
+    }
+
     private fun tryNextDonorTrack(audioIndex: Int): Boolean {
-        val dual = dualPlayer ?: return false
         if (dualAudioIndex != audioIndex) return false
-        val groups = dual.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        // Both donors speak the same model: the Exo donor's real tracks and
+        // params, or the mpv donor's synthetic tracks and shadow params.
+        val groups = dualTracksObj().groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val cur: TrackSelectionParameters =
+            dualPlayer?.trackSelectionParameters ?: mpvDonorParams
+        fun setDonorParams(p: TrackSelectionParameters) {
+            val exo = dualPlayer
+            if (exo != null) exo.trackSelectionParameters = p
+            else {
+                mpvDonorParams = p
+                val m = mpvDonor ?: return
+                runCatching { MpvSelectionBridge.sync(m, p, dualTracksObj(), mpvDonorTracks) }
+            }
+        }
         for (g in groups) {
-            val ov = dual.trackSelectionParameters.overrides[g.mediaTrackGroup]
+            val ov = cur.overrides[g.mediaTrackGroup]
             ov?.trackIndices?.forEach { dualTriedDonorTracks.add("$audioIndex:${g.mediaTrackGroup.hashCode()}:$it") }
         }
         for (g in groups) {
@@ -15344,10 +15882,12 @@ class PlayerActivity : ComponentActivity() {
                 if (key in dualTriedDonorTracks) continue
                 if (!donorAudioPlayable(mg.getFormat(i))) continue
                 dualTriedDonorTracks.add(key)
-                dual.trackSelectionParameters = dual.trackSelectionParameters.buildUpon()
-                    .setOverrideForType(TrackSelectionOverride(mg, ImmutableList.of(i)))
-                    .build()
-                runCatching { player?.currentPosition?.let { dual.seekTo(it) } }
+                setDonorParams(
+                    cur.buildUpon()
+                        .setOverrideForType(TrackSelectionOverride(mg, ImmutableList.of(i)))
+                        .build()
+                )
+                runCatching { dualDonorSeekTo(posMs()) }
                 com.hikari.app.data.Logs.log(
                     "Player",
                     "dual audio fallback to playable donor track $i (${mg.getFormat(i).sampleMimeType})",
@@ -15368,15 +15908,15 @@ class PlayerActivity : ComponentActivity() {
         if (dualPickerShownFor == audioIndex) return
         lifecycleScope.launch {
             for (i in 0 until 20) {
-                val dual = dualPlayer ?: return@launch
+                if (!dualActive()) return@launch
                 if (currentIndex == audioIndex || dualAudioIndex != audioIndex) return@launch
-                val hasAudio = dual.currentTracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
-                if (hasAudio || dual.playbackState == Player.STATE_READY) break
+                val hasAudio = dualTracksObj().groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                if (hasAudio || dualPickerReadyNow()) break
                 delay(300)
             }
-            val dual = dualPlayer ?: return@launch
+                if (!dualActive()) return@launch
             if (dualAudioIndex != audioIndex || dualPickerShownFor == audioIndex) return@launch
-            val count = dual.currentTracks.groups
+            val count = dualTracksObj().groups
                 .filter { it.type == C.TRACK_TYPE_AUDIO }
                 .sumOf { it.mediaTrackGroup.length }
             val srcName = sources.getOrNull(audioIndex)?.name.orEmpty()
@@ -15398,17 +15938,19 @@ class PlayerActivity : ComponentActivity() {
             // (the picker below can still move it), and release with a clear
             // message when NOTHING on the donor is decodeable here.
             var pinned = false
-            for (g in dual.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }) {
+            for (g in dualTracksObj().groups.filter { it.type == C.TRACK_TYPE_AUDIO }) {
                 if (pinned) break
                 val mg = g.mediaTrackGroup
                 for (i in 0 until mg.length) {
                     if (!donorAudioPlayable(mg.getFormat(i))) continue
                     val key = "$audioIndex:${mg.hashCode()}:$i"
                     dualTriedDonorTracks.add(key)
-                    dual.trackSelectionParameters = dual.trackSelectionParameters.buildUpon()
-                        .setOverrideForType(TrackSelectionOverride(mg, ImmutableList.of(i)))
-                        .build()
-                    runCatching { player?.currentPosition?.let { dual.seekTo(it) } }
+                    setDonorParams(
+                        donorParamsNow().buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(mg, ImmutableList.of(i)))
+                            .build()
+                    )
+                    runCatching { dualDonorSeekTo(posMs()) }
                     com.hikari.app.data.Logs.log(
                         "Player",
                         "dual audio pinned playable donor track $i (${mg.getFormat(i).sampleMimeType})",
@@ -15439,15 +15981,13 @@ class PlayerActivity : ComponentActivity() {
      *  choice to the second ExoPlayer only — the video keeps playing from
      *  the first server. */
     private fun showDualAudioTrackPicker(waited: Boolean = false) {
-        val dual = dualPlayer ?: return
-        val groups = dual.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        if (groups.isEmpty() && !waited && dual.playbackState != Player.STATE_READY) {
+        if (!dualActive()) return
+        val groups = dualTracksObj().groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (groups.isEmpty() && !waited && !dualPickerReadyNow()) {
             lifecycleScope.launch {
                 for (i in 0 until 12) {
-                    val done = dualPlayer?.let {
-                        it.playbackState == Player.STATE_READY ||
-                            it.currentTracks.groups.any { g -> g.type == C.TRACK_TYPE_AUDIO }
-                    } ?: true
+                    val done = dualPickerReadyNow() ||
+                        dualTracksObj().groups.any { g -> g.type == C.TRACK_TYPE_AUDIO }
                     if (done) break
                     delay(200)
                 }
@@ -15487,7 +16027,7 @@ class PlayerActivity : ComponentActivity() {
         }
         val options = rows.mapIndexed { i, row ->
             val selected = runCatching {
-                dual.trackSelectionParameters.overrides[row.group.mediaTrackGroup]
+                donorParamsNow().overrides[row.group.mediaTrackGroup]
                     ?.trackIndices?.contains(row.index) == true
             }.getOrDefault(false)
             GlassOption(label = row.label, sub = row.sub, badge = row.badge, selected = selected)
@@ -15511,13 +16051,15 @@ class PlayerActivity : ComponentActivity() {
                 return@showGlassMenu
             }
             dualTriedDonorTracks.add("$dualAudioIndex:${row.group.mediaTrackGroup.hashCode()}:${row.index}")
-            dual.trackSelectionParameters = dual.trackSelectionParameters.buildUpon()
-                .setOverrideForType(
-                    TrackSelectionOverride(row.group.mediaTrackGroup, ImmutableList.of(row.index))
-                )
-                .build()
+            setDonorParams(
+                donorParamsNow().buildUpon()
+                    .setOverrideForType(
+                        TrackSelectionOverride(row.group.mediaTrackGroup, ImmutableList.of(row.index))
+                    )
+                    .build()
+            )
             // Re-align sound under the picture the moment a language is picked.
-            runCatching { player?.currentPosition?.let { dual.seekTo(it) } }
+            runCatching { dualDonorSeekTo(posMs()) }
             Toast.makeText(
                 this,
                 I18n.t("Audio: %s").replace("%s", row.label),
@@ -16501,7 +17043,7 @@ class PlayerActivity : ComponentActivity() {
         return target.takeIf { it != url }
     }
 
-    private fun playDirectInner(index: Int) {
+    private fun playDirectInner(index: Int, forceExo: Boolean = false) {
         if (index < 0 || index >= sources.size) {
             showError(I18n.t("No more servers to try."), false)
             return
@@ -16648,6 +17190,15 @@ class PlayerActivity : ComponentActivity() {
             old.removeAnalyticsListener(dropWatcher)
             old.release()
         }
+        player = null
+        // Same-slot teardown for the mpv engine: the surface detaches with
+        // the instance (rebuilt below), and a stashed position keeps a
+        // same-URL rebuild (effects re-arm) seamless.
+        mpvResumeMs = posMs().takeIf { it > 2_000L } ?: 0L
+        runCatching { mpv?.destroy() }
+        mpv = null
+        mpvTracks = emptyList()
+        readyFiredMpv = false
         // Leaving a Telegram video: its local bytes are dropped now that no
         // player reads them (re-opening the SAME url for an effects re-arm
         // keeps them — the new player is about to read the same file).
@@ -16756,6 +17307,26 @@ class PlayerActivity : ComponentActivity() {
             else -> baseHeaders
         }
         val ua = uaFor(sourceHeaders)
+        // ---- MPV engine branch ------------------------------------------------
+        // The stored engine choice, unless a one-shot fallback override says
+        // Exo just this once. DRM / Telegram / SmoothStreaming can never play
+        // on mpv (no MediaDrm/TDLib path), so they skip the dialog and go
+        // straight to Exo — there is nothing an mpv retry could do.
+        val wantEngine = effectiveEngine()
+        val mpvBlocked = mpvUnsupportedReason(src)
+        if (wantEngine == "mpv" && !forceExo && mpvBlocked == null) {
+            buildMpvSource(src, sourceHeaders, ua)
+            return
+        }
+        if (wantEngine == "mpv") {
+            engineMode = "exo"
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "mpv cannot play $mpvBlocked — ExoPlayer this source",
+            )
+        } else {
+            engineMode = "exo"
+        }
         if (src.providerId.isBlank()) {
             // WebView-sourced media: log what will actually be sent, so a
             // signed-CDN 403 is diagnosable from the exported log.
@@ -16991,7 +17562,7 @@ class PlayerActivity : ComponentActivity() {
         // A dual-audio pairing survives an effects-pipeline re-arm (which
         // bypasses [playSource]): the rebuilt video player is muted again here
         // so the two never talk over each other.
-        if (dualPlayer != null) runCatching { player.volume = 0f }
+        if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
 
         // Start the video IMMEDIATELY, without subtitles. A broken/expired
         // subtitle URL must never kill playback (some providers emit subtitle
@@ -17081,9 +17652,9 @@ class PlayerActivity : ComponentActivity() {
         val frameTask = object : Runnable {
             override fun run() {
                 firstFrameTask = null
-                val p = player ?: return
+                if (!mainReady()) return
                 if (renderedFirstFrame || currentIndex != index) return
-                val state = p.playbackState
+                val state = playbackStateNow()
                 if (state != Player.STATE_READY) {
                     if (state == Player.STATE_ENDED) return
                     // Still preparing or buffering: not this task's case (the
@@ -17093,7 +17664,7 @@ class PlayerActivity : ComponentActivity() {
                     bufferingWatchdog.postDelayed(this, firstFramePollMs)
                     return
                 }
-                val hasVideo = p.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+                val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
                 if (!hasVideo) {
                     // Either an audio-only source (no video frames are coming,
                     // which is legitimate) or a READY player whose tracks have
@@ -17109,7 +17680,7 @@ class PlayerActivity : ComponentActivity() {
                     // the watchdog forever.
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (noVideoSince == 0L) noVideoSince = now
-                    val pos = p.currentPosition
+                    val pos = posMs()
                     val audioProgressing = pos != noVideoLastPosition
                     noVideoLastPosition = pos
                     if (noVideoPolls < 3 ||
@@ -17150,6 +17721,26 @@ class PlayerActivity : ComponentActivity() {
                 val configs = buildSubtitleConfigs(src)
                 if (configs.isEmpty()) return@launch
                 if (currentIndex != playedIndex) return@launch
+                if (useMpv()) {
+                    // MPV never re-prepares: validated tracks join the
+                    // running file, and the remembered pick converges below.
+                    val m = mpv ?: return@launch
+                    for (c in configs) {
+                        val path = c.uri.path ?: continue
+                        if (path.isBlank()) continue
+                        m.addSubFile(path, c.label, c.language, select = false)
+                    }
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        {
+                            if (currentIndex == playedIndex && useMpv()) {
+                                applyStickyPicks(C.TRACK_TYPE_TEXT)
+                                if (!userPickedSubs) selectFirstTextTrack(currentTracksObj(), false)
+                            }
+                        },
+                        1200L,
+                    )
+                    return@launch
+                }
                 val p = player ?: return@launch
                 // Re-prepare with the validated subtitle tracks. This rebuilds
                 // the media item, so the track groups are brand new — the
@@ -17165,8 +17756,8 @@ class PlayerActivity : ComponentActivity() {
                         {
                             runCatching {
                                 if (currentIndex == playedIndex) {
-                                    player?.seekTo(keepPos)
-                                    dualPlayer?.seekTo(keepPos)
+                                    seekToMs(keepPos)
+                                    dualDonorSeekTo(keepPos)
                                 }
                             }
                         },
@@ -17215,7 +17806,7 @@ class PlayerActivity : ComponentActivity() {
             }.getOrDefault(false)
             if (!netStream) return true
         }
-        return runCatching { player?.isCurrentMediaItemLive == true }.getOrDefault(false)
+        return isLiveNow()
     }
 
     /** Which server index [liveStartRetries] counts re-opens for. */
@@ -17777,7 +18368,9 @@ class PlayerActivity : ComponentActivity() {
      *  so the Testing panel shows the same options, and rebuilds the
      *  key → target maps the actions select from. */
     private fun buildTestingState(): TState {
-        val p = player
+        // Engine-agnostic: on mpv the `player` slot is empty (the bridge
+        // feeds PlayerView), so read through whichever Player is live.
+        val p: Player? = if (useMpv()) mpvBridge else player
         val pos = p?.currentPosition ?: 0L
         val dur = p?.duration?.takeIf { it > 0L } ?: 0L
         val speed = SPEEDS.getOrNull(speedIndex) ?: 1f
@@ -17819,7 +18412,7 @@ class PlayerActivity : ComponentActivity() {
                     f.width.takeIf { it > 0 }?.let { "${it}px" },
                 ).joinToString(" · ").ifBlank { "Track ${i + 1}" }
                 val bitrate = (if (f.averageBitrate > 0) f.averageBitrate else f.bitrate).toLong()
-                if (p != null && overrideSelects(p, group, i)) qOverride = true
+                if (overrideSelects(trackParams(), group, i)) qOverride = true
                 qrows.add(
                     TrackRow(
                         label = label,
@@ -17840,7 +18433,7 @@ class PlayerActivity : ComponentActivity() {
                     label = row.label,
                     sub = row.sub,
                     badge = row.badge,
-                    selected = p != null && overrideSelects(p, row.group, row.index),
+                    selected = overrideSelects(trackParams(), row.group, row.index),
                     key = key,
                 )
             )
@@ -17874,7 +18467,7 @@ class PlayerActivity : ComponentActivity() {
                 val badge = if (trackSub(name, f.label, f.id) != null) {
                     channelsBadge(f.channelCount) ?: codecBadge(f.sampleMimeType)
                 } else null
-                if (p != null && overrideSelects(p, group, i)) aOverride = true
+                if (overrideSelects(trackParams(), group, i)) aOverride = true
                 arows.add(
                     TrackRow(
                         label = name,
@@ -17891,7 +18484,9 @@ class PlayerActivity : ComponentActivity() {
         // language instead of an empty list.
         if (arows.isEmpty()) {
             runCatching {
-                val af = p?.audioFormat
+                // On mpv the bridge has no loaded media behind audioFormat,
+                // so read the synthetic track list instead.
+                val af = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else p?.audioFormat
                 if (af != null) {
                     val lang = languageOf(af.language)
                     if (lang != null || !af.sampleMimeType.isNullOrBlank() || af.channelCount > 0) {
@@ -17941,7 +18536,7 @@ class PlayerActivity : ComponentActivity() {
                     label = row.label,
                     sub = row.sub,
                     badge = row.badge,
-                    selected = (p != null && overrideSelects(p, row.group, row.index)) || row === aPickRow,
+                    selected = (overrideSelects(trackParams(), row.group, row.index)) || row === aPickRow,
                     key = key,
                 )
             }
@@ -18024,8 +18619,8 @@ class PlayerActivity : ComponentActivity() {
         )
 
         testingSubTargets.clear()
-        val tgroups = p?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_TEXT } ?: emptyList()
-        val textDisabled = p?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        val tgroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val textDisabled = trackParams().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
         val trows = ArrayList<TrackRow>()
         var tOverride = false
         for (group in tgroups) {
@@ -18039,7 +18634,7 @@ class PlayerActivity : ComponentActivity() {
                     else -> lang ?: trackLabel(f.label ?: f.id, i)
                 }
                 val sub = if (userFile != null) lang else trackSub(primary, f.label, f.id)
-                if (!textDisabled && p != null && overrideSelects(p, group, i)) tOverride = true
+                if (!textDisabled && overrideSelects(trackParams(), group, i)) tOverride = true
                 trows.add(
                     TrackRow(
                         label = primary,
@@ -18077,7 +18672,7 @@ class PlayerActivity : ComponentActivity() {
                     sub = row.sub,
                     badge = row.badge,
                     selected = !textDisabled &&
-                        ((p != null && overrideSelects(p, row.group, row.index)) || row === tPickRow),
+                        ((overrideSelects(trackParams(), row.group, row.index)) || row === tPickRow),
                     key = key,
                 )
             )
@@ -18188,33 +18783,31 @@ class PlayerActivity : ComponentActivity() {
         collapse = { playerView?.hideController() },
         toggleLock = { if (controlsLocked) unlockControls() else lockControls() },
         togglePlay = {
-            player?.let { pl ->
-                if (pl.isPlaying) {
-                    pl.pause()
-                } else {
-                    // A user-initiated resume gets a fresh recovery budget:
-                    // paused signed links (403/428) were failing because the
-                    // earlier automatic re-extract budget was already spent.
-                    refreshAttempts = 0
-                    signedLinkRefreshes = 0
-                    sameServerRelinkUsed = false
-                    pl.play()
-                }
+            if (playingNow()) {
+                pausePlayback()
+            } else {
+                // A user-initiated resume gets a fresh recovery budget:
+                // paused signed links (403/428) were failing because the
+                // earlier automatic re-extract budget was already spent.
+                refreshAttempts = 0
+                signedLinkRefreshes = 0
+                sameServerRelinkUsed = false
+                resumePlayback()
             }
             pokeTesting()
         },
         back10 = {
-            player?.let { pl ->
-                val dur = pl.duration.takeIf { it > 0L }
-                seekBoth((pl.currentPosition - 10_000L).coerceIn(0L, dur ?: Long.MAX_VALUE))
+            if (mainReady()) {
+                val dur = durMs().takeIf { it > 0L }
+                seekBoth((posMs() - 10_000L).coerceIn(0L, dur ?: Long.MAX_VALUE))
             }
             showSeekFeedback(-10_000L)
             pokeTesting()
         },
         fwd10 = {
-            player?.let { pl ->
-                val dur = pl.duration.takeIf { it > 0L }
-                seekBoth((pl.currentPosition + 10_000L).coerceIn(0L, dur ?: Long.MAX_VALUE))
+            if (mainReady()) {
+                val dur = durMs().takeIf { it > 0L }
+                seekBoth((posMs() + 10_000L).coerceIn(0L, dur ?: Long.MAX_VALUE))
             }
             showSeekFeedback(10_000L)
             pokeTesting()
@@ -18232,23 +18825,22 @@ class PlayerActivity : ComponentActivity() {
             pokeTesting()
         },
         selectQuality = { key ->
-            val pl = player
-            if (pl != null) {
+            if (mainReady()) {
                 userPickedQuality = true
                 if (key == 0) {
-                    pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                    applyTrackParams(trackParams().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                        .build()
+                        .build())
                 } else {
                     testingQualityTargets[key]?.let { target ->
-                        pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                        applyTrackParams(trackParams().buildUpon()
                             .setOverrideForType(
                                 TrackSelectionOverride(
                                     target.first.mediaTrackGroup,
                                     ImmutableList.of(target.second),
                                 )
                             )
-                            .build()
+                            .build())
                     }
                 }
             }
@@ -18258,8 +18850,7 @@ class PlayerActivity : ComponentActivity() {
             if (key == -99 || key == -98) {
                 pokeTesting()
             } else {
-            val pl = player
-            if (pl != null) {
+            if (mainReady()) {
                 val variant = testingAudioVariantTargets[key]
                 if (variant != null) {
                     userPickedAudio = true
@@ -18268,9 +18859,9 @@ class PlayerActivity : ComponentActivity() {
                     userPickedAudio = true
                     stopDualAudio()
                     pickAudio = null
-                    pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                    applyTrackParams(trackParams().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .build()
+                        .build())
                 } else {
                     testingAudioTargets[key]?.let { target ->
                         userPickedAudio = true
@@ -18282,14 +18873,14 @@ class PlayerActivity : ComponentActivity() {
                             format.label,
                             target.second,
                         )
-                        pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                        applyTrackParams(trackParams().buildUpon()
                             .setOverrideForType(
                                 TrackSelectionOverride(
                                     target.first.mediaTrackGroup,
                                     ImmutableList.of(target.second),
                                 )
                             )
-                            .build()
+                            .build())
                         Toast.makeText(
                             this,
                             I18n.t("Audio: %s").replace(
@@ -18338,8 +18929,7 @@ class PlayerActivity : ComponentActivity() {
         },
         selectSub = { key ->
             val target = testingSubTargets[key]
-            val pl = player
-            if (target != null && pl != null) {
+            if (target != null && mainReady()) {
                 val format = runCatching {
                     target.first.mediaTrackGroup.getFormat(target.second)
                 }.getOrNull()
@@ -18348,7 +18938,7 @@ class PlayerActivity : ComponentActivity() {
                     textOff = false
                     val pick = TrackPick(C.TRACK_TYPE_TEXT, format.language, format.label, target.second)
                     pickText = pick
-                    val liveGroups = pl.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                    val liveGroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
                     var tg: Tracks.Group? = null
                     var ti = -1
                     outer@ for (loose in listOf(false, true)) {
@@ -18364,13 +18954,13 @@ class PlayerActivity : ComponentActivity() {
                     }
                     val live = tg
                     if (live != null) {
-                        pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+                        applyTrackParams(trackParams().buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                             .setOverrideForType(
                                 TrackSelectionOverride(live.mediaTrackGroup, ImmutableList.of(ti))
                             )
-                            .build()
+                            .build())
                         Toast.makeText(
                             this,
                             I18n.t("Subtitle: %s").replace(
@@ -18560,21 +19150,21 @@ class PlayerActivity : ComponentActivity() {
     ).also { testingActionsCached = it }
 
     private fun testingCaptions(on: Boolean) {
-        val pl = player ?: return
+        if (!mainReady()) return
         userPickedSubs = true
         if (!on) {
             textOff = true
             pickText = null
-            pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+            applyTrackParams(trackParams().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
+                .build())
         } else {
             textOff = false
             pickText = null
-            pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+            applyTrackParams(trackParams().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .build()
+                .build())
         }
     }
 
@@ -19657,7 +20247,7 @@ class PlayerActivity : ComponentActivity() {
     /** Re-attaches the current source's external subtitles shifted by the
      *  saved sync offset, keeping the current playback position. */
     private fun attachExternalSubtitles() {
-        val p = player ?: return
+        if (!mainReady()) return
         if (noSubsRetry && userSubs.isEmpty()) return
         val src = sources.getOrNull(currentIndex) ?: return
         if (src.subtitles.isEmpty()) {
@@ -19677,6 +20267,26 @@ class PlayerActivity : ComponentActivity() {
                 val configs = buildSubtitleConfigs(src)
                 if (configs.isEmpty() && userSubs.isEmpty()) return@launch
                 if (currentIndex != playedIndex) return@launch
+                if (useMpv()) {
+                    // No re-prepare on mpv: side-load the fresh tracks.
+                    val m = mpv ?: return@launch
+                    for (c in configs) {
+                        val path = c.uri.path ?: continue
+                        if (path.isBlank()) continue
+                        m.addSubFile(path, c.label, c.language, select = false)
+                    }
+                    for (uc in userSubConfigs()) {
+                        val path = uc.uri.path ?: continue
+                        if (path.isBlank()) continue
+                        m.addSubFile(path, uc.label, uc.language, select = false)
+                    }
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        { if (currentIndex == playedIndex && useMpv()) applyStickyPicks(C.TRACK_TYPE_TEXT) },
+                        1200L,
+                    )
+                    return@launch
+                }
+                val p = player ?: return@launch
                 p.setMediaItem(mediaItemWithSubtitles(src, configs), false)
                 p.prepare()
             } catch (t: Throwable) {
@@ -20076,6 +20686,27 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val configs = runCatching { buildSubtitleConfigs(src) }.getOrDefault(emptyList())
             if (currentIndex != playedIndex) return@launch
+            if (useMpv()) {
+                // No re-prepare on mpv: drop the old user-added tracks,
+                // side-load the fresh ones, and select the remembered one.
+                val m = mpv ?: return@launch
+                runCatching {
+                    mpvTracks.filter { it.type == C.TRACK_TYPE_TEXT && it.external }
+                        .forEach { m.removeSubFile(it.mpvId) }
+                }
+                val fresh = configs + userSubConfigs()
+                for (c in fresh) {
+                    val path = c.uri.path ?: continue
+                    if (path.isBlank()) continue
+                    val want = selectLabel != null && c.label == selectLabel
+                    m.addSubFile(path, c.label, c.language, select = want)
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    { if (currentIndex == playedIndex && useMpv()) applyStickyPicks(C.TRACK_TYPE_TEXT) },
+                    1500L,
+                )
+                return@launch
+            }
             val p = player ?: return@launch
             runCatching {
                 p.setMediaItem(mediaItemWithSubtitles(src, configs), false)
@@ -20331,6 +20962,539 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Engine-agnostic "first frame" — everything the Exo listener did on
+     *  onRenderedFirstFrame, shared with the mpv listener. */
+    private fun commonFirstFrame() {
+        renderedFirstFrame = true
+        // A one-shot Exo override ends the moment a picture renders.
+        engineOverrideOnce = null
+        runCatching {
+            val u = sources.getOrNull(currentIndex)?.url.orEmpty()
+            if (u.isNotBlank()) com.hikari.app.net.HeaderLadder.learn(u, ladderStepForVariants())
+        }
+        inPlaceSeekRecoveries = 0
+        applySubtitlePosition(subtitlePosition)
+        swPreferDecode = false
+        swPreferAttemptUrl = null
+        compatDownshift = false
+        compatDownshiftAttemptUrl = null
+        SlowNetTip.onFirstFrame()
+        releaseSweepThrottled()
+        firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        firstFrameTask = null
+        liveStartRetries = 0
+        liveStartRetryIndex = -1
+        hideLoadingBanner()
+        dismissTorrentDialog()
+        sources.getOrNull(currentIndex)?.let { rememberPlayedSource(currentIndex, it) }
+        sources.getOrNull(currentIndex)?.let {
+            runCatching { com.hikari.app.data.ServerMemory.played(it.providerId, it.name, it.url) }
+        }
+        com.hikari.app.data.Logs.log(
+            "Player",
+            "playing ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
+                "(server ${currentIndex + 1}/${sources.size}) " +
+                "in ${(android.os.SystemClock.elapsedRealtime() - serverStartAtMs) / 1000L}s " +
+                "decoder=${videoDecoderName ?: "-"} engine=$engineMode",
+        )
+        if (audioSwitchDeadline == 0L) {
+            audioSwitchDeadline = android.os.SystemClock.elapsedRealtime() + 30_000L
+        }
+        applyDefaultAudio(allowServerSwitch = true)
+        maybeOfferResume()
+    }
+
+    /** Engine-agnostic READY — the STATE_READY branch of the Exo listener. */
+    private fun commonReady() {
+        val durBadge = formatDurationBadge(durMs())
+        if (durBadge.isNotBlank()) {
+            badgeDuration?.text = durBadge
+            badgeDuration?.visibility = View.VISIBLE
+        }
+        dismissSlowDialog()
+        dismissFailDialog()
+        if (openDownloadPending) {
+            openDownloadPending = false
+            showDownloadDialog()
+        }
+        SlowNetTip.onFirstFrame()
+        releaseSweepThrottled()
+        bufferingWatchdog.postDelayed({ hideLoadingBanner() }, 1200L)
+        watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        watchdogTask = null
+        if (seekPending && startPositionMs > 0L) {
+            seekPending = false
+            val dur = durMs()
+            val target = if (dur > 0L) {
+                startPositionMs.coerceAtMost(dur - 1000L).coerceAtLeast(0L)
+            } else startPositionMs
+            if (target > 0L) {
+                seekToMs(target)
+                runCatching { dualDonorSeekTo(target) }
+            }
+        }
+        applyHeldSeek()
+        if (heldSeekMs != null && holdSinceMs != 0L && seekWarnedFor != currentIndex) {
+            if (playbackReadyNow() && !seekableNowMain() &&
+                android.os.SystemClock.elapsedRealtime() - holdSinceMs > 20_000L &&
+                !runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)
+            ) {
+                seekWarnedFor = currentIndex
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "seek unsupported by this link — holds kept, timeline never seekable; try another server",
+                )
+                runCatching {
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        I18n.t("This link doesn't support seeking — try another server"),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+        maybeOfferResume()
+    }
+
+    /** Engine-agnostic track change — the onTracksChanged branch of the Exo
+     *  listener (size, format log, enhance, boost, defaults, sticky, subs). */
+    private fun commonTracksChanged() {
+        val tracks = currentTracksObj()
+        videoFormatSize(tracks)?.let { (w, h) -> onKnownVideoSize(w, h) }
+        logVideoFormat(tracks)
+        applyVideoEnhance()
+        applyVolumeBoost()
+        applyDefaultQuality()
+        applyDefaultAudio(allowServerSwitch = false)
+        applyStickyPicks(C.TRACK_TYPE_AUDIO)
+        applySubtitlePosition(subtitlePosition)
+        if (noSubsRetry) return
+        val textApplied = applyStickyPicks(C.TRACK_TYPE_TEXT)
+        selectFirstTextTrack(tracks, textApplied)
+    }
+
+    /** Engine-agnostic play-state — the onIsPlayingChanged branch. */
+    private fun commonPlayingChanged(isPlaying: Boolean) {
+        playHint?.visibility = if (isPlaying) View.GONE else View.VISIBLE
+        if (!isPlaying) forceCenterBuffering(false)
+        syncDualAudio()
+        if (isPlaying) {
+            val pending = pendingPipelineArm
+            if (pending != null && currentIndex in sources.indices && mainReady()) {
+                pendingPipelineArm = null
+                if (!videoSinkArmed) {
+                    armPipelineForKey(pending, enhanceLabel(pending))
+                } else {
+                    applyVideoEnhance(force = true)
+                }
+            }
+        }
+    }
+
+    /** Engine-agnostic buffering flag — the onPlaybackStateChanged branch. */
+    private fun commonBuffering(buffering: Boolean) {
+        forceCenterBuffering(buffering)
+    }
+
+    /** Engine-agnostic seek landing — keep the dual-audio pair aligned. */
+    private fun commonSeekAlign() {
+        if (dualActive()) {
+            val target = posMs()
+            if (target > 0L) seekDualCoalesced(target)
+        }
+    }
+
+    /** Engine-agnostic caption line — AI Dub hears it on both engines. */
+    private fun commonCue(text: String) {
+        aiDub.onProviderCues(text)
+        val run = dubRun
+        if (run != null && run.live &&
+            dubEngineLazy.isInitialized() && dubEngineLazy.value.active
+        ) {
+            dubEngineLazy.value.feedLive(text.ifEmpty { null })
+        }
+    }
+
+    // ---- MPV engine build --------------------------------------------------
+    //
+    // One engine per source: the PlayerView (controller, subtitles, shutter,
+    // sizing) is fed by an [MpvPlayerBridge] over the live mpv instance, so
+    // every control above works untouched. mpv renders into the PlayerView's
+    // own surface — no second view, no z-order tricks.
+
+    private val mpvListener = object : MpvEngine.Listener {
+        override fun onLoaded() {
+            if (!useMpv()) return
+            mpvTracks = mpv?.tracks().orEmpty()
+            mpvBridge?.fireLoaded()
+        }
+
+        override fun onReady() {
+            if (!useMpv()) return
+            readyFiredMpv = true
+            mpvTracks = mpv?.tracks().orEmpty()
+            mpvBridge?.fireReady()
+            commonTracksChanged()
+            commonReady()
+        }
+
+        override fun onFirstFrame() {
+            if (!useMpv() || renderedFirstFrame) return
+            mpvBridge?.fireFirstFrame()
+            commonFirstFrame()
+        }
+
+        override fun onEnded() {
+            if (!useMpv()) return
+            mpvBridge?.fireEnded()
+            onPlaybackEnded()
+        }
+
+        override fun onError(msg: String) {
+            if (!useMpv()) return
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "mpv error on ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
+                    "(server ${currentIndex + 1}/${sources.size}): ${msg.take(300)}",
+            )
+            showMpvFailure(msg)
+        }
+
+        override fun onCue(text: String) {
+            if (!useMpv()) return
+            mpvBridge?.fireCue(text)
+            commonCue(text)
+        }
+
+        override fun onSeek() {
+            if (!useMpv()) return
+            mpvBridge?.clearCues()
+            commonSeekAlign()
+        }
+
+        override fun onPlayingChanged(playing: Boolean) {
+            if (!useMpv()) return
+            mpvBridge?.firePlayingChanged()
+            commonPlayingChanged(playing)
+        }
+
+        override fun onBuffering(buffering: Boolean) {
+            if (!useMpv()) return
+            mpvBridge?.fireBuffering(buffering)
+            tracePlaybackState(if (buffering) Player.STATE_BUFFERING else Player.STATE_READY)
+            commonBuffering(buffering)
+        }
+
+        override fun onTracksChanged() {
+            if (!useMpv()) return
+            mpvTracks = mpv?.tracks().orEmpty()
+            mpvBridge?.fireTracks()
+            commonTracksChanged()
+        }
+
+        override fun onVideoSize(w: Int, h: Int) {
+            if (!useMpv()) return
+            onKnownVideoSize(w, h)
+            mpvBridge?.fireVideoSize(w, h)
+        }
+    }
+
+    /** Provider subtitle rows as mpv side-load files (local cache paths). */
+    private fun userSubsMpvFiles(): List<MpvEngine.MpvSubFile> =
+        userSubConfigs().mapNotNull { cfg ->
+            val path = cfg.uri.path ?: return@mapNotNull null
+            if (path.isBlank()) return@mapNotNull null
+            MpvEngine.MpvSubFile(path, cfg.label, cfg.language)
+        }
+
+    /** Builds and loads the mpv engine for [src] (headers already walked).
+     *  Caller returns right after — the mpv listener drives everything. */
+    private fun buildMpvSource(src: PlayerSource, sourceHeaders: Map<String, String>, ua: String) {
+        engineMode = "mpv"
+        // One silent mpv retry per URL (the mpv_first policy): a new URL
+        // re-arms it, the same URL keeps its spent mark.
+        if (src.url != lastMpvUrl) mpvFallbackArmed = false
+        lastMpvUrl = src.url
+        mpvShadowParams = TrackSelectionParameters.DEFAULT
+        mpvSpeedVar = SPEEDS.getOrNull(speedIndex) ?: 1f
+        readyFiredMpv = false
+        ContentRepository.setPlaybackYielding(true)
+        runCatching { ContentRepository.cancelAllSweeps() }
+        runCatching { ContentRepository.quietFor(30 * 60_000L) }
+        if (noSubsRetry) {
+            mpvShadowParams = mpvShadowParams.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        } else if (!subsDefaultOn && !userPickedSubs) {
+            textOff = true
+            mpvShadowParams = mpvShadowParams.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
+        if (compatDownshift) {
+            mpvShadowParams = mpvShadowParams.buildUpon()
+                .setMaxVideoBitrate(1_200_000)
+                .build()
+        }
+        applyQualityMode()
+        val engine = MpvEngine(this)
+        engine.listener = mpvListener
+        val startMs = if (seekPending && startPositionMs > 0L) startPositionMs else mpvResumeMs
+        val params = MpvEngine.StartParams(
+            headers = sourceHeaders,
+            userAgent = ua,
+            referer = sourceHeaders["Referer"],
+            subFiles = userSubsMpvFiles(),
+            startMs = startMs,
+            title = playingTitle,
+            speed = mpvSpeedVar,
+            volume01 = mpvVolume01,
+            volumeBoostOn = volumeBoostOn,
+            decoderMode = decoderMode,
+            subPos01 = (1f - subtitlePosition).coerceIn(0f, 1f),
+            subFontScale = subtitleScale,
+            hlsMaxBps = if (compatDownshift) 1_200_000L else null,
+            glslShaders = emptyList(),
+        )
+        if (!engine.create(params)) {
+            engine.listener = null
+            runCatching { engine.destroy() }
+            showMpvFailure("mpv failed to start")
+            return
+        }
+        mpv = engine
+        mpvTracks = emptyList()
+        val headless = mpvHeadless ?: ExoPlayer.Builder(this).build().also { mpvHeadless = it }
+        val bridge = MpvPlayerBridge(headless, { mpv }, mpvBridgeHost)
+        mpvBridge = bridge
+        bridge.reset()
+        playerView?.player = bridge
+        runCatching {
+            videoSurface()?.holder?.surface?.takeIf { it.isValid }?.let { engine.attachSurface(it) }
+        }
+        lastPlayedUrl = src.url
+        if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
+        applyMpvGrade()
+        engine.load(src.url, params)
+        scheduleBufferingWatchdog()
+        // First-frame watch (same black-screen guard as the Exo path below):
+        // a source that never draws a frame is re-walked by recoverNoPicture.
+        firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        val frameTask = object : Runnable {
+            override fun run() {
+                firstFrameTask = null
+                if (!useMpv() || renderedFirstFrame || currentIndex !in sources.indices) return
+                if (!playbackReadyNow()) {
+                    firstFrameTask = this
+                    bufferingWatchdog.postDelayed(this, firstFramePollMs)
+                    return
+                }
+                val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
+                if (!hasVideo) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (noVideoSince == 0L) noVideoSince = now
+                    val pos = posMs()
+                    val audioProgressing = pos != noVideoLastPosition
+                    noVideoLastPosition = pos
+                    if (noVideoPolls < 3 ||
+                        (audioProgressing && now - noVideoSince < 60_000L)
+                    ) {
+                        noVideoPolls++
+                        firstFrameTask = this
+                        bufferingWatchdog.postDelayed(this, firstFramePollMs)
+                    } else {
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "audio-only source \"${sources.getOrNull(currentIndex)?.name ?: "?"}\" " +
+                                "on mpv: no video track after ${noVideoPolls + 1} checks — leaving it playing",
+                        )
+                    }
+                    return
+                }
+                recoverNoPicture(currentIndex)
+            }
+        }
+        firstFrameTask = frameTask
+        bufferingWatchdog.postDelayed(
+            frameTask,
+            if (heavyRendition(src)) (firstFrameMs * 3 / 2) else firstFrameMs,
+        )
+        // Provider subtitles validate in the background and join the running
+        // file (same deferred attach as the Exo path below).
+        val playedIndex = currentIndex
+        lifecycleScope.launch {
+            val configs = try {
+                buildSubtitleConfigs(src)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (configs.isEmpty() || currentIndex != playedIndex || !useMpv()) return@launch
+            for (c in configs) {
+                val path = c.uri.path ?: continue
+                if (path.isBlank()) continue
+                mpv?.addSubFile(path, c.label, c.language, select = false)
+            }
+            if (currentIndex == playedIndex && useMpv()) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (currentIndex == playedIndex && useMpv()) {
+                        applyStickyPicks(C.TRACK_TYPE_TEXT)
+                        if (!userPickedSubs) selectFirstTextTrack(currentTracksObj(), false)
+                    }
+                }, 1200L)
+            }
+        }
+    }
+
+    /** The mpv failure path: policy decides between asking, pinning Exo, or
+     *  one silent mpv retry then Exo. The same server rebuilds on Exo first —
+     *  an mpv-only failure must not burn the server list — and Exo's own
+     *  error path fails over from there when the link itself is dead. */
+    private fun showMpvFailure(reason: String) {
+        if (isFinishing || isDestroyed) return
+        watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        watchdogTask = null
+        firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        firstFrameTask = null
+        hideLoadingBanner(immediate = true)
+        ContentRepository.setPlaybackYielding(false)
+        val pos = posMs().takeIf { it > 2_000L } ?: 0L
+        fun rebuildExo() {
+            if (pos > 0L) {
+                startPositionMs = pos
+                seekPending = true
+            }
+            engineMode = "exo"
+            playDirectInner(currentIndex, forceExo = true)
+        }
+        fun persistEngine(mode: String) {
+            prefEngine = mode
+            engineMode = mode
+            lifecycleScope.launch {
+                runCatching { (applicationContext as HikariApp).store.setPlayerEngine(mode) }
+            }
+        }
+        fun persistPolicy(policy: String) {
+            prefMpvPolicy = policy
+            lifecycleScope.launch {
+                runCatching { (applicationContext as HikariApp).store.setMpvFailPolicy(policy) }
+            }
+        }
+        when (prefMpvPolicy) {
+            "always_exo" -> {
+                persistEngine("exo")
+                rebuildExo()
+                return
+            }
+            "mpv_first" -> {
+                if (!mpvFallbackArmed) {
+                    mpvFallbackArmed = true
+                    if (pos > 0L) {
+                        startPositionMs = pos
+                        seekPending = true
+                    }
+                    runCatching {
+                        Toast.makeText(
+                            this, I18n.t("MPV failed — retrying once…"), Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    playDirectInner(currentIndex)
+                    return
+                }
+                rebuildExo()
+                return
+            }
+        }
+        showGlassMenu(
+            I18n.t("MPV couldn't play this video"),
+            listOf(
+                GlassOption(
+                    I18n.t("Always use ExoPlayer"),
+                    I18n.t("Never try MPV again"),
+                    iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                ),
+                GlassOption(
+                    I18n.t("Try MPV first, then ExoPlayer"),
+                    I18n.t("One MPV retry, then Exo automatically"),
+                    iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                ),
+                GlassOption(
+                    I18n.t("ExoPlayer just this once"),
+                    I18n.t("Stay on MPV next time"),
+                    iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                ),
+            ),
+            message = I18n.t("MPV reported: %s").replace("%s", reason.take(220)),
+            iconRes = R.drawable.ic_settings,
+            cancelable = false,
+        ) { which ->
+            when (which) {
+                0 -> {
+                    persistPolicy("always_exo")
+                    persistEngine("exo")
+                    rebuildExo()
+                }
+                1 -> {
+                    persistPolicy("mpv_first")
+                    mpvFallbackArmed = true
+                    if (pos > 0L) {
+                        startPositionMs = pos
+                        seekPending = true
+                    }
+                    playDirectInner(currentIndex)
+                }
+                else -> {
+                    engineOverrideOnce = "exo"
+                    rebuildExo()
+                }
+            }
+        }
+    }
+
+    /** Colour-grade presets as an mpv `eq` (+`hue`) video filter — the same
+     *  [ColorGradeEffect] numbers the Exo pipeline grades with, mapped onto
+     *  mpv's brightness/contrast/saturation/gamma/hue. RGB scales and HDR
+     *  curves have no mpv-eq equivalent and are skipped (logged, once). */
+    private var mpvGradeLogged = false
+
+    private fun gradeEqFor(key: String, hdr: Boolean): Pair<String?, Float?> {
+        if (enhanceIsNatural(key) || thermalShedEffects) return null to null
+        val grades = enhanceEffects(key, hdr).filterIsInstance<ColorGradeEffect>()
+        if (grades.isEmpty()) return null to null
+        var sat = 0f
+        var light = 0f
+        var con = 0f
+        var gam = 0f
+        var bri = 0f
+        var hue = 0f
+        var skipped = false
+        for (g in grades) {
+            sat += g.saturationPct
+            light += g.lightnessPct
+            con += g.contrastPct
+            gam += g.gammaPct
+            bri += g.brightness
+            hue += g.hueDeg
+            if (g.redScale != 1f || g.greenScale != 1f || g.blueScale != 1f) skipped = true
+        }
+        if (skipped && !mpvGradeLogged) {
+            mpvGradeLogged = true
+            com.hikari.app.data.Logs.log(
+                "Player", "mpv grade skips RGB scales for \"$key\" (no eq equivalent)",
+            )
+        }
+        val eq = "brightness=${(light / 100f * 0.5f + bri).coerceIn(-1f, 1f)}" +
+            ":contrast=${(1f + con / 100f).coerceIn(0f, 2f)}" +
+            ":saturation=${(1f + sat / 100f).coerceIn(0f, 3f)}" +
+            ":gamma=${(1f + gam / 100f).coerceIn(0.1f, 3f)}"
+        return eq to if (hue == 0f) null else hue
+    }
+
+    private fun applyMpvGrade() {
+        val m = mpv ?: return
+        val (eq, hue) = gradeEqFor(enhancePresetKey, isCurrentVideoHdr())
+        m.setEqFilter(eq, hue)
+    }
+
     private val listener = object : Player.Listener {
         // Centre icon follows the stream state, not just the control view's
         // own visibility: while BUFFERING the pause glyph is replaced by a
@@ -20357,104 +21521,17 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            // A source rendered through the video-effects pipeline never gets an
-            // onVideoSizeChanged, so take the size from the video track itself.
-            videoFormatSize(tracks)?.let { (w, h) -> onKnownVideoSize(w, h) }
-            // One line per source naming what media3 picked (codec family,
-            // renditions, range) — the black-screen class is answerable from
-            // the log instead of a guess (see [logVideoFormat]).
-            logVideoFormat(tracks)
-            applyVideoEnhance()
-            // Re-assert the booster gain after a track change (cheap and
-            // idempotent — the stage itself survives in the sink).
-            applyVolumeBoost()
-            applyDefaultQuality()
-            applyDefaultAudio(allowServerSwitch = false)
-            applyStickyPicks(C.TRACK_TYPE_AUDIO)
-            applySubtitlePosition(subtitlePosition)
-            if (noSubsRetry) return
-            val textApplied = applyStickyPicks(C.TRACK_TYPE_TEXT)
-            selectFirstTextTrack(player ?: return, tracks, textApplied)
+            commonTracksChanged()
         }
 
         override fun onRenderedFirstFrame() {
-            renderedFirstFrame = true
-            // Remember the header profile that unlocked this host, so the
-            // next tap on it tries the winner first (learned-host order).
-            runCatching {
-                val u = sources.getOrNull(currentIndex)?.url.orEmpty()
-                if (u.isNotBlank()) com.hikari.app.net.HeaderLadder.learn(u, ladderStepForVariants())
-            }
-            inPlaceSeekRecoveries = 0
-            applySubtitlePosition(subtitlePosition)
-            // A frame rendered: any software-prefer escalation armed for
-            // this URL is spent and must not leak onto the next server.
-            swPreferDecode = false
-            swPreferAttemptUrl = null
-            // Same for the compatibility-rendition downshift: the rendition
-            // that drew is the one re-opens keep using.
-            compatDownshift = false
-            compatDownshiftAttemptUrl = null
-            // Real video is on screen — retract any "your connection looks slow"
-            // verdict, measured or not.
-            SlowNetTip.onFirstFrame()
-            // Playback really started: let the background extension sweep that the
-            // detail screen held back run now — throttled on TV hardware (see
-            // [releaseSweepThrottled]). Its finds are only ever ADDED to
-            // this playing server list, so the wait costs nothing.
-            releaseSweepThrottled()
-            firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
-            firstFrameTask = null
-            // A picture rendered: whatever re-opens this live stream has taken
-            // is done, so the retry budget starts fresh for the next channel.
-            liveStartRetries = 0
-            liveStartRetryIndex = -1
-            hideLoadingBanner()
-            // A picture is rendering: no "starting" box of any kind may sit
-            // over it (see [dismissTorrentDialog]).
-            dismissTorrentDialog()
-            // Playback actually started — persist this server + the header
-            // variant that got us here, so the next replay of this video jumps
-            // straight onto it (no re-probe, no header trial-and-error).
-            sources.getOrNull(currentIndex)?.let { rememberPlayedSource(currentIndex, it) }
-            sources.getOrNull(currentIndex)?.let {
-                runCatching { com.hikari.app.data.ServerMemory.played(it.providerId, it.name, it.url) }
-            }
-            com.hikari.app.data.Logs.log(
-                "Player",
-                "playing ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
-                    "(server ${currentIndex + 1}/${sources.size}) " +
-                    "in ${(android.os.SystemClock.elapsedRealtime() - serverStartAtMs) / 1000L}s " +
-                    "decoder=${videoDecoderName ?: "-"}",
-            )
-            // The stream is verified and its tracks are known: if the default audio is not in
-            // it, a server that carries that voice may be used (see [applyDefaultAudio]).
-            if (audioSwitchDeadline == 0L) {
-                audioSwitchDeadline = android.os.SystemClock.elapsedRealtime() + 30_000L
-            }
-            applyDefaultAudio(allowServerSwitch = true)
-            maybeOfferResume()
+            commonFirstFrame()
         }
 
         // The "Tap to play" hint under the centre play button is visible only
         // while playback is paused (or before it has started).
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            playHint?.visibility = if (isPlaying) View.GONE else View.VISIBLE
-            if (!isPlaying) forceCenterBuffering(false)
-            syncDualAudio()
-            // A pipeline arm deferred while paused (see [armPipelineForKey]):
-            // the renderer is live again, so arm it now.
-            if (isPlaying) {
-                val pending = pendingPipelineArm
-                if (pending != null && currentIndex in sources.indices && player != null) {
-                    pendingPipelineArm = null
-                    if (!videoSinkArmed) {
-                        armPipelineForKey(pending, enhanceLabel(pending))
-                    } else {
-                        applyVideoEnhance(force = true)
-                    }
-                }
-            }
+            commonPlayingChanged(isPlaying)
         }
 
         // Any seek (seek bar, controller, headset) lands here — keep the
@@ -20466,8 +21543,8 @@ class PlayerActivity : ComponentActivity() {
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK && dualPlayer != null) {
-                val target = player?.currentPosition ?: 0L
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && dualActive()) {
+                val target = posMs()
                 if (target > 0L) seekDualCoalesced(target)
             }
         }
@@ -20484,76 +21561,7 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
             if (playbackState == Player.STATE_READY) {
-                // Duration badge (total runtime) — known once media is ready.
-                val durBadge = formatDurationBadge(this@PlayerActivity.player?.duration ?: 0L)
-                if (durBadge.isNotBlank()) {
-                    badgeDuration?.text = durBadge
-                    badgeDuration?.visibility = View.VISIBLE
-                }
-                dismissSlowDialog()
-                // The failure prompt has either been answered or is moot now
-                // that something is actually playing.
-                dismissFailDialog()
-                // A download launch waits for exactly this: a server that really
-                // started. The chooser is offered here (and only here), so a
-                // download is never started from a link that was only alive
-                // during prepare.
-                if (openDownloadPending) {
-                    openDownloadPending = false
-                    showDownloadDialog()
-                }
-                // Audio-only streams never fire onRenderedFirstFrame, so the same
-                // "playback really did start" signal applies here.
-                SlowNetTip.onFirstFrame()
-                releaseSweepThrottled()
-                // Fallback: audio-only streams never fire onRenderedFirstFrame,
-                // so drop the title card shortly after playback is ready.
-                bufferingWatchdog.postDelayed({ hideLoadingBanner() }, 1200L)
-                watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
-                watchdogTask = null
-                // Resume from history: seek once the first frame is ready.
-                if (seekPending && startPositionMs > 0L) {
-                    seekPending = false
-                    val p = player ?: return
-                    val dur = p.duration
-                    val target = if (dur > 0L) {
-                        startPositionMs.coerceAtMost(dur - 1000L).coerceAtLeast(0L)
-                    } else startPositionMs
-                    if (target > 0L) {
-                        p.seekTo(target)
-                        runCatching { dualPlayer?.seekTo(target) }
-                    }
-                }
-                // Also offer the in-video resume prompt here (audio-only streams
-                // never fire onRenderedFirstFrame).
-                // A seek held while the timeline was not seekable lands now.
-                applyHeldSeek()
-                // A hold that is STILL pending while the video plays means the
-                // LINK is unseekable (no duration/Range from the server — the
-                // HubCloud report, where holds piled up forever): say so once
-                // per server instead of swallowing seeks silently. The hold
-                // itself stays, so a late duration still lands it.
-                if (heldSeekMs != null && holdSinceMs != 0L && seekWarnedFor != currentIndex) {
-                    val pp = player
-                    if (pp != null && pp.playbackState == Player.STATE_READY && !seekableNow(pp) &&
-                        android.os.SystemClock.elapsedRealtime() - holdSinceMs > 20_000L &&
-                        !runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)
-                    ) {
-                        seekWarnedFor = currentIndex
-                        com.hikari.app.data.Logs.log(
-                            "Player",
-                            "seek unsupported by this link — holds kept, timeline never seekable; try another server",
-                        )
-                        runCatching {
-                            Toast.makeText(
-                                this@PlayerActivity,
-                                I18n.t("This link doesn't support seeking — try another server"),
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    }
-                }
-                maybeOfferResume()
+                commonReady()
             }
         }
 
@@ -20873,7 +21881,7 @@ class PlayerActivity : ComponentActivity() {
             val urlNeedsRecovery = failedUrlNow.isNotBlank() &&
                 refreshedUrls.add(failedUrlNow)
             val failedSrcNow = sources.getOrNull(currentIndex)
-            val alreadyPlaying = renderedFirstFrame && ((player?.currentPosition ?: 0L) > 2_000L || preSeekPositionMs > 2_000L)
+            val alreadyPlaying = renderedFirstFrame && (posMs() > 2_000L || preSeekPositionMs > 2_000L)
             val recentSeek = android.os.SystemClock.elapsedRealtime() - lastSeekAtMs < 15_000L
             val seekRecoverableError = httpStatus == 403 || httpStatus == 404 || httpStatus == 410 ||
                 httpStatus == 500 || httpStatus == 502 || httpStatus == 503 ||
@@ -20942,7 +21950,7 @@ class PlayerActivity : ComponentActivity() {
                 invalidateStreamCacheForRequest()
                 // Resume at the exact position the user was on. A fresh link
                 // otherwise restarts the film from the beginning.
-                val keepOnRelink = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
+                val keepOnRelink = posMs().takeIf { it > 2_000L } ?: 0L
                 if (keepOnRelink > 0L) {
                     startPositionMs = keepOnRelink
                     seekPending = true
@@ -21002,7 +22010,7 @@ class PlayerActivity : ComponentActivity() {
                 if (loadingBanner?.visibility != View.VISIBLE &&
                     loadingSpinner?.visibility != View.VISIBLE
                 ) showLoadingCover()
-                val keepPosition = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
+                val keepPosition = posMs().takeIf { it > 2_000L } ?: 0L
                 Toast.makeText(
                     this@PlayerActivity,
                     I18n.t("Refreshing link…"),
@@ -21828,7 +22836,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         try {
-            runCatching { player?.pause() }
+            runCatching { pausePlayback() }
             val ext = url.substringBefore('?').substringAfterLast('.', "").lowercase()
             val mime = when {
                 url.contains(".m3u8", true) -> "application/x-mpegURL"
@@ -22016,7 +23024,7 @@ class PlayerActivity : ComponentActivity() {
         invalidateStreamCacheForRequest()
         // Seek-aware recovery: a fresh link continues where the old one died,
         // not at 0:00. Capture the position before the player is replaced.
-        val keepOnRecovery = player?.currentPosition?.takeIf { it > 2_000L } ?: 0L
+        val keepOnRecovery = posMs().takeIf { it > 2_000L } ?: 0L
         if (keepOnRecovery > 0L) {
             startPositionMs = keepOnRecovery
             seekPending = true
@@ -22476,7 +23484,7 @@ class PlayerActivity : ComponentActivity() {
         errorPanel?.visibility = View.VISIBLE
     }
 
-    private fun selectFirstTextTrack(player: ExoPlayer, tracks: Tracks, pickApplied: Boolean = false) {
+    private fun selectFirstTextTrack(tracks: Tracks, pickApplied: Boolean = false) {
         if (userPickedSubs) return
         // "Subtitles on by default" is off: nothing selects itself (see
         // [subsDefaultOn]). An explicit pick returns through the guard above.
@@ -22499,17 +23507,19 @@ class PlayerActivity : ComponentActivity() {
                     (f.language ?: "").contains("english", true) ||
                     (f.label ?: "").contains("english", true)
             } ?: 0
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                // Clear first: a stale override on another text group would
-                // otherwise survive next to this one and the renderer could
-                // keep showing the old language (the Auto default is
-                // English on most streams).
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setOverrideForType(
-                    TrackSelectionOverride(mediaGroup, ImmutableList.of(best))
-                )
-                .build()
+            applyTrackParams(
+                trackParams().buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    // Clear first: a stale override on another text group would
+                    // otherwise survive next to this one and the renderer could
+                    // keep showing the old language (the Auto default is
+                    // English on most streams).
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setOverrideForType(
+                        TrackSelectionOverride(mediaGroup, ImmutableList.of(best))
+                    )
+                    .build()
+            )
             return
         }
     }
@@ -22530,7 +23540,7 @@ class PlayerActivity : ComponentActivity() {
         var left = attempts
         fun tick() {
             if (isFinishing || isDestroyed) return
-            if (player == null) return
+            if (player == null && mpv == null) return
             if (applyStickyPicks(type)) return
             if (--left <= 0) return
             handler.postDelayed({ tick() }, 500L)
@@ -22546,12 +23556,12 @@ class PlayerActivity : ComponentActivity() {
      * compatibility downshift. Idempotent: safe to call on every track change.
      */
     private fun applyDefaultQuality() {
-        val p = player ?: return
+        if (!mainReady()) return
         val wanted = defaultQualityH
         if (wanted <= 0 || userPickedQuality || compatDownshift) return
         val rows = ArrayList<Pair<Tracks.Group, Int>>()
         val heights = ArrayList<Int>()
-        for (group in p.currentTracks.groups) {
+        for (group in currentTracksObj().groups) {
             if (group.type != C.TRACK_TYPE_VIDEO) continue
             val mediaGroup = group.mediaTrackGroup
             for (i in 0 until mediaGroup.length) {
@@ -22567,12 +23577,12 @@ class PlayerActivity : ComponentActivity() {
         if (at < 0) return
         val group = rows[at].first
         val ti = rows[at].second
-        val params = p.trackSelectionParameters
+        val params = trackParams()
         if (params.overrides[group.mediaTrackGroup]?.trackIndices?.contains(ti) == true) return
-        p.trackSelectionParameters = params.buildUpon()
+        applyTrackParams(params.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, ImmutableList.of(ti)))
-            .build()
+            .build())
     }
 
     /**
@@ -22584,11 +23594,10 @@ class PlayerActivity : ComponentActivity() {
      * person picked themselves, nor a cross-server audio pairing.
      */
     private fun applyDefaultAudio(allowServerSwitch: Boolean) {
-        val p = player ?: return
-        if (userPickedAudio || dualPlayer != null) return
+        if (userPickedAudio || dualActive()) return
         val wanted = listOf(defaultAudio, defaultAudio2).filter { it.isNotBlank() }.distinct()
         if (wanted.isEmpty()) return
-        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val groups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         for (code in wanted) {
             for (group in groups) {
                 val mediaGroup = group.mediaTrackGroup
@@ -22651,11 +23660,10 @@ class PlayerActivity : ComponentActivity() {
      *  switched. Never fights a pick that is already in effect, so it is safe
      *  to call on every track change. */
     private fun applyStickyPicks(type: Int): Boolean {
-        val p = player ?: return false
         val pick = if (type == C.TRACK_TYPE_TEXT) pickText else pickAudio
         if (pick == null) return false
         if (type == C.TRACK_TYPE_TEXT && textOff) return false
-        val groups = p.currentTracks.groups.filter { it.type == type }
+        val groups = currentTracksObj().groups.filter { it.type == type }
         if (groups.isEmpty()) return false
         // Strict first (name + position), then LOOSE: attaching provider
         // subtitles — or pressing Sync — rebuilds the media item and the new
@@ -22670,13 +23678,15 @@ class PlayerActivity : ComponentActivity() {
                 val mediaGroup = group.mediaTrackGroup
                 for (i in 0 until mediaGroup.length) {
                     if (!pick.matches(mediaGroup.getFormat(i), i, loose)) continue
-                    val params = p.trackSelectionParameters
+                    val params = trackParams()
                     if (params.overrides[mediaGroup]?.trackIndices?.contains(i) == true) return true
-                    p.trackSelectionParameters = params.buildUpon()
-                        .setTrackTypeDisabled(type, false)
-                        .clearOverridesOfType(type)
-                        .setOverrideForType(TrackSelectionOverride(mediaGroup, ImmutableList.of(i)))
-                        .build()
+                    applyTrackParams(
+                        params.buildUpon()
+                            .setTrackTypeDisabled(type, false)
+                            .clearOverridesOfType(type)
+                            .setOverrideForType(TrackSelectionOverride(mediaGroup, ImmutableList.of(i)))
+                            .build()
+                    )
                     return true
                 }
             }
@@ -22701,8 +23711,8 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun recordProgress() {
         val entry = historyEntry ?: return
-        val p = player ?: return
-        val pos = p.currentPosition
+        if (!mainReady()) return
+        val pos = posMs()
         // 1s is "meaningfully started": anything less never started, and
         // anything more is already a watch the shelves must know about.
         if (pos < WatchProgress.STARTED_MS) return
@@ -22711,7 +23721,7 @@ class PlayerActivity : ComponentActivity() {
         // 0 (not pos) when the duration isn't known yet — otherwise the entry
         // looks "finished" (pos == dur) to the Continue Watching filter and is
         // silently dropped from the Home shelf.
-        val dur = p.duration.takeIf { it > 0 } ?: 0L
+        val dur = durMs().takeIf { it > 0 } ?: 0L
         val h = entry.copy(positionMs = pos, durationMs = dur, watchedAt = System.currentTimeMillis())
         // Process-wide scope: the final write fired from onStop/onDestroy must
         // not be cancelled with the Activity (it used to be, silently).
@@ -23009,10 +24019,9 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun silencePlaybackForExit() {
         stopDualAudio()
-        val p = player ?: return
-        runCatching { p.volume = 0f }
-        runCatching { p.playWhenReady = false }
-        runCatching { p.pause() }
+        if (!mainReady()) return
+        runCatching { setVolume01(0f) }
+        runCatching { pausePlayback() }
     }
 
     override fun onPause() {
@@ -23115,6 +24124,14 @@ class PlayerActivity : ComponentActivity() {
             p.release()
         }
         player = null
+        playerView?.player = null
+        mpvBridge = null
+        runCatching { mpvHeadless?.release() }
+        mpvHeadless = null
+        runCatching { mpv?.destroy() }
+        mpv = null
+        mpvTracks = emptyList()
+        readyFiredMpv = false
         // Last Telegram file's local bytes go with the session (see [Td.forgetPlayedFile]).
         if (lastPlayedUrl.isNotBlank()) {
             releaseTelegramFile(lastPlayedUrl)

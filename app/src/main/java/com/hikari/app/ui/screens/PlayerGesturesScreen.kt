@@ -43,6 +43,10 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
     val pinchZoomOn by pinchZoomFlow.collectAsState(initial = false)
     val decoderModeFlow = remember { app.store.playerDecoderModeFlow() }
     val decoderMode by decoderModeFlow.collectAsState(initial = "auto")
+    val engineFlow = remember { app.store.playerEngineFlow() }
+    val engine by engineFlow.collectAsState(initial = "exo")
+    val mpvPolicyFlow = remember { app.store.mpvFailPolicyFlow() }
+    val mpvPolicy by mpvPolicyFlow.collectAsState(initial = "ask")
     // Page position held across visits (see ScrollKeeper).
     val listState = com.hikari.app.ui.components.keptListState("playerGestures")
 
@@ -152,6 +156,87 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
                             ) {
                                 Text(
                                     if (decoderMode == mode) "✓ " else "○ ",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            tr("Playback engine"),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (!LocalHideHelp.current) {
+                        Text(
+                            tr("MPV decodes more smoothly on weak devices. Protected videos always use ExoPlayer, and the player offers a fallback when MPV cannot play something."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        for (mode in listOf("exo", "mpv")) {
+                            val label = when (mode) {
+                                "mpv" -> tr("MPV (smooth decoding)")
+                                else -> tr("ExoPlayer (default)")
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        scope.launch {
+                                            runCatching { app.store.setPlayerEngine(mode) }
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (engine == mode) "✓ " else "○ ",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            tr("If MPV fails"),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (!LocalHideHelp.current) {
+                        Text(
+                            tr("What the player does when MPV cannot play a video."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        for (policy in listOf("ask", "always_exo", "mpv_first")) {
+                            val label = when (policy) {
+                                "always_exo" -> tr("Always switch to ExoPlayer")
+                                "mpv_first" -> tr("Try MPV first, then ExoPlayer")
+                                else -> tr("Ask every time")
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        scope.launch {
+                                            runCatching { app.store.setMpvFailPolicy(policy) }
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (mpvPolicy == policy) "✓ " else "○ ",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )

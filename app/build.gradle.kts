@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 24
        targetSdk = 34
-        versionCode = 602
-        versionName = "0.12.213"
+        versionCode = 603
+        versionName = "0.12.214"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -263,6 +263,12 @@ dependencies {
     implementation("androidx.media3:media3-session:1.11.1")
     implementation(libs.androidx.media3.effect)
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.18.0")
+    // MPV playback engine (libmpv + FFmpeg + libass natives for arm64-v8a and
+    // armeabi-v7a, ~20MB per ABI). Optional at runtime: the player only loads
+    // these libraries when the user picks the MPV engine, ExoPlayer stays the
+    // default. Wrapper is MIT; the bundled mpv/FFmpeg binaries are GPL, so a
+    // release APK containing them is a GPL-3.0-or-later combined work.
+    implementation("dev.jdtech.mpv:libmpv:0.4.1")
     implementation(libs.androidx.splashscreen)
     // Bundled baseline-profile reader (startup/JIT profile ships in the APK ÃÂ¢ÃÂÃÂ
     // sideloaded installs get no Play cloud profiles, so this is what makes

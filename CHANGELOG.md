@@ -1,3 +1,8 @@
+## 0.12.214
+- Optional MPV playback engine next to ExoPlayer, with the same Hikari UI on both (gear menu -> Player engine: Exo/MPV, plus an MPV-failure policy row). MPV renders into the normal player surface through a bridge, so subtitles, audio/subtitle pickers, speed, video enhance, PiP and the no-picture ladder keep working untouched; live grade/equalizer swaps apply without a rebuild.
+- MPV cannot do DRM (no MediaDrm path), so protected streams always stay on ExoPlayer, and if MPV fails the player asks: Exo just this time, always Exo, or MPV first then Exo.
+- Still includes 0.12.213.
+
 ## 0.12.213
 - Provider list shows ALL installed extensions again: the 64-warmer cap is removed (it was leaking into the `providers` list every screen and count label reads). Warming still runs in the background behind the heap/interactive/playback gates, so startup stays fast and rows fill in; taps and searches demand-load whatever isn't warm yet.
 - Still includes 0.12.212: single auto-advance epoch, video-track + dead-status guards, watchdog disarm on error, iframe blacklist guard.
