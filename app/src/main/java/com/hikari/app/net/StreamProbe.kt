@@ -366,7 +366,7 @@ object StreamProbe {
                 // let it run headless once).
                 if (resolved == null && com.hikari.app.cs3.UniversalExtractor.isPage(url)) {
                     val srcs = runCatching {
-                        withTimeoutOrNull(25_000L) {
+                        withTimeoutOrNull(10_000L) {
                             com.hikari.app.cs3.UniversalExtractor.resolve(url, headers["Referer"])
                         }
                     }.getOrNull()

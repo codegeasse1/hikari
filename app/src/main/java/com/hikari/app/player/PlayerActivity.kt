@@ -4089,7 +4089,7 @@ class PlayerActivity : ComponentActivity() {
                         // title that was dozens of concurrent probes during
                         // playback, which is a large part of the HUD lag.
                         runCatching {
-                            StreamProbe.warm(fresh.take(4).map { it.toStreamSource() })
+                            StreamProbe.warm(fresh.take(8).map { it.toStreamSource() })
                         }
                     }
                     // A stalled server (see [awaitReplacementForStalledServer])

@@ -70,7 +70,7 @@ class ProviderManager(private val store: AppStore, private val context: Context)
     // No cap: every installed extension is warmed at startup so every provider
     // shows and every provider can be searched. (The earlier 220 cap is why
     // only 3 of 206 Hikari extensions appeared.)
-    private val MAX_WARMED = Int.MAX_VALUE
+    private val MAX_WARMED = 64
 
     /** Installed configs, without instantiating their providers. */
     fun configs(): List<ProviderConfig> = lastConfigs

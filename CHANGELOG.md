@@ -1,3 +1,8 @@
+## 0.12.211
+- Fix OOM process death behind the browser kick-out: provider warmer capped to 64 (was: all 791 at startup), slow page-resolve fallback 25s->10s.
+- Instant tap: first 8 servers pre-resolved at list time so taps hit cache.
+- Search cancel on page close verified untouched (abandon -> cancelAllSweeps + cancelAllSearches).
+
 ## 0.12.210
 - CF-blocked hosts deprioritized in server order + pre-warmed in background; manual blacklist never eats media/images/same-site; element-block single-tap; renderer restart cap 4.
 - Stall replacement gated too: a stalled server now prefers a same-provider replacement and always asks before jumping providers (Castle silently sliding onto Nebula closed).
