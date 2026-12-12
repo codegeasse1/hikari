@@ -262,7 +262,17 @@ dependencies {
     // HIKari music: lock-screen / notification controls for the music player (same version as the rest of media3).
     implementation("androidx.media3:media3-session:1.11.1")
     implementation(libs.androidx.media3.effect)
-    implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.18.0")
+    // Exo software-decode fallback (media3 FFmpeg extension). Vendored WITHOUT
+    // its libavcodec/libavutil/libswresample/libswscale (see
+    // app/libs/nextlib-media3ext-noffmpeg-*.aar): the stock artifact bundles
+    // FFmpeg 8 (LIBAVCODEC_63) while libmpv below bundles FFmpeg 7.1, and the
+    // same SONAMEs from both fail the native-lib merge. mpv's full FFmpeg
+    // build must win (mpv links far more of it), so the nextlib copy is the
+    // one stripped; its media3ext glue + libass stay intact.
+    // Recipe to rebuild: download nextlib-media3ext-1.11.1-0.18.0.aar from
+    // Maven Central, delete jni/<abi>/{libavcodec,libavutil,libswresample,
+    // libswscale}.so, rezip.
+    implementation(files("libs/nextlib-media3ext-noffmpeg-1.11.1-0.18.0.aar"))
     // MPV playback engine (libmpv + FFmpeg + libass natives for arm64-v8a and
     // armeabi-v7a, ~20MB per ABI). Optional at runtime: the player only loads
     // these libraries when the user picks the MPV engine, ExoPlayer stays the
