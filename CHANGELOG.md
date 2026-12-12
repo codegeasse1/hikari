@@ -1,3 +1,11 @@
+## 0.12.208
+- A14 all-in-one: same-video fallback guard, ServerMemory ordering, EpisodeMatcher, TitleMatch gate, StreamCache TTL+stale-while-revalidate, HubCloud/gpdl extractor signals, server pager (10+more), search fan-out caps.
+
+## 0.12.207
+- Same-video fallback foundations: ServerMemory (played-first/failed-last buckets), EpisodeMatcher (season+episode, never list position), TitleMatch (year/type gate, single-word titles need year/TMDB).
+- Fresh-on-tap foundations: StreamCache list TTL 10min + getFresh/getStale/isStale/pruneStale — lists may show cached, play URLs must re-resolve.
+- HubCloud note: pixel/gpdl already reach the walker via ?id= match; 0-candidate failures are extractor coverage, not routing — needs provider-side resolver work + device log capture.
+
 ## 0.12.206
 - Instant start: confident file links (media extensions, download/API/signed URLs) play with no probe wait; mined file URLs are pinned so they never re-enter the page walk.
 - Server refresh loop fixed: each file id refreshes once per session, and page/embed resolves are bounded (8s) so a tap never hangs.

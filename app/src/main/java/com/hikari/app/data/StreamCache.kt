@@ -11,6 +11,12 @@ object StreamCache {
      *  of pages should not hold every server list it ever saw in memory. */
     private const val MAX_ENTRIES = 40
 
+    /** Display-list TTL: a server LIST may be shown from cache for this long
+     *  (titles don't die fast). Play URLs are NEVER trusted by age — the
+     *  player always re-resolves on tap (fresh-on-tap), because signed URLs
+     *  (Vidlink 428, pixeldrain 404) expire. See [getFresh]. */
+    const val LIST_TTL_MS = 10 * 60 * 1000L
+
     private val entries = ConcurrentHashMap<String, Entry>()
 
     private data class Pending(
@@ -27,6 +33,29 @@ object StreamCache {
     private val inflight = ConcurrentHashMap<String, Pending>()
 
     fun get(key: String): Entry? = entries[key]
+
+    /** Cached list only if younger than [maxAgeMs] (default [LIST_TTL_MS]).
+     *  Stale-but-present lists are returned by [getStale] for instant display
+     *  while a fresh lookup runs behind (stale-while-revalidate). */
+    fun getFresh(key: String, maxAgeMs: Long = LIST_TTL_MS): Entry? {
+        val e = entries[key] ?: return null
+        if (System.currentTimeMillis() - e.at > maxAgeMs) return null
+        return e
+    }
+
+    /** Any cached list regardless of age (instant first paint only). */
+    fun getStale(key: String): Entry? = entries[key]
+
+    fun isStale(key: String, maxAgeMs: Long = LIST_TTL_MS): Boolean {
+        val e = entries[key] ?: return true
+        return System.currentTimeMillis() - e.at > maxAgeMs
+    }
+
+    /** Drop entries older than [maxAgeMs] (call on memory pressure / resume). */
+    fun pruneStale(maxAgeMs: Long = LIST_TTL_MS) {
+        val now = System.currentTimeMillis()
+        entries.entries.removeIf { now - it.value.at > maxAgeMs }
+    }
 
     fun put(key: String, list: List<StreamSource>) {
         if (list.isEmpty()) return

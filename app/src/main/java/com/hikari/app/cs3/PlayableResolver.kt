@@ -251,6 +251,7 @@ object PlayableResolver {
         "playhq", "megaplay", "megacloud", "rapid-cloud", "vidplay", "vidtube", "vidwish",
         "mikora", "watching.onl", "shiora", "filemoon", "mixdrop", "streamtape", "vtube",
         "voe", "upcloud", "streamwish", "mp4upload", "ok.ru", "dailymotion", "yourupload",
+        "hubcloud", "gpdl", "hubcdn", "gdlink", "hubdrive", "pixel", "pixelserver",
     )
 
     private fun looksEmbedish(url: String): Boolean {
@@ -311,7 +312,15 @@ object PlayableResolver {
         val deadline = System.currentTimeMillis() + BUDGET_MS
         val out = ArrayList<StreamSource>(sources.size)
         var tried = 0
-        for (s in sources) {
+        // played-first / failed-last so Play starts on a known-good server (A14-A2).
+        val apiId = sources.firstOrNull()?.providerId ?: sources.firstOrNull()?.providerName ?: ""
+        val ordered = runCatching {
+            sources.sortedWith(compareBy(
+                { com.hikari.app.data.ServerMemory.bucket(apiId, it.name, it.url) < 0 },
+                { -com.hikari.app.data.ServerMemory.bucket(apiId, it.name, it.url) },
+            ))
+        }.getOrDefault(sources)
+        for (s in ordered) {
             if (!isLinkRow(s)) {
                 Logs.log("PlayableResolver", "Skipping non-link row: ${s.name.take(30)}")
                 out += s
