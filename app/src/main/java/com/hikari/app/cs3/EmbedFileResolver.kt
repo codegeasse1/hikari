@@ -264,7 +264,7 @@ object EmbedFileResolver {
             Regex("""data-(?:href|link|url)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                 .findAll(first).forEach { m -> considerMine(m.groupValues[1]) }
             // A token POST form that reveals the mirror list on submit.
-            val formRx = Regex("""<form([^>]*)>(.*?)</form>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCH_ALL))
+            val formRx = Regex("""<form([^>]*)>(.*?)</form>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             val inRx1 = Regex("""<input[^>]*name\s*=\s*["']([^"']+)["'][^>]*value\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
             val inRx2 = Regex("""<input[^>]*value\s*=\s*["']([^"']*)["'][^>]*name\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             for (fm in formRx.findAll(first).take(2)) {
