@@ -64,13 +64,13 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      *  filter applied). The instantiated [providers] list fills in behind it. */
     fun configCount(): Int = lastConfigs.size
 
-    /** Startup warm ceiling. Instantiating all 791 at boot was the 25-second
-     *  startup and the 413/512 MB spike. The rest load on demand (byId) or
-     *  just before a search pass (ensureLoaded) — never all at boot. */
-    // No cap: every installed extension is warmed at startup so every provider
-    // shows and every provider can be searched. (The earlier 220 cap is why
-    // only 3 of 206 Hikari extensions appeared.)
-    private val MAX_WARMED = 64
+    /** No warm cap: the list screens and every count label read the warmed
+     *  [providers] list, so capping it is what hid installed extensions
+     *  (the 64-cap in 0.12.211 showed only 64 of ~791). Warming runs in the
+     *  background and still yields to everything interactive (heap,
+     *  interactive-window and playback gates in [launchWarmer]), so startup
+     *  stays fast and the list fills in behind it; taps and searches
+     *  demand-load ([byId]) whatever is not warm yet. */
 
     /** Installed configs, without instantiating their providers. */
     fun configs(): List<ProviderConfig> = lastConfigs
@@ -257,14 +257,13 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                 }
                 batch.clear()
             }
-            val warmList = configs.take(MAX_WARMED)
-            if (warmList.size < configs.size) {
+            if (configs.size > _providers.value.size) {
                 com.hikari.app.data.Logs.log(
                     "Providers",
-                    "warmer limited to ${warmList.size} of ${configs.size} — rest on demand",
+                    "warmer filling ${_providers.value.size} of ${configs.size} in background — rest on demand",
                 )
             }
-            for (config in warmList) {
+            for (config in configs) {
                 if (!isActive) {
                     flush()
                     return@launch

@@ -2373,8 +2373,8 @@ class ContentRepository(private val manager: ProviderManager) {
         originOnly: Boolean = false,
     ): List<StreamSource> =
         withContext(Dispatchers.IO) {
-            // Load only the providers this pass will ask. Startup warmed only
-            // MAX_WARMED; without this, a search scope (e.g. the 102 Nuvio
+            // Load only the providers this pass will ask. Startup warms in the
+            // background; without this, a search scope (e.g. the 102 Nuvio
             // engines) would silently miss the ones not warmed yet.
             // The origin must be loaded before the target list is read.
             val origin = manager.byId(item.providerId)

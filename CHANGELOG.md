@@ -1,3 +1,7 @@
+## 0.12.213
+- Provider list shows ALL installed extensions again: the 64-warmer cap is removed (it was leaking into the `providers` list every screen and count label reads). Warming still runs in the background behind the heap/interactive/playback gates, so startup stays fast and rows fill in; taps and searches demand-load whatever isn't warm yet.
+- Still includes 0.12.212: single auto-advance epoch, video-track + dead-status guards, watchdog disarm on error, iframe blacklist guard.
+
 ## 0.12.212
 - Single auto-advance token: every tap starts a new epoch; stale watchdogs/walks/probes/replacement-waits from the previous server can no longer fire (the VidOut abandon), and tapping during a stall switches instantly.
 - A server with a video track is never walked/skipped (only errors move on); a server that already died 403/404/410/428 is never header-walked.
