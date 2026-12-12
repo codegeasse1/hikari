@@ -1,3 +1,9 @@
+## 0.12.212
+- Single auto-advance token: every tap starts a new epoch; stale watchdogs/walks/probes/replacement-waits from the previous server can no longer fire (the VidOut abandon), and tapping during a stall switches instantly.
+- A server with a video track is never walked/skipped (only errors move on); a server that already died 403/404/410/428 is never header-walked.
+- Stall watchdog disarmed on playback error; terminal status recorded per attempt.
+- Iframe probes: manual blacklist no longer eats media/images/same-site.
+
 ## 0.12.211
 - Fix OOM process death behind the browser kick-out: provider warmer capped to 64 (was: all 791 at startup), slow page-resolve fallback 25s->10s.
 - Instant tap: first 8 servers pre-resolved at list time so taps hit cache.

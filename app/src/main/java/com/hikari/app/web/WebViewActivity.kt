@@ -2525,9 +2525,13 @@ class WebViewActivity : ComponentActivity() {
                 if (scheme != "http" && scheme != "https") return null
                 val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
                 if (host.isEmpty() || isCloudflareInfra(u)) return null
-                if (isManuallyBlacklisted(host)) return emptyBlockResponse()
                 val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
                     AdBlocker.isMediaLike(request)
+                // Manual blacklist never eats media/images/same-site (thumbnail-kill guard, same as the main intercept).
+                if (isManuallyBlacklisted(host) && !isMedia &&
+                    AdBlocker.requestType(request).let { it != "image" && it != "font" && it != "stylesheet" && it != "media" } &&
+                    (iframeHost == null || !isSameSite(host, iframeHost))
+                ) return emptyBlockResponse()
                 val engine = adEngine
                 if (engine != null && engine.enabled && !isSiteWhitelistedNow(iframeHost)) {
                     val dec = engine.evaluate(

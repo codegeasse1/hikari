@@ -1440,6 +1440,17 @@ class PlayerActivity : ComponentActivity() {
     private val bufferingWatchdog = Handler(Looper.getMainLooper())
     private var watchdogTask: Runnable? = null
 
+    /** Single token every auto-advance must carry: incremented on each tap/attempt (see playSource), so no timer, walk, probe or replacement wait from server N can ever fire during server N+1. */
+    @Volatile private var playEpoch = 0L
+    /** URL that already delivered a video track this attempt: alive, never walk/skip it — only errors move on. */
+    @Volatile private var videoTrackKey: String? = null
+    /** Terminal HTTP status this attempt already died with (403/404/410/428): a stall walk cannot repair it. */
+    @Volatile private var attemptDeadStatus: Int? = null
+
+    /** True when the current server already delivered a video track. */
+    private fun currentHasVideoTrack(): Boolean =
+        videoTrackKey != null && videoTrackKey == sources.getOrNull(currentIndex)?.url
+
     /** True once the current source has drawn its first video frame. */
     private var renderedFirstFrame = false
 
@@ -15644,6 +15655,16 @@ class PlayerActivity : ComponentActivity() {
         // ask before the player moves on (see [failoverFromCurrent]). The
         // chooser's row tap re-sets it after calling this.
         pickedByUser = false
+        // New attempt: expire every pending auto-advance from the previous
+        // server (watchdogs, walks, probes, replacement waits carry the old
+        // epoch and must not fire here), drop its track/dead verdicts, and
+        // disarm a stale replacement wait outright.
+        playEpoch++
+        videoTrackKey = null
+        attemptDeadStatus = null
+        awaitingReplacement = false
+        watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        watchdogTask = null
         // From here on the chooser may show this row as the current one.
         playbackCommitted = true
         val src = sources[index]
@@ -16314,6 +16335,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         val src = sources[index]
+        val gen = playEpoch
         val cached = StreamProbe.cached(src.url)
         com.hikari.app.data.Logs.log(
             "Player",
@@ -16399,7 +16421,7 @@ class PlayerActivity : ComponentActivity() {
             )
             probeDialog?.let { runCatching { it.dismiss() } }
             probeDialog = null
-            if (currentIndex != index) return@launch
+            if (currentIndex != index || gen != playEpoch) return@launch
             val probeRefused = resolved == null &&
                 (StreamProbe.knownBad(src.url) ||
                     StreamProbe.knownChallenge(src.url) ||
@@ -16456,7 +16478,7 @@ class PlayerActivity : ComponentActivity() {
                 "Player",
                 "probe late \"${src.name}\" resolved=true mime=${late.mime ?: "-"}",
             )
-            if (currentIndex != index || renderedFirstFrame) return@launch
+            if (currentIndex != index || gen != playEpoch || renderedFirstFrame) return@launch
             applyProbe(index, sources.getOrNull(index) ?: return@launch, late)
             playDirectInner(index)
         }
@@ -18831,8 +18853,11 @@ class PlayerActivity : ComponentActivity() {
             // "the server had the video but it skipped".
             else -> 18_000L
         }
+        val gen = playEpoch
+        val idx = currentIndex
         val task = Runnable {
             watchdogTask = null
+            if (gen != playEpoch || idx != currentIndex) return@Runnable
             val p = player ?: return@Runnable
             if (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE) {
                 if (p.currentPosition > 0) return@Runnable
@@ -19031,7 +19056,7 @@ class PlayerActivity : ComponentActivity() {
         val stallSrc = sources.getOrNull(currentIndex)
         val cs3Stall = stallSrc?.providerId?.startsWith("cs3|") == true
         if (!torrent && !cs3Stall && !isLiveSource(stallSrc) && stallSrc?.local != true &&
-            !renderedFirstFrame && stallHeaderWalks < 2 && headerVariant < HEADER_VARIANT_MAX
+            !renderedFirstFrame && !currentHasVideoTrack() && attemptDeadStatus == null && stallHeaderWalks < 2 && headerVariant < HEADER_VARIANT_MAX
         ) {
             val nextVariant = if (headerVariant < 3) 3 else headerVariant + 1
             if (nextVariant in 3..HEADER_VARIANT_MAX) {
@@ -19050,7 +19075,7 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
         }
-        if (!torrent && !renderedFirstFrame && liveSessionId != null &&
+        if (!torrent && !renderedFirstFrame && !currentHasVideoTrack() && liveSessionId != null &&
             !liveSearchDone && silentSkips < maxSilentSkips
         ) {
             val next = nextUntriedIndex()
@@ -19269,11 +19294,12 @@ class PlayerActivity : ComponentActivity() {
         // providers hand out different (live) links on a second ask, so this is a
         // second source of replacements besides the search that is still running.
         liveSessionId?.let { StreamsLive.requestRefresh(it) }
+        val gen = playEpoch
         lifecycleScope.launch {
             val deadline = System.currentTimeMillis() + stalledReplacementWaitMs
             while (System.currentTimeMillis() < deadline) {
                 delay(400)
-                if (!awaitingReplacement) return@launch
+                if (!awaitingReplacement || gen != playEpoch) return@launch
                 val idx = replacementIndexOf(stalled)
                 if (idx >= 0) {
                     playReplacement(idx)
@@ -19281,7 +19307,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (liveSearchDone && sources.size == awaitingReplacementAtSize) break
             }
-            if (!awaitingReplacement) return@launch
+            if (!awaitingReplacement || gen != playEpoch) return@launch
             awaitingReplacement = false
             hideLoadingBanner(immediate = true)
             showError(
@@ -20209,6 +20235,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (fmts.isEmpty()) continue
             lastFormatLogUrl = url
+            videoTrackKey = url
             val codecs = fmts.mapNotNull { it.codecs ?: it.sampleMimeType }.distinct()
             val w = fmts.maxOfOrNull { it.width } ?: 0
             val h = fmts.maxOfOrNull { it.height } ?: 0
@@ -20571,6 +20598,10 @@ class PlayerActivity : ComponentActivity() {
                     details.replace("\n", " | ").take(600) +
                     " hdrVar=$headerVariant uaVar=$uaVariant tried=${triedUrls.size}",
             )
+            // The attempt errored: its stall watchdog must not fire later and
+            // walk/skip whatever server is current then. Retries re-arm it.
+            watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+            watchdogTask = null
             // A malformed manifest off an extension's own local server gets a
             // bounded diagnostic refetch: "not #EXTM3U" cannot tell a dead
             // link from a struggling server, so one plain GET (loopback
@@ -20650,6 +20681,7 @@ class PlayerActivity : ComponentActivity() {
             // the host instead of burning retries on the same stale URL.
             val noLadderStatus = httpStatus == 403 || httpStatus == 404 ||
                 httpStatus == 410 || httpStatus == 428
+            if (noLadderStatus) attemptDeadStatus = httpStatus
             if (terminalHostFailure) {
                 val h = mirrorHostOf(sources.getOrNull(currentIndex)?.url.orEmpty())
                 if (h.isNotBlank()) deadHosts.add(h)
