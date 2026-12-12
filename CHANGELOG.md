@@ -1,3 +1,7 @@
+## 0.12.209
+- HubCloud gpdl: extractor now mines packed JS/data-* attrs/POST forms + pixel.* file host (was 0 candidates); UniversalExtractor page-check regression reverted.
+- Failover: silent auto-advance stays within the same provider; a provider switch always asks (stops wrong-video autoplay like Kisskh after Vidlink). Same-provider probe-verified preferred.
+- ServerMemory now actually learns: failed() on abandoned servers, played() on first frame (ordering was reading empty scores).
 ## 0.12.208
 - A14 all-in-one: same-video fallback guard, ServerMemory ordering, EpisodeMatcher, TitleMatch gate, StreamCache TTL+stale-while-revalidate, HubCloud/gpdl extractor signals, server pager (10+more), search fan-out caps.
 

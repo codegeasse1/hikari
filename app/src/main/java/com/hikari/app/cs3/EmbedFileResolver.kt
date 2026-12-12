@@ -217,6 +217,21 @@ object EmbedFileResolver {
         }
 
         val candidates = LinkedHashSet<String>()
+        fun considerMine(raw: String) {
+            var u = raw.trim().replace("\\/", "/")
+            if (u.startsWith("//")) u = "https:$u"
+            if (u.startsWith("/")) u = base.trimEnd('/') + u
+            if (!u.startsWith("http", true)) return
+            val l = u.lowercase(Locale.ROOT)
+            val fileHost = l.contains("pixeldrain") || l.contains("fsl") ||
+                l.contains("cloudflarestorage") || l.contains("hubcdn") ||
+                l.contains("googleusercontent") || l.contains("pixel") ||
+                l.contains("r2.dev") || l.contains("amazonaws") ||
+                l.contains("googlevideo") || l.contains("hubdrive") ||
+                l.contains("mxcontent")
+            if (!fileHost && VIDEO_EXT.none { l.substringBefore('?').endsWith(it) }) return
+            candidates += u
+        }
         fun scan(text: String) {
             Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE).findAll(text).forEach { m ->
                 var u = m.groupValues[1].trim().replace("\\/", "/")
@@ -226,12 +241,57 @@ object EmbedFileResolver {
                 val l = u.lowercase(Locale.ROOT)
                 val interesting = l.contains("pixeldrain") || l.contains("fsl") ||
                     l.contains("cloudflarestorage") || l.contains("hubcdn") ||
-                    l.contains("googleusercontent") || VIDEO_EXT.any { l.substringBefore('?').endsWith(it) }
+                    l.contains("googleusercontent") || l.contains("pixel") ||
+                    l.contains("r2.dev") || l.contains("amazonaws") ||
+                    l.contains("googlevideo") || l.contains("hubdrive") ||
+                    VIDEO_EXT.any { l.substringBefore('?').endsWith(it) }
                 if (interesting) candidates += u
             }
         }
 
         scan(first)
+        if (candidates.isEmpty()) {
+            // Newer gpdl templates carry neither id="download" nor var url:
+            // the file host (pixel.*) hides in packed JS or data-* attrs.
+            val unpacked = runCatching {
+                PrismMediaExtractor.normalizeEscapedText(PrismMediaExtractor.unpackAllPacked(first))
+            }.getOrDefault(first)
+            if (!unpacked.isBlank()) {
+                for (u in UniversalExtractor.mine(unpacked, url)) considerMine(u)
+                Regex("""data-(?:href|link|url|src)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .findAll(unpacked).forEach { m -> considerMine(m.groupValues[1]) }
+            }
+            Regex("""data-(?:href|link|url)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .findAll(first).forEach { m -> considerMine(m.groupValues[1]) }
+            // A token POST form that reveals the mirror list on submit.
+            val formRx = Regex("""<form([^>]*)>(.*?)</form>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCH_ALL))
+            val inRx1 = Regex("""<input[^>]*name\s*=\s*["']([^"']+)["'][^>]*value\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+            val inRx2 = Regex("""<input[^>]*value\s*=\s*["']([^"']*)["'][^>]*name\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            for (fm in formRx.findAll(first).take(2)) {
+                if (candidates.isNotEmpty()) break
+                var action = Regex("""action\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(fm.groupValues[1])?.groupValues?.get(1).orEmpty()
+                if (action.startsWith("//")) action = "https:$action"
+                if (action.startsWith("/")) action = base.trimEnd('/') + action
+                if (action.isBlank()) action = url
+                if (!action.startsWith("http", true)) continue
+                val params = LinkedHashMap<String, String>()
+                inRx1.findAll(fm.groupValues[2]).forEach { params[it.groupValues[1]] = it.groupValues[2] }
+                inRx2.findAll(fm.groupValues[2]).forEach { params[it.groupValues[2]] = it.groupValues[1] }
+                if (params.isEmpty()) continue
+                val formBody = params.entries.joinToString("&") { (k, v) ->
+                    java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
+                }
+                val posted = runCatching {
+                    Http.post(action, formBody, pageHeaders, "application/x-www-form-urlencoded").use { r ->
+                        if (r.isSuccessful) r.body?.string() else null
+                    }
+                }.getOrNull()
+                if (posted.isNullOrBlank()) continue
+                for (u in UniversalExtractor.mine(posted, action)) considerMine(u)
+                scan(posted)
+            }
+        }
         for (p in pages.take(2)) {
             val body = runCatching { Http.getStringQuiet(p, pageHeaders) }.getOrNull() ?: continue
             scan(body)

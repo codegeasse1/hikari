@@ -51,7 +51,7 @@ object UniversalExtractor {
      *  (signed downloads, API downloads, presigned object URLs). */
     private val FILE_HOSTS = listOf(
         "pixeldrain", "cloudflarestorage", "r2.dev", "amazonaws",
-        "googleusercontent", "fsl", "hubcdn", "mxcontent", "hubcloud", "gpdl", "gdlink", "hubdrive",
+        "googleusercontent", "fsl", "hubcdn", "mxcontent",
     )
 
     /** Path signals that a URL is a player/embed page worth mining. */

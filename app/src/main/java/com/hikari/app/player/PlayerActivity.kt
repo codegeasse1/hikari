@@ -16210,6 +16210,14 @@ class PlayerActivity : ComponentActivity() {
                 if (next >= 0) {
                     triedUrls.add(src.url)
                     noSubsRetry = false
+                    if (isCrossProvider(index, next) && !optedAlwaysAuto()) {
+                        val nxt = sources.getOrNull(next)
+                        promptServerFailed(
+                            next,
+                            "\"" + src.name + "\" link is dead. Next server is a different provider (" + (nxt?.name ?: "?") + " from " + (nxt?.providerId ?: "?") + ") — check it before playing.",
+                        )
+                        return
+                    }
                     playSource(next)
                     return
                 }
@@ -16404,9 +16412,24 @@ class PlayerActivity : ComponentActivity() {
                 // "it keeps loading server and then fails" was. Walk on now,
                 // while other servers are still waiting to be tried.
                 triedUrls.add(src.url)
+                runCatching { com.hikari.app.data.ServerMemory.failed(src.providerId, src.name, src.url) }
                 val next = nextUntriedIndex()
                 if (next >= 0) {
                     noSubsRetry = false
+                    // Never silently jump providers here either (dead HubCloud
+                    // sliding onto another provider's row unasked).
+                    if (isCrossProvider(index, next) && !optedAlwaysAuto()) {
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "probe refused \"" + src.name + "\" — next is a different provider, asking instead of auto-advancing",
+                        )
+                        val nxt = sources.getOrNull(next)
+                        promptServerFailed(
+                            next,
+                            "\"" + src.name + "\" link is dead. Next server is a different provider (" + (nxt?.name ?: "?") + " from " + (nxt?.providerId ?: "?") + ") — check it before playing.",
+                        )
+                        return@launch
+                    }
                     playSource(next)
                     return@launch
                 }
@@ -20337,6 +20360,9 @@ class PlayerActivity : ComponentActivity() {
             // variant that got us here, so the next replay of this video jumps
             // straight onto it (no re-probe, no header trial-and-error).
             sources.getOrNull(currentIndex)?.let { rememberPlayedSource(currentIndex, it) }
+            sources.getOrNull(currentIndex)?.let {
+                runCatching { com.hikari.app.data.ServerMemory.played(it.providerId, it.name, it.url) }
+            }
             com.hikari.app.data.Logs.log(
                 "Player",
                 "playing ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
@@ -20948,6 +20974,25 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** providerId of [sources] row [i]; blank ids (WebView rows) never gate failover. */
+    private fun provOf(i: Int): String = sources.getOrNull(i)?.providerId.orEmpty()
+
+    /**
+     * Silent failover may never jump providers: a different provider's "same
+     * title" row is how a wrong video autoplays (dead HubCloud -> dead
+     * Vidlink -> wrong Kisskh). Same-provider mirrors share one search
+     * context and stay silent; a provider switch always asks first.
+     */
+    private fun isCrossProvider(from: Int, to: Int): Boolean {
+        val a = provOf(from)
+        val b = provOf(to)
+        if (a.isBlank() || b.isBlank()) return false
+        return !a.equals(b, ignoreCase = true)
+    }
+
+    /** True when the user explicitly enabled always-auto failover (prompt option 2). */
+    private fun optedAlwaysAuto(): Boolean = failoverAskPrefLoaded && !failoverAskOnFailure
+
     /**
      * The next server to walk to after the current one failed: the first server
      * not yet tried and not on a host that has already failed terminally this
@@ -20973,6 +21018,18 @@ class PlayerActivity : ComponentActivity() {
         // happens. Without this the failover walked the list in arrival order,
         // one full probe + prepare + error cycle at a time, which is what "60
         // servers found and it never plays" was.
+        val curProv = provOf(currentIndex)
+        if (curProv.isNotBlank()) {
+            for (i in sources.indices) {
+                if (!untried(i)) continue
+                val s = sources[i]
+                if (!s.providerId.equals(curProv, ignoreCase = true)) continue
+                if (StreamProbe.isArchive(s.url) || StreamProbe.knownChallenge(s.url)) continue
+                val h = mirrorHostOf(s.url)
+                if (h.isNotBlank() && h in deadHosts) continue
+                if (s.probeVerified()) return i
+            }
+        }
         for (i in sources.indices) {
             if (!untried(i)) continue
             val s = sources[i]
@@ -21009,12 +21066,30 @@ class PlayerActivity : ComponentActivity() {
         // different link there hides a whole-server-list problem, so the user
         // gets the choice (try the next one now, pick another from the list so
         // far, or stop asking). See [promptServerFailed].
+        // This server is abandoned: remember it so ordering prefers the rest.
+        runCatching {
+            val cur = sources.getOrNull(currentIndex)
+            if (cur != null) com.hikari.app.data.ServerMemory.failed(cur.providerId, cur.name, cur.url)
+        }
         val nextIndex = nextUntriedIndex()
         if (nextIndex >= 0) {
-            if (pickedByUser) {
+            // A provider switch always asks (unless the user enabled
+            // always-auto): silent cross-provider failover is the wrong-video
+            // vector. Same-provider mirrors stay silent.
+            val cross = isCrossProvider(currentIndex, nextIndex)
+            if (cross) {
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "failover crosses provider " + provOf(currentIndex) + " -> " + provOf(nextIndex) + " — asking instead of auto-advancing",
+                )
+            }
+            if (pickedByUser || cross) {
+                val askDetails = if (cross && !optedAlwaysAuto()) {
+                    details + "\nNext server is a different provider (" + (sources.getOrNull(nextIndex)?.name ?: "?") + ") — check it before playing."
+                } else details
                 lifecycleScope.launch {
                     // The pref read is a DataStore hit on first use only.
-                    if (shouldAskOnFailure()) promptServerFailed(nextIndex, details)
+                    if (shouldAskOnFailure() || (cross && !optedAlwaysAuto())) promptServerFailed(nextIndex, askDetails)
                     else advanceToServer(nextIndex)
                 }
             } else {
