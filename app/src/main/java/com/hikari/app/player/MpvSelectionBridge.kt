@@ -30,7 +30,7 @@ object MpvSelectionBridge {
             for (g in tracks.groups) {
                 if (g.type != C.TRACK_TYPE_VIDEO) continue
                 val ov = params.overrides[g.mediaTrackGroup] ?: continue
-                if (!ov.trackIndices.isEmpty) {
+                if (!ov.trackIndices.isEmpty()) {
                     val idx = ov.trackIndices.get(0)
                     if (idx in 0 until g.length) {
                         vid = g.getTrackFormat(idx).id?.toIntOrNull()
@@ -43,7 +43,7 @@ object MpvSelectionBridge {
             for (g in tracks.groups) {
                 if (g.type != C.TRACK_TYPE_AUDIO) continue
                 val ov = params.overrides[g.mediaTrackGroup] ?: continue
-                if (!ov.trackIndices.isEmpty) {
+                if (!ov.trackIndices.isEmpty()) {
                     val idx = ov.trackIndices.get(0)
                     if (idx in 0 until g.length) {
                         aid = g.getTrackFormat(idx).id?.toIntOrNull()
@@ -60,7 +60,7 @@ object MpvSelectionBridge {
                 outer@ for (g in tracks.groups) {
                     if (g.type != C.TRACK_TYPE_TEXT) continue
                     val ov = params.overrides[g.mediaTrackGroup]
-                    if (ov != null && !ov.trackIndices.isEmpty) {
+                    if (ov != null && !ov.trackIndices.isEmpty()) {
                         val idx = ov.trackIndices.get(0)
                         if (idx in 0 until g.length) {
                             sid = g.getTrackFormat(idx).id?.toIntOrNull()

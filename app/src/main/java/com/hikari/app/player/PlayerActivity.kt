@@ -5261,17 +5261,17 @@ class PlayerActivity : ComponentActivity() {
         val p: Player? = if (useMpv()) mpvBridge else player
         p ?: return I18n.t("Nothing is playing.")
         val lines = ArrayList<String>(12)
-        val video = if (useMpv()) trackFormatOf(C.TRACK_TYPE_VIDEO) else p.videoFormat
+        val video = if (useMpv()) trackFormatOf(C.TRACK_TYPE_VIDEO) else (p as? ExoPlayer)?.videoFormat
         lines += I18n.t("VIDEO") + "   " + (video?.let { videoSummary(it) }
             ?: I18n.t("no video track"))
-        val audio = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else p.audioFormat
+        val audio = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else (p as? ExoPlayer)?.audioFormat
         lines += I18n.t("AUDIO") + "   " + (audio?.let { audioSummary(it) }
             ?: I18n.t("no audio track"))
         val size = p.videoSize
         if (size.width > 0 && size.height > 0) {
             lines += I18n.t("FRAME") + "   ${size.width}\u00D7${size.height}"
         }
-        val counters = runCatching { p.videoDecoderCounters }.getOrNull()
+        val counters = runCatching { (p as? ExoPlayer)?.videoDecoderCounters }.getOrNull()
         if (counters != null && counters.renderedOutputBufferCount > 0) {
             lines += I18n.t("DECODED") + "   " +
                 counters.renderedOutputBufferCount + " " + I18n.t("frames") + " · " +
@@ -18486,7 +18486,7 @@ class PlayerActivity : ComponentActivity() {
             runCatching {
                 // On mpv the bridge has no loaded media behind audioFormat,
                 // so read the synthetic track list instead.
-                val af = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else p?.audioFormat
+                val af = if (useMpv()) trackFormatOf(C.TRACK_TYPE_AUDIO) else (p as? ExoPlayer)?.audioFormat
                 if (af != null) {
                     val lang = languageOf(af.language)
                     if (lang != null || !af.sampleMimeType.isNullOrBlank() || af.channelCount > 0) {

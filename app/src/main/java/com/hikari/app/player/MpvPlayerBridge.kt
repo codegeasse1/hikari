@@ -85,7 +85,7 @@ class MpvPlayerBridge(
     }
 
     override fun getPlayWhenReady(): Boolean =
-        runCatching { engine()?.state?.playing }.getOrDefault(false)
+        runCatching { engine()?.state?.playing == true }.getOrDefault(false)
 
     override fun isPlaying(): Boolean {
         val s = engine()?.state ?: return false
@@ -141,7 +141,7 @@ class MpvPlayerBridge(
     override fun isCurrentMediaItemLive(): Boolean = host.mpvIsLive()
 
     override fun isCurrentMediaItemSeekable(): Boolean =
-        runCatching { engine()?.state?.seekable }.getOrDefault(true)
+        runCatching { engine()?.state?.seekable != false }.getOrDefault(true)
 
     override fun getVideoSize(): VideoSize = videoSize
 
