@@ -19297,6 +19297,21 @@ class PlayerActivity : ComponentActivity() {
      *  has already seen fail. -1 when there is nothing new to try. */
     private fun replacementIndexOf(stalled: PlayerSource?): Int {
         val stalledUrl = stalled?.url.orEmpty()
+        val stalledProv = stalled?.providerId.orEmpty()
+        // PASS 1: same provider as the stalled server — same search context,
+        // so a replacement here is as safe as the server the user picked.
+        if (stalledProv.isNotBlank()) {
+            for (i in sources.indices) {
+                val s = sources[i]
+                if (i == currentIndex && sources.size > 1) continue
+                if (!s.providerId.equals(stalledProv, ignoreCase = true)) continue
+                if (s.url.isBlank()) continue
+                if (s.url == stalledUrl) continue
+                if (s.url in triedUrls) continue
+                if (!s.isTorrent && mirrorHostOf(s.url) in deadHosts) continue
+                return i
+            }
+        }
         for (i in sources.indices) {
             val s = sources[i]
             if (i == currentIndex && sources.size > 1) continue
@@ -19323,6 +19338,21 @@ class PlayerActivity : ComponentActivity() {
     private fun playReplacement(idx: Int) {
         awaitingReplacement = false
         noSubsRetry = false
+        // Same rule as failover: never silently jump providers. A stalled
+        // server replaced by another provider's row unasked is the same
+        // wrong-video vector (Castle stalling onto Nebula).
+        if (isCrossProvider(currentIndex, idx) && !optedAlwaysAuto()) {
+            val nxt = sources.getOrNull(idx)
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "stall replacement crosses provider " + provOf(currentIndex) + " -> " + provOf(idx) + " — asking instead of auto-playing",
+            )
+            promptServerFailed(
+                idx,
+                "That server isn't responding. Next server is a different provider (" + (nxt?.name ?: "?") + ") — check it before playing.",
+            )
+            return
+        }
         val name = sources.getOrNull(idx)?.name?.substringBefore("|")?.trim().orEmpty()
         Toast.makeText(
             this,

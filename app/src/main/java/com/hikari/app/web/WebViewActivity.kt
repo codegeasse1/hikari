@@ -4302,6 +4302,8 @@ class WebViewActivity : ComponentActivity() {
         super.finish()
     }
 
+    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) { runCatching { tabs.filter { it !== currentTab }.forEach { cancelLoadWatchdog(it) } } } }
+
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         cancelChainWalk()
@@ -4659,7 +4661,7 @@ class WebViewActivity : ComponentActivity() {
                     }
                     Toast.makeText(this@WebViewActivity, I18n.t("Element hidden"), Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch(Dispatchers.IO) {
-                        runCatching { (applicationContext as HikariApp).store.addElementBlock(selector) }
+                        runCatching { (applicationContext as HikariApp).store.addElementBlock(selector) }.onFailure { android.util.Log.w("HikariWeb", "element-block store failed", it) }
                     }
                 }
             }

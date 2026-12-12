@@ -1,4 +1,6 @@
-## 0.12.209
+## 0.12.210
+- Stall replacement gated too: a stalled server now prefers a same-provider replacement and always asks before jumping providers (Castle silently sliding onto Nebula closed).
+- MixDrop: no client change — same 0.12.209 build played it at 14:01 and got host-403s at 14:22; extractor refreshes fine, the file host refuses that token on every header combo (server-side/per-file).
 - HubCloud gpdl: extractor now mines packed JS/data-* attrs/POST forms + pixel.* file host (was 0 candidates); UniversalExtractor page-check regression reverted.
 - Failover: silent auto-advance stays within the same provider; a provider switch always asks (stops wrong-video autoplay like Kisskh after Vidlink). Same-provider probe-verified preferred.
 - ServerMemory now actually learns: failed() on abandoned servers, played() on first frame (ordering was reading empty scores).

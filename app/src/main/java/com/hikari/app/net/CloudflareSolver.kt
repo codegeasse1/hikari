@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 object CloudflareSolver {
 
-    private const val SOLVED_TTL_MS = 10 * 60_000L
+    private const val SOLVED_TTL_MS = 30 * 60_000L
 
     /** One poll interval. The challenge script itself finishes in well under a
      *  second once the page runs, so this is about how quickly we NOTICE. */
@@ -45,9 +45,11 @@ object CloudflareSolver {
      *  the cookie it earned. */
     private val locks = ConcurrentHashMap<String, Any>()
 
-    private const val WARM_COOLDOWN_MS = 90_000L
+    private const val WARM_COOLDOWN_MS = 20_000L
 
     private val warmedAt = ConcurrentHashMap<String, Long>()
+
+    fun warmAsync(url: String, userAgent: String, referer: String? = null) { try { val t = Thread({ try { warm(url, userAgent, referer, 12_000L) } catch (_: Throwable) {} }, "cf-warm"); t.isDaemon = true; t.start() } catch (_: Throwable) {} }
 
     fun warm(
         url: String,

@@ -1040,17 +1040,17 @@ class ContentRepository(private val manager: ProviderManager) {
     // dozens of runtimes in the same instant. The wedge
     // watchdog ([CROSS_EXT_STALL_MS]) and the device fan-out ceiling still
     // bound the work; TV and booster caps are untouched.
-    private val CROSS_EXT_WAVE_GAP_MS = 150L
-    private val CROSS_EXT_WAVE_SLOW_MS = 400L
+    private val CROSS_EXT_WAVE_GAP_MS = 60L
+    private val CROSS_EXT_WAVE_SLOW_MS = 150L
 
-    private val CROSS_EXT_STALL_MS = 25_000L
+    private val CROSS_EXT_STALL_MS = 8_000L
 
-    private val NUVIO_TAIL_MS = 25_000L
+    private val NUVIO_TAIL_MS = 8_000L
 
-    private val CROSS_EXT_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(20_000L), 25_000L)
-    private val CROSS_EXT_EPISODES_TIMEOUT_MS get() = minOf(NetTuning.timeout(20_000L), 25_000L)
-    private val CROSS_EXT_META_TIMEOUT_MS get() = minOf(NetTuning.timeout(15_000L), 20_000L)
-    private val CROSS_EXT_STREAMS_TIMEOUT_MS get() = minOf(NetTuning.timeout(18_000L), 20_000L)
+    private val CROSS_EXT_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(10_000L), 12_000L)
+    private val CROSS_EXT_EPISODES_TIMEOUT_MS get() = minOf(NetTuning.timeout(12_000L), 15_000L)
+    private val CROSS_EXT_META_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 10_000L)
+    private val CROSS_EXT_STREAMS_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 10_000L)
 
     private fun isAniyomi(p: ContentProvider) = p.config.type == ProviderType.ANIYOMI
     private val ANIYOMI_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(20_000L), 25_000L)
@@ -1159,9 +1159,9 @@ class ContentRepository(private val manager: ProviderManager) {
         // 40+ VMs at once on an 8-core phone and was the final push that put
         // the heap at 511/512 MB. All providers are still asked; only the
         // number in flight at one instant is capped, and the list streams in.
-        if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(4, 8)
+        if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(8, 16)
         if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(8, 16)
-        return (cores * 2).coerceIn(6, 10)
+        return (cores * 3).coerceIn(12, 24)
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024
