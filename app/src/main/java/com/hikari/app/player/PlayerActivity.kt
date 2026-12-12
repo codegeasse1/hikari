@@ -421,6 +421,10 @@ class PlayerActivity : ComponentActivity() {
     private var mpvResumeMs: Long = 0L
     /** URL the live mpv instance was built for (same-URL rebuild check). */
     private var lastMpvUrl: String = ""
+    /** mpv load deferred until the video surface exists (vo=gpu stalls with no surface). */
+    private var pendingMpvLoad: Pair<String, MpvEngine.StartParams>? = null
+    /** Generation guard for async mpv builds (a stale create must never win). */
+    private var mpvBuildGen: Long = 0L
     /** Any dual-audio donor live (Exo donor or mpv donor). */
     private fun dualActive(): Boolean = dualPlayer != null || mpvDonor != null
     private fun dualDonorSeekTo(ms: Long) {
@@ -496,7 +500,16 @@ class PlayerActivity : ComponentActivity() {
     private val mpvHolderCallback = object : android.view.SurfaceHolder.Callback {
         override fun surfaceCreated(holder: android.view.SurfaceHolder) {
             val s = runCatching { holder.surface }.getOrNull()
-            if (s != null && s.isValid) runCatching { mpv?.attachSurface(s) }
+            if (s != null && s.isValid) {
+                runCatching { mpv?.attachSurface(s) }
+                pendingMpvLoad?.let { (url, params) ->
+                    pendingMpvLoad = null
+                    if (engineMode == "mpv") {
+                        if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
+                        mpv?.load(url, params)
+                    }
+                }
+            }
         }
 
         override fun surfaceChanged(
@@ -506,7 +519,16 @@ class PlayerActivity : ComponentActivity() {
             height: Int,
         ) {
             val s = runCatching { holder.surface }.getOrNull()
-            if (s != null && s.isValid) runCatching { mpv?.attachSurface(s) }
+            if (s != null && s.isValid) {
+                runCatching { mpv?.attachSurface(s) }
+                pendingMpvLoad?.let { (url, params) ->
+                    pendingMpvLoad = null
+                    if (engineMode == "mpv") {
+                        if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
+                        mpv?.load(url, params)
+                    }
+                }
+            }
         }
 
         override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
@@ -19448,9 +19470,22 @@ class PlayerActivity : ComponentActivity() {
         val task = Runnable {
             watchdogTask = null
             if (gen != playEpoch || idx != currentIndex) return@Runnable
-            val p = player ?: return@Runnable
-            if (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE) {
-                if (p.currentPosition > 0) return@Runnable
+            // Engine-agnostic stall check: on mpv the Exo `player` is idle,
+            // so read the effective state instead of bailing out (a blank mpv
+            // source previously never fired this at all).
+            val mpvActive = useMpv()
+            val bridge = if (mpvActive) mpvBridge else null
+            if (mpvActive && bridge == null) return@Runnable
+            val stalled = if (mpvActive) {
+                val s = bridge!!.playbackState
+                s == Player.STATE_BUFFERING || s == Player.STATE_IDLE
+            } else {
+                val p = player ?: return@Runnable
+                p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE
+            }
+            if (stalled) {
+                val pos = if (mpvActive) posMs() else (player?.currentPosition ?: 0L)
+                if (pos > 0) return@Runnable
                 val src = sources.getOrNull(currentIndex)
                 if (isLiveSource(src)) {
                     retryLiveStart(budget)
@@ -19460,7 +19495,7 @@ class PlayerActivity : ComponentActivity() {
                 // 4K/HDR rendition that is simply big — give it the remainder
                 // up to 20s once before condemning it.
                 if (waitBudget == null && !torrent && !telegram && budget < 30_000L &&
-                    (p.bufferedPosition > 0L || heavy)
+                    ((if (useMpv()) 0L else player?.bufferedPosition ?: 0L) > 0L || heavy)
                 ) {
                     scheduleBufferingWatchdog(30_000L - budget)
                     return@Runnable
@@ -19526,6 +19561,18 @@ class PlayerActivity : ComponentActivity() {
                     "${firstFrameMs / 1000}s — re-opening instead of walking the list",
             )
             retryLiveStart(firstFrameMs)
+            return
+        }
+        // MPV drew no picture: let the failure policy decide (same-server
+        // Exo rebuild) instead of walking the list — the link itself may be
+        // fine with mpv parked on the wrong track.
+        if (engineMode == "mpv" && !renderedFirstFrame && currentIndex == index) {
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "FAILSAFE: no picture from \"${src?.name ?: "?"}\" on mpv " +
+                    "after ${firstFrameMs / 1000}s — routing to the mpv failure policy",
+            )
+            showMpvFailure(MpvEngine.cleanMpvError("mpv played no video frame"))
             return
         }
         com.hikari.app.data.Logs.log(
@@ -21125,17 +21172,37 @@ class PlayerActivity : ComponentActivity() {
     private val mpvListener = object : MpvEngine.Listener {
         override fun onLoaded() {
             if (!useMpv()) return
-            mpvTracks = mpv?.tracks().orEmpty()
-            mpvBridge?.fireLoaded()
+            val m = mpv ?: return
+            // track-list reads block in native code: off the UI thread, or a
+            // slow open wedges the main looper into an ANR with no Java stack.
+            lifecycleScope.launch(Dispatchers.IO) {
+                val ts = runCatching { m.tracks() }.getOrDefault(emptyList())
+                withContext(Dispatchers.Main) {
+                    if (!useMpv() || mpv !== m) return@withContext
+                    mpvTracks = ts
+                    mpvBridge?.fireLoaded()
+                    runCatching { m.ensureBestVideoTrack() }
+                }
+            }
         }
 
         override fun onReady() {
             if (!useMpv()) return
-            readyFiredMpv = true
-            mpvTracks = mpv?.tracks().orEmpty()
-            mpvBridge?.fireReady()
-            commonTracksChanged()
-            commonReady()
+            val m = mpv ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val ts = runCatching { m.tracks() }.getOrDefault(emptyList())
+                withContext(Dispatchers.Main) {
+                    if (!useMpv() || mpv !== m) return@withContext
+                    readyFiredMpv = true
+                    mpvTracks = ts
+                    // Poster-track auto-fix (mjpeg/-1x-1 instead of the feature)
+                    // before anything reads the selection.
+                    runCatching { m.ensureBestVideoTrack() }
+                    mpvBridge?.fireReady()
+                    commonTracksChanged()
+                    commonReady()
+                }
+            }
         }
 
         override fun onFirstFrame() {
@@ -21187,9 +21254,19 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onTracksChanged() {
             if (!useMpv()) return
-            mpvTracks = mpv?.tracks().orEmpty()
-            mpvBridge?.fireTracks()
-            commonTracksChanged()
+            val m = mpv ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val ts = runCatching { m.tracks() }.getOrDefault(emptyList())
+                withContext(Dispatchers.Main) {
+                    if (!useMpv() || mpv !== m) return@withContext
+                    mpvTracks = ts
+                    mpvBridge?.fireTracks()
+                    commonTracksChanged()
+                    // Converges: a switch triggers one more pass that finds
+                    // the best track already selected and stops.
+                    runCatching { m.ensureBestVideoTrack() }
+                }
+            }
         }
 
         override fun onVideoSize(w: Int, h: Int) {
@@ -21237,8 +21314,6 @@ class PlayerActivity : ComponentActivity() {
                 .build()
         }
         applyQualityMode()
-        val engine = MpvEngine(this)
-        engine.listener = mpvListener
         val startMs = if (seekPending && startPositionMs > 0L) startPositionMs else mpvResumeMs
         val params = MpvEngine.StartParams(
             headers = sourceHeaders,
@@ -21256,26 +21331,54 @@ class PlayerActivity : ComponentActivity() {
             hlsMaxBps = if (compatDownshift) 1_200_000L else null,
             glslShaders = emptyList(),
         )
-        if (!engine.create(params)) {
-            engine.listener = null
-            runCatching { engine.destroy() }
-            showMpvFailure("mpv failed to start")
-            return
+        val gen = ++mpvBuildGen
+        val buildIndex = currentIndex
+        // MPVLib's 0.4.1 API is a process-wide singleton: the previous
+        // instance's async native destroy must finish before a new create,
+        // and create() itself blocks — both off the UI thread, or the app
+        // wedges into a black freeze with no Java stack (the reported ANR).
+        // The grade applies post-load via commonTracksChanged (see
+        // applyVideoEnhance), never pre-load on a fresh instance.
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(500L)
+            if (gen != mpvBuildGen || buildIndex != currentIndex || engineMode != "mpv") return@launch
+            val engine = MpvEngine(this@PlayerActivity)
+            engine.listener = mpvListener
+            if (!engine.create(params)) {
+                withContext(Dispatchers.Main) {
+                    if (gen != mpvBuildGen) return@withContext
+                    engine.listener = null
+                    runCatching { engine.destroy() }
+                    showMpvFailure(MpvEngine.cleanMpvError("mpv failed to start"))
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                if (gen != mpvBuildGen || buildIndex != currentIndex || engineMode != "mpv") {
+                    lifecycleScope.launch(Dispatchers.IO) { runCatching { engine.destroy() } }
+                    return@withContext
+                }
+                mpv = engine
+                mpvTracks = emptyList()
+                val headless = mpvHeadless ?: ExoPlayer.Builder(this@PlayerActivity).build().also { mpvHeadless = it }
+                val bridge = MpvPlayerBridge(headless, { mpv }, mpvBridgeHost)
+                mpvBridge = bridge
+                bridge.reset()
+                playerView?.player = bridge
+                val surface = runCatching { videoSurface()?.holder?.surface?.takeIf { it.isValid } }.getOrNull()
+                lastPlayedUrl = src.url
+                if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
+                if (surface != null) {
+                    pendingMpvLoad = null
+                    engine.attachSurface(surface)
+                    engine.load(src.url, params)
+                } else {
+                    // No surface yet (rotation / hot-swap): the holder
+                    // callback fires this load the moment one exists.
+                    pendingMpvLoad = src.url to params
+                }
+            }
         }
-        mpv = engine
-        mpvTracks = emptyList()
-        val headless = mpvHeadless ?: ExoPlayer.Builder(this).build().also { mpvHeadless = it }
-        val bridge = MpvPlayerBridge(headless, { mpv }, mpvBridgeHost)
-        mpvBridge = bridge
-        bridge.reset()
-        playerView?.player = bridge
-        runCatching {
-            videoSurface()?.holder?.surface?.takeIf { it.isValid }?.let { engine.attachSurface(it) }
-        }
-        lastPlayedUrl = src.url
-        if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
-        applyMpvGrade()
-        engine.load(src.url, params)
         scheduleBufferingWatchdog()
         // First-frame watch (same black-screen guard as the Exo path below):
         // a source that never draws a frame is re-walked by recoverNoPicture.
@@ -21357,6 +21460,7 @@ class PlayerActivity : ComponentActivity() {
         firstFrameTask = null
         hideLoadingBanner(immediate = true)
         ContentRepository.setPlaybackYielding(false)
+        val cleanReason = MpvEngine.cleanMpvError(reason)
         val pos = posMs().takeIf { it > 2_000L } ?: 0L
         fun rebuildExo() {
             if (pos > 0L) {
@@ -21423,7 +21527,7 @@ class PlayerActivity : ComponentActivity() {
                     iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
                 ),
             ),
-            message = I18n.t("MPV reported: %s").replace("%s", reason.take(220)),
+            message = I18n.t("MPV reported: %s").replace("%s", cleanReason.take(220)),
             iconRes = R.drawable.ic_settings,
             cancelable = false,
         ) { which ->

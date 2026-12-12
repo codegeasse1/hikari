@@ -119,6 +119,9 @@ class MpvEngine(private val appCtx: Context) {
     private var pendingStartMs: Long = 0L
     private var lastCue: String? = null
     private var lastErrorLines: ArrayDeque<String> = ArrayDeque()
+    /** True once a grade filter was ever added: plain removes on a fresh
+     *  instance only produce "item label not found" warnings. */
+    private var gradeFilterArmed = false
 
     @Volatile
     var state: MpvState = MpvState()
@@ -211,11 +214,19 @@ class MpvEngine(private val appCtx: Context) {
     private val logObserver = MPVLib.LogObserver { _, level, text ->
         if (level <= MPVLib.MPV_LOG_LEVEL_WARN) {
             val t = text.trim().take(220)
-            if (t.isNotEmpty()) {
+            if (t.isNotEmpty() && !isNoiseLine(t)) {
                 lastErrorLines.addLast(t)
                 while (lastErrorLines.size > 4) lastErrorLines.removeFirst()
             }
         }
+    }
+
+    /** Filter chatter that must never become a failure reason (the
+     *  "MPV reported: vf-remove ..." dialog over a healthy link). */
+    private fun isNoiseLine(t: String): Boolean {
+        if ("vf-remove" in t && "not found" in t) return true
+        if ("item label" in t && "not found" in t) return true
+        return false
     }
 
     private fun post(block: () -> Unit) {
@@ -414,6 +425,25 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
+    /**
+     * If mpv auto-selected a poster/thumbnail (mjpeg, -1x-1) instead of the
+     * feature (the Nebula HLS class: Exo plays avc1 1080p while mpv sits on
+     * mjpeg), switch to the largest real video track. Returns true when it switched.
+     */
+    fun ensureBestVideoTrack(): Boolean {
+        if (!created) return false
+        return runCatching {
+            val ts = tracks()
+            if (!badVideoSelection(ts)) return false
+            val best = bestVideoId(ts) ?: return false
+            val cur = ts.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.selected }?.mpvId
+            if (cur != null && cur == best) return false
+            runCatching { MPVLib.setPropertyInt("vid", best) }
+            Logs.log("MpvEngine", "vid auto-fix: ${cur ?: "-"} -> $best")
+            true
+        }.getOrDefault(false)
+    }
+
     fun setSubPos01(fraction: Float) {
         if (!created) return
         mpvCalls.execute {
@@ -507,22 +537,30 @@ class MpvEngine(private val appCtx: Context) {
      *  stacking. Null/blank clears the grade back to the untouched picture. */
     fun setEqFilter(eqArgs: String?, hueDeg: Float?) {
         if (!created) return
+        // Fresh instance with no grade ever applied: plain remove commands
+        // only produce "item label not found" warnings that later pollute
+        // the failure dialog — skip them entirely.
+        if (eqArgs.isNullOrBlank() && (hueDeg == null || hueDeg == 0f) && !gradeFilterArmed) return
         mpvCalls.execute {
             runCatching {
                 if (eqArgs.isNullOrBlank()) {
-                    runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_grade")) }
+                    if (gradeFilterArmed) runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_grade")) }
                 } else {
                     // add@name fails when the label exists; remove-then-add
                     // makes every apply idempotent.
                     runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_grade")) }
                     MPVLib.command(arrayOf("vf", "add", "@hikari_grade", "eq=$eqArgs"))
+                    gradeFilterArmed = true
                 }
                 if (hueDeg == null || hueDeg == 0f) {
-                    runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_hue")) }
+                    if (gradeFilterArmed) runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_hue")) }
                 } else {
                     runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_hue")) }
                     MPVLib.command(arrayOf("vf", "add", "@hikari_hue", "hue=h=$hueDeg"))
+                    gradeFilterArmed = true
                 }
+                // Scrub stale filter-label noise so END_FILE reports the real cause.
+                while (lastErrorLines.isNotEmpty() && isNoiseLine(lastErrorLines.last())) lastErrorLines.removeLast()
             }.onFailure { Logs.log("MpvEngine", "grade filter failed: ${it.message}") }
         }
     }
@@ -654,7 +692,7 @@ class MpvEngine(private val appCtx: Context) {
      * buffering watchdog, which is armed for every source. */
     private fun onEndFile() {
         if (!readyFired && !firstFrameFired) {
-            val msg = lastErrorLines.joinToString(" | ").take(300).ifBlank { "mpv could not open this source" }
+            val msg = lastErrorLines.filterNot { isNoiseLine(it) }.joinToString(" | ").take(300).ifBlank { "mpv could not open this source" }
             post { listener?.onError(msg) }
         } else {
             post { listener?.onEnded() }
@@ -744,21 +782,31 @@ class MpvEngine(private val appCtx: Context) {
     private var pollerRunning = false
     private val pollTask = object : Runnable {
         override fun run() {
-            if (!pollerRunning || destroyed) return
+            if (!pollerRunning || destroyed) {
+                return
+            }
             if (created && loaded) {
-                runCatching {
-                    val pos = MPVLib.getPropertyDouble("time-pos")
-                    val dur = MPVLib.getPropertyDouble("duration")
-                    val paused = MPVLib.getPropertyBoolean("pause")
-                    var s = state
-                    if (pos != null && !pos.isNaN() && pos >= 0) {
-                        s = s.copy(posMs = (pos * 1000).toLong())
+                // Blocking getProperty calls must never run on the UI thread:
+                // under load they stall the main looper into an ANR (black
+                // freeze with no Java stack). Read on the mpv thread, publish on main.
+                mpvCalls.execute {
+                    val snap = runCatching {
+                        val pos = MPVLib.getPropertyDouble("time-pos")
+                        val dur = MPVLib.getPropertyDouble("duration")
+                        val paused = MPVLib.getPropertyBoolean("pause")
+                        var s = state
+                        if (pos != null && !pos.isNaN() && pos >= 0) {
+                            s = s.copy(posMs = (pos * 1000).toLong())
+                        }
+                        if (dur != null && !dur.isNaN() && dur >= 0) {
+                            s = s.copy(durMs = (dur * 1000).toLong())
+                        }
+                        if (paused != null) s = s.copy(playing = !paused)
+                        s
+                    }.getOrNull()
+                    if (snap != null) {
+                        state = snap
                     }
-                    if (dur != null && !dur.isNaN() && dur >= 0) {
-                        s = s.copy(durMs = (dur * 1000).toLong())
-                    }
-                    if (paused != null) s = s.copy(playing = !paused)
-                    state = s
                 }
             }
             poller.postDelayed(this, 500L)
@@ -880,6 +928,47 @@ class MpvEngine(private val appCtx: Context) {
             if (l.length == 2) return l
             if (l.length == 3) return ISO3_TO_ISO1[l] ?: l
             return l
+        }
+
+        /** Strip mpv filter-label noise from a failure reason so the dialog shows the real cause. */
+        fun cleanMpvError(msg: String): String {
+            if (msg.isBlank()) return "mpv could not open this source"
+            val parts = msg.split("|").map { it.trim() }.filter {
+                it.isNotEmpty() && !("vf-remove" in it && "not found" in it) && !("item label" in it && "not found" in it)
+            }
+            return parts.joinToString(" | ").take(300).ifBlank { "mpv could not open this source" }
+        }
+
+        fun isImageCodec(codec: String?): Boolean {
+            if (codec.isNullOrBlank()) return false
+            val c = codec.lowercase()
+            return c == "mjpeg" || c == "mjpg" || c == "png" || c == "bmp" || "mjpeg" in c
+        }
+
+        /** Best playable video id: largest non-image track with real dimensions, else null. */
+        fun bestVideoId(tracks: List<MpvTrack>): Int? {
+            val vids = tracks.filter { it.type == C.TRACK_TYPE_VIDEO }
+            if (vids.isEmpty()) return null
+            val real = vids.filter { !isImageCodec(it.codec) && it.width > 0 && it.height > 0 }
+            val pool = if (real.isNotEmpty()) real else vids.filter { it.width > 0 && it.height > 0 }
+            if (pool.isEmpty()) return null
+            return pool.maxWithOrNull(compareBy({ it.width.toLong() * it.height.toLong() }, { it.bitrate }))?.mpvId
+        }
+
+        /** True when the current selection is a poster/thumbnail instead of the feature. */
+        fun badVideoSelection(tracks: List<MpvTrack>): Boolean {
+            val vids = tracks.filter { it.type == C.TRACK_TYPE_VIDEO }
+            if (vids.isEmpty()) return false
+            val sel = vids.firstOrNull { it.selected } ?: return true
+            if (isImageCodec(sel.codec)) return true
+            if (sel.width <= 0 || sel.height <= 0) return true
+            // A tiny image track selected while a full-size rendition exists.
+            val best = bestVideoId(tracks)
+            if (best != null && best != sel.mpvId) {
+                val b = tracks.firstOrNull { it.mpvId == best }
+                if (b != null && b.width * b.height > (sel.width * sel.height * 4)) return true
+            }
+            return false
         }
 
         private fun videoMimeFor(codec: String?): String? = when {

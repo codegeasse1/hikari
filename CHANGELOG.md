@@ -1,3 +1,8 @@
+## 0.12.215
+- MPV reliability: same video Exo plays now plays on MPV — if mpv auto-picks a poster/thumbnail track (mjpeg) instead of the feature, it switches to the largest real video track automatically.
+- MPV failure dialog now reports the real cause (filter-label noise no longer fills it), and a picture-less MPV source routes to the MPV-failure choice (same-server Exo rebuild) instead of walking the server list.
+- Fixed MPV full-process freeze (black screen, then "not responding"): engine create/destroy moved off the UI thread with singleton quiescing, track-list reads and the state poller no longer block the main looper, playback starts only once the video surface exists, and the stall watchdog now watches MPV too.
+- Still includes 0.12.214.
 ## 0.12.214
 - Optional MPV playback engine next to ExoPlayer, with the same Hikari UI on both (gear menu -> Player engine: Exo/MPV, plus an MPV-failure policy row). MPV renders into the normal player surface through a bridge, so subtitles, audio/subtitle pickers, speed, video enhance, PiP and the no-picture ladder keep working untouched; live grade/equalizer swaps apply without a rebuild.
 - MPV cannot do DRM (no MediaDrm path), so protected streams always stay on ExoPlayer, and if MPV fails the player asks: Exo just this time, always Exo, or MPV first then Exo.
