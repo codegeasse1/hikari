@@ -1,4 +1,5 @@
 ## 0.12.210
+- CF-blocked hosts deprioritized in server order + pre-warmed in background; manual blacklist never eats media/images/same-site; element-block single-tap; renderer restart cap 4.
 - Stall replacement gated too: a stalled server now prefers a same-provider replacement and always asks before jumping providers (Castle silently sliding onto Nebula closed).
 - MixDrop: no client change — same 0.12.209 build played it at 14:01 and got host-403s at 14:22; extractor refreshes fine, the file host refuses that token on every header combo (server-side/per-file).
 - HubCloud gpdl: extractor now mines packed JS/data-* attrs/POST forms + pixel.* file host (was 0 candidates); UniversalExtractor page-check regression reverted.

@@ -2364,15 +2364,17 @@ class WebViewActivity : ComponentActivity() {
 
         val curHost = currentPageHost(tab)
 
-        // Blacklist check first (O(1) HashSet, zero lag)
-        if (isManuallyBlacklisted(host)) {
-            recordBlockedEvent(tab, u, host, "ad")
-            return blockedResponseFor(request)
-        }
-
         val siteWhitelisted = isSiteWhitelistedNow(curHost)
         val isMedia = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
             AdBlocker.isMediaLike(request)
+        val reqTypeEarly = AdBlocker.requestType(request)
+        val sameSiteEarly = curHost != null && isSameSite(host, curHost)
+        val assetLike = reqTypeEarly == "image" || reqTypeEarly == "font" || reqTypeEarly == "stylesheet" || reqTypeEarly == "media"
+        // Manual blacklist never eats media/images/same-site (thumbnail-kill guard).
+        if (isManuallyBlacklisted(host) && !isMedia && !assetLike && !sameSiteEarly) {
+            recordBlockedEvent(tab, u, host, "ad")
+            return blockedResponseFor(request)
+        }
 
         if (!siteWhitelisted && adEnabled) {
             val engine = adEngine
@@ -4723,7 +4725,7 @@ class WebViewActivity : ComponentActivity() {
         }
         private const val FILE_CHOOSER_REQUEST = 4001
         private const val VERIFY_NO_CHALLENGE_POLLS = 12
-        private const val MAX_RENDER_RESTARTS = 2
+        private const val MAX_RENDER_RESTARTS = 4
         private const val MAX_TABS = 6
         private const val MAX_SAVED_TABS = 6
         private const val STATE_TAB_COUNT = "hikari_tab_count"
@@ -4822,18 +4824,12 @@ class WebViewActivity : ComponentActivity() {
                 if(!window.__hikariBlockerActive)return;
                 e.stopImmediatePropagation();e.preventDefault();
                 var el=e.target&&e.target.nodeType===3?e.target.parentElement:e.target;
-                if(window.__hikariPendingEl===el){
-                  clearPending();
-                  var sel=buildSelector(el);
-                  window.__hikariBlockerActive=false;
-                  if(sel){
-                    el.style.setProperty('display','none','important');
-                    try{HikariBridge.blockElement(sel);}catch(err){}
-                  }
-                }else{
-                  clearPending();
-                  el.style.setProperty('outline','3px solid #ff1744','important');
-                  window.__hikariPendingEl=el;
+                clearPending();
+                var sel=buildSelector(el);
+                window.__hikariBlockerActive=false;
+                if(sel){
+                  try{el.style.setProperty('display','none','important');}catch(err){}
+                  try{HikariBridge.blockElement(sel);}catch(err){}
                 }
               },true);
             })();

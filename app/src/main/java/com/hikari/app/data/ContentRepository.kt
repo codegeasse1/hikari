@@ -3819,7 +3819,7 @@ class ContentRepository(private val manager: ProviderManager) {
                         )
                     }.getOrNull()
                     if (host != null &&
-                        com.hikari.app.net.CloudflareVerifier.isBlockedHost(host)
+                        com.hikari.app.net.CloudflareVerifier.isBlockedHost(host).also { if (it) runCatching { com.hikari.app.net.CloudflareSolver.warmAsync("https://" + host, com.hikari.app.net.Http.UA) } }
                     ) {
                         crossCfSkip[p.config.id] = System.currentTimeMillis()
                         noteSkipped("sky-host-blocked")
