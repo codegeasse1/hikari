@@ -2677,9 +2677,6 @@ class TranslationOverlayView @JvmOverloads constructor(
             // through), then the translation in a softly rounded box that
             // never leaves the source neighbourhood (width fixed, 1.35x
             // height cap, font shrinks to fit).
-            val pad = max(10f, min(w, h) * 0.10f)
-            val el = l - pad; val et = t - pad
-            val er = r + pad; val eb = btm + pad
             // Hide pass: covers every source pixel plus margin.
             // Hide pass: covers every source pixel plus margin (dialogue
             // only - art lettering below skips the cover on purpose).

@@ -142,7 +142,7 @@ fun NovelReaderScreen(
         if (chapters.isEmpty()) {
             val offlineCh = withContext(Dispatchers.IO) {
                 com.hikari.app.manga.MangaOffline.listDownloadedChapters(key).map {
-                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber)
+                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber.toFloat())
                 }
             }
             if (offlineCh.isNotEmpty()) chapters = offlineCh
