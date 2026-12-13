@@ -441,7 +441,7 @@ object StreamProbe {
     fun isConfidentFile(url: String): Boolean {
         if (url.isBlank()) return false
         val lower = url.lowercase()
-        if (lower.contains(".m3u8") || lower.contains(".mpd") || lower.contains("/hls/")) return true
+        if (lower.contains(".m3u8") || lower.contains(".mpd")) return true
         if (hasMediaExtension(url)) return true
         if (lower.contains("videoplayback") || lower.contains("mime=video")) return true
         if (lower.contains("/api/file")) return true

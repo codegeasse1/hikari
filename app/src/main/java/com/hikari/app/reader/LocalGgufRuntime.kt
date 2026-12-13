@@ -9,11 +9,16 @@ import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -140,6 +145,9 @@ object LocalGgufRuntime {
     private var llama: LlamaAndroid? = null
     private var loadedModelId: String? = null
     private var loadedCtxId: Int? = null
+    private val generatedBuf = StringBuilder()
+    @Volatile
+    private var stopRequested = false
 
     private val dlHttp by lazy {
         OkHttpClient.Builder()
@@ -324,20 +332,22 @@ object LocalGgufRuntime {
             val useSingleLines = activeId == "lfm2_enjp_mt" || texts.size <= 3
             if (useSingleLines) {
                 return@withLock texts.map { src ->
+                    currentCoroutineContext().ensureActive()
                     if (src.isBlank()) null else translateOneLocked(engine, ctxId, activeId, src, orig, target)
                 }
             }
 
-            // Small numbered chunks (up to 6 lines per call) preserve context cleanly without
+            // Small numbered chunks (up to 5 lines per call) preserve context cleanly without
             // overflowing small-model output budgets.
             val results = arrayOfNulls<String>(texts.size)
             val chunkSize = 5
             for (start in texts.indices step chunkSize) {
+                currentCoroutineContext().ensureActive()
                 val end = minOf(start + chunkSize, texts.size)
                 val sub = texts.subList(start, end)
                 val numbered = sub.mapIndexed { idx, s -> "[${idx + 1}] $s" }.joinToString("\n")
                 val sys = buildBatchSystemPrompt(activeId, orig, target)
-                val reply = runPromptLocked(engine, ctxId, activeId, sys, numbered, maxTokens = 320)
+                val reply = runPromptLocked(engine, ctxId, activeId, sys, numbered, maxTokens = 180)
                 val parsed = parseNumberedLines(reply, sub.size)
                 var missing = false
                 for (i in sub.indices) {
@@ -347,6 +357,7 @@ object LocalGgufRuntime {
                 }
                 if (missing) {
                     for (i in sub.indices) {
+                        currentCoroutineContext().ensureActive()
                         if (results[start + i].isNullOrBlank() && sub[i].isNotBlank()) {
                             results[start + i] = translateOneLocked(engine, ctxId, activeId, sub[i], orig, target)
                         }
@@ -369,8 +380,7 @@ object LocalGgufRuntime {
             "lfm2_enjp_mt" -> if (target == MangaTargetLang.JA) "Translate to Japanese." else "Translate to English."
             else -> buildSingleSystemPrompt(modelId, orig, target)
         }
-        val raw = runPromptLocked(engine, ctxId, modelId, sys, src, maxTokens = 160) ?: return null
-        return cleanLlmTranslation(raw)
+        return runPromptLocked(engine, ctxId, modelId, sys, src, maxTokens = 96)
     }
 
     private suspend fun runPromptLocked(
@@ -381,33 +391,53 @@ object LocalGgufRuntime {
         userPrompt: String,
         maxTokens: Int,
     ): String? {
+        val t0 = System.currentTimeMillis()
         return try {
-            val msgs = listOf(
-                mapOf<String, Any>("role" to "system", "content" to systemPrompt),
-                mapOf<String, Any>("role" to "user", "content" to userPrompt),
-            )
+            // Gemma / general instruct models handle single-user turn reliably without system-role
+            // Jinja issues; LFM2-ENJP-MT specifically requires separate system+user messages.
+            val msgs = if (modelId == "lfm2_enjp_mt") {
+                listOf(
+                    mapOf<String, Any>("role" to "system", "content" to systemPrompt),
+                    mapOf<String, Any>("role" to "user", "content" to userPrompt),
+                )
+            } else {
+                listOf(
+                    mapOf<String, Any>("role" to "user", "content" to "$systemPrompt\n\n$userPrompt"),
+                )
+            }
             val formatted = runCatching {
                 engine.getFormattedChat(ctxId, msgs, "").firstOrNull()
             }.getOrNull()?.takeIf { it.isNotBlank() }
-                ?: fallbackChatMlPrompt(systemPrompt, userPrompt)
+                ?: fallbackPromptFor(modelId, systemPrompt, userPrompt)
 
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            // 4 threads keeps ARM big.LITTLE performance cores active without A55 barrier stalls.
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            synchronized(generatedBuf) {
+                generatedBuf.setLength(0)
+                stopRequested = false
+            }
             val params = mapOf<String, Any>(
                 "prompt" to formatted,
                 "n_predict" to maxTokens,
                 "n_threads" to threads,
-                "temperature" to if (modelId == "lfm2_enjp_mt") 0.3 else 0.25,
+                "temperature" to if (modelId == "lfm2_enjp_mt") 0.3 else 0.2,
                 "top_k" to 40,
                 "top_p" to 0.92,
                 "min_p" to 0.08,
                 "penalty_repeat" to 1.08,
-                "emit_partial_completion" to false,
+                "emit_partial_completion" to true,
                 "stop" to listOf("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "</s>"),
             )
-            val out = engine.launchCompletion(ctxId, params)
-            val rawText = (out?.get("text") as? String).orEmpty()
-            cleanLlmTranslation(rawText)
+            // Native jni.cpp delivers tokens ONLY through the tokenCallback (launchCompletion returns an empty map).
+            engine.launchCompletion(ctxId, params)
+            val rawText = synchronized(generatedBuf) { generatedBuf.toString() }
+            val cleaned = cleanLlmTranslation(rawText)
+            Logs.log("LocalAI", "$modelId -> ${cleaned?.length ?: 0}ch in ${System.currentTimeMillis() - t0}ms")
+            cleaned
         } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { engine.stopCompletion(ctxId) }
+            }
             throw e
         } catch (t: Throwable) {
             Logs.log("LocalAI", "inference error: ${t.message}")
@@ -423,20 +453,41 @@ object LocalGgufRuntime {
             val pfd = ctx.contentResolver.openFileDescriptor(Uri.fromFile(modelFile), "r")
                 ?: return null
             val fd = pfd.detachFd()
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
             val cfg = mapOf<String, Any>(
                 "model" to Uri.fromFile(modelFile).toString(),
                 "model_fd" to fd,
                 "use_mmap" to true,
                 "use_mlock" to false,
-                "n_ctx" to 1024,
+                "n_ctx" to 512,
                 "n_batch" to 256,
                 "n_threads" to threads,
                 "n_gpu_layers" to 0,
                 "embedding" to false,
                 "vocab_only" to false,
             )
-            val res = engine.startEngine(cfg) {} ?: return null
+            val res = engine.startEngine(cfg) { tok ->
+                if (tok.isEmpty()) return@startEngine
+                var shouldStop = false
+                synchronized(generatedBuf) {
+                    generatedBuf.append(tok)
+                    if (!stopRequested) {
+                        val cur = generatedBuf.toString()
+                        if ("<|im_end|>" in cur || "<end_of_turn>" in cur || "<|endoftext|>" in cur || "</s>" in cur) {
+                            stopRequested = true
+                            shouldStop = true
+                        }
+                    }
+                }
+                if (shouldStop) {
+                    val curId = loadedCtxId
+                    if (curId != null) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { engine.stopCompletion(curId) }
+                        }
+                    }
+                }
+            } ?: return null
             val id = (res["contextId"] as? Number)?.toInt() ?: return null
             loadedCtxId = id
             loadedModelId = modelId
@@ -469,8 +520,12 @@ object LocalGgufRuntime {
         return "Translate each numbered manga speech bubble from $from to natural ${target.label}. Return ONLY numbered lines in the exact format [1] ..., [2] ... with no extra text.$noThink"
     }
 
-    private fun fallbackChatMlPrompt(sys: String, usr: String): String =
-        "<|im_start|>system\n$sys<|im_end|>\n<|im_start|>user\n$usr<|im_end|>\n<|im_start|>assistant\n"
+    private fun fallbackPromptFor(modelId: String, sys: String, usr: String): String =
+        if (modelId.contains("gemma")) {
+            "<start_of_turn>user\n$sys\n\n$usr<end_of_turn>\n<start_of_turn>model\n"
+        } else {
+            "<|im_start|>system\n$sys<|im_end|>\n<|im_start|>user\n$usr<|im_end|>\n<|im_start|>assistant\n"
+        }
 
     private fun cleanLlmTranslation(raw: String): String? {
         var s = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")

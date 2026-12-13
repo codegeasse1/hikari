@@ -402,6 +402,7 @@ object MangaTranslateRuntime {
     private val _modelRev = MutableStateFlow(0L)
     fun modelRev(): StateFlow<Long> = _modelRev.asStateFlow()
     private val downloadingModels = ConcurrentHashMap.newKeySet<String>()
+    private val chapterScriptCache = ConcurrentHashMap<String, Pair<Script, Script?>>()
 
     /** Force-clear cached translated pages (optionally all pages) and trigger refresh. */
     fun clearCache() {
@@ -501,7 +502,7 @@ object MangaTranslateRuntime {
             Logs.log("Manga", "tl-page cache-hit boxes=" + it.size)
             return TLPage(it, TLStatus.OK, "")
         }
-        val def = inflight.getOrPut(hk) { scope.async { runTranslate(file, imgW, imgH, st, onStatus) } }
+        val def = inflight.getOrPut(hk) { scope.async { runTranslate(pageKey, file, imgW, imgH, st, onStatus) } }
         return try {
             val result = def.await()
             if (result.boxes.isNotEmpty()) writeCache(cacheFile, result.boxes)
@@ -517,6 +518,7 @@ object MangaTranslateRuntime {
     }
 
     private suspend fun runTranslate(
+        pageKey: String,
         file: File,
         imgW: Int,
         imgH: Int,
@@ -524,8 +526,9 @@ object MangaTranslateRuntime {
         onStatus: (String) -> Unit,
     ): TLPage = withContext(Dispatchers.IO) {
         onStatus("Reading…")
+        val seriesKey = if ('/' in pageKey) pageKey.substringBeforeLast('/') else pageKey
         val (raw, downloading) = try {
-            ocrPage(file, imgW, imgH, st.orig, onStatus)
+            ocrPage(seriesKey, file, imgW, imgH, st.orig, onStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -587,13 +590,16 @@ object MangaTranslateRuntime {
                 }.awaitAll()
             }
         }
-        val roomScan = coroutineScope {
-            val roomsD = async(Dispatchers.IO) { measureRooms(file, imgW, imgH, kept) }
-            val bubblesD = async(Dispatchers.IO) { detectBubbles(file, imgW, imgH, kept) }
-            roomsD.await() to bubblesD.await()
-        }
-        val rooms = roomScan.first
-        val bubbles = roomScan.second
+        // Scan bubble contours first; only invoke measureRooms for boxes where contour flood-fill missed
+        val bubbles = detectBubbles(file, imgW, imgH, kept)
+        val missingRoomIndices = bubbles.indices.filter { bubbles[it].rect == null }
+        val partialRooms = if (missingRoomIndices.isNotEmpty()) {
+            val subBoxes = missingRoomIndices.map { kept[it] }
+            val scanned = measureRooms(file, imgW, imgH, subBoxes)
+            val map = HashMap<Int, Room>(missingRoomIndices.size)
+            missingRoomIndices.forEachIndexed { j, origIdx -> map[origIdx] = scanned[j] }
+            map
+        } else emptyMap()
         val done = kept.mapIndexedNotNull { i, b ->
             val raw = translated.getOrNull(i)?.trim().orEmpty()
             var t = cleanTrans(raw)
@@ -611,7 +617,7 @@ object MangaTranslateRuntime {
                     t
                 } else t
             }?.let { tt ->
-                val rm = rooms.getOrNull(i)
+                val rm = partialRooms[i]
                 val bub = bubbles.getOrNull(i)
                 val isDark = bub?.dark ?: (rm?.art == true && b.text.length > 2)
                 val bubRect = bub?.rect
@@ -748,7 +754,7 @@ object MangaTranslateRuntime {
      * retry can only help while the engines are still answering with
      * failures — a clean empty pass means the page holds no (readable) text.
      */
-    private suspend fun ocrPage(file: File, imgW: Int, imgH: Int, orig: MangaOrigLang, onStatus: (String) -> Unit): Pair<List<RawBox>, Boolean> {
+    private suspend fun ocrPage(seriesKey: String, file: File, imgW: Int, imgH: Int, orig: MangaOrigLang, onStatus: (String) -> Unit): Pair<List<RawBox>, Boolean> {
         val dec: BitmapRegionDecoder? = try {
             BitmapRegionDecoder.newInstance(file.absolutePath, false)
         } catch (e: Exception) {
@@ -782,7 +788,12 @@ object MangaTranslateRuntime {
             val fixed = fixedScriptFor(orig)
             // 0s, 5s, 15s, 30s, 60s, 120s between passes (~4 min cover).
             val waits = longArrayOf(0, 5_000, 15_000, 30_000, 60_000, 120_000)
-            var scripts: Pair<Script, Script?>? = null
+            var scripts: Pair<Script, Script?>? = if (fixed != null) {
+                Pair<Script, Script?>(fixed, null)
+            } else {
+                chapterScriptCache[seriesKey]
+            }
+            var usedCachedScript = fixed == null && scripts != null
             for (attempt in waits.indices) {
                 if (attempt > 0) delay(waits[attempt])
                 val tiles = decodeTiles(dec, w, h, sample, tileH, overlap, 24)
@@ -790,12 +801,30 @@ object MangaTranslateRuntime {
                     Logs.log("Manga", "tl-decode no-tiles w=" + w + " h=" + h + " sample=" + sample)
                     return emptyList<RawBox>() to true
                 }
-                if (scripts == null) {
-                    scripts = if (fixed != null) Pair<Script, Script?>(fixed, null) else detectScripts(tiles)
+                val resolved = scripts ?: detectScripts(tiles).also {
+                    scripts = it
+                    if (fixed == null) chapterScriptCache[seriesKey] = it
                 }
-                val scr = scripts ?: return emptyList<RawBox>() to false
-                val (primary, runner) = scr
-                val (out, failed) = ocrTiles(tiles, primary, sample)
+                var scr = resolved
+                var primary = scr.first
+                var runner = scr.second
+                var (out, failed) = ocrTiles(tiles, primary, sample)
+                if (out.isEmpty() && failed == 0 && usedCachedScript) {
+                    // Cached script saw nothing on this page — re-probe all 5 scripts once
+                    usedCachedScript = false
+                    val fresh = detectScripts(tiles).also {
+                        scripts = it
+                        chapterScriptCache[seriesKey] = it
+                    }
+                    scr = fresh
+                    if (scr.first != primary) {
+                        primary = scr.first
+                        runner = scr.second
+                        val retryRes = ocrTiles(tiles, primary, sample)
+                        out = retryRes.first
+                        failed = retryRes.second
+                    }
+                }
                 if (out.isNotEmpty()) {
                     recycleTiles(tiles)
                     Logs.log("Manga", "tl-ocr pass=" + attempt + " script=" + primary + " tiles=" + tiles.size + " boxes=" + out.size + " failed=" + failed)
@@ -1882,14 +1911,18 @@ object MangaTranslateRuntime {
                 return@withContext texts.map { null }
             }
             _modelRev.value += 1
-            texts.map { t ->
-                if (t.isBlank()) null else try {
-                    client.translate(t).awaitTask()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
+            coroutineScope {
+                texts.map { t ->
+                    async {
+                        if (t.isBlank()) null else try {
+                            client.translate(t).awaitTask()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
             }
         }
 

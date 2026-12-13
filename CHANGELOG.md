@@ -1,3 +1,7 @@
+## 0.12.219
+- Offline translation runtime fix batch: token-callback collection (native tokens arrive via callback, not the launchCompletion return), stop-sequence detection with NonCancellable stop, Gemma vs LFM2 prompt shapes, smaller/faster defaults (n_ctx 512, fewer tokens, 2-4 threads), per-chapter script cache keyed by series with re-probe fallback, parallel text translation, bubble-first room scanning.
+- MPV proxy: treat /hls/ URLs and octet-stream bodies as playlist-ish on the relay path; StreamProbe narrows its extension sniff back to .m3u8/.mpd.
+
 ## 0.12.218
 - On-device GGUF LLM runtime for offline manga & novel translation (llamacpp-kotlin: LiquidAI LFM2.5, LFM2-ENJP-MT, Qwen3, Qwen2.5, Gemma 3 or any user .gguf URL, downloaded to filesDir/llm_models/), wired into MangaTranslate/NovelTranslate and the Yomi reader chrome (model picker + status).
 - MPV seek reliability: generation-guarded seeks with a stall watchdog, hwdec soft-fallback (mediacodec-copy first, sw fallback on stall), keyframe seeks, cache-pause tuning, reconnect backoff, core-idle/seeking observers that keep the Play/Pause/buffering UI honest.

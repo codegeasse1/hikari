@@ -268,6 +268,8 @@ object MpvHttpProxy {
                             (kind == Kind.ENTRY && (session.isM3u8 || ctLower.contains("mpegurl") ||
                                 ctLower.contains("m3u8") ||
                                 finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
+                                finalUrl.contains("/hls/", ignoreCase = true) ||
+                                ctLower.contains("octet-stream") ||
                                 ctLower.startsWith("text/") || ctLower.isEmpty())) ||
                             (kind == Kind.SEGMENT && (ctLower.contains("mpegurl") || ctLower.contains("m3u8")))
                         )
