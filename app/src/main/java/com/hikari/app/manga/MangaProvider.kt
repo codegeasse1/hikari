@@ -801,7 +801,7 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             val pageSem = kotlinx.coroutines.sync.Semaphore(8)
             val resolvedPages = kotlinx.coroutines.coroutineScope {
                 pages.mapIndexed { i, page ->
-                    kotlinx.coroutines.async {
+                    async {
                         val url = if (!page.imageUrl.isNullOrBlank()) {
                             page.imageUrl.orEmpty()
                         } else {
