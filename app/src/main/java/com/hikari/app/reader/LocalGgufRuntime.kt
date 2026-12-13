@@ -326,8 +326,8 @@ object LocalGgufRuntime {
         val first = anyDownloadedId(preferredModelId) ?: return null
         if (supportsTarget(first, target)) return first
         // Try another downloaded model that actually supports this target language (e.g. gemma3_1b for Hindi).
-        val compat = CATALOG.firstOrNull { it.id != first && supportsTarget(it.id, target) && isDownloaded(it.id) }?.id
-            ?: CUSTOM_MODEL_ID.takeIf { isDownloaded(it) }
+        val compat = CATALOG.firstOrNull { it.id != first && supportsTarget(it.id, target) && isModelDownloaded(it.id) }?.id
+            ?: CUSTOM_MODEL_ID.takeIf { isModelDownloaded(it) }
         if (compat != null) {
             Logs.log("LocalAI", "$first lacks ${target.code}; switching to $compat")
             return compat
