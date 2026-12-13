@@ -1,3 +1,10 @@
+## 0.12.218
+- On-device GGUF LLM runtime for offline manga & novel translation (llamacpp-kotlin: LiquidAI LFM2.5, LFM2-ENJP-MT, Qwen3, Qwen2.5, Gemma 3 or any user .gguf URL, downloaded to filesDir/llm_models/), wired into MangaTranslate/NovelTranslate and the Yomi reader chrome (model picker + status).
+- MPV seek reliability: generation-guarded seeks with a stall watchdog, hwdec soft-fallback (mediacodec-copy first, sw fallback on stall), keyframe seeks, cache-pause tuning, reconnect backoff, core-idle/seeking observers that keep the Play/Pause/buffering UI honest.
+- Player chooser: explicit user-pick flag (pickedByUser = userPicked) with a "Starting <server>..." cover/loading line; page-resolve now skips HLS/DASH/SSR URLs.
+- Reader screens batch: Yomi chrome refresh, gestures screen refresh, manga/novel screen updates (user batch, merged verbatim).
+- Carried over: 0.12.216/0.12.217 MPV instrumentation (poster-trap failover, mpv track logging, demux drain, MpvHttpProxy loopback relay).
+
 ## 0.12.217
 - MPV now plays through a local loopback relay (MpvHttpProxy): every mpv request goes through the app's own HTTP stack (DoH DNS, Cloudflare clearance, cookie jar, redirect-cookie capture, HLS ad stripping, extension interceptors) instead of libmpv/FFmpeg's own C stack — and HLS manifests are cleaned/rewritten so sub-fetches stay on the relay, with image-disguised TS/fMP4 segments unwrapped on the fly. This is the actual fix for the Cinejoy-class poster-trap (mpv saw only mjpeg because the segments were disguised), plus per-file headers/UA/referer and byte-exact Range forwarding for seeking.
 - MPV poster-trap safety net: an HLS whose mpv track list never grows past the mjpeg poster is treated as no-picture after the first-frame budget and routes to the MPV-failure choice (same-server Exo rebuild) instead of sitting on black.

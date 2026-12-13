@@ -1,7 +1,11 @@
 package com.hikari.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,9 +14,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +34,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hikari.app.HikariApp
 import com.hikari.app.i18n.tr
 import com.hikari.app.ui.components.GlassCard
@@ -117,132 +132,105 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
 
         item(key = "video") {
             GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Column(Modifier.padding(14.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        tr("Video"),
+                        tr("Video & Engine"),
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Column {
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr("Video decoder"),
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         if (!LocalHideHelp.current) {
-                        Text(
-                            tr("Best uses hardware first and fixes itself when the picture stutters. Hardware only forbids software decoding; Software only prefers it. If a forced choice lags, the player offers to shift back to Best."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                            Text(
+                                tr("Best uses hardware first and fixes itself when the picture stutters. Hardware only forbids software decoding; Software only prefers it."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        for (mode in listOf("auto", "hw", "sw")) {
-                            val label = when (mode) {
-                                "hw" -> tr("Hardware only")
-                                "sw" -> tr("Software only")
-                                else -> tr("Best (auto)")
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        scope.launch {
-                                            runCatching { app.store.setPlayerDecoderMode(mode) }
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                Text(
-                                    if (decoderMode == mode) "✓ " else "○ ",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.titleSmall,
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("auto", tr("Best (auto)"), tr("Hardware decode with automatic safe fallback")),
+                                Triple("hw", tr("Hardware only"), tr("Force MediaCodec hardware decoding")),
+                                Triple("sw", tr("Software only"), tr("CPU/FFmpeg decoding for tricky codecs")),
+                            ).forEach { (mode, label, desc) ->
+                                OptionRadioCard(
+                                    title = label,
+                                    subtitle = desc,
+                                    selected = decoderMode == mode,
+                                    onClick = {
+                                        scope.launch { runCatching { app.store.setPlayerDecoderMode(mode) } }
+                                    },
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr("Playback engine"),
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         if (!LocalHideHelp.current) {
-                        Text(
-                            tr("MPV decodes more smoothly on weak devices. Protected videos always use ExoPlayer, and the player offers a fallback when MPV cannot play something."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                            Text(
+                                tr("MPV decodes more smoothly and supports advanced subtitle rendering. Protected videos always use ExoPlayer."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        for (mode in listOf("exo", "mpv")) {
-                            val label = when (mode) {
-                                "mpv" -> tr("MPV (smooth decoding)")
-                                else -> tr("ExoPlayer (default)")
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        scope.launch {
-                                            runCatching { app.store.setPlayerEngine(mode) }
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                Text(
-                                    if (engine == mode) "✓ " else "○ ",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.titleSmall,
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("exo", tr("ExoPlayer (default)"), tr("Native Android player with full DRM & DASH support")),
+                                Triple("mpv", tr("MPV (smooth decoding)"), tr("FFmpeg + libass engine for anime, MKV & wide codecs")),
+                            ).forEach { (mode, label, desc) ->
+                                OptionRadioCard(
+                                    title = label,
+                                    subtitle = desc,
+                                    selected = engine == mode,
+                                    onClick = {
+                                        scope.launch { runCatching { app.store.setPlayerEngine(mode) } }
+                                    },
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr("If MPV fails"),
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         if (!LocalHideHelp.current) {
-                        Text(
-                            tr("What the player does when MPV cannot play a video."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                            Text(
+                                tr("What the player does when MPV cannot play a video."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        for (policy in listOf("ask", "always_exo", "mpv_first")) {
-                            val label = when (policy) {
-                                "always_exo" -> tr("Always switch to ExoPlayer")
-                                "mpv_first" -> tr("Try MPV first, then ExoPlayer")
-                                else -> tr("Ask every time")
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        scope.launch {
-                                            runCatching { app.store.setMpvFailPolicy(policy) }
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                Text(
-                                    if (mpvPolicy == policy) "✓ " else "○ ",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.titleSmall,
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("ask", tr("Ask every time"), tr("Prompt to retry or switch to ExoPlayer")),
+                                Triple("always_exo", tr("Always switch to ExoPlayer"), tr("Fall back to ExoPlayer automatically")),
+                                Triple("mpv_first", tr("Try MPV first, then ExoPlayer"), tr("Retry MPV silently, then hand off to ExoPlayer")),
+                            ).forEach { (policy, label, desc) ->
+                                OptionRadioCard(
+                                    title = label,
+                                    subtitle = desc,
+                                    selected = mpvPolicy == policy,
+                                    onClick = {
+                                        scope.launch { runCatching { app.store.setMpvFailPolicy(policy) } }
+                                    },
                                 )
                             }
                         }
@@ -258,6 +246,86 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 20.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun OptionRadioCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) primary.copy(alpha = 0.14f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        border = BorderStroke(
+            width = if (selected) 1.4.dp else 1.dp,
+            color = if (selected) primary.copy(alpha = 0.78f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.25f))
+                    .border(
+                        width = if (selected) 0.dp else 1.5.dp,
+                        color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp,
+                )
+            }
+            if (selected) {
+                Surface(
+                    shape = CircleShape,
+                    color = primary.copy(alpha = 0.2f),
+                ) {
+                    Text(
+                        text = tr("Active"),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
         }
     }
 }

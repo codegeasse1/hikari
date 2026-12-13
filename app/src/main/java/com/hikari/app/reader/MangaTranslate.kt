@@ -73,7 +73,8 @@ enum class MangaTranslateEngine(
     val isAi: Boolean = false,
     val supportsVision: Boolean = false,
 ) {
-    MLKIT("Offline Neural Models", "100% offline • Download languages once"),
+    LOCAL_LLM("On-device AI Models", "LFM 2.5, Qwen 3, Gemma 3 • Offline GGUF"),
+    MLKIT("Offline Language Packs", "ML Kit instant offline (~30 MB per language)"),
     GOOGLE("Google Translate", "Online, fast & free"),
     GEMINI("Google Gemini", "Vision + AI translation (API key)", isAi = true, supportsVision = true),
     OPENAI("ChatGPT (OpenAI)", "GPT-4o / GPT-4.1 • Vision & text (API key)", isAi = true, supportsVision = true),
@@ -167,6 +168,12 @@ data class MangaTranslateSettings(
     val overlayScale: Float = 1.0f,
     val adaptiveBubble: Boolean = true,
     val tapPeekOriginal: Boolean = true,
+    val localModelId: String = "lfm25_230m",
+    val customGgufUrl: String = "",
+    val readingPictures: Int = 1,
+    val letterFont: Int = 0,
+    val letterColor: Int = 0,
+    val letterCase: Int = 0,
 ) {
     fun activeKey(e: MangaTranslateEngine = engine): String = when (e) {
         MangaTranslateEngine.GEMINI -> geminiKey
@@ -205,7 +212,7 @@ data class MangaTranslateSettings(
     }
 
     fun cacheKeyTag(): String =
-        "${orig.name}|${target.name}|${engine.name}|${activeModel()}|${activeKey().hashCode()}|$visionOcr|$adaptiveBubble"
+        "${orig.name}|${target.name}|${engine.name}|${activeModel()}|${localModelId}|${activeKey().hashCode()}|$visionOcr|$readingPictures|$adaptiveBubble"
 
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -227,6 +234,12 @@ data class MangaTranslateSettings(
         .put("overlayScale", overlayScale.toDouble())
         .put("adaptiveBubble", adaptiveBubble)
         .put("tapPeekOriginal", tapPeekOriginal)
+        .put("localModelId", localModelId)
+        .put("customGgufUrl", customGgufUrl)
+        .put("readingPictures", readingPictures)
+        .put("letterFont", letterFont)
+        .put("letterColor", letterColor)
+        .put("letterCase", letterCase)
 
     companion object {
         val DEFAULTS = MangaTranslateSettings()
@@ -303,6 +316,12 @@ data class MangaTranslateSettings(
                     overlayScale = o.optDouble("overlayScale", 1.0).toFloat().coerceIn(0.75f, 1.45f),
                     adaptiveBubble = o.optBoolean("adaptiveBubble", true),
                     tapPeekOriginal = o.optBoolean("tapPeekOriginal", true),
+                    localModelId = o.optString("localModelId", DEFAULTS.localModelId).ifBlank { DEFAULTS.localModelId },
+                    customGgufUrl = o.optString("customGgufUrl", ""),
+                    readingPictures = o.optInt("readingPictures", 1).coerceIn(0, 2),
+                    letterFont = o.optInt("letterFont", 0).coerceIn(0, 3),
+                    letterColor = o.optInt("letterColor", 0).coerceIn(0, 2),
+                    letterCase = o.optInt("letterCase", 0).coerceIn(0, 2),
                 )
             } catch (e: Exception) {
                 DEFAULTS
@@ -344,6 +363,7 @@ data class TLBox(
     val bb: Float = 0f,
     val art: Boolean = false,
     val dark: Boolean = false,
+    val maskPts: List<Float>? = null,
 )
 
 private data class RawBox(val l: Float, val t: Float, val r: Float, val b: Float, val text: String)
@@ -391,6 +411,7 @@ object MangaTranslateRuntime {
 
     /** Point at the app's files dir once (the cache lives under it). */
     fun configure(ctx: Context) {
+        LocalGgufRuntime.configure(ctx)
         if (dir == null) {
             dir = File(ctx.applicationContext.filesDir, "manga_translate").apply { mkdirs() }
             scope.launchBlock { prune() }
@@ -473,8 +494,8 @@ object MangaTranslateRuntime {
             return TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
         }
         Logs.log("Manga", "tl-page start img=" + imgW + "x" + imgH + " orig=" + st.orig.name + " target=" + st.target.name + " engine=" + st.engine.name + " file=" + file.exists() + "/" + runCatching { file.length() }.getOrDefault(-1L))
-        // v11: multi-script weighted probe, CJK column grouping, dark-bubble detection, AI Vision + multi-provider cache key
-        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v11")
+        // v12: contour-eroded speech-bubble path masking, twin-bubble isolation, local GGUF AI models
+        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v12")
         val cacheFile = File(d, "$hk.json")
         readCache(cacheFile)?.let {
             Logs.log("Manga", "tl-page cache-hit boxes=" + it.size)
@@ -594,8 +615,9 @@ object MangaTranslateRuntime {
                 val bub = bubbles.getOrNull(i)
                 val isDark = bub?.dark ?: (rm?.art == true && b.text.length > 2)
                 val bubRect = bub?.rect
+                val bubMask = bub?.maskPts
                 val isArt = !isDark && (rm?.art == true) && (b.b - b.t) >= imgW * 0.045f
-                if (bubRect != null) TLBox(b.l, b.t, b.r, b.b, b.text, tt, bubRect.left, bubRect.top, bubRect.right, bubRect.bottom, false, isDark)
+                if (bubRect != null) TLBox(b.l, b.t, b.r, b.b, b.text, tt, bubRect.left, bubRect.top, bubRect.right, bubRect.bottom, false, isDark, bubMask)
                 else if (rm?.room != null) {
                     val o = rm.room!!
                     TLBox(b.l, b.t, b.r, b.b, b.text, tt, o.left, o.top, o.right, o.bottom, false, isDark)
@@ -749,7 +771,12 @@ object MangaTranslateRuntime {
                 Logs.log("Manga", "tl-decode dims dec=" + runCatching { dec.width }.getOrDefault(-1) + "x" + runCatching { dec.height }.getOrDefault(-1) + " arg=" + imgW + "x" + imgH)
                 return emptyList<RawBox>() to true
             }
-            val sample = max(1, ceil(w / 1600.0).toInt())
+            val maxWidth = when (settings.readingPictures) {
+                0 -> 1150.0
+                2 -> 2200.0
+                else -> 1600.0
+            }
+            val sample = max(1, ceil(w / maxWidth).toInt())
             val tileH = 1800
             val overlap = 80
             val fixed = fixedScriptFor(orig)
@@ -1144,7 +1171,7 @@ object MangaTranslateRuntime {
         val iy = min(a.b, b.b) - max(a.t, b.t)
         if (ix <= 0 || iy <= 0) return false
         val ia = ix * iy
-        return ia > 0.5f * min(area(a), area(b))
+        return ia > 0.62f * min(area(a), area(b))
     }
 
     private fun area(b: RawBox): Float = max(0f, b.r - b.l) * max(0f, b.b - b.t)
@@ -1315,7 +1342,7 @@ object MangaTranslateRuntime {
      * Rejects regions touching 3+ crop edges (that's page background, not a
      * bubble) and tiny slivers (a gap between letters, not the bubble).
      */
-    private data class BubbleHit(val rect: RectF?, val dark: Boolean)
+    private data class BubbleHit(val rect: RectF?, val dark: Boolean, val maskPts: List<Float>? = null)
 
     /**
      * Light or dark bubble outline around each text box, in full-image pixels.
@@ -1439,6 +1466,10 @@ object MangaTranslateRuntime {
                 var touchR = false
                 var touchT = false
                 var touchB = false
+                val boundL = max(0, tl - max(6, ((tr - tl) * 0.90f).toInt()))
+                val boundR = min(dw - 1, tr + max(6, ((tr - tl) * 0.90f).toInt()))
+                val boundT = max(0, tt - max(6, ((tb - tt) * 0.90f).toInt()))
+                val boundB = min(dh - 1, tb + max(6, ((tb - tt) * 0.90f).toInt()))
                 while (queue.isNotEmpty()) {
                     val i = queue.removeFirst()
                     val x = i % dw
@@ -1452,19 +1483,19 @@ object MangaTranslateRuntime {
                     if (x == dw - 1) touchR = true
                     if (y == 0) touchT = true
                     if (y == dh - 1) touchB = true
-                    if (x > 0 && mask[i - 1] && !seen[i - 1]) {
+                    if (x > boundL && mask[i - 1] && !seen[i - 1]) {
                         seen[i - 1] = true
                         queue.add(i - 1)
                     }
-                    if (x < dw - 1 && mask[i + 1] && !seen[i + 1]) {
+                    if (x < boundR && mask[i + 1] && !seen[i + 1]) {
                         seen[i + 1] = true
                         queue.add(i + 1)
                     }
-                    if (y > 0 && mask[i - dw] && !seen[i - dw]) {
+                    if (y > boundT && mask[i - dw] && !seen[i - dw]) {
                         seen[i - dw] = true
                         queue.add(i - dw)
                     }
-                    if (y < dh - 1 && mask[i + dw] && !seen[i + dw]) {
+                    if (y < boundB && mask[i + dw] && !seen[i + dw]) {
                         seen[i + dw] = true
                         queue.add(i + dw)
                     }
@@ -1479,19 +1510,46 @@ object MangaTranslateRuntime {
                 val ft = ct + minY.toFloat() / dh * ch
                 val fr = cl + (maxX + 1).toFloat() / dw * cw
                 val fb = ct + (maxY + 1).toFloat() / dh * ch
-                val ix = max(2f, (fr - fl) * 0.03f)
-                val iy = max(2f, (fb - ft) * 0.03f)
+                val ix = max(2f, (fr - fl) * 0.035f)
+                val iy = max(2f, (fb - ft) * 0.035f)
                 val out = RectF(fl + ix, ft + iy, fr - ix, fb - iy)
                 if (out.right - out.left < bw * 0.5f) return BubbleHit(null, isDarkBubble)
                 if (out.bottom - out.top < bh * 0.5f) return BubbleHit(null, isDarkBubble)
                 if (out.right - out.left > bw * 6f) return BubbleHit(null, isDarkBubble)
+                val steps = 16
+                val spanW = max(1, maxX - minX + 1).toFloat()
+                val spanH = max(1, maxY - minY)
+                val pts = ArrayList<Float>(steps * 2)
+                for (s in 0 until steps) {
+                    val sy = (minY + (s.toFloat() / (steps - 1)) * spanH).toInt().coerceIn(minY, maxY)
+                    var sl = -1
+                    var sr = -1
+                    for (x in minX..maxX) {
+                        if (seen[sy * dw + x]) {
+                            if (sl < 0) sl = x
+                            sr = x
+                        }
+                    }
+                    if (sl >= 0 && sr >= sl) {
+                        val lw = (sr - sl).toFloat()
+                        val inset = max(0.8f, lw * 0.035f)
+                        val lf = ((sl + inset - minX) / spanW).coerceIn(0.02f, 0.48f)
+                        val rf = ((sr - inset - minX) / spanW).coerceIn(0.52f, 0.98f)
+                        pts.add(lf)
+                        pts.add(rf)
+                    } else {
+                        pts.add(0.15f)
+                        pts.add(0.85f)
+                    }
+                }
                 if (out.left > b.l || out.top > b.t || out.right < b.r || out.bottom < b.b) {
                     return BubbleHit(
-                        RectF(b.l - bw * 0.15f, b.t - bh * 0.15f, b.r + bw * 0.15f, b.b + bh * 0.15f),
+                        RectF(b.l - bw * 0.08f, b.t - bh * 0.08f, b.r + bw * 0.08f, b.b + bh * 0.08f),
                         isDarkBubble,
+                        null,
                     )
                 }
-                BubbleHit(out, isDarkBubble)
+                BubbleHit(out, isDarkBubble, pts)
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -1568,18 +1626,17 @@ object MangaTranslateRuntime {
         // A side-by-side bubble starts way above a's bottom; a SEPARATE joint
         // bubble starts below the outline gap. A next line inside the SAME
         // bubble starts right around a's bottom, well aligned with it.
-        if (b.t < a.b - lineH * 0.6f) return false
-        if (b.t > a.b + lineH * 1.6f) return false
+        if (b.t < a.b - lineH * 0.35f) return false
+        if (b.t > a.b + lineH * 1.45f) return false
         val inter = min(a.r, b.r) - max(a.l, b.l)
         if (inter <= 0) return false
         val narrow = min(a.r - a.l, b.r - b.l).coerceAtLeast(1f)
-        if (inter < narrow * 0.4f) return false
+        if (inter < narrow * 0.45f) return false
         // Joint bubbles sit side-by-side / diagonally: their centers drift
         // apart even when the x-ranges touch. Lines of one bubble share a center.
         val ca = (a.l + a.r) / 2f
         val cb = (b.l + b.r) / 2f
-        val wide = max(a.r - a.l, b.r - b.l).coerceAtLeast(1f)
-        return kotlin.math.abs(cb - ca) <= wide * 0.8f
+        return kotlin.math.abs(cb - ca) <= narrow * 0.65f
     }
 
     /** OCR joins lines with odd spacing — normalize before translating. */
@@ -1601,6 +1658,7 @@ object MangaTranslateRuntime {
         s = s.replace(Regex("""^([01])\s*-\s*(?:[01]\s*-\s*)+"""), "")
         s = s.replace(Regex("""^([A-Za-z])\s*-\s*(?=\1[A-Za-z])""", RegexOption.IGNORE_CASE), "")
         s = s.replace(Regex("""^[01]\s*-\s*(?=[A-Za-z]{2})"""), "")
+        s = s.replace(Regex("""\b[iIlL]5\b"""), "is")
         return s.trim()
     }
 
@@ -1780,6 +1838,7 @@ object MangaTranslateRuntime {
 
     private suspend fun translateAll(texts: List<String>, st: MangaTranslateSettings): List<String?> {
         return when (st.engine) {
+            MangaTranslateEngine.LOCAL_LLM -> translateLocalLlm(texts, st)
             MangaTranslateEngine.MLKIT -> translateMlKit(texts, st)
             MangaTranslateEngine.GOOGLE -> translateGoogle(texts, st)
             MangaTranslateEngine.GEMINI -> translateGemini(texts, st)
@@ -1788,6 +1847,13 @@ object MangaTranslateRuntime {
             MangaTranslateEngine.CUSTOM -> translateOpenAiCompat(texts, st)
             MangaTranslateEngine.CLAUDE -> translateClaude(texts, st)
         }
+    }
+
+    private suspend fun translateLocalLlm(texts: List<String>, st: MangaTranslateSettings): List<String?> {
+        val localOut = LocalGgufRuntime.translateBatch(texts, st.orig, st.target, st.localModelId)
+        if (localOut.any { !it.isNullOrBlank() }) return localOut
+        // Graceful fallback to ML Kit if no GGUF model is downloaded yet or 32-bit device
+        return translateMlKit(texts, st)
     }
 
     private suspend fun translateMlKit(texts: List<String>, st: MangaTranslateSettings): List<String?> =
@@ -2407,6 +2473,10 @@ object MangaTranslateRuntime {
                     val t = b.optDouble("t").toFloat()
                     val r = b.optDouble("r").toFloat()
                     val bb = b.optDouble("b").toFloat()
+                    val maskArr = b.optJSONArray("mask")
+                    val maskPts = if (maskArr != null && maskArr.length() >= 8) {
+                        List(maskArr.length()) { k -> maskArr.optDouble(k).toFloat() }
+                    } else null
                     out.add(
                         TLBox(
                             l, t, r, bb,
@@ -2417,6 +2487,7 @@ object MangaTranslateRuntime {
                             b.optDouble("bb", bb.toDouble()).toFloat(),
                             b.optBoolean("art", false),
                             b.optBoolean("dark", false),
+                            maskPts,
                         )
                     )
                 }
@@ -2430,13 +2501,17 @@ object MangaTranslateRuntime {
         try {
             val arr = JSONArray()
             for (b in boxes) {
-                arr.put(
-                    JSONObject().put("l", b.l).put("t", b.t).put("r", b.r).put("b", b.b)
-                        .put("text", b.text).put("trans", b.trans)
-                        .put("bl", b.bl).put("bt", b.bt).put("br", b.br).put("bb", b.bb)
-                        .put("art", b.art)
-                        .put("dark", b.dark)
-                )
+                val obj = JSONObject().put("l", b.l).put("t", b.t).put("r", b.r).put("b", b.b)
+                    .put("text", b.text).put("trans", b.trans)
+                    .put("bl", b.bl).put("bt", b.bt).put("br", b.br).put("bb", b.bb)
+                    .put("art", b.art)
+                    .put("dark", b.dark)
+                if (!b.maskPts.isNullOrEmpty()) {
+                    val ma = JSONArray()
+                    for (v in b.maskPts) ma.put(v.toDouble())
+                    obj.put("mask", ma)
+                }
+                arr.put(obj)
             }
             f.writeText(JSONObject().put("blocks", arr).toString())
         } catch (e: Exception) {
@@ -2618,20 +2693,38 @@ class TranslationOverlayView @JvmOverloads constructor(
             val pgR = if (pg0 != null && pg1 != null) min(width.toFloat(), max(pg0.x, pg1.x)) else width.toFloat()
             val pgB = if (pg0 != null && pg1 != null) min(height.toFloat(), max(pg0.y, pg1.y)) else height.toFloat()
             val curSettings = MangaTranslateRuntime.settings
-            val useDark = b.dark && curSettings.adaptiveBubble
+            val useDark = when (curSettings.letterColor) {
+                1 -> false
+                2 -> true
+                else -> b.dark && curSettings.adaptiveBubble
+            }
             val activeBoxPaint = if (useDark) darkBoxPaint else boxPaint
-            val activeTextPaint = if (useDark) darkTextPaint else textPaint
+            val activeTextPaint = TextPaint(if (useDark) darkTextPaint else textPaint).apply {
+                typeface = when (curSettings.letterFont) {
+                    1 -> android.graphics.Typeface.create("casual", android.graphics.Typeface.BOLD)
+                    2 -> android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                    3 -> android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD)
+                    else -> android.graphics.Typeface.DEFAULT_BOLD
+                }
+            }
+            val displayTrans = when (curSettings.letterCase) {
+                1 -> b.trans.uppercase()
+                2 -> b.trans.lowercase().replaceFirstChar { it.uppercaseChar() }
+                else -> b.trans
+            }
             val scaleFactor = curSettings.overlayScale.coerceIn(0.75f, 1.45f)
 
-            if (!b.art) canvas.drawRect(max(el, pgL), max(et, pgT), min(er, pgR), min(eb, pgB), activeBoxPaint)
+            val pad = max(3f, min(w, h) * 0.04f)
+            val el = l - pad; val et = t - pad
+            val er = r + pad; val eb = btm + pad
             val srcW = er - el
             val srcH = eb - et
             if (b.art) {
-                val st = fitStroked(b.trans, srcW * 1.25f, srcH * 1.5f, min(srcW * 0.35f, srcH * 0.60f).coerceAtLeast(10f) * scaleFactor)
+                val st = fitStroked(displayTrans, srcW * 1.25f, srcH * 1.5f, min(srcW * 0.35f, srcH * 0.60f).coerceAtLeast(10f) * scaleFactor)
                     ?: return
                 val acx = (el + er) / 2f
                 val acy = (et + eb) / 2f
-                val akey = "sfx" + (srcW / 6).toInt().toString() + "x" + (srcH / 6).toInt().toString() + "|" + b.trans.hashCode().toString()
+                val akey = "sfx" + (srcW / 6).toInt().toString() + "x" + (srcH / 6).toInt().toString() + "|" + displayTrans.hashCode().toString()
                 fitted[index] = akey to st.fill
                 canvas.save()
                 canvas.translate(acx - st.fill.layout.width / 2f, acy - st.fill.layout.height / 2f)
@@ -2640,13 +2733,6 @@ class TranslationOverlayView @JvmOverloads constructor(
                 canvas.restore()
                 return
             }
-            // Dialogue geometry (spill-proof by construction): the ANCHOR is
-            // the BUBBLE/room center — the source was typeset centered in its
-            // bubble, but a PARTIAL OCR box is skewed to one side, so anchoring
-            // on the source center dragged Hindi left of the bubble. A found
-            // room/outline IS the bubble: any language centers in it.
-            var boxCx = (el + er) / 2f
-            var boxCy = (et + eb) / 2f
             var roomW = 0f
             var roomH = 0f
             var roomL = 0f
@@ -2663,7 +2749,7 @@ class TranslationOverlayView @JvmOverloads constructor(
                         val nt = Math.min(q1.y, q2.y)
                         val nr = Math.max(q1.x, q2.x)
                         val nb = Math.max(q1.y, q2.y)
-                        if (nr - nl >= 12 && nb - nt >= 12 && nr - nl <= srcW * 4f && nb - nt <= srcH * 4f && nl <= el && nt <= et && nr >= er && nb >= eb) {
+                        if (nr - nl >= 12 && nb - nt >= 12 && nr - nl <= srcW * 4f && nb - nt <= srcH * 4f) {
                             roomW = nr - nl
                             roomH = nb - nt
                             roomL = nl
@@ -2676,42 +2762,86 @@ class TranslationOverlayView @JvmOverloads constructor(
                 } catch (e: Exception) {
                 }
             }
-            // Room sizes the box (capped: Hindi runs longer than English, but
-            // a leaked oversized room must not blow the words past the ink).
-            val boxW = if (hasRoom) min(roomW, srcW * 2.2f).coerceAtLeast(16f) else srcW
-            var boxH = if (hasRoom) min(roomH, srcH * 2.5f).coerceAtLeast(16f) else srcH
-            var f = fit(b.trans, boxW, boxH, activeTextPaint, scaleFactor) ?: return
-            val needH = f.layout.height + 8f
-            if (needH > boxH) {
-                boxH = if (hasRoom) min(roomH, srcH * 2.5f).coerceAtLeast(16f) else min(needH, srcH * 1.35f)
-                fit(b.trans, boxW, boxH, activeTextPaint, scaleFactor)?.let { f = it }
-            }
-            if (f.layout.height > boxH * 0.92f) {
-                f = shrinkToFit(b.trans, boxW, boxH * 0.92f, activeTextPaint) ?: return
-            }
-            // Placement: the bubble/room CENTER (never the skewed source box),
-            // then clamped inside the page. A partially-OCR'd source used to
-            // drag the translation out of the bubble and off the left edge.
+
+            // Contour-accurate erasure: paint ONLY the exact eroded interior of the
+            // speech bubble so black outlines, spikes, and tails remain crisp!
+            val mask = b.maskPts
+            var contourPath: Path? = null
+            var safeBoxW = if (hasRoom) min(roomW, srcW * 2.0f).coerceAtLeast(16f) else srcW
+            var safeBoxH = if (hasRoom) min(roomH, srcH * 2.1f).coerceAtLeast(16f) else srcH
             var cx = if (hasRoom) (roomL + roomR) / 2f else (el + er) / 2f
             var cy = if (hasRoom) (roomT + roomB) / 2f else (et + eb) / 2f
+            if (hasRoom && mask != null && mask.size >= 8) {
+                val steps = mask.size / 2
+                val spanW = (roomR - roomL).coerceAtLeast(1f)
+                val spanH = (roomB - roomT).coerceAtLeast(1f)
+                val path = Path()
+                var midSumL = 0f
+                var midSumR = 0f
+                var midCount = 0
+                for (s in 0 until steps) {
+                    val y = roomT + (s.toFloat() / (steps - 1)) * spanH
+                    val lx = roomL + mask[s * 2] * spanW
+                    if (s == 0) path.moveTo(lx, y) else path.lineTo(lx, y)
+                    if (s in (steps / 4)..((steps * 3) / 4)) {
+                        midSumL += lx
+                        midSumR += roomL + mask[s * 2 + 1] * spanW
+                        midCount++
+                    }
+                }
+                for (s in (steps - 1) downTo 0) {
+                    val y = roomT + (s.toFloat() / (steps - 1)) * spanH
+                    val rx = roomL + mask[s * 2 + 1] * spanW
+                    path.lineTo(rx, y)
+                }
+                path.close()
+                contourPath = path
+                if (midCount > 0) {
+                    val avgL = midSumL / midCount
+                    val avgR = midSumR / midCount
+                    cx = (avgL + avgR) / 2f
+                    safeBoxW = ((avgR - avgL) * 0.86f).coerceIn(16f, srcW * 2.1f)
+                    safeBoxH = (spanH * 0.78f).coerceIn(16f, srcH * 2.1f)
+                }
+            }
+
+            // Erase source lettering smoothly without clipping bubble outline spikes
+            if (contourPath != null) {
+                canvas.save()
+                canvas.clipRect(pgL, pgT, pgR, pgB)
+                canvas.drawPath(contourPath, activeBoxPaint)
+                canvas.restore()
+            } else {
+                val pillL = max(el, pgL)
+                val pillT = max(et, pgT)
+                val pillR = min(er, pgR)
+                val pillB = min(eb, pgB)
+                val pr = min(pillR - pillL, pillB - pillT) * 0.44f
+                canvas.drawRoundRect(RectF(pillL, pillT, pillR, pillB), pr, pr, activeBoxPaint)
+            }
+
+            var f = fit(displayTrans, safeBoxW, safeBoxH, activeTextPaint, scaleFactor) ?: return
+            val needH = f.layout.height + 6f
+            if (needH > safeBoxH) {
+                safeBoxH = if (hasRoom) min(roomH * 0.86f, srcH * 2.2f).coerceAtLeast(16f) else min(needH, srcH * 1.35f)
+                fit(displayTrans, safeBoxW, safeBoxH, activeTextPaint, scaleFactor)?.let { f = it }
+            }
+            if (f.layout.height > safeBoxH * 0.94f) {
+                f = shrinkToFit(displayTrans, safeBoxW, safeBoxH * 0.94f, activeTextPaint) ?: return
+            }
             if (hasRoom) {
-                val minCx = roomL + boxW / 2f
-                val maxCx = roomR - boxW / 2f
+                val minCx = roomL + safeBoxW / 2f
+                val maxCx = roomR - safeBoxW / 2f
                 if (minCx <= maxCx) cx = cx.coerceIn(minCx, maxCx) else cx = (roomL + roomR) / 2f
-                val minCy = roomT + boxH / 2f
-                val maxCy = roomB - boxH / 2f
+                val minCy = roomT + safeBoxH / 2f
+                val maxCy = roomB - safeBoxH / 2f
                 if (minCy <= maxCy) cy = cy.coerceIn(minCy, maxCy) else cy = (roomT + roomB) / 2f
             }
             val pageW = pgR - pgL
             val pageH = pgB - pgT
             if (pageW > 8f && pageH > 8f) {
-                val hw = min(boxW, pageW) / 2f
-                val hh = min(boxH, pageH) / 2f
-                // Float dust can invert these by 1 ulp when the box spans
-                // the page (pgL + hw a hair above pgR - hw): coerceIn then
-                // throws and takes the whole app down (see the 0.12.44
-                // crash: "maximum 540.0 is less than minimum 540.00006").
-                // An inverted range just means "center it".
+                val hw = min(safeBoxW, pageW) / 2f
+                val hh = min(safeBoxH, pageH) / 2f
                 val loX = pgL + hw
                 val hiX = pgR - hw
                 cx = if (loX <= hiX) cx.coerceIn(loX, hiX) else (pgL + pgR) / 2f
@@ -2719,14 +2849,18 @@ class TranslationOverlayView @JvmOverloads constructor(
                 val hiY = pgB - hh
                 cy = if (loY <= hiY) cy.coerceIn(loY, hiY) else (pgT + pgB) / 2f
             }
-            val rad = min(boxW, boxH) * 0.30f
-            val cover = RectF(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
-            canvas.drawRoundRect(cover, rad, rad, activeBoxPaint)
-            if (useDark) canvas.drawRoundRect(cover, rad, rad, darkBoxRimPaint)
-            val key = "${(boxW / 6).toInt()}x${(boxH / 6).toInt()}|${b.trans.hashCode()}"
+            val key = "${(safeBoxW / 6).toInt()}x${(safeBoxH / 6).toInt()}|${curSettings.letterFont}|${curSettings.letterColor}|${displayTrans.hashCode()}"
             fitted[index] = key to f
             canvas.save()
-            canvas.clipPath(Path().apply { addRoundRect(cover, rad, rad, Path.Direction.CW) })
+            if (contourPath != null) {
+                canvas.clipPath(contourPath)
+            } else {
+                val rad = min(safeBoxW, safeBoxH) * 0.38f
+                val cover = RectF(cx - safeBoxW / 2f, cy - safeBoxH / 2f, cx + safeBoxW / 2f, cy + safeBoxH / 2f)
+                canvas.drawRoundRect(cover, rad, rad, activeBoxPaint)
+                if (useDark) canvas.drawRoundRect(cover, rad, rad, darkBoxRimPaint)
+                canvas.clipPath(Path().apply { addRoundRect(cover, rad, rad, Path.Direction.CW) })
+            }
             canvas.translate(cx - f.layout.width / 2f, cy - f.layout.height / 2f)
             f.layout.draw(canvas)
             canvas.restore()
@@ -2797,7 +2931,7 @@ class TranslationOverlayView @JvmOverloads constructor(
         var tiny = floor
         while (small != null && small.height > availH && tiny > 6.5f) {
             tiny = max(6f, tiny - 1f)
-            small = buildCentered(text, tiny, availW)
+            small = buildCentered(text, tiny, availW, basePaint)
             if (small.height <= availH) {
                 return Fitted(-small.width / 2f, 0f, small)
             }
@@ -2812,8 +2946,8 @@ class TranslationOverlayView @JvmOverloads constructor(
      *  shrink pass (see [fit]). Fresh paint per layout — StaticLayout draws
      *  with its paint live, so a shared paint resized for the next box would
      *  corrupt this one. */
-    private fun buildCentered(text: String, size: Float, availW: Float): StaticLayout {
-        val paint = TextPaint(textPaint)
+    private fun buildCentered(text: String, size: Float, availW: Float, basePaint: TextPaint = textPaint): StaticLayout {
+        val paint = TextPaint(basePaint)
         paint.textSize = size
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, availW.toInt())
             .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)

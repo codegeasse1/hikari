@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
-        versionCode = 606
-        versionName = "0.12.217"
+        versionCode = 607
+        versionName = "0.12.218"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -324,6 +324,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
+    // On-device GGUF LLM runtime (LFM2.5, Qwen2.5/3, Gemma3) for offline manga & novel translation.
+    implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.json.okio)
     implementation(libs.kotlinx.serialization.protobuf)

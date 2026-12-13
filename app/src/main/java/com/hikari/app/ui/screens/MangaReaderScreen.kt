@@ -299,14 +299,21 @@ fun MangaReaderScreen(
         loading = true
         error = null
         pages = emptyList()
-        if (app.providers.byId(providerId) == null &&
-            com.hikari.app.manga.MangaOffline.offlinePages(key, chapter).isNullOrEmpty()
-        ) {
+        val offlinePre = withContext(Dispatchers.IO) {
+            com.hikari.app.manga.MangaOffline.offlinePages(key, chapter)
+        }
+        if (app.providers.byId(providerId) == null && offlinePre.isNullOrEmpty()) {
             error = I18n.t("This manga engine is not installed.") // any ContentProvider is ok
             loading = false
             return@LaunchedEffect
         }
-        val out = fetchPages(chapter)
+        val out = if (!offlinePre.isNullOrEmpty()) {
+            offlinePre.mapIndexed { i, pg ->
+                StreamSource(name = "Page ${i + 1}", url = pg.file, pageUrl = pg.pageUrl)
+            }
+        } else {
+            fetchPages(chapter)
+        }
         // Where to start: the page saved for THIS chapter if the reader has been
         // here before, otherwise the top.
         val saved = MangaStore.progressFor(key)
@@ -1073,10 +1080,12 @@ fun MangaReaderScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { reload++ }) { Text(tr("Retry")) }
-                        OutlinedButton(
-                            onClick = openVerify,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor),
-                        ) { Text(tr("Verify in WebView")) }
+                        if (providerId.isNotBlank() && providerId != com.hikari.app.manga.MangaOffline.OFFLINE_PROVIDER_ID) {
+                            OutlinedButton(
+                                onClick = openVerify,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor),
+                            ) { Text(tr("Verify in WebView")) }
+                        }
                     }
                 }
             }

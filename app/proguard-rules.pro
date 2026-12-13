@@ -459,3 +459,9 @@
 -keep class com.yausername.youtubedl_android.** { *; }
 -dontwarn com.yausername.**
 -dontwarn org.schabi.newpipe.extractor.**
+
+# ---------------------------------------------------------------------------
+# On-device GGUF LLM runtime (llamacpp-kotlin): native callbacks & JNI classes
+# ---------------------------------------------------------------------------
+-keep class org.nehuatl.llamacpp.** { *; }
+-dontwarn org.nehuatl.llamacpp.**

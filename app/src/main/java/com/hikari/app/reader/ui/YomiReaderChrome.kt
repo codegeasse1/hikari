@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +81,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -88,8 +91,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,6 +99,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import com.hikari.app.reader.GgufModelStatus
+import com.hikari.app.reader.LocalGgufRuntime
 import com.hikari.app.reader.MangaOrigLang
 import com.hikari.app.reader.MangaTargetLang
 import com.hikari.app.reader.MangaTranslateEngine
@@ -123,7 +127,14 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -145,14 +156,14 @@ import com.hikari.app.tv.tvAdjust
 import com.hikari.app.tv.tvToggle
 
 private data class YomiPalette(
-    val chromeBar: Color = Color(0xDC111420),
-    val sheet: Color = Color(0xFF151824),
-    val card: Color = Color(0x30363D54),
-    val rim: Color = Color(0x28FFFFFF),
-    val accent: Color = Color(0xFF8AB4F8),
-    val onAccent: Color = Color(0xFF101218),
-    val onDark: Color = Color(0xFFF1F3F8),
-    val muted: Color = Color(0xFF98A0B6),
+    val chromeBar: Color = Color(0xEA131324),
+    val sheet: Color = Color(0xD40C0D16),
+    val card: Color = Color(0x160D0F18),
+    val rim: Color = Color(0x2EFFFFFF),
+    val accent: Color = Color(0xFF9C93FF),
+    val onAccent: Color = Color(0xFF141129),
+    val onDark: Color = Color(0xFFF3F3FA),
+    val muted: Color = Color(0xFFA2A2BC),
 )
 
 private val LocalYomiPalette = compositionLocalOf { YomiPalette() }
@@ -289,14 +300,14 @@ fun YomiReaderChrome(
         val p = rememberPremiumPalette()
         remember(p.accentStart, p.isAmoled, p.accentRim) {
             YomiPalette(
-                chromeBar = if (p.isAmoled) Color(0xE2090B10) else Color(0xE2121521),
-                sheet = if (p.isAmoled) Color(0xFF0C0E15) else Color(0xFF141824),
-                card = if (p.isAmoled) Color(0x40222738) else Color(0x36363E56),
-                rim = p.accentRim.copy(alpha = 0.28f),
-                accent = p.accentStart,
-                onAccent = p.onAccent,
-                onDark = Color(0xFFF3F5FA),
-                muted = Color(0xFF9BA3B8),
+                chromeBar = if (p.isAmoled) Color(0xEB0A0B12) else Color(0xEA131324),
+                sheet = if (p.isAmoled) Color(0xD808090F) else Color(0xD40C0D16),
+                card = if (p.isAmoled) Color(0x140A0C14) else Color(0x1810121E),
+                rim = Color(0x2EFFFFFF),
+                accent = Color(0xFF9C93FF),
+                onAccent = Color(0xFF141129),
+                onDark = Color(0xFFF3F3FA),
+                muted = Color(0xFFA2A2BC),
             )
         }
     } else {
@@ -551,8 +562,8 @@ private fun TopReaderBar(
     Surface(
         color = ChromeBarColor,
         contentColor = OnDark,
-        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-        border = androidx.compose.foundation.BorderStroke(0.7.dp, RimColor),
+        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+        border = BorderStroke(0.8.dp, RimColor),
     ) {
         Column(
             modifier = Modifier
@@ -572,7 +583,7 @@ private fun TopReaderBar(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OnDark)
                 }
-                Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                Column(Modifier.weight(1f).padding(end = 6.dp)) {
                     Text(
                         text = mangaTitle,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -589,19 +600,19 @@ private fun TopReaderBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // Quick AI / Translation Studio button
+                // Sleek pill toggle for Translation Studio without cramping the title
                 Surface(
                     onClick = onOpenTranslateStudio,
                     shape = CircleShape,
-                    color = if (translateEnabled) Accent.copy(alpha = 0.22f) else CardColor,
-                    border = androidx.compose.foundation.BorderStroke(
+                    color = if (translateEnabled) Accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(
                         1.dp,
-                        if (translateEnabled) Accent.copy(alpha = 0.65f) else RimColor,
+                        if (translateEnabled) Accent.copy(alpha = 0.85f) else RimColor,
                     ),
                     modifier = Modifier.padding(end = 4.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -611,13 +622,17 @@ private fun TopReaderBar(
                             tint = if (translateEnabled) Accent else OnDark,
                             modifier = Modifier.size(15.dp),
                         )
-                        Text(
-                            text = if (translateEnabled) "AI ON" else "Translate",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = if (translateEnabled) Accent else OnDark,
-                            ),
-                        )
+                        if (translateEnabled) {
+                            Text(
+                                text = "ON",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Accent,
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
                 if (onDownloadChapter != null) {
@@ -837,31 +852,37 @@ private fun ChapterNavigatorPill(
     val shownPage = (pendingPage ?: curPage).coerceIn(1, pageCount)
     val buttonColors = IconButtonDefaults.filledIconButtonColors(
         containerColor = ChromeBarColor,
-        disabledContainerColor = ChromeBarColor,
+        disabledContainerColor = ChromeBarColor.copy(alpha = 0.72f),
         contentColor = OnDark,
-        disabledContentColor = Muted,
+        disabledContentColor = Muted.copy(alpha = 0.45f),
     )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .wrapContentWidth(Alignment.CenterHorizontally)
             .height(52.dp)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilledIconButton(
             onClick = onPrevChapter,
             enabled = prevEnabled,
             colors = buttonColors,
+            modifier = Modifier
+                .size(46.dp)
+                .border(0.8.dp, RimColor, CircleShape),
         ) {
             Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous chapter")
         }
         Row(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(26.dp))
+                .height(48.dp)
+                .clip(CircleShape)
                 .background(ChromeBarColor)
-                .padding(horizontal = 12.dp),
+                .border(0.8.dp, RimColor, CircleShape)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showPageNumber) {
@@ -914,6 +935,9 @@ private fun ChapterNavigatorPill(
             onClick = onNextChapter,
             enabled = nextEnabled,
             colors = buttonColors,
+            modifier = Modifier
+                .size(46.dp)
+                .border(0.8.dp, RimColor, CircleShape),
         ) {
             Icon(Icons.Outlined.SkipNext, contentDescription = "Next chapter")
         }
@@ -939,12 +963,12 @@ private fun BottomReaderBar(
             .fillMaxWidth()
             .background(
                 color = ChromeBarColor,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             )
             .border(
-                width = 0.7.dp,
+                width = 0.8.dp,
                 color = RimColor,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             )
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1080,36 +1104,65 @@ private fun ReaderSettingsSheet(
     onApplyColorPreset: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
 ) {
     var tab by remember(initialTab) { mutableStateOf(initialTab.coerceIn(0, 3)) }
-    val tabs = listOf("Reader", "Translate", "Color", "Controls")
-    val sheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.64f).dp
+    val tabs = listOf(
+        "Reader" to 0.95f,
+        "Translate" to 1.25f,
+        "Color" to 0.85f,
+        "Controls" to 1.1f,
+    )
+    val sheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.66f).dp
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = SheetColor,
         contentColor = OnDark,
+        scrimColor = Color(0x66000000),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        TabRow(
-            selectedTabIndex = tab,
-            containerColor = Color.Transparent,
-            contentColor = OnDark,
+        // Enclosed rounded-pill segmented tab switcher with generous width so NO label truncates
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.04f),
+            border = BorderStroke(1.dp, RimColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
         ) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = tab == index,
-                    onClick = { tab = index; onTabChange(index) },
-                    text = {
-                        Text(
-                            text = title,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Medium,
-                                color = if (tab == index) Accent else Muted,
-                            ),
-                        )
-                    },
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                tabs.forEachIndexed { index, (title, w) ->
+                    val selected = tab == index
+                    Surface(
+                        onClick = { tab = index; onTabChange(index) },
+                        shape = CircleShape,
+                        color = if (selected) Accent.copy(alpha = 0.28f) else Color.Transparent,
+                        border = if (selected) BorderStroke(1.dp, Accent.copy(alpha = 0.45f)) else null,
+                        modifier = Modifier.weight(w),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = title,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) OnDark else Muted,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         Column(
@@ -1223,22 +1276,32 @@ private fun ReaderSettingsSheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.End,
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(
+            Surface(
                 onClick = onResetSettings,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent),
+                shape = CircleShape,
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, RimColor),
             ) {
-                Text("Reset to defaults")
+                Text(
+                    text = "Reset defaults",
+                    style = MaterialTheme.typography.labelMedium.copy(color = Accent, fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                )
             }
-            Spacer(Modifier.width(12.dp))
-            TextButton(
+            Surface(
                 onClick = onDismiss,
-                colors = ButtonDefaults.textButtonColors(contentColor = Accent),
+                shape = CircleShape,
+                color = Accent,
             ) {
-                Text("Done")
+                Text(
+                    text = "Done",
+                    style = MaterialTheme.typography.labelMedium.copy(color = OnAccent, fontWeight = FontWeight.Bold),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1421,102 +1484,251 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
     val scope = rememberCoroutineScope()
     var showOrig by remember { mutableStateOf(false) }
     var showTarget by remember { mutableStateOf(false) }
-    var showEngine by remember { mutableStateOf(false) }
     var showOfflineModels by remember { mutableStateOf(false) }
     val st = t.settings
     val modelRev by MangaTranslateRuntime.modelRev().collectAsState()
-    var downloadedCount by remember { mutableIntStateOf(0) }
+    val ggufRev by LocalGgufRuntime.rev().collectAsState()
+    var downloadedMlCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(modelRev) {
-        downloadedCount = runCatching {
+        downloadedMlCount = runCatching {
             MangaTranslateRuntime.listOfflineModels().count { it.downloaded }
         }.getOrDefault(0)
     }
+    val ggufStatuses = remember(ggufRev, st.customGgufUrl) {
+        LocalGgufRuntime.listStatuses(st.customGgufUrl)
+    }
+    val activeGguf = remember(ggufStatuses, st.localModelId) {
+        ggufStatuses.firstOrNull { it.spec.id == st.localModelId } ?: ggufStatuses.firstOrNull()
+    }
+    val modeIndex = when (t.engine) {
+        MangaTranslateEngine.GOOGLE -> 0
+        MangaTranslateEngine.LOCAL_LLM, MangaTranslateEngine.MLKIT -> 1
+        else -> 2
+    }
 
-    SectionCard("AI & Offline Translation") {
+    SectionCard("Translate") {
         ToggleRow(
             label = "Translate manga pages",
-            subtitle = "Auto-detect speech bubbles & overlay clean translations",
+            subtitle = "Auto-detect speech bubbles & translate on page",
             checked = t.enabled,
             onCheckedChange = { t.onToggle() },
         )
+
+        // From <-> To capsule pickers
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                onClick = { showOfflineModels = true },
-                shape = RoundedCornerShape(10.dp),
-                color = CardColor,
-                border = androidx.compose.foundation.BorderStroke(0.8.dp, RimColor),
+                onClick = { showOrig = true },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.05f),
+                border = BorderStroke(1.dp, RimColor),
                 modifier = Modifier.weight(1f),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
-                    Column {
-                        Text(
-                            "Offline models",
-                            style = MaterialTheme.typography.labelMedium.copy(color = OnDark, fontWeight = FontWeight.SemiBold),
-                        )
-                        Text(
-                            if (downloadedCount > 0) "$downloadedCount downloaded" else "Download once",
-                            style = MaterialTheme.typography.labelSmall.copy(color = Muted),
-                        )
-                    }
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Text("From", style = MaterialTheme.typography.labelSmall.copy(color = Muted))
+                    Text(
+                        text = t.orig.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium.copy(color = OnDark, fontWeight = FontWeight.SemiBold),
+                    )
                 }
             }
-            if (t.enabled) {
-                Surface(
-                    onClick = { t.onRetranslate() },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Accent.copy(alpha = 0.16f),
-                    border = androidx.compose.foundation.BorderStroke(0.8.dp, Accent.copy(alpha = 0.45f)),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                onClick = {
+                    val matchedOrig = MangaOrigLang.entries.firstOrNull { it.code == t.target.code }
+                    val matchedTarget = MangaTargetLang.entries.firstOrNull { it.code == t.orig.code }
+                    if (matchedOrig != null && matchedTarget != null) {
+                        t.onSaveSettings(st.copy(orig = matchedOrig, target = matchedTarget))
+                    }
+                },
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.07f),
+                border = BorderStroke(1.dp, RimColor),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("⇄", color = OnDark, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+            }
+            Surface(
+                onClick = { showTarget = true },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.05f),
+                border = BorderStroke(1.dp, RimColor),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Text("To", style = MaterialTheme.typography.labelSmall.copy(color = Muted))
+                    Text(
+                        text = t.target.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium.copy(color = OnDark, fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = "Translate with",
+            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+            modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+        )
+        // 3-mode pill switcher: Online | On device | My AI key
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.04f),
+            border = BorderStroke(1.dp, RimColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("Online", "On device", "My AI key").forEachIndexed { idx, label ->
+                    val sel = modeIndex == idx
+                    Surface(
+                        onClick = {
+                            val nextEngine = when (idx) {
+                                0 -> MangaTranslateEngine.GOOGLE
+                                1 -> if (t.engine == MangaTranslateEngine.MLKIT) MangaTranslateEngine.MLKIT else MangaTranslateEngine.LOCAL_LLM
+                                else -> if (t.engine.isAi) t.engine else MangaTranslateEngine.GEMINI
+                            }
+                            t.onEngine(nextEngine)
+                        },
+                        shape = CircleShape,
+                        color = if (sel) Accent else Color.Transparent,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
-                        Column {
+                        Box(
+                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                "Re-translate",
-                                style = MaterialTheme.typography.labelMedium.copy(color = Accent, fontWeight = FontWeight.SemiBold),
-                            )
-                            Text(
-                                "Refresh current page",
-                                style = MaterialTheme.typography.labelSmall.copy(color = Muted),
+                                text = label,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) OnAccent else OnDark,
+                                ),
                             )
                         }
                     }
                 }
             }
         }
-        TranslateRow(
-            label = "Original language",
-            value = t.orig.label,
-            onClick = { showOrig = true },
-        )
-        TranslateRow(
-            label = "Translate to",
-            value = t.target.label,
-            onClick = { showTarget = true },
-        )
-        TranslateRow(
-            label = "Translation engine",
-            value = t.engine.title,
-            subtitle = t.engine.subtitle,
-            onClick = { showEngine = true },
-        )
+
+        if (modeIndex == 1) {
+            Spacer(Modifier.height(10.dp))
+            // Active On-device model card with "Change" button
+            Surface(
+                onClick = { showOfflineModels = true },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.05f),
+                border = BorderStroke(1.dp, RimColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val headline = if (t.engine == MangaTranslateEngine.LOCAL_LLM) {
+                            activeGguf?.spec?.name ?: "LFM 2.5 · 230M"
+                        } else {
+                            "ML Kit Language Packs ($downloadedMlCount ready)"
+                        }
+                        val detail = when {
+                            t.engine == MangaTranslateEngine.LOCAL_LLM && !LocalGgufRuntime.isSupported64Bit() ->
+                                "64-bit ARM64 needed for GGUF — tap Change for ML Kit"
+                            t.engine == MangaTranslateEngine.LOCAL_LLM && activeGguf?.downloading == true ->
+                                "Downloading… ${(activeGguf.progress * 100).toInt()}%"
+                            t.engine == MangaTranslateEngine.LOCAL_LLM && activeGguf?.downloaded == true ->
+                                "Runs on this phone. Nothing is sent anywhere."
+                            t.engine == MangaTranslateEngine.LOCAL_LLM ->
+                                "Tap Change to download LFM 2.5 / Qwen / Gemma (~146 MB+)"
+                            else -> "Instant offline packs (~30 MB per language)"
+                        }
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleSmall.copy(color = OnDark, fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+                        )
+                        if (t.engine == MangaTranslateEngine.LOCAL_LLM && activeGguf?.downloading == true) {
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { activeGguf.progress },
+                                color = Accent,
+                                trackColor = Muted.copy(alpha = 0.25f),
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { showOfflineModels = true },
+                        shape = CircleShape,
+                        color = Accent.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, Accent.copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelMedium.copy(color = Accent, fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (t.enabled) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = { t.onRetranslate() },
+                    shape = CircleShape,
+                    color = Accent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Accent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Re-translate current page",
+                            style = MaterialTheme.typography.labelMedium.copy(color = Accent, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
+        }
     }
 
-    if (t.engine.isAi) {
+    if (modeIndex == 2) {
         val currentKey = st.activeKey(t.engine)
         val currentModel = st.activeModel(t.engine)
         var keyText by remember(t.engine, currentKey) { mutableStateOf(currentKey) }
@@ -1526,7 +1738,24 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
         var testing by remember(t.engine) { mutableStateOf(false) }
         var testStatus by remember(t.engine) { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-        SectionCard("${t.engine.title} Configuration") {
+        SectionCard("AI Provider & Key") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    MangaTranslateEngine.GEMINI to "Gemini",
+                    MangaTranslateEngine.OPENAI to "ChatGPT",
+                    MangaTranslateEngine.CLAUDE to "Claude",
+                    MangaTranslateEngine.GROK to "Grok",
+                    MangaTranslateEngine.CUSTOM to "Custom",
+                ).forEach { (eng, label) ->
+                    QualityChip(label, t.engine == eng) { t.onEngine(eng) }
+                }
+            }
             if (t.engine == MangaTranslateEngine.CUSTOM) {
                 Row(
                     modifier = Modifier
@@ -1693,17 +1922,102 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
         }
     }
 
-    SectionCard("Bubble Overlay Style") {
-        ToggleRow(
-            label = "Adaptive dark/light bubbles",
-            subtitle = "Match black or charcoal panels automatically instead of harsh white boxes",
-            checked = st.adaptiveBubble,
-            onCheckedChange = { t.onSaveSettings(st.copy(adaptiveBubble = it)) },
-        )
+    SectionCard("Pictures & Lettering") {
         Text(
-            text = "Translated font scale: ${(st.overlayScale * 100).toInt()}%",
+            text = "Reading pictures",
             style = MaterialTheme.typography.bodySmall.copy(color = Muted),
-            modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("Fast" to 0, "Balanced" to 1, "Quality" to 2).forEach { (lbl, modeVal) ->
+                ChoiceChip(
+                    label = lbl,
+                    selected = st.readingPictures == modeVal,
+                    onClick = { t.onSaveSettings(st.copy(readingPictures = modeVal)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Text(
+            text = when (st.readingPictures) {
+                0 -> "Quick single scan for crisp digital webtoons."
+                2 -> "High-resolution scan catches fine Japanese/Korean furigana."
+                else -> "Balanced scan for English, Chinese, Korean & Japanese."
+            },
+            style = MaterialTheme.typography.labelSmall.copy(color = Muted),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+
+        Text(
+            text = "Lettering font",
+            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("Default (Bold)" to 0, "Comic" to 1, "Clean Sans" to 2, "Serif" to 3).forEach { (lbl, valId) ->
+                QualityChip(lbl, st.letterFont == valId) {
+                    t.onSaveSettings(st.copy(letterFont = valId))
+                }
+            }
+        }
+
+        Text(
+            text = "Lettering colour",
+            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("Auto" to 0, "Black ink" to 1, "White ink" to 2).forEach { (lbl, valId) ->
+                ChoiceChip(
+                    label = lbl,
+                    selected = st.letterColor == valId,
+                    onClick = { t.onSaveSettings(st.copy(letterColor = valId)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Text(
+            text = "Letter case",
+            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf("Smart" to 0, "ALL CAPS" to 1, "Sentence" to 2).forEach { (lbl, valId) ->
+                ChoiceChip(
+                    label = lbl,
+                    selected = st.letterCase == valId,
+                    onClick = { t.onSaveSettings(st.copy(letterCase = valId)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Text(
+            text = "Lettering size: ${(st.overlayScale * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall.copy(color = Muted),
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp),
         )
         Slider(
             value = st.overlayScale,
@@ -1713,6 +2027,18 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
+        )
+        ToggleRow(
+            label = "Adaptive dark/light bubbles",
+            subtitle = "Matches dark & black narration panels automatically",
+            checked = st.adaptiveBubble,
+            onCheckedChange = { t.onSaveSettings(st.copy(adaptiveBubble = it)) },
+        )
+        ToggleRow(
+            label = "Tap bubble to peek original",
+            subtitle = "Hold/tap a translated bubble to compare original text",
+            checked = st.tapPeekOriginal,
+            onCheckedChange = { t.onSaveSettings(st.copy(tapPeekOriginal = it)) },
         )
     }
 
@@ -1734,19 +2060,19 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
             onPick = { t.onTarget(MangaTargetLang.entries[it]); showTarget = false },
         )
     }
-    if (showEngine) {
-        TranslatePickDialog(
-            title = "Translation engine",
-            options = MangaTranslateEngine.entries.map { it.title },
-            subtitles = MangaTranslateEngine.entries.map { it.subtitle },
-            selected = MangaTranslateEngine.entries.indexOf(t.engine),
-            onDismiss = { showEngine = false },
-            onPick = { t.onEngine(MangaTranslateEngine.entries[it]); showEngine = false },
-        )
-    }
     if (showOfflineModels) {
         OfflineModelsDialog(
             targetLang = t.target,
+            settings = st,
+            onSelectLocalAi = { modelId ->
+                t.onSaveSettings(st.copy(engine = MangaTranslateEngine.LOCAL_LLM, localModelId = modelId))
+            },
+            onSelectMlKit = {
+                t.onSaveSettings(st.copy(engine = MangaTranslateEngine.MLKIT))
+            },
+            onSaveCustomUrl = { url ->
+                t.onSaveSettings(st.copy(customGgufUrl = url))
+            },
             onDismiss = { showOfflineModels = false },
         )
     }
@@ -1755,23 +2081,33 @@ private fun ColumnScope.TranslateDubSection(t: MangaTranslateUi) {
 @Composable
 private fun OfflineModelsDialog(
     targetLang: MangaTargetLang,
+    settings: MangaTranslateSettings,
+    onSelectLocalAi: (String) -> Unit,
+    onSelectMlKit: () -> Unit,
+    onSaveCustomUrl: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var innerTab by remember { mutableIntStateOf(if (settings.engine == MangaTranslateEngine.MLKIT) 1 else 0) }
     val modelRev by MangaTranslateRuntime.modelRev().collectAsState()
-    var models by remember { mutableStateOf<List<OfflineLangModel>>(emptyList()) }
+    val ggufRev by LocalGgufRuntime.rev().collectAsState()
+    var mlModels by remember { mutableStateOf<List<OfflineLangModel>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var packing by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var customUrl by remember { mutableStateOf(settings.customGgufUrl) }
 
     LaunchedEffect(modelRev) {
-        models = MangaTranslateRuntime.listOfflineModels()
+        mlModels = MangaTranslateRuntime.listOfflineModels()
+    }
+    val ggufModels = remember(ggufRev, settings.customGgufUrl) {
+        LocalGgufRuntime.listStatuses(settings.customGgufUrl)
     }
 
-    val downloadedCount = models.count { it.downloaded }
-    val filtered = remember(models, search) {
+    val downloadedCount = mlModels.count { it.downloaded }
+    val filteredMl = remember(mlModels, search) {
         val q = search.trim().lowercase()
-        if (q.isEmpty()) models else models.filter {
+        if (q.isEmpty()) mlModels else mlModels.filter {
             it.label.lowercase().contains(q) || it.code.lowercase().contains(q)
         }
     }
@@ -1780,125 +2116,319 @@ private fun OfflineModelsDialog(
         onDismissRequest = onDismiss,
         containerColor = SheetColor,
         title = {
-            Column {
-                Text("Offline Language Models", fontWeight = FontWeight.Bold, color = OnDark)
-                Text(
-                    "$downloadedCount / ${models.size} downloaded • Download once for offline translation",
-                    style = MaterialTheme.typography.bodySmall.copy(color = Muted),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("On-Device Models", fontWeight = FontWeight.Bold, color = OnDark)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, RimColor),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        listOf("AI LLMs (GGUF)", "Language Packs").forEachIndexed { idx, label ->
+                            val sel = innerTab == idx
+                            Surface(
+                                onClick = { innerTab = idx },
+                                shape = CircleShape,
+                                color = if (sel) Accent else Color.Transparent,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (sel) OnAccent else OnDark,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = {
-                        if (!packing) {
-                            packing = true
-                            statusMsg = "Downloading Japanese, Korean, Chinese, English & ${targetLang.label}…"
-                            scope.launch {
-                                val res = MangaTranslateRuntime.downloadMangaPack(targetLang.code)
-                                packing = false
-                                statusMsg = res.fold(
-                                    onSuccess = { n -> "Ready: $n core manga models downloaded" },
-                                    onFailure = { e -> e.message ?: "Download failed" },
-                                )
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = Accent.copy(alpha = 0.16f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (packing) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Accent)
-                        } else {
-                            Icon(Icons.Filled.Download, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "1-Tap Download Manga Pack",
-                                style = MaterialTheme.typography.labelLarge.copy(color = Accent, fontWeight = FontWeight.Bold),
-                            )
-                            Text(
-                                "JA + KO + ZH + EN + ${targetLang.label} (~30 MB each)",
-                                style = MaterialTheme.typography.labelSmall.copy(color = Muted),
-                            )
-                        }
-                    }
-                }
-
                 statusMsg?.let { msg ->
                     Text(msg, style = MaterialTheme.typography.labelSmall.copy(color = Accent))
                 }
-
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text("Search languages…") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                LazyColumn(modifier = Modifier.heightIn(max = 310.dp)) {
-                    items(filtered, key = { it.code }) { item ->
+                if (innerTab == 0) {
+                    if (!LocalGgufRuntime.isSupported64Bit()) {
+                        Text(
+                            text = "GGUF LLMs require a 64-bit (arm64-v8a) device. Use Language Packs tab on this device.",
+                            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFFFB74D)),
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 310.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(ggufModels, key = { it.spec.id }) { item ->
+                            val active = settings.engine == MangaTranslateEngine.LOCAL_LLM &&
+                                settings.localModelId == item.spec.id &&
+                                item.downloaded
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (active) Accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
+                                border = BorderStroke(1.dp, if (active) Accent else RimColor),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = item.spec.name,
+                                            style = MaterialTheme.typography.titleSmall.copy(color = OnDark, fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Accent.copy(alpha = 0.18f),
+                                        ) {
+                                            Text(
+                                                text = "${item.spec.badge} • ${item.spec.sizeLabel}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Accent,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = item.spec.subtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(color = Muted),
+                                    )
+                                    if (item.downloading) {
+                                        Spacer(Modifier.height(2.dp))
+                                        LinearProgressIndicator(
+                                            progress = { item.progress },
+                                            color = Accent,
+                                            trackColor = Muted.copy(alpha = 0.25f),
+                                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                        )
+                                        Text(
+                                            text = "Downloading… ${(item.progress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = Accent),
+                                        )
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (item.downloaded) {
+                                                Surface(
+                                                    onClick = { onSelectLocalAi(item.spec.id) },
+                                                    shape = CircleShape,
+                                                    color = if (active) Accent else Color.White.copy(alpha = 0.10f),
+                                                ) {
+                                                    Text(
+                                                        text = if (active) "Selected" else "Use model",
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            color = if (active) OnAccent else OnDark,
+                                                            fontWeight = FontWeight.Bold,
+                                                        ),
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                IconButton(
+                                                    onClick = { scope.launch { LocalGgufRuntime.deleteModel(item.spec.id) } },
+                                                    modifier = Modifier.size(30.dp),
+                                                ) {
+                                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete model", tint = Muted, modifier = Modifier.size(18.dp))
+                                                }
+                                            } else {
+                                                Surface(
+                                                    onClick = {
+                                                        statusMsg = "Starting ${item.spec.name} download…"
+                                                        scope.launch {
+                                                            val res = LocalGgufRuntime.downloadModel(item.spec.id)
+                                                            res.onSuccess {
+                                                                onSelectLocalAi(item.spec.id)
+                                                                statusMsg = "${item.spec.name} ready offline!"
+                                                            }.onFailure { err ->
+                                                                statusMsg = err.message ?: "Download failed"
+                                                            }
+                                                        }
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = Accent,
+                                                ) {
+                                                    Text(
+                                                        text = "Download",
+                                                        style = MaterialTheme.typography.labelMedium.copy(color = OnAccent, fontWeight = FontWeight.Bold),
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "custom_gguf_adder") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.04f),
+                                border = BorderStroke(1.dp, RimColor),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Custom GGUF URL",
+                                        style = MaterialTheme.typography.labelLarge.copy(color = Accent, fontWeight = FontWeight.Bold),
+                                    )
+                                    OutlinedTextField(
+                                        value = customUrl,
+                                        onValueChange = { customUrl = it },
+                                        placeholder = { Text("https://huggingface.co/.../model.gguf") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            val u = customUrl.trim()
+                                            if (u.startsWith("http")) {
+                                                onSaveCustomUrl(u)
+                                                statusMsg = "Downloading custom GGUF…"
+                                                scope.launch {
+                                                    val res = LocalGgufRuntime.downloadModel(LocalGgufRuntime.CUSTOM_MODEL_ID, u)
+                                                    res.onSuccess {
+                                                        onSelectLocalAi(LocalGgufRuntime.CUSTOM_MODEL_ID)
+                                                        statusMsg = "Custom GGUF ready!"
+                                                    }.onFailure { err ->
+                                                        statusMsg = err.message ?: "Download failed"
+                                                    }
+                                                }
+                                            } else {
+                                                statusMsg = "Enter a direct https:// .gguf link"
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = Accent.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, Accent.copy(alpha = 0.5f)),
+                                    ) {
+                                        Text(
+                                            "Download & Use Custom GGUF",
+                                            style = MaterialTheme.typography.labelMedium.copy(color = Accent, fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "$downloadedCount / ${mlModels.size} language packs ready (~30 MB each)",
+                        style = MaterialTheme.typography.labelSmall.copy(color = Muted),
+                    )
+                    Surface(
+                        onClick = {
+                            onSelectMlKit()
+                            if (!packing) {
+                                packing = true
+                                statusMsg = "Downloading Japanese, Korean, Chinese, English & ${targetLang.label}…"
+                                scope.launch {
+                                    val res = MangaTranslateRuntime.downloadMangaPack(targetLang.code)
+                                    packing = false
+                                    statusMsg = res.fold(
+                                        onSuccess = { n -> "Ready: $n core manga packs downloaded" },
+                                        onFailure = { e -> e.message ?: "Download failed" },
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Accent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (packing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Accent)
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        color = OnDark,
-                                        fontWeight = if (item.downloaded) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
+                                    "1-Tap Manga Pack + Use ML Kit",
+                                    style = MaterialTheme.typography.labelLarge.copy(color = Accent, fontWeight = FontWeight.Bold),
                                 )
                                 Text(
-                                    text = when {
-                                        item.downloading -> "Downloading…"
-                                        item.downloaded -> "Ready offline"
-                                        else -> "Not downloaded (${item.code.uppercase()})"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (item.downloaded) Color(0xFF4ADE80) else Muted,
-                                    ),
+                                    "JA + KO + ZH + EN + ${targetLang.label}",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = Muted),
                                 )
                             }
-                            if (item.downloading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Accent,
-                                )
-                            } else if (item.downloaded) {
-                                IconButton(
-                                    onClick = {
-                                        scope.launch { MangaTranslateRuntime.deleteOfflineModel(item.code) }
-                                    },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove model", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Search languages…") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                        items(filteredMl, key = { it.code }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            color = OnDark,
+                                            fontWeight = if (item.downloaded) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                    )
+                                    Text(
+                                        text = when {
+                                            item.downloading -> "Downloading…"
+                                            item.downloaded -> "Ready offline"
+                                            else -> "Not downloaded (${item.code.uppercase()})"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (item.downloaded) Color(0xFF4ADE80) else Muted,
+                                        ),
+                                    )
                                 }
-                            } else {
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val r = MangaTranslateRuntime.downloadOfflineModel(item.code)
-                                            if (r.isFailure) statusMsg = r.exceptionOrNull()?.message ?: "Download failed"
-                                        }
-                                    },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = Accent),
-                                ) {
-                                    Text("Get")
+                                if (item.downloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Accent,
+                                    )
+                                } else if (item.downloaded) {
+                                    IconButton(
+                                        onClick = { scope.launch { MangaTranslateRuntime.deleteOfflineModel(item.code) } },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove model", tint = Muted, modifier = Modifier.size(18.dp))
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val r = MangaTranslateRuntime.downloadOfflineModel(item.code)
+                                                if (r.isFailure) statusMsg = r.exceptionOrNull()?.message ?: "Download failed"
+                                            }
+                                        },
+                                        colors = ButtonDefaults.textButtonColors(contentColor = Accent),
+                                    ) {
+                                        Text("Get")
+                                    }
                                 }
                             }
                         }
@@ -1907,11 +2437,24 @@ private fun OfflineModelsDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                colors = ButtonDefaults.textButtonColors(contentColor = Accent),
-            ) {
-                Text("Done")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (innerTab == 1) {
+                    TextButton(
+                        onClick = { onSelectMlKit(); onDismiss() },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Accent),
+                    ) { Text("Use ML Kit") }
+                }
+                Surface(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    color = Accent,
+                ) {
+                    Text(
+                        "Done",
+                        style = MaterialTheme.typography.labelMedium.copy(color = OnAccent, fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
             }
         },
     )
@@ -2460,22 +3003,49 @@ private fun ColumnScope.SettingsColorTab(
     onToggleInvertedColors: () -> Unit,
     onApplyColorPreset: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
 ) {
-    SectionCard("Reader background") {
-        Row(
+    SectionCard("Color preview & backdrop") {
+        SamplePanelPreviewCard(
+            readerBg = readerBg,
+            customBrightness = customBrightness,
+            customBrightnessValue = customBrightnessValue,
+            colorFilter = colorFilter,
+            colorFilterValue = colorFilterValue,
+            grayscale = grayscale,
+            invertedColors = invertedColors,
+        )
+        Spacer(Modifier.height(10.dp))
+        // Segmented pill capsule bar matching reference UI
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.04f),
+            border = BorderStroke(1.dp, RimColor),
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp),
         ) {
-            BgChip("OLED Black", Color.Black, readerBg == ReaderBg.PURE_BLACK) { onSelectReaderBg(ReaderBg.PURE_BLACK) }
-            BgChip("Dark", Color(0xFF181A24), readerBg == ReaderBg.DARK_GRAY) { onSelectReaderBg(ReaderBg.DARK_GRAY) }
-            BgChip("Cream", Color(0xFFFBF0D9), readerBg == ReaderBg.CREAM) { onSelectReaderBg(ReaderBg.CREAM) }
-            BgChip("White", Color.White, readerBg == ReaderBg.WHITE) { onSelectReaderBg(ReaderBg.WHITE) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                BgChip("Black", Color.Black, readerBg == ReaderBg.PURE_BLACK, Modifier.weight(1f)) {
+                    onSelectReaderBg(ReaderBg.PURE_BLACK)
+                }
+                BgChip("Gray", Color(0xFF1E202B), readerBg == ReaderBg.DARK_GRAY, Modifier.weight(1f)) {
+                    onSelectReaderBg(ReaderBg.DARK_GRAY)
+                }
+                BgChip("Cream", Color(0xFFFBF0D9), readerBg == ReaderBg.CREAM, Modifier.weight(1f)) {
+                    onSelectReaderBg(ReaderBg.CREAM)
+                }
+                BgChip("White", Color.White, readerBg == ReaderBg.WHITE, Modifier.weight(1f)) {
+                    onSelectReaderBg(ReaderBg.WHITE)
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "The reader background doubles as the color scheme.",
+            text = "Reader background doubles as the canvas and page backdrop.",
             style = MaterialTheme.typography.bodySmall.copy(color = Muted),
             modifier = Modifier.padding(horizontal = 16.dp),
         )
@@ -2876,19 +3446,22 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(CardColor)
-            .border(0.6.dp, RimColor, RoundedCornerShape(16.dp))
+            .border(1.dp, RimColor, RoundedCornerShape(22.dp))
             .padding(vertical = 12.dp),
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, color = Accent),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                color = Accent,
+            ),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         content()
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
     }
 }
 
@@ -2902,7 +3475,8 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -2918,9 +3492,18 @@ private fun ToggleRow(
                 )
             }
         }
+        Spacer(Modifier.width(10.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = OnAccent,
+                checkedTrackColor = Accent,
+                checkedBorderColor = Accent,
+                uncheckedThumbColor = Muted,
+                uncheckedTrackColor = Color(0x40121420),
+                uncheckedBorderColor = RimColor,
+            ),
             modifier = Modifier.tvToggle(checked, onValueChange = onCheckedChange),
         )
     }
@@ -2935,29 +3518,32 @@ private fun ModeCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Accent.copy(alpha = 0.18f) else CardColor)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.04f))
             .border(
-                width = if (selected) 1.dp else 0.dp,
-                color = if (selected) Accent else Color.Transparent,
-                shape = RoundedCornerShape(12.dp),
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Accent else RimColor,
+                shape = RoundedCornerShape(18.dp),
             )
             .clickable { onClick() }
-            .padding(vertical = 12.dp, horizontal = 8.dp),
+            .padding(vertical = 14.dp, horizontal = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             imageVector = Icons.Outlined.ViewComfy,
             contentDescription = null,
             tint = if (selected) Accent else Muted,
+            modifier = Modifier.size(22.dp),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
-                color = if (selected) Accent else OnDark,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) OnDark else Muted,
                 textAlign = TextAlign.Center,
             ),
+            maxLines = 2,
         )
     }
 }
@@ -2995,28 +3581,33 @@ private fun BgChip(
     label: String,
     color: Color,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
-            .background(if (selected) Accent.copy(alpha = 0.18f) else CardColor)
+            .background(if (selected) Accent else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(12.dp)
+                .size(10.dp)
                 .clip(CircleShape)
                 .background(color)
-                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                .border(1.dp, if (selected) OnAccent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.4f), CircleShape),
         )
+        Spacer(Modifier.width(5.dp))
         Text(
             text = label,
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.labelMedium.copy(
-                color = if (selected) Accent else OnDark
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) OnAccent else OnDark,
             ),
         )
     }
@@ -3030,14 +3621,18 @@ private fun QualityChip(
 ) {
     Text(
         text = label,
+        maxLines = 1,
+        softWrap = false,
         style = MaterialTheme.typography.labelMedium.copy(
-            color = if (selected) Accent else OnDark
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) OnAccent else OnDark,
         ),
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) Accent.copy(alpha = 0.18f) else CardColor)
+            .background(if (selected) Accent else Color.White.copy(alpha = 0.06f))
+            .border(0.8.dp, if (selected) Accent else RimColor, CircleShape)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
     )
 }
 
@@ -3050,21 +3645,153 @@ private fun ChoiceChip(
 ) {
     Text(
         text = label,
+        maxLines = 1,
+        softWrap = false,
         style = MaterialTheme.typography.labelMedium.copy(
-            color = if (selected) Accent else OnDark,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) OnAccent else OnDark,
             textAlign = TextAlign.Center,
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Accent.copy(alpha = 0.18f) else CardColor)
+            .clip(CircleShape)
+            .background(if (selected) Accent else Color.White.copy(alpha = 0.06f))
             .border(
-                width = if (selected) 1.dp else 0.dp,
-                color = if (selected) Accent else Color.Transparent,
-                shape = RoundedCornerShape(10.dp),
+                width = if (selected) 1.dp else 0.8.dp,
+                color = if (selected) Accent else RimColor,
+                shape = CircleShape,
             )
             .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
     )
+}
+
+@Composable
+private fun SamplePanelPreviewCard(
+    readerBg: ReaderBg,
+    customBrightness: Boolean,
+    customBrightnessValue: Int,
+    colorFilter: Boolean,
+    colorFilterValue: Int,
+    grayscale: Boolean,
+    invertedColors: Boolean,
+) {
+    val bg = when (readerBg) {
+        ReaderBg.PURE_BLACK -> Color.Black
+        ReaderBg.DARK_GRAY -> Color(0xFF1A1C24)
+        ReaderBg.CREAM -> Color(0xFFFBF0D9)
+        ReaderBg.WHITE -> Color.White
+    }
+    val matrix = remember(grayscale, invertedColors) {
+        val m = ColorMatrix()
+        if (grayscale) m.setToSaturation(0f)
+        if (invertedColors) {
+            val inv = ColorMatrix(
+                floatArrayOf(
+                    -1f, 0f, 0f, 0f, 255f,
+                    0f, -1f, 0f, 0f, 255f,
+                    0f, 0f, -1f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f,
+                )
+            )
+            m.timesAssign(inv)
+        }
+        m
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .height(152.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .border(1.dp, RimColor, RoundedCornerShape(18.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            // Panel sky/horizon backdrop
+            drawRoundRect(
+                color = if (invertedColors) Color(0xFF181B24) else Color(0xFFE7ECF5),
+                topLeft = Offset.Zero,
+                size = Size(w, h),
+                cornerRadius = CornerRadius(14f, 14f),
+                colorFilter = ColorFilter.colorMatrix(matrix),
+            )
+            // Dramatic comic horizon & silhouette
+            val hill = Path().apply {
+                moveTo(0f, h * 0.72f)
+                lineTo(w * 0.28f, h * 0.56f)
+                lineTo(w * 0.55f, h * 0.68f)
+                lineTo(w * 0.82f, h * 0.50f)
+                lineTo(w, h * 0.64f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                path = hill,
+                color = Color(0xFF282E42),
+                colorFilter = ColorFilter.colorMatrix(matrix),
+            )
+            // Comic speed lines
+            for (i in 0..7) {
+                val x = w * (0.08f + i * 0.12f)
+                drawLine(
+                    color = Color(0x406A78A0),
+                    start = Offset(x, 0f),
+                    end = Offset(x - 18f, h * 0.45f),
+                    strokeWidth = 1.6f,
+                    colorFilter = ColorFilter.colorMatrix(matrix),
+                )
+            }
+            // Panel border
+            drawRoundRect(
+                color = Color(0xFF1A1E2B),
+                topLeft = Offset.Zero,
+                size = Size(w, h),
+                cornerRadius = CornerRadius(14f, 14f),
+                style = Stroke(width = 3f),
+                colorFilter = ColorFilter.colorMatrix(matrix),
+            )
+        }
+        // Live speech bubble inside preview
+        Surface(
+            shape = CircleShape,
+            color = if (invertedColors) Color(0xFF1A1C24) else Color.White,
+            border = BorderStroke(1.5.dp, if (invertedColors) Color.White else Color(0xFF1A1E2B)),
+        ) {
+            Text(
+                text = "SAMPLE PANEL",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (invertedColors) Color.White else Color(0xFF11131C),
+                ),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+        }
+        // Color tint overlay
+        if (colorFilter) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(colorFilterValue)),
+            )
+        }
+        // Custom brightness overlay preview
+        if (customBrightness && customBrightnessValue != 0) {
+            val alpha = (kotlin.math.abs(customBrightnessValue) / 100f * 0.72f).coerceIn(0f, 0.72f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (customBrightnessValue < 0) Color.Black.copy(alpha = alpha) else Color.White.copy(alpha = alpha)),
+            )
+        }
+    }
 }
 
 @Composable

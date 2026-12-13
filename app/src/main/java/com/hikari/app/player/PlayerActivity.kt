@@ -11519,8 +11519,7 @@ class PlayerActivity : ComponentActivity() {
                                     "chooser tap server ${i + 1}/${sources.size} \"${sources.getOrNull(i)?.name ?: "?"}\"",
                                 )
                                 dialog.dismiss()
-                                playSource(i)
-                                pickedByUser = true
+                                playSource(i, userPicked = true)
                             } else {
                                 android.widget.Toast.makeText(
                                     this@PlayerActivity,
@@ -12681,8 +12680,7 @@ class PlayerActivity : ComponentActivity() {
                     "chooser tap server ${i + 1}/${sources.size} \"${sources.getOrNull(i)?.name ?: "?"}\"",
                 )
                 dialog.dismiss()
-                playSource(i)
-                pickedByUser = true
+                playSource(i, userPicked = true)
             } else {
                 android.widget.Toast.makeText(
                     this@PlayerActivity, I18n.t("Already playing this server."),
@@ -16101,7 +16099,7 @@ class PlayerActivity : ComponentActivity() {
         lastSavedVariant = -1
     }
 
-    private fun playSource(index: Int) {
+    private fun playSource(index: Int, userPicked: Boolean = false) {
         if (index < 0 || index >= sources.size) {
             showError(I18n.t("No more servers to try."), false)
             return
@@ -16145,14 +16143,15 @@ class PlayerActivity : ComponentActivity() {
         heldSeekMs = null
         holdSinceMs = 0L
         seekWarnedFor = -1
-        // A new attempt: the cover is about to describe THIS server, so the
-        // previous line (and whatever the search was saying) is dropped.
-        coverPlaybackLine = null
-        // Every route into playback that is NOT an explicit pick in the chooser
-        // clears this: only a server the user tapped themselves is allowed to
-        // ask before the player moves on (see [failoverFromCurrent]). The
-        // chooser's row tap re-sets it after calling this.
-        pickedByUser = false
+        val earlyName = sources[index].name.substringBefore("|").trim()
+            .ifBlank { sources[index].name }
+            .ifBlank { "server" }
+        coverPlaybackLine = I18n.t("Starting %s…").replace("%s", earlyName)
+        if (!silentEffectsRebuild) {
+            loadingStatus?.text = coverPlaybackLine
+            loadingSpinnerStatus?.text = coverPlaybackLine
+        }
+        pickedByUser = userPicked
         // New attempt: expire every pending auto-advance from the previous
         // server (watchdogs, walks, probes, replacement waits carry the old
         // epoch and must not fire here), drop its track/dead verdicts, and
@@ -17069,7 +17068,9 @@ class PlayerActivity : ComponentActivity() {
         // A PAGE, not a file: mixdrop/hubcloud/any player page. Resolve it to
         // the file it actually plays before handing anything to ExoPlayer —
         // this is the "server failed / container unsupported" class.
-        if (pageResolveTried.add(src.url) &&
+        if (!src.isM3u8 && !src.isMpd && !src.isSs &&
+            !src.url.contains("/hls/", ignoreCase = true) &&
+            pageResolveTried.add(src.url) &&
             !com.hikari.app.net.StreamProbe.isConfidentFile(src.url) &&
             com.hikari.app.cs3.UniversalExtractor.isPage(src.url)
         ) {

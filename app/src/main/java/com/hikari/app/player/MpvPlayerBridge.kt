@@ -1,5 +1,6 @@
 package com.hikari.app.player
 
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackParameters
@@ -56,12 +57,18 @@ class MpvPlayerBridge(
     private var lastPlaying = false
     private var cueGroup: CueGroup = CueGroup(emptyList(), 0L)
     private var videoSize: VideoSize = VideoSize.UNKNOWN
+    @Volatile
+    private var pendingSeekMs: Long = -1L
+    @Volatile
+    private var pendingSeekUntilMs: Long = 0L
 
     /** New source: back to idle until mpv reports ready. */
     fun reset() {
         ready = false
         ended = false
         buffering = true
+        pendingSeekMs = -1L
+        pendingSeekUntilMs = 0L
         cueGroup = CueGroup(emptyList(), 0L)
         videoSize = VideoSize.UNKNOWN
         dispatchState()
@@ -93,8 +100,13 @@ class MpvPlayerBridge(
     }
 
     override fun seekTo(positionMs: Long) {
-        runCatching { engine()?.seekTo(positionMs.coerceAtLeast(0L)) }
+        val target = positionMs.coerceAtLeast(0L)
+        pendingSeekMs = target
+        pendingSeekUntilMs = SystemClock.elapsedRealtime() + 2000L
+        buffering = true
+        runCatching { engine()?.seekTo(target) }
         clearCues()
+        dispatchState()
     }
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
@@ -117,8 +129,18 @@ class MpvPlayerBridge(
 
     override fun getPlaybackState(): Int = computeState()
 
-    override fun getCurrentPosition(): Long =
-        runCatching { engine()?.state?.posMs ?: 0L }.getOrDefault(0L)
+    override fun getCurrentPosition(): Long {
+        val pos = runCatching { engine()?.state?.posMs ?: 0L }.getOrDefault(0L)
+        val pending = pendingSeekMs
+        if (pending >= 0L && SystemClock.elapsedRealtime() < pendingSeekUntilMs) {
+            if (kotlin.math.abs(pos - pending) <= 1500L) {
+                pendingSeekMs = -1L
+            } else {
+                return pending
+            }
+        }
+        return pos
+    }
 
     override fun getDuration(): Long {
         val d = runCatching { engine()?.state?.durMs ?: 0L }.getOrDefault(0L)

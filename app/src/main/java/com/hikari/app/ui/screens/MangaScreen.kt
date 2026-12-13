@@ -770,7 +770,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             )
                         },
                         onOpenDetail = {
-                            if (entry.providerId.isNotBlank() && entry.mangaUrl.isNotBlank()) {
+                            if (entry.providerId.isNotBlank() &&
+                                entry.providerId != MangaOffline.OFFLINE_PROVIDER_ID &&
+                                entry.mangaUrl.isNotBlank()
+                            ) {
                                 Routes.safeNavigate(
                                     nav,
                                     Routes.mangaDetail(
@@ -2339,7 +2342,10 @@ private fun OfflineSeriesCard(
                                 )
                             }
                         }
-                        if (entry.providerId.isNotBlank() && entry.mangaUrl.isNotBlank()) {
+                        if (entry.providerId.isNotBlank() &&
+                            entry.providerId != MangaOffline.OFFLINE_PROVIDER_ID &&
+                            entry.mangaUrl.isNotBlank()
+                        ) {
                             TextButton(
                                 onClick = onOpenDetail,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),

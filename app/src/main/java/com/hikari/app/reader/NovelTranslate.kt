@@ -62,7 +62,11 @@ object NovelTranslateRuntime {
     ): List<String>? = withContext(Dispatchers.IO) {
         val out = ArrayList<String>(paras.size)
         var anyTranslated = false
-        val chunkSize = if (st.engine == MangaTranslateEngine.GOOGLE) 6 else 40
+        val chunkSize = when (st.engine) {
+            MangaTranslateEngine.GOOGLE -> 6
+            MangaTranslateEngine.LOCAL_LLM -> 8
+            else -> 40
+        }
         for (chunk in paras.chunked(chunkSize)) {
             val tr = try {
                 MangaTranslateRuntime.translateTexts(chunk, st)

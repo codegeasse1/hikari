@@ -139,6 +139,14 @@ fun NovelReaderScreen(
 
     // The chapter list normally arrives cached (the detail screen fetched it).
     LaunchedEffect(key) {
+        if (chapters.isEmpty()) {
+            val offlineCh = withContext(Dispatchers.IO) {
+                com.hikari.app.manga.MangaOffline.listDownloadedChapters(key).map {
+                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber)
+                }
+            }
+            if (offlineCh.isNotEmpty()) chapters = offlineCh
+        }
         if (chapters.isNotEmpty()) return@LaunchedEffect
         Logs.log("Novel", "chapters [$providerId] ${mangaUrl.take(80)} start (cache empty)")
         val ct0 = SystemClock.elapsedRealtime()

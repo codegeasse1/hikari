@@ -215,8 +215,13 @@ object MpvHttpProxy {
                     val msg = resp.message.ifBlank { statusText(code) }
                     val ctHeader = resp.header("Content-Type")
                     val ctLower = ctHeader?.lowercase(Locale.ROOT).orEmpty()
-                    val acceptRanges = resp.header("Accept-Ranges")
                     val contentRange = resp.header("Content-Range")
+                    val rawAcceptRanges = resp.header("Accept-Ranges")
+                    val acceptRanges = when {
+                        !rawAcceptRanges.isNullOrBlank() -> rawAcceptRanges
+                        code == 206 || !contentRange.isNullOrBlank() -> "bytes"
+                        else -> null
+                    }
                     val contentLength = resp.header("Content-Length")?.toLongOrNull()
 
                     if (!resp.isSuccessful && code != 206) {
