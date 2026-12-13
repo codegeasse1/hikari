@@ -164,7 +164,7 @@ fun MangaReaderScreen(
         if (chapters.isEmpty()) {
             val offlineCh = withContext(Dispatchers.IO) {
                 com.hikari.app.manga.MangaOffline.listDownloadedChapters(key).map {
-                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber)
+                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber.toFloat())
                 }
             }
             if (offlineCh.isNotEmpty()) chapters = offlineCh
@@ -1387,7 +1387,7 @@ fun MangaReaderScreen(
             onDownloadChapter = {
                 val curUrl = activeChapterUrl
                 val chObj = chapters.firstOrNull { it.url == curUrl }
-                    ?: MangaChapter(url = curUrl, name = labelOf(curUrl).ifBlank { curUrl }, number = 0.0)
+                    ?: MangaChapter(url = curUrl, name = labelOf(curUrl).ifBlank { curUrl }, number = 0f)
                 if (chapterDownloaded) {
                     com.hikari.app.manga.MangaOffline.deleteChapter(key, curUrl)
                     Toast.makeText(context, I18n.t("Removed offline chapter"), Toast.LENGTH_SHORT).show()

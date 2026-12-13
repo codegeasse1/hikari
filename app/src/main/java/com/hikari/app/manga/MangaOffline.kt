@@ -193,8 +193,8 @@ object MangaOffline {
                 legacyByHash[rec.key.hashCode().toUInt().toString(16)] = rec.key to rec
             }
             for (p in MangaStore.progress()) {
-                val h = p.key.hashCode().toUInt().toString(16)
-                legacyByHash.putIfAbsent(h, p.key to null)
+                val h = p.mangaKey.hashCode().toUInt().toString(16)
+                legacyByHash.putIfAbsent(h, p.mangaKey to null)
                 progressByHash[h] = p
             }
         }
@@ -292,14 +292,14 @@ object MangaOffline {
                         if (mangaUrl.isBlank()) mangaUrl = rec.url
                         if (title.isBlank()) title = rec.title
                         if (posterUrl.isNullOrBlank()) posterUrl = rec.posterUrl
-                        novel = rec.isNovel
+                        novel = isNovel(rec.providerId)
                     } else {
                         progressByHash[mDir.name]?.let { p ->
                             if (providerId.isBlank()) providerId = p.providerId
                             if (mangaUrl.isBlank()) mangaUrl = p.mangaUrl
                             if (title.isBlank()) title = p.title
                             if (posterUrl.isNullOrBlank()) posterUrl = p.posterUrl
-                            novel = p.isNovel
+                            novel = isNovel(p.providerId)
                         }
                     }
                 }
