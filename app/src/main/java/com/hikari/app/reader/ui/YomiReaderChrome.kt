@@ -2200,6 +2200,15 @@ private fun OfflineModelsDialog(
                                         text = item.spec.subtitle,
                                         style = MaterialTheme.typography.labelSmall.copy(color = Muted),
                                     )
+                                    if (!LocalGgufRuntime.supportsTarget(item.spec.id, settings.target)) {
+                                        Text(
+                                            text = "Not trained for ${settings.target.label} — use Gemma 3 · 1B or ML Kit",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color(0xFFFFB74D),
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
                                     if (item.downloading) {
                                         Spacer(Modifier.height(2.dp))
                                         LinearProgressIndicator(

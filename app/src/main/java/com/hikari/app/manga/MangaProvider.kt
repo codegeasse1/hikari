@@ -23,6 +23,11 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -644,8 +649,33 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         return null
     }
 
+    private val chapterPagesCacheLock = Any()
+    private val chapterPagesCache = object : LinkedHashMap<String, List<StreamSource>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<StreamSource>>?): Boolean = size > 32
+    }
+
+    suspend fun getReaderStreams(
+        item: MediaItem,
+        episode: Episode?,
+        forceRefresh: Boolean = false,
+    ): List<StreamSource> = getStreamsImpl(item, episode, ProviderGate.Lane.INTERACTIVE, forceRefresh)
+
     override suspend fun getStreams(item: MediaItem, episode: Episode?): List<StreamSource> =
-        gate(ProviderGate.Lane.BACKGROUND) {
+        getStreamsImpl(item, episode, ProviderGate.Lane.BACKGROUND, false)
+
+    private suspend fun getStreamsImpl(
+        item: MediaItem,
+        episode: Episode?,
+        lane: ProviderGate.Lane,
+        forceRefresh: Boolean,
+    ): List<StreamSource> {
+        val chId = episode?.id.orEmpty()
+        if (!isNovel && !forceRefresh && chId.isNotBlank()) {
+            synchronized(chapterPagesCacheLock) { chapterPagesCache[chId] }?.takeIf { it.isNotEmpty() }?.let { cached ->
+                return cached
+            }
+        }
+        return gate(lane) {
         if (isNovel) {
             // Fork novels (skepsun / hany18h NovelChapterContent HTML) read
             // through their own bridges — no Tachiyomi novel source exists.
@@ -768,29 +798,39 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             lastOutcome[config.id] = "✓ ${pages.size} page(s)"
             val seenPageUrls = HashSet<String>()
             val seenNorm = HashSet<String>()
-            val outPages = pages.mapIndexed { i, page ->
-                val url = pageUrl(src, page)
-                if (url.isNotBlank()) page.imageUrl = url
-                val headers = run {
-                    var h = base
-                    val ref = if (hasRef) null else (page.url.takeIf { it.startsWith("http") }
-                        ?: page.url.takeIf { it.isNotBlank() }?.let { rel ->
-                            origin?.let { o -> o.trimEnd('/') + "/" + rel.trimStart('/') }
-                        } ?: site)
-                    if (ref != null) h = h + ("Referer" to ref)
-                    val useRef = h["Referer"] ?: ref
-                    val originV = originOf(useRef)
-                    if (originV != null && h.keys.none { it.equals("Origin", ignoreCase = true) }) h = h + ("Origin" to originV)
-                    if (!hasUA && h.keys.none { it.equals("User-Agent", ignoreCase = true) }) h = h + ("User-Agent" to com.hikari.app.net.Http.UA)
-                    h
-                }
-                StreamSource(
-                    name = "Page ${i + 1}",
-                    url = url,
-                    headers = headers,
-                    pageUrl = page.url,
-                )
-            }.filter { p ->
+            val pageSem = kotlinx.coroutines.sync.Semaphore(8)
+            val resolvedPages = kotlinx.coroutines.coroutineScope {
+                pages.mapIndexed { i, page ->
+                    kotlinx.coroutines.async {
+                        val url = if (!page.imageUrl.isNullOrBlank()) {
+                            page.imageUrl.orEmpty()
+                        } else {
+                            pageSem.withPermit { pageUrl(src, page) }
+                        }
+                        if (url.isNotBlank()) page.imageUrl = url
+                        val headers = run {
+                            var h = base
+                            val ref = if (hasRef) null else (page.url.takeIf { it.startsWith("http") }
+                                ?: page.url.takeIf { it.isNotBlank() }?.let { rel ->
+                                    origin?.let { o -> o.trimEnd('/') + "/" + rel.trimStart('/') }
+                                } ?: site)
+                            if (ref != null) h = h + ("Referer" to ref)
+                            val useRef = h["Referer"] ?: ref
+                            val originV = originOf(useRef)
+                            if (originV != null && h.keys.none { it.equals("Origin", ignoreCase = true) }) h = h + ("Origin" to originV)
+                            if (!hasUA && h.keys.none { it.equals("User-Agent", ignoreCase = true) }) h = h + ("User-Agent" to com.hikari.app.net.Http.UA)
+                            h
+                        }
+                        StreamSource(
+                            name = "Page ${i + 1}",
+                            url = url,
+                            headers = headers,
+                            pageUrl = page.url,
+                        )
+                    }
+                }.awaitAll()
+            }
+            val outPages = resolvedPages.filter { p ->
                 val poster = item.posterUrl?.trim().orEmpty()
                 p.url.isNotBlank() && p.url != chapter.id && !isPreviewUrl(p.url) &&
                     (poster.isBlank() || p.url != poster) && (poster.isBlank() || normImg(p.url) != normImg(poster)) &&
@@ -804,10 +844,12 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             if (outPages.size >= 2 && seenNorm.size == 1) return@gate fail("chapter locked or pages-walled", emptyList())
             if (outPages.isEmpty()) return@gate fail("pages failed: no readable pages", emptyList())
             lastOutcome[config.id] = "✓ ${outPages.size} page(s)"
+            synchronized(chapterPagesCacheLock) { chapterPagesCache[chapter.id] = outPages }
             outPages
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             fail("pages failed: ${reason(t)}", emptyList())
+        }
         }
     }
 

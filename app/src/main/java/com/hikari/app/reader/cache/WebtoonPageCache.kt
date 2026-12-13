@@ -47,14 +47,41 @@ object WebtoonPageCache {
 
     fun cachedSize(imageUrl: String): Pair<Int, Int>? = dims[keyFor(imageUrl)]
 
+    /** Deletes any cached bytes/metadata for [imageUrl] (e.g. corrupt payload or retry). */
+    fun invalidate(imageUrl: String, dir: File) {
+        val key = keyFor(imageUrl)
+        dims.remove(key)
+        animated.remove(key)
+        runCatching { targetFile(key, dir).delete() }
+        runCatching { File(dir, "$key.tmp").delete() }
+    }
+
+    private fun isValidImageFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 16L) return false
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            opts.outWidth > 0 && opts.outHeight > 0
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     suspend fun fileFor(
         desc: MangaSource.PageDescriptor,
         source: MangaSource,
         dir: File,
+        forceRefresh: Boolean = false,
     ): File {
         val key = keyFor(desc.imageUrl)
         val target = targetFile(key, dir)
-        if (target.exists() && target.length() > 0) return target
+        if (forceRefresh) {
+            invalidate(desc.imageUrl, dir)
+        } else if (target.exists()) {
+            if (isValidImageFile(target)) return target
+            // Never return a previously saved HTML/403/corrupt payload as a valid image.
+            invalidate(desc.imageUrl, dir)
+        }
 
         val existing = inFlight[key]
         if (existing != null) return existing.await()
@@ -72,7 +99,17 @@ object WebtoonPageCache {
                     val tmp = File(dir, "$key.tmp")
                     tmp.delete()
                     source.downloadPageImage(desc, tmp)
-                    tmp.renameTo(target)
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(tmp.absolutePath, opts)
+                    if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                        tmp.delete()
+                        throw IOException("Corrupt or non-image payload for ${desc.imageUrl.take(80)}")
+                    }
+                    dims[key] = Pair(opts.outWidth, opts.outHeight)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
                     target
                 }
                 maybeEvict(dir)

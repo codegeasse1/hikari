@@ -55,6 +55,7 @@ object MpvHttpProxy {
         @Volatile var lastManifestUrl: String = baseUrl
         val lastHttpError = AtomicInteger(0)
         val inFlight: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap())
+        val segmentCalls: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap())
     }
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -98,6 +99,17 @@ object MpvHttpProxy {
             runCatching { call.cancel() }
         }
         s.inFlight.clear()
+        s.segmentCalls.clear()
+    }
+
+    /** Aborts in-flight segment fetches (e.g. when seeking far ahead) so the
+     *  new segment at the seek target does not wait behind stale ones. */
+    fun cancelSegments(sessionId: String?) {
+        if (sessionId.isNullOrBlank()) return
+        val s = sessions[sessionId] ?: return
+        for (call in s.segmentCalls) {
+            runCatching { call.cancel() }
+        }
     }
 
     private fun ensureStarted(): Int? {
@@ -209,6 +221,9 @@ object MpvHttpProxy {
 
             val call = session.client.newCall(reqBuilder.build())
             session.inFlight.add(call)
+            if (kind == Kind.SEGMENT || (kind == Kind.ENTRY && !rangeHeader.isNullOrBlank())) {
+                session.segmentCalls.add(call)
+            }
             try {
                 call.execute().use { resp ->
                     val code = resp.code
@@ -361,6 +376,7 @@ object MpvHttpProxy {
                 }
             } finally {
                 session.inFlight.remove(call)
+                session.segmentCalls.remove(call)
             }
         } catch (_: IOException) {
             // Client closed socket (seek/stop) or upstream dropped.

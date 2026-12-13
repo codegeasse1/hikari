@@ -174,6 +174,7 @@ class PagerPageHolder(
 
     /** Called when the page has an error. */
     private fun setError() {
+        WebtoonPageCache.invalidate(page.desc.imageUrl, viewer.cacheDir)
         progressContainer.isVisible = false
         if (errorLayout == null) {
             errorLayout = LinearLayout(context).apply {
@@ -215,6 +216,7 @@ class PagerPageHolder(
 
     /** The Retry button: a manual tap always works and refills the automatic budget. */
     private fun manualRetry() {
+        WebtoonPageCache.invalidate(page.desc.imageUrl, viewer.cacheDir)
         autoTriesLeft = AUTO_RETRY_MAX
         load()
     }
@@ -266,11 +268,33 @@ class PagerPageHolder(
         // it is working, so a slow first run reads as working, not broken.
         postDelayed({ if (tlBadge === badge) { removeView(badge); if (tlBadge === badge) tlBadge = null } }, 300000)
         tlJob = scope.launch {
-            val res = MangaTranslateRuntime.translatePage(pageKey, file, imgW, imgH, onStatus = { s ->
-                if (tlPageKey == pageKey && tlBadge === badge) badge.post {
-                    if (tlPageKey == pageKey && tlBadge === badge) badge.text = s
+            fun paintOverlay(boxes: List<com.hikari.app.reader.TLBox>) {
+                if (tlPageKey != pageKey || boxes.isEmpty()) return
+                val ov = tlOverlay ?: TranslationOverlayView(context).also { created ->
+                    created.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+                    addView(created)
+                    tlOverlay = created
+                    tlBadge?.bringToFront()
                 }
-            })
+                ov.setContent(imgW.toFloat(), imgH.toFloat(), boxes, ::locateTranslationPoint)
+            }
+            val res = MangaTranslateRuntime.translatePage(
+                pageKey,
+                file,
+                imgW,
+                imgH,
+                onStatus = { s ->
+                    if (tlPageKey == pageKey && tlBadge === badge) badge.post {
+                        if (tlPageKey == pageKey && tlBadge === badge) badge.text = s
+                    }
+                },
+                onPartial = { partial ->
+                    val usable = partial.filter { it.trans.isNotBlank() }
+                    if (usable.isNotEmpty()) {
+                        post { paintOverlay(usable) }
+                    }
+                },
+            )
             if (tlPageKey != pageKey) return@launch
             val list = res.boxes.filter { it.trans.isNotBlank() }
             Logs.log("Manga", "tl-hold pager retry=" + retry + " status=" + res.status.name + " boxes=" + list.size + " note=" + res.note)
@@ -309,11 +333,7 @@ class PagerPageHolder(
                 return@launch
             }
             if (tlBadge === badge) { removeView(badge); tlBadge = null }
-            val ov = TranslationOverlayView(context)
-            ov.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-            ov.setContent(imgW.toFloat(), imgH.toFloat(), list, ::locateTranslationPoint)
-            addView(ov)
-            tlOverlay = ov
+            paintOverlay(list)
         }
     }
 

@@ -198,6 +198,13 @@ class MpvEngine(private val appCtx: Context) {
                     ensureBestVideoTrackAsync()
                     post { listener?.onTracksChanged() }
                 }
+                "cache-buffering-state" -> {
+                    val b = readBuffering()
+                    if (state.buffering != b) {
+                        state = state.copy(buffering = b)
+                        post { listener?.onBuffering(b) }
+                    }
+                }
                 "dwidth", "dheight" -> onVideoReconfig()
                 "decoder-frame-drop-count" -> {
                     state = state.copy(droppedFrames = value)
@@ -269,9 +276,6 @@ class MpvEngine(private val appCtx: Context) {
                 }
             }
         } else if (prefix == "demux" || prefix == "stream" || prefix == "hls" || prefix == "http") {
-            // Demux/stream chatter (playlist parse, variant opens, HTTP
-            // failures) for failure diagnosis: the parse-phase head plus a
-            // rolling tail, drained into the shared log on failure paths.
             val t = "$prefix: ${text.trim().take(200)}"
             if (t.isNotBlank()) {
                 synchronized(demuxLock) {
@@ -339,15 +343,18 @@ class MpvEngine(private val appCtx: Context) {
         opt("tls-verify", "no")
         opt("network-timeout", "20")
         opt("stream-lavf-o", "reconnect=1,reconnect_delay_max=3")
-        opt("hr-seek", "no")
+        opt("hr-seek", "default")
         opt("hr-seek-framedrop", "yes")
         opt("demuxer-seekable-cache", "yes")
+        opt("force-seekable", "yes")
         opt("demuxer-lavf-hacks", "yes")
+        opt("demuxer-lavf-propagate-opts", "yes")
         opt("audio-fallback-to-null", "yes")
         opt("cache", "yes")
         opt("cache-pause", "yes")
-        opt("cache-pause-wait", "1")
+        opt("cache-pause-wait", "0.25")
         opt("cache-secs", "30")
+        opt("demuxer-readahead-secs", "20")
         opt("demuxer-max-bytes", "48MiB")
         opt("demuxer-max-back-bytes", "16MiB")
         opt("volume-max", if (params.volumeBoostOn) "200" else "100")
@@ -592,6 +599,9 @@ class MpvEngine(private val appCtx: Context) {
         lastSeekTargetMs = targetMs
         state = state.copy(posMs = targetMs, buffering = true)
         post { listener?.onBuffering(true) }
+        // Cancel stale pre-seek segment fetches on our HTTP proxy so the new
+        // target segment downloads immediately without queueing.
+        MpvHttpProxy.cancelSegments(proxySessionId)
         mpvCalls.execute {
             if (!created || destroyed || gen != seekGen) return@execute
             runCatching {
@@ -615,22 +625,39 @@ class MpvEngine(private val appCtx: Context) {
                     val paused = MPVLib.getPropertyBoolean("pause") == true
                     val coreIdle = MPVLib.getPropertyBoolean("core-idle") == true
                     val posBefore = MPVLib.getPropertyDouble("time-pos") ?: -1.0
+                    val cacheBefore = MPVLib.getPropertyDouble("demuxer-cache-duration") ?: 0.0
                     if (paused) {
                         MPVLib.setPropertyBoolean("pause", false)
                     }
                     if (seeking || pausedForCache) {
-                        // Still actively seeking or filling demuxer cache; re-check once more.
+                        // Normal HLS/remote seeks can take >2s to download the next segment.
+                        // Wait generously and ONLY nudge if neither playback position nor
+                        // demuxer cache makes any progress at all (do NOT abort a live download
+                        // at 4s or downgrade hwdec mid-stream!).
                         poller.postDelayed({
                             if (destroyed || !created || !loaded || gen != seekGen || !wantPlaying || pausedByFocusLoss) return@postDelayed
                             mpvCalls.execute {
                                 if (destroyed || !created || !loaded || gen != seekGen) return@execute
-                                checkSeekStallAndRecoverOnMpvThread(targetMs, posBefore)
+                                val stillSeeking = MPVLib.getPropertyBoolean("seeking") == true
+                                val stillCaching = MPVLib.getPropertyBoolean("paused-for-cache") == true
+                                val posAfter = MPVLib.getPropertyDouble("time-pos") ?: -1.0
+                                val cacheAfter = MPVLib.getPropertyDouble("demuxer-cache-duration") ?: 0.0
+                                val progressed = (posBefore >= 0.0 && posAfter >= 0.0 && kotlin.math.abs(posAfter - posBefore) >= 0.15) ||
+                                    (cacheAfter > cacheBefore + 0.5)
+                                if ((stillSeeking || stillCaching) && !progressed) {
+                                    MpvHttpProxy.cancelSegments(proxySessionId)
+                                    val seekSec = targetMs / 1000.0
+                                    runCatching {
+                                        MPVLib.command(arrayOf("seek", seekSec.toString(), "absolute+keyframes"))
+                                        MPVLib.setPropertyBoolean("pause", false)
+                                    }
+                                }
                             }
-                        }, 2000L)
+                        }, 6500L)
                     } else if (coreIdle) {
                         checkSeekStallAndRecoverOnMpvThread(targetMs, posBefore)
                     } else {
-                        // Verify position actually advances over the next 1400ms.
+                        // Verify position actually advances over the next 1600ms when decoder reports ready.
                         poller.postDelayed({
                             if (destroyed || !created || !loaded || gen != seekGen || !wantPlaying || pausedByFocusLoss) return@postDelayed
                             mpvCalls.execute {
@@ -646,22 +673,26 @@ class MpvEngine(private val appCtx: Context) {
                                     checkSeekStallAndRecoverOnMpvThread(targetMs, posAfter)
                                 }
                             }
-                        }, 1400L)
+                        }, 1600L)
                     }
                 }
             }
-        }, 2000L)
+        }, 2500L)
     }
 
     private fun checkSeekStallAndRecoverOnMpvThread(targetMs: Long, posBefore: Double) {
         if (destroyed || !created || !loaded || !wantPlaying || pausedByFocusLoss) return
+        val seekingNow = MPVLib.getPropertyBoolean("seeking") == true
+        val cacheNow = MPVLib.getPropertyBoolean("paused-for-cache") == true
         val curHw = MPVLib.getPropertyString("hwdec-current").orEmpty()
-        if (!hwFallbackUsed && curHw.isNotEmpty() && curHw != "no") {
+        // Only fall back from hwdec to sw when demuxer is NOT busy seeking/caching and the
+        // hardware decoder itself genuinely locked up after flushing frames.
+        if (!seekingNow && !cacheNow && !hwFallbackUsed && curHw.isNotEmpty() && curHw != "no") {
             hwFallbackUsed = true
-            Logs.log("MpvEngine", "seek stall with hwdec=$curHw; falling back to sw decode")
+            Logs.log("MpvEngine", "decoder wedged after seek with hwdec=$curHw; falling back to sw decode")
             runCatching { MPVLib.setPropertyString("hwdec", "no") }
         }
-        val seekSec = if (posBefore >= 0.0 && !posBefore.isNaN()) posBefore else (targetMs / 1000.0)
+        val seekSec = if (posBefore >= 0.0 && !posBefore.isNaN() && !seekingNow) posBefore else (targetMs / 1000.0)
         runCatching {
             MPVLib.command(arrayOf("seek", seekSec.toString(), "absolute+keyframes"))
             MPVLib.setPropertyBoolean("pause", false)
@@ -1146,8 +1177,8 @@ class MpvEngine(private val appCtx: Context) {
         val h = MPVLib.getPropertyInt("dheight") ?: 0
         if (w > 0 && h > 0) {
             state = state.copy(videoW = w, videoH = h)
-            Logs.log("MpvEngine", "video size ${w}x$h")
             post { listener?.onVideoSize(w, h) }
+            Logs.log("MpvEngine", "video size ${w}x$h")
         }
         if (!firstFrameFired && loaded) {
             mpvCalls.execute { checkFirstFrameOnMpvThread() }
@@ -1158,7 +1189,8 @@ class MpvEngine(private val appCtx: Context) {
         if (!created || destroyed) return false
         if (MPVLib.getPropertyBoolean("paused-for-cache") == true) return true
         if (MPVLib.getPropertyBoolean("seeking") == true) return true
-        return (MPVLib.getPropertyInt("cache-buffering-state") ?: 100) < 100
+        val coreIdle = MPVLib.getPropertyBoolean("core-idle") == true
+        return coreIdle && (MPVLib.getPropertyInt("cache-buffering-state") ?: 100) < 100
     }
 
     // -- 500ms state poller (time-pos/duration are too chatty to observe) ------
@@ -1172,12 +1204,15 @@ class MpvEngine(private val appCtx: Context) {
             }
             if (created && loaded) {
                 mpvCalls.execute {
+                    val prevBuffering = state.buffering
+                    val prevPlaying = state.playing
                     val snap = runCatching {
                         val pos = MPVLib.getPropertyDouble("time-pos")
                         val dur = MPVLib.getPropertyDouble("duration")
                         val cacheDur = MPVLib.getPropertyDouble("demuxer-cache-duration")
                         val paused = MPVLib.getPropertyBoolean("pause")
-                        var s = state
+                        val buf = readBuffering()
+                        var s = state.copy(buffering = buf)
                         if (pos != null && !pos.isNaN() && pos >= 0) {
                             s = s.copy(posMs = (pos * 1000).toLong())
                         }
@@ -1192,6 +1227,12 @@ class MpvEngine(private val appCtx: Context) {
                     }.getOrNull()
                     if (snap != null) {
                         state = snap
+                        if (snap.buffering != prevBuffering) {
+                            post { listener?.onBuffering(snap.buffering) }
+                        }
+                        if (snap.playing != prevPlaying) {
+                            post { listener?.onPlayingChanged(snap.playing) }
+                        }
                     }
                     if (!firstFrameFired) {
                         checkFirstFrameOnMpvThread()

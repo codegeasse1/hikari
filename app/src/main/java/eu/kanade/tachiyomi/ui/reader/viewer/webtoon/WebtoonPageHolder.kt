@@ -353,11 +353,33 @@ class WebtoonPageHolder(
         // it is working, so a slow first run reads as working, not broken.
         frame.postDelayed({ if (tlBadge === badge) { frame.removeView(badge); if (tlBadge === badge) tlBadge = null } }, 300000)
         tlJob = scope.launch {
-            val res = MangaTranslateRuntime.translatePage(pageKey, file, imgW, imgH, onStatus = { s ->
-                if (tlPageKey == pageKey && tlBadge === badge) badge.post {
-                    if (tlPageKey == pageKey && tlBadge === badge) badge.text = s
+            fun paintOverlay(boxes: List<com.hikari.app.reader.TLBox>) {
+                if (tlPageKey != pageKey || boxes.isEmpty()) return
+                val ov = tlOverlay ?: TranslationOverlayView(frame.context).also { created ->
+                    created.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+                    frame.addView(created)
+                    tlOverlay = created
+                    tlBadge?.bringToFront()
                 }
-            })
+                ov.setContent(imgW.toFloat(), imgH.toFloat(), boxes, ::locateTranslationPoint)
+            }
+            val res = MangaTranslateRuntime.translatePage(
+                pageKey,
+                file,
+                imgW,
+                imgH,
+                onStatus = { s ->
+                    if (tlPageKey == pageKey && tlBadge === badge) badge.post {
+                        if (tlPageKey == pageKey && tlBadge === badge) badge.text = s
+                    }
+                },
+                onPartial = { partial ->
+                    val usable = partial.filter { it.trans.isNotBlank() }
+                    if (usable.isNotEmpty()) {
+                        frame.post { paintOverlay(usable) }
+                    }
+                },
+            )
             if (tlPageKey != pageKey) return@launch
             val list = res.boxes.filter { it.trans.isNotBlank() }
             Logs.log("Manga", "tl-hold webtoon retry=" + retry + " status=" + res.status.name + " boxes=" + list.size + " note=" + res.note)
@@ -396,11 +418,7 @@ class WebtoonPageHolder(
                 return@launch
             }
             if (tlBadge === badge) { frame.removeView(badge); tlBadge = null }
-            val ov = TranslationOverlayView(frame.context)
-            ov.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-            ov.setContent(imgW.toFloat(), imgH.toFloat(), list, ::locateTranslationPoint)
-            frame.addView(ov)
-            tlOverlay = ov
+            paintOverlay(list)
         }
     }
 
@@ -466,6 +484,7 @@ class WebtoonPageHolder(
 
     /** Called when the page has an error. */
     private fun setError() {
+        item?.desc?.imageUrl?.let { WebtoonPageCache.invalidate(it, viewer.cacheDir) }
         progressContainer.isVisible = false
         if (errorLayout == null) {
             errorLayout = LinearLayout(frame.context).apply {
@@ -510,6 +529,7 @@ class WebtoonPageHolder(
 
     /** The Retry button: a manual tap always works and refills the automatic budget. */
     private fun manualRetry() {
+        item?.desc?.imageUrl?.let { WebtoonPageCache.invalidate(it, viewer.cacheDir) }
         autoTriesLeft = AUTO_RETRY_MAX
         item?.let { bind(it) }
     }

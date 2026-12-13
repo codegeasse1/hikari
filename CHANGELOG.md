@@ -1,3 +1,9 @@
+## 0.12.220
+- MPV seeks go gentler: hr-seek default, force-seekable, 20s readahead, progress-gated stall nudges (only re-seek when neither position nor cache advances), hwdec fallback only when the decoder itself is wedged, and in-flight proxy segments cancelled on seek so the new target downloads immediately.
+- Reader cache validates saved images (never serves an HTML/403/corrupt payload) with invalidate + forceRefresh; manga provider caches chapter page lists and resolves pages in parallel (8-way) through a reader-stream lane; reader screens open instantly (no pre-chapter blocking), stream translations in live, and prefetch the next chapter.
+- GGUF runtime picks models per target language (EN/JA-only models gated with a warning) and kills token-stutter loops instead of painting gibberish.
+- Carried over: 216/217 MPV instrumentation (demux ring re-applied on the new engine base, poster-trap failover, track logging) and the reader float fixes.
+
 ## 0.12.219
 - Offline translation runtime fix batch: token-callback collection (native tokens arrive via callback, not the launchCompletion return), stop-sequence detection with NonCancellable stop, Gemma vs LFM2 prompt shapes, smaller/faster defaults (n_ctx 512, fewer tokens, 2-4 threads), per-chapter script cache keyed by series with re-probe fallback, parallel text translation, bubble-first room scanning.
 - MPV proxy: treat /hls/ URLs and octet-stream bodies as playlist-ish on the relay path; StreamProbe narrows its extension sniff back to .m3u8/.mpd.

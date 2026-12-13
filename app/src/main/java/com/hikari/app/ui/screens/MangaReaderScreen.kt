@@ -266,7 +266,7 @@ fun MangaReaderScreen(
     fun labelOf(url: String): String =
         chapters.firstOrNull { it.url == url }?.label.orEmpty()
 
-    suspend fun fetchPages(url: String): List<StreamSource> = withContext(Dispatchers.IO) {
+    suspend fun fetchPages(url: String, forceRefresh: Boolean = false): List<StreamSource> = withContext(Dispatchers.IO) {
         // Offline first: a downloaded chapter reads from disk with no engine.
         com.hikari.app.manga.MangaOffline.offlinePages(key, url)
             ?.takeIf { it.isNotEmpty() }?.let { off ->
@@ -286,7 +286,9 @@ fun MangaReaderScreen(
             return "thumb" in low || "preview" in low || "?type=" in low || "thumbnail" in low
         }
         fun norm(u: String): String = u.substringBefore("?").substringBefore("#").trim().lowercase()
-        val out = runCatching { p.getStreams(item, ep) }.getOrNull().orEmpty()
+        val out = runCatching {
+            if (p is MangaProvider) p.getReaderStreams(item, ep, forceRefresh) else p.getStreams(item, ep)
+        }.getOrNull().orEmpty()
             .filter { it.url.isNotBlank() && it.url != url && !isPreview(it.url) && (poster.isBlank() || (it.url != poster && norm(it.url) != norm(poster))) }
             .distinctBy { norm(it.url) }
         pageSource.httpSource = (p as? MangaProvider)?.httpSource()
@@ -312,7 +314,7 @@ fun MangaReaderScreen(
                 StreamSource(name = "Page ${i + 1}", url = pg.file, pageUrl = pg.pageUrl)
             }
         } else {
-            fetchPages(chapter)
+            fetchPages(chapter, forceRefresh = reload > 0)
         }
         // Where to start: the page saved for THIS chapter if the reader has been
         // here before, otherwise the top.
@@ -405,22 +407,31 @@ fun MangaReaderScreen(
     LaunchedEffect(pages, chapter, isWebtoon) {
         if (!isWebtoon) return@LaunchedEffect
         if (pages.isEmpty()) return@LaunchedEffect
-        val prev = if (jumpSeedChapter == chapter) prevForStream else null
-        if (prev != null) {
-            val prevPages = fetchPages(prev)
-            if (prevPages.isNotEmpty()) {
-                streamQueue = listOf(
-                    ReaderChapter(prev, labelOf(prev)),
-                    ReaderChapter(chapter, labelOf(chapter)),
-                )
-                streamSegments = listOf(prevPages, pages)
-                viewerPos = Triple(1, openPage + 1, pages.size)
-                return@LaunchedEffect
-            }
-        }
+        // Render the opened chapter immediately; never block initial render waiting on previous chapter.
         streamQueue = listOf(ReaderChapter(chapter, labelOf(chapter)))
         streamSegments = listOf(pages)
         viewerPos = Triple(0, openPage + 1, pages.size)
+        val prev = if (jumpSeedChapter == chapter) prevForStream else null
+        if (prev != null && streamQueue.none { it.id == prev }) {
+            launch {
+                val prevPages = fetchPages(prev)
+                if (prevPages.isNotEmpty() && streamQueue.none { it.id == prev }) {
+                    streamQueue = listOf(ReaderChapter(prev, labelOf(prev))) + streamQueue
+                    streamSegments = listOf(prevPages) + streamSegments
+                    viewerPos = Triple(1, openPage + 1, pages.size)
+                }
+            }
+        }
+    }
+
+    // Background-warm next chapter's page list so advancing chapters opens instantly.
+    val nextForPrefetch = remember(navChapters, chapter) {
+        neighbourOf(chapter, +1, navChapters, chapters)
+    }
+    LaunchedEffect(pages, nextForPrefetch) {
+        val next = nextForPrefetch ?: return@LaunchedEffect
+        if (pages.isEmpty()) return@LaunchedEffect
+        launch { runCatching { fetchPages(next) } }
     }
 
     /** Appends the next chapter to the strip (auto-continue, or the trailer's

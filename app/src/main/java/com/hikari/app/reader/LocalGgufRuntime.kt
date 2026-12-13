@@ -57,7 +57,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "lfm25_230m",
             name = "LFM 2.5 · 230M",
-            subtitle = "Ultra-fast compact edge model (EN, JA, KO, ZH, AR, ES, FR, DE)",
+            subtitle = "Ultra-fast compact edge model (EN, JA, KO, ZH, AR, ES, FR, DE — No Hindi)",
             sizeLabel = "146 MB",
             fileName = "LFM2.5-230M-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-Q4_K_M.gguf",
@@ -66,7 +66,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "lfm2_enjp_mt",
             name = "LFM2 · 350M EN↔JP",
-            subtitle = "Dedicated Japanese ↔ English manga & dialogue translator",
+            subtitle = "Dedicated Japanese ↔ English manga & dialogue translator (EN/JA only)",
             sizeLabel = "219 MB",
             fileName = "LFM2-350M-ENJP-MT-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM2-350M-ENJP-MT-GGUF/resolve/main/LFM2-350M-ENJP-MT-Q4_K_M.gguf",
@@ -75,7 +75,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "lfm25_350m",
             name = "LFM 2.5 · 350M",
-            subtitle = "Compact multilingual edge model with richer phrasing",
+            subtitle = "Compact edge model (EN, JA, KO, ZH, AR, ES, FR, DE — No Hindi)",
             sizeLabel = "219 MB",
             fileName = "LFM2.5-350M-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-Q4_K_M.gguf",
@@ -84,7 +84,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "qwen3_06b",
             name = "Qwen 3 · 0.6B",
-            subtitle = "Strong Korean, Chinese & Japanese nuance on-device",
+            subtitle = "Strong Korean, Chinese & Japanese nuance (EN/CJK/EU/AR)",
             sizeLabel = "378 MB",
             fileName = "Qwen3-0.6B-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
@@ -93,7 +93,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "qwen25_05b",
             name = "Qwen 2.5 · 0.5B",
-            subtitle = "Consistent structured multilingual dialogue output",
+            subtitle = "Consistent structured dialogue output (EN/CJK/EU/AR/TH/VI)",
             sizeLabel = "469 MB",
             fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
@@ -102,7 +102,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "lfm25_12b_jp",
             name = "LFM 2.5 · 1.2B JP",
-            subtitle = "High-accuracy Japanese manga & light-novel specialist",
+            subtitle = "High-accuracy Japanese manga & light-novel specialist (JA↔EN)",
             sizeLabel = "697 MB",
             fileName = "LFM2.5-1.2B-JP-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-GGUF/resolve/main/LFM2.5-1.2B-JP-Q4_K_M.gguf",
@@ -111,7 +111,7 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "lfm25_12b",
             name = "LFM 2.5 · 1.2B Instruct",
-            subtitle = "High-accuracy multilingual Liquid AI instruct model",
+            subtitle = "High-accuracy Liquid AI model (EN, JA, KO, ZH, AR, ES, FR, DE — No Hindi)",
             sizeLabel = "697 MB",
             fileName = "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
@@ -120,11 +120,11 @@ object LocalGgufRuntime {
         GgufModelSpec(
             id = "gemma3_1b",
             name = "Gemma 3 · 1B",
-            subtitle = "Best local support for Hindi, Arabic, SEA & 100+ languages",
+            subtitle = "Best local model for Hindi, Indic, Arabic, SEA & 100+ languages",
             sizeLabel = "769 MB",
             fileName = "google_gemma-3-1b-it-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf",
-            badge = "Indic / Multi",
+            badge = "Hindi / Multi",
         ),
     )
 
@@ -309,6 +309,71 @@ object LocalGgufRuntime {
         Result.success(Unit)
     }
 
+    private val LFM_LANGS = setOf("en", "ja", "ko", "zh", "ar", "es", "fr", "de", "pt", "it")
+    private val QWEN_LANGS = setOf("en", "ja", "ko", "zh", "ar", "es", "fr", "de", "pt", "it", "ru", "th", "vi", "id", "tr", "uk", "fa")
+
+    fun supportsTarget(modelId: String, target: MangaTargetLang): Boolean {
+        val code = target.code.lowercase()
+        return when (modelId) {
+            "lfm2_enjp_mt", "lfm25_12b_jp" -> code == "en" || code == "ja"
+            "lfm25_230m", "lfm25_350m", "lfm25_12b" -> code in LFM_LANGS
+            "qwen3_06b", "qwen25_05b" -> code in QWEN_LANGS
+            else -> true // gemma3_1b and custom models
+        }
+    }
+
+    private fun resolveModelForTarget(preferredModelId: String, target: MangaTargetLang): String? {
+        val first = anyDownloadedId(preferredModelId) ?: return null
+        if (supportsTarget(first, target)) return first
+        // Try another downloaded model that actually supports this target language (e.g. gemma3_1b for Hindi).
+        val compat = CATALOG.firstOrNull { it.id != first && supportsTarget(it.id, target) && isDownloaded(it.id) }?.id
+            ?: CUSTOM_MODEL_ID.takeIf { isDownloaded(it) }
+        if (compat != null) {
+            Logs.log("LocalAI", "$first lacks ${target.code}; switching to $compat")
+            return compat
+        }
+        Logs.log("LocalAI", "$first does not support ${target.code}; letting fallback handle it")
+        return null
+    }
+
+    /**
+     * Dialogue-by-dialogue streaming translation: acquires the engine lock PER dialogue so
+     * scrolling away cancels immediately without stalling on an off-screen page, and emits
+     * each bubble as soon as it completes so the reader paints progressively.
+     */
+    suspend fun translateStreaming(
+        texts: List<String>,
+        orig: MangaOrigLang,
+        target: MangaTargetLang,
+        preferredModelId: String,
+        onItem: suspend (index: Int, translated: String?) -> Unit,
+    ): List<String?> = withContext(Dispatchers.IO) {
+        if (texts.isEmpty() || !isSupported64Bit()) return@withContext texts.map { null }
+        val activeId = resolveModelForTarget(preferredModelId, target) ?: return@withContext texts.map { null }
+        val ctx = appCtx ?: return@withContext texts.map { null }
+        val modelFile = modelFileFor(activeId) ?: return@withContext texts.map { null }
+        if (!modelFile.isFile || !hasGgufMagic(modelFile)) return@withContext texts.map { null }
+
+        val results = arrayOfNulls<String>(texts.size)
+        for (i in texts.indices) {
+            currentCoroutineContext().ensureActive()
+            val src = texts[i]
+            if (src.isBlank()) {
+                onItem(i, null)
+                continue
+            }
+            val tr = loadMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                val ctxId = ensureContextLocked(ctx, activeId, modelFile) ?: return@withLock null
+                val engine = llama ?: return@withLock null
+                translateOneLocked(engine, ctxId, activeId, src, orig, target)
+            }
+            results[i] = tr
+            onItem(i, tr)
+        }
+        results.toList()
+    }
+
     suspend fun translateBatch(
         texts: List<String>,
         orig: MangaOrigLang,
@@ -316,7 +381,7 @@ object LocalGgufRuntime {
         preferredModelId: String,
     ): List<String?> = withContext(Dispatchers.IO) {
         if (texts.isEmpty() || !isSupported64Bit()) return@withContext texts.map { null }
-        val activeId = anyDownloadedId(preferredModelId) ?: return@withContext texts.map { null }
+        val activeId = resolveModelForTarget(preferredModelId, target) ?: return@withContext texts.map { null }
         val ctx = appCtx ?: return@withContext texts.map { null }
         val modelFile = modelFileFor(activeId) ?: return@withContext texts.map { null }
         if (!modelFile.isFile || !hasGgufMagic(modelFile)) return@withContext texts.map { null }
@@ -420,11 +485,12 @@ object LocalGgufRuntime {
                 "prompt" to formatted,
                 "n_predict" to maxTokens,
                 "n_threads" to threads,
-                "temperature" to if (modelId == "lfm2_enjp_mt") 0.3 else 0.2,
+                "temperature" to if (modelId == "lfm2_enjp_mt") 0.25 else 0.15,
                 "top_k" to 40,
-                "top_p" to 0.92,
+                "top_p" to 0.90,
                 "min_p" to 0.08,
-                "penalty_repeat" to 1.08,
+                "penalty_repeat" to 1.20,
+                "penalty_last_n" to 64,
                 "emit_partial_completion" to true,
                 "stop" to listOf("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "</s>"),
             )
@@ -473,7 +539,9 @@ object LocalGgufRuntime {
                     generatedBuf.append(tok)
                     if (!stopRequested) {
                         val cur = generatedBuf.toString()
-                        if ("<|im_end|>" in cur || "<end_of_turn>" in cur || "<|endoftext|>" in cur || "</s>" in cur) {
+                        if ("<|im_end|>" in cur || "<end_of_turn>" in cur || "<|endoftext|>" in cur || "</s>" in cur ||
+                            hasLoopStutter(cur)
+                        ) {
                             stopRequested = true
                             shouldStop = true
                         }
@@ -527,6 +595,31 @@ object LocalGgufRuntime {
             "<|im_start|>system\n$sys<|im_end|>\n<|im_start|>user\n$usr<|im_end|>\n<|im_start|>assistant\n"
         }
 
+    private fun hasLoopStutter(s: String): Boolean {
+        if (s.length < 18) return false
+        // Detect 4+ consecutive identical chars (e.g. "रककककक") or repeated phrase suffix.
+        var run = 1
+        var prev = '\u0000'
+        for (i in maxOf(0, s.length - 12) until s.length) {
+            val ch = s[i]
+            if (!ch.isWhitespace() && ch == prev) {
+                run++
+                if (run >= 4) return true
+            } else {
+                run = 1
+                prev = ch
+            }
+        }
+        val tail = s.takeLast(36)
+        for (len in 5..12) {
+            if (tail.length >= len * 3) {
+                val p = tail.substring(tail.length - len)
+                if (p.isNotBlank() && tail.endsWith(p + p + p)) return true
+            }
+        }
+        return false
+    }
+
     private fun cleanLlmTranslation(raw: String): String? {
         var s = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
         for (tok in listOf("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<|eot_id|>", "</s>")) {
@@ -534,6 +627,8 @@ object LocalGgufRuntime {
             if (idx >= 0) s = s.substring(0, idx)
         }
         s = s.trim().removePrefix("\"").removeSuffix("\"").trim()
+        // Reject runaway token stutter loops cleanly instead of painting gibberish.
+        if (hasLoopStutter(s)) return null
         return s.takeIf { it.isNotBlank() }
     }
 

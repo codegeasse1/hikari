@@ -477,6 +477,7 @@ object MangaTranslateRuntime {
         imgH: Int,
         st: MangaTranslateSettings = settings,
         onStatus: (String) -> Unit = {},
+        onPartial: (List<TLBox>) -> Unit = {},
     ): TLPage {
         if (!st.enabled || imgW <= 0 || imgH <= 0) {
             // Enabled but dimension-less is a caller bug, not a blank page:
@@ -495,14 +496,14 @@ object MangaTranslateRuntime {
             return TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
         }
         Logs.log("Manga", "tl-page start img=" + imgW + "x" + imgH + " orig=" + st.orig.name + " target=" + st.target.name + " engine=" + st.engine.name + " file=" + file.exists() + "/" + runCatching { file.length() }.getOrDefault(-1L))
-        // v12: contour-eroded speech-bubble path masking, twin-bubble isolation, local GGUF AI models
-        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v12")
+        // v13: contour-safe oval text fitting + streaming dialogue overlay + target-aware GGUF selection
+        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v13")
         val cacheFile = File(d, "$hk.json")
         readCache(cacheFile)?.let {
             Logs.log("Manga", "tl-page cache-hit boxes=" + it.size)
             return TLPage(it, TLStatus.OK, "")
         }
-        val def = inflight.getOrPut(hk) { scope.async { runTranslate(pageKey, file, imgW, imgH, st, onStatus) } }
+        val def = inflight.getOrPut(hk) { scope.async { runTranslate(pageKey, file, imgW, imgH, st, onStatus, onPartial) } }
         return try {
             val result = def.await()
             if (result.boxes.isNotEmpty()) writeCache(cacheFile, result.boxes)
@@ -524,6 +525,7 @@ object MangaTranslateRuntime {
         imgH: Int,
         st: MangaTranslateSettings,
         onStatus: (String) -> Unit,
+        onPartial: (List<TLBox>) -> Unit = {},
     ): TLPage = withContext(Dispatchers.IO) {
         onStatus("Reading…")
         val seriesKey = if ('/' in pageKey) pageKey.substringBeforeLast('/') else pageKey
@@ -555,42 +557,13 @@ object MangaTranslateRuntime {
             onStatus("No text found")
             return@withContext TLPage(emptyList(), TLStatus.BLANK_PAGE, "No text found")
         }
-        onStatus("Translating " + kept.size + "…")
+        onStatus("Translating 0/${kept.size}…")
         val texts = kept.map { cleanOcr(it.text) }
         Logs.log("Manga", "tl-tr run engine=" + st.engine.name + " orig=" + st.orig.name + " target=" + st.target.code + " boxes=" + texts.size + " vision=" + st.visionOcr)
         val sendTexts = texts.map { normalizeCaps(it) }
-        var translated = try {
-            val useVision = st.visionOcr && st.engine.supportsVision && st.activeKey().isNotBlank()
-            if (useVision) {
-                onStatus("AI Vision translating ${kept.size}…")
-                translateWithVision(file, imgW, imgH, kept, sendTexts, st)
-                    ?: translateAll(sendTexts, st)
-            } else {
-                translateAll(sendTexts, st)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return@withContext TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
-        }
-        if (st.engine == MangaTranslateEngine.GOOGLE) {
-            val sl = if (st.orig == MangaOrigLang.AUTO) "auto" else st.orig.code
-            val gtxSem = Semaphore(4)
-            translated = coroutineScope {
-                translated.mapIndexed { i, tr ->
-                    async {
-                        gtxSem.withPermit {
-                            val t = tr?.trim().orEmpty()
-                            if (t.isNotBlank() && hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target)) {
-                                gtxOne(normalizeCaps(texts.getOrNull(i).orEmpty()), sl, st.target.code)?.trim()
-                                    ?.takeIf { it.isNotEmpty() } ?: tr
-                            } else tr
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-        // Scan bubble contours first; only invoke measureRooms for boxes where contour flood-fill missed
+
+        // Detect bubble interiors & contours BEFORE translating so every dialogue can
+        // paint onto the page immediately as soon as its translation finishes!
         val bubbles = detectBubbles(file, imgW, imgH, kept)
         val missingRoomIndices = bubbles.indices.filter { bubbles[it].rect == null }
         val partialRooms = if (missingRoomIndices.isNotEmpty()) {
@@ -600,40 +573,88 @@ object MangaTranslateRuntime {
             missingRoomIndices.forEachIndexed { j, origIdx -> map[origIdx] = scanned[j] }
             map
         } else emptyMap()
-        val done = kept.mapIndexedNotNull { i, b ->
-            val raw = translated.getOrNull(i)?.trim().orEmpty()
-            var t = cleanTrans(raw)
-            if (t.isBlank() || t.equals(texts.getOrNull(i), ignoreCase = true)) null
-            else if (!hasTargetScript(t, st.target)) null
-            else {
-                // Only prune echoed source fragments if a translation STILL mostly echoes source Latin words
-                if (hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target) &&
-                    st.engine == MangaTranslateEngine.GOOGLE
-                ) {
-                    val stripped = cleanTrans(stripLeakedWords(t, texts.getOrNull(i).orEmpty()))
-                    if (stripped.isNotBlank() && hasTargetScript(stripped, st.target)) {
-                        t = stripped
-                    }
-                    t
-                } else t
-            }?.let { tt ->
-                val rm = partialRooms[i]
-                val bub = bubbles.getOrNull(i)
-                val isDark = bub?.dark ?: (rm?.art == true && b.text.length > 2)
-                val bubRect = bub?.rect
-                val bubMask = bub?.maskPts
-                val isArt = !isDark && (rm?.art == true) && (b.b - b.t) >= imgW * 0.045f
-                if (bubRect != null) TLBox(b.l, b.t, b.r, b.b, b.text, tt, bubRect.left, bubRect.top, bubRect.right, bubRect.bottom, false, isDark, bubMask)
-                else if (rm?.room != null) {
-                    val o = rm.room!!
-                    TLBox(b.l, b.t, b.r, b.b, b.text, tt, o.left, o.top, o.right, o.bottom, false, isDark)
-                } else if (isArt) TLBox(b.l, b.t, b.r, b.b, b.text, tt, art = true, dark = false)
-                else TLBox(b.l, b.t, b.r, b.b, b.text, tt, dark = isDark)
+
+        fun buildBox(i: Int, rawReply: String?): TLBox? {
+            val b = kept.getOrNull(i) ?: return null
+            val rawTr = rawReply?.trim().orEmpty()
+            var t = cleanTrans(rawTr)
+            if (t.isBlank() || t.equals(texts.getOrNull(i), ignoreCase = true)) return null
+            if (!hasTargetScript(t, st.target)) return null
+            if (hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target) &&
+                st.engine == MangaTranslateEngine.GOOGLE
+            ) {
+                val stripped = cleanTrans(stripLeakedWords(t, texts.getOrNull(i).orEmpty()))
+                if (stripped.isNotBlank() && hasTargetScript(stripped, st.target)) {
+                    t = stripped
+                }
             }
+            val rm = partialRooms[i]
+            val bub = bubbles.getOrNull(i)
+            val isDark = bub?.dark ?: (rm?.art == true && b.text.length > 2)
+            val bubRect = bub?.rect
+            val bubMask = bub?.maskPts
+            val isArt = !isDark && (rm?.art == true) && (b.b - b.t) >= imgW * 0.045f
+            return if (bubRect != null) TLBox(b.l, b.t, b.r, b.b, b.text, t, bubRect.left, bubRect.top, bubRect.right, bubRect.bottom, false, isDark, bubMask)
+            else if (rm?.room != null) {
+                val o = rm.room!!
+                TLBox(b.l, b.t, b.r, b.b, b.text, t, o.left, o.top, o.right, o.bottom, false, isDark)
+            } else if (isArt) TLBox(b.l, b.t, b.r, b.b, b.text, t, art = true, dark = false)
+            else TLBox(b.l, b.t, b.r, b.b, b.text, t, dark = isDark)
         }
+
+        val liveBoxes = arrayOfNulls<TLBox>(kept.size)
+        val rawReplies = arrayOfNulls<String>(kept.size)
+        val publishLock = Any()
+        var finishedCalls = 0
+        suspend fun onTranslatedItem(i: Int, rawReply: String?) {
+            var fixedReply = rawReply
+            if (st.engine == MangaTranslateEngine.GOOGLE) {
+                val sl = if (st.orig == MangaOrigLang.AUTO) "auto" else st.orig.code
+                val t = rawReply?.trim().orEmpty()
+                if (t.isNotBlank() && hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target)) {
+                    fixedReply = gtxOne(normalizeCaps(texts.getOrNull(i).orEmpty()), sl, st.target.code)
+                        ?.trim()?.takeIf { it.isNotEmpty() } ?: rawReply
+                }
+            }
+            val box = buildBox(i, fixedReply)
+            var snapshot: List<TLBox>? = null
+            var prog = 0
+            synchronized(publishLock) {
+                rawReplies[i] = fixedReply
+                if (box != null) {
+                    liveBoxes[i] = box
+                    snapshot = liveBoxes.filterNotNull()
+                }
+                finishedCalls++
+                prog = finishedCalls.coerceAtMost(kept.size)
+            }
+            onStatus("Translating $prog/${kept.size}…")
+            snapshot?.let { if (it.isNotEmpty()) onPartial(it) }
+        }
+
+        try {
+            val useVision = st.visionOcr && st.engine.supportsVision && st.activeKey().isNotBlank()
+            if (useVision) {
+                onStatus("AI Vision translating ${kept.size}…")
+                val vis = translateWithVision(file, imgW, imgH, kept, sendTexts, st)
+                if (vis != null) {
+                    vis.forEachIndexed { i, tr -> onTranslatedItem(i, tr) }
+                } else {
+                    translateStreaming(sendTexts, st, ::onTranslatedItem)
+                }
+            } else {
+                translateStreaming(sendTexts, st, ::onTranslatedItem)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withContext TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
+        }
+
+        val done = synchronized(publishLock) { liveBoxes.filterNotNull() }
         if (done.isEmpty()) {
-            val anyReply = translated.any { !it.isNullOrBlank() }
-            Logs.log("Manga", "tl-page raw=" + raw.size + " kept=" + kept.size + " replies=" + translated.count { !it.isNullOrBlank() } + " final=0")
+            val anyReply = rawReplies.any { !it.isNullOrBlank() }
+            Logs.log("Manga", "tl-page raw=" + raw.size + " kept=" + kept.size + " replies=" + rawReplies.count { !it.isNullOrBlank() } + " final=0")
             return@withContext if (anyReply) {
                 val note = "Already " + st.target.label
                 onStatus(note)
@@ -642,7 +663,7 @@ object MangaTranslateRuntime {
                 TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
             }
         }
-        Logs.log("Manga", "tl-page raw=" + raw.size + " grouped=" + grouped.size + " kept=" + kept.size + " translated=" + translated.count { !it.isNullOrBlank() } + " final=" + done.size)
+        Logs.log("Manga", "tl-page raw=" + raw.size + " grouped=" + grouped.size + " kept=" + kept.size + " translated=" + rawReplies.count { !it.isNullOrBlank() } + " final=" + done.size)
         return@withContext TLPage(done, TLStatus.OK, "")
     }
 
@@ -1865,6 +1886,99 @@ object MangaTranslateRuntime {
     private val gtxGate = Mutex()
     private var gtxLastAt = 0L
 
+    private suspend fun translateStreaming(
+        texts: List<String>,
+        st: MangaTranslateSettings,
+        onItem: suspend (index: Int, translated: String?) -> Unit,
+    ) {
+        when (st.engine) {
+            MangaTranslateEngine.LOCAL_LLM -> {
+                var anyLocal = false
+                LocalGgufRuntime.translateStreaming(texts, st.orig, st.target, st.localModelId) { i, tr ->
+                    if (!tr.isNullOrBlank()) anyLocal = true
+                    onItem(i, tr)
+                }
+                if (!anyLocal) {
+                    translateMlKitStreaming(texts, st, onItem)
+                }
+            }
+            MangaTranslateEngine.MLKIT -> translateMlKitStreaming(texts, st, onItem)
+            MangaTranslateEngine.GOOGLE -> {
+                val out = translateGoogle(texts, st)
+                out.forEachIndexed { i, tr -> onItem(i, tr) }
+            }
+            MangaTranslateEngine.GEMINI,
+            MangaTranslateEngine.OPENAI,
+            MangaTranslateEngine.GROK,
+            MangaTranslateEngine.CUSTOM,
+            MangaTranslateEngine.CLAUDE -> {
+                // Stream in 6-bubble batches so the first dialogues appear immediately while the rest run.
+                val chunk = 6
+                for (start in texts.indices step chunk) {
+                    val end = minOf(start + chunk, texts.size)
+                    val sub = texts.subList(start, end)
+                    val part = translateAll(sub, st)
+                    for (j in sub.indices) {
+                        onItem(start + j, part.getOrNull(j))
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun translateMlKitStreaming(
+        texts: List<String>,
+        st: MangaTranslateSettings,
+        onItem: suspend (index: Int, translated: String?) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val src = if (st.orig == MangaOrigLang.AUTO) {
+            identifyPageLang(texts) ?: run {
+                texts.indices.forEach { onItem(it, null) }
+                return@withContext
+            }
+        } else {
+            mlCode(st.orig.code)
+        }
+        val tgt = mlCode(st.target.code)
+        if (src == tgt) {
+            texts.forEachIndexed { i, s -> onItem(i, s) }
+            return@withContext
+        }
+        val key = "$src|$tgt"
+        val client = translators.getOrPut(key) {
+            Translation.getClient(
+                TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(tgt).build()
+            )
+        }
+        try {
+            client.downloadModelIfNeeded(DownloadConditions.Builder().build()).awaitTask()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trNote("mlkit-download-" + e.javaClass.simpleName)
+            texts.indices.forEach { onItem(it, null) }
+            return@withContext
+        }
+        _modelRev.value += 1
+        val sem = Semaphore(4)
+        coroutineScope {
+            texts.mapIndexed { i, t ->
+                async {
+                    val tr = if (t.isBlank()) null else sem.withPermit {
+                        try {
+                            client.translate(t).awaitTask()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                    onItem(i, tr)
+                }
+            }.awaitAll()
+        }
+    }
+
     private suspend fun translateAll(texts: List<String>, st: MangaTranslateSettings): List<String?> {
         return when (st.engine) {
             MangaTranslateEngine.LOCAL_LLM -> translateLocalLlm(texts, st)
@@ -2648,11 +2762,12 @@ class TranslationOverlayView @JvmOverloads constructor(
     }
 
     fun setContent(w: Float, h: Float, list: List<TLBox>, loc: (Float, Float) -> PointF?) {
+        val sizeChanged = w != imgW || h != imgH || list.size < boxes.size
         imgW = if (w > 0) w else 1f
         imgH = if (h > 0) h else 1f
         boxes = list
         locator = loc
-        fitted.clear()
+        if (sizeChanged) fitted.clear()
         if (!loopOn && list.isNotEmpty()) {
             loopOn = true
             postOnAnimation(loop)
@@ -2801,22 +2916,41 @@ class TranslationOverlayView @JvmOverloads constructor(
             var safeBoxH = if (hasRoom) min(roomH, srcH * 2.1f).coerceAtLeast(16f) else srcH
             var cx = if (hasRoom) (roomL + roomR) / 2f else (el + er) / 2f
             var cy = if (hasRoom) (roomT + roomB) / 2f else (et + eb) / 2f
+            val spanW = if (hasRoom) (roomR - roomL).coerceAtLeast(1f) else 1f
+            val spanH = if (hasRoom) (roomB - roomT).coerceAtLeast(1f) else 1f
+
+            fun contourEdgesAtY(y: Float): Pair<Float, Float>? {
+                val m = mask ?: return null
+                if (!hasRoom || m.size < 8) return null
+                val steps = m.size / 2
+                val frac = ((y - roomT) / spanH).coerceIn(0f, 1f) * (steps - 1)
+                val s0 = frac.toInt().coerceIn(0, steps - 1)
+                val s1 = (s0 + 1).coerceIn(0, steps - 1)
+                val tFrac = frac - s0
+                val lf = m[s0 * 2] * (1f - tFrac) + m[s1 * 2] * tFrac
+                val rf = m[s0 * 2 + 1] * (1f - tFrac) + m[s1 * 2 + 1] * tFrac
+                return (roomL + lf * spanW) to (roomL + rf * spanW)
+            }
+
             if (hasRoom && mask != null && mask.size >= 8) {
                 val steps = mask.size / 2
-                val spanW = (roomR - roomL).coerceAtLeast(1f)
-                val spanH = (roomB - roomT).coerceAtLeast(1f)
                 val path = Path()
-                var midSumL = 0f
-                var midSumR = 0f
-                var midCount = 0
+                var coreSumL = 0f
+                var coreSumR = 0f
+                var coreMinW = Float.MAX_VALUE
+                var coreCount = 0
+                val sLo = (steps * 0.20f).toInt().coerceAtLeast(1)
+                val sHi = (steps * 0.80f).toInt().coerceAtMost(steps - 2)
                 for (s in 0 until steps) {
                     val y = roomT + (s.toFloat() / (steps - 1)) * spanH
                     val lx = roomL + mask[s * 2] * spanW
+                    val rx = roomL + mask[s * 2 + 1] * spanW
                     if (s == 0) path.moveTo(lx, y) else path.lineTo(lx, y)
-                    if (s in (steps / 4)..((steps * 3) / 4)) {
-                        midSumL += lx
-                        midSumR += roomL + mask[s * 2 + 1] * spanW
-                        midCount++
+                    if (s in sLo..sHi) {
+                        coreSumL += lx
+                        coreSumR += rx
+                        coreMinW = min(coreMinW, (rx - lx).coerceAtLeast(12f))
+                        coreCount++
                     }
                 }
                 for (s in (steps - 1) downTo 0) {
@@ -2826,12 +2960,15 @@ class TranslationOverlayView @JvmOverloads constructor(
                 }
                 path.close()
                 contourPath = path
-                if (midCount > 0) {
-                    val avgL = midSumL / midCount
-                    val avgR = midSumR / midCount
+                if (coreCount > 0) {
+                    val avgL = coreSumL / coreCount
+                    val avgR = coreSumR / coreCount
                     cx = (avgL + avgR) / 2f
-                    safeBoxW = ((avgR - avgL) * 0.86f).coerceIn(16f, srcW * 2.1f)
-                    safeBoxH = (spanH * 0.78f).coerceIn(16f, srcH * 2.1f)
+                    val avgW = (avgR - avgL).coerceAtLeast(16f)
+                    // Account for both center width and tapered oval ends so top/bottom lines never clip.
+                    val blendedW = min(avgW * 0.82f, coreMinW * 0.96f)
+                    safeBoxW = blendedW.coerceIn(16f, srcW * 2.0f)
+                    safeBoxH = (spanH * 0.74f).coerceIn(16f, srcH * 2.1f)
                 }
             }
 
@@ -2853,13 +2990,69 @@ class TranslationOverlayView @JvmOverloads constructor(
             var f = fit(displayTrans, safeBoxW, safeBoxH, activeTextPaint, scaleFactor) ?: return
             val needH = f.layout.height + 6f
             if (needH > safeBoxH) {
-                safeBoxH = if (hasRoom) min(roomH * 0.86f, srcH * 2.2f).coerceAtLeast(16f) else min(needH, srcH * 1.35f)
+                safeBoxH = if (hasRoom) min(roomH * 0.82f, srcH * 2.15f).coerceAtLeast(16f) else min(needH, srcH * 1.35f)
                 fit(displayTrans, safeBoxW, safeBoxH, activeTextPaint, scaleFactor)?.let { f = it }
             }
             if (f.layout.height > safeBoxH * 0.94f) {
                 f = shrinkToFit(displayTrans, safeBoxW, safeBoxH * 0.94f, activeTextPaint) ?: return
             }
-            if (hasRoom) {
+
+            // Contour wall check per rendered line: if any top/bottom line protrudes past the
+            // curved bubble wall (or twin-bubble seam), shrink safeBoxW and re-fit cleanly so
+            // canvas.clipPath(contourPath) never slices off characters!
+            if (contourPath != null) {
+                val wallPad = max(4f, min(roomW, roomH) * 0.03f)
+                for (attempt in 0 until 4) {
+                    val topY = cy - f.layout.height / 2f
+                    var maxAllowedW = Float.MAX_VALUE
+                    var minLineWallL = Float.NEGATIVE_INFINITY
+                    var maxLineWallR = Float.POSITIVE_INFINITY
+                    var anyOverflow = false
+                    for (ln in 0 until f.layout.lineCount) {
+                        val lt = topY + f.layout.getLineTop(ln)
+                        val lb = topY + f.layout.getLineBottom(ln)
+                        val lm = (lt + lb) * 0.5f
+                        val eTop = contourEdgesAtY(lt)
+                        val eMid = contourEdgesAtY(lm)
+                        val eBot = contourEdgesAtY(lb)
+                        val wL = maxOf(eTop?.first ?: roomL, eMid?.first ?: roomL, eBot?.first ?: roomL) + wallPad
+                        val wR = minOf(eTop?.second ?: roomR, eMid?.second ?: roomR, eBot?.second ?: roomR) - wallPad
+                        if (wL < wR) {
+                            minLineWallL = max(minLineWallL, wL)
+                            maxLineWallR = min(maxLineWallR, wR)
+                            maxAllowedW = min(maxAllowedW, wR - wL)
+                            val lineTextW = (f.layout.getLineRight(ln) - f.layout.getLineLeft(ln)).coerceAtLeast(0f)
+                            val drawL = cx - lineTextW / 2f
+                            val drawR = cx + lineTextW / 2f
+                            if (drawL < wL - 0.5f || drawR > wR + 0.5f) {
+                                anyOverflow = true
+                            }
+                        }
+                    }
+                    if (minLineWallL < maxLineWallR && maxLineWallLCheckValid(minLineWallL, maxLineWallR)) {
+                        val textMaxW = (0 until f.layout.lineCount).maxOfOrNull { ln ->
+                            f.layout.getLineRight(ln) - f.layout.getLineLeft(ln)
+                        } ?: 0f
+                        val halfMax = textMaxW / 2f
+                        if (minLineWallL + halfMax <= maxLineWallR - halfMax) {
+                            cx = cx.coerceIn(minLineWallL + halfMax, maxLineWallR - halfMax)
+                        } else {
+                            cx = (minLineWallL + maxLineWallR) * 0.5f
+                        }
+                    }
+                    if (!anyOverflow) break
+                    val nextW = if (maxAllowedW < Float.MAX_VALUE) {
+                        min(safeBoxW * 0.85f, maxAllowedW * 0.94f)
+                    } else {
+                        safeBoxW * 0.85f
+                    }.coerceAtLeast(16f)
+                    if (nextW >= safeBoxW - 1f) break
+                    safeBoxW = nextW
+                    f = fit(displayTrans, safeBoxW, safeBoxH * 0.94f, activeTextPaint, scaleFactor)
+                        ?: shrinkToFit(displayTrans, safeBoxW, safeBoxH * 0.94f, activeTextPaint)
+                        ?: break
+                }
+            } else if (hasRoom) {
                 val minCx = roomL + safeBoxW / 2f
                 val maxCx = roomR - safeBoxW / 2f
                 if (minCx <= maxCx) cx = cx.coerceIn(minCx, maxCx) else cx = (roomL + roomR) / 2f
@@ -2895,6 +3088,9 @@ class TranslationOverlayView @JvmOverloads constructor(
             f.layout.draw(canvas)
             canvas.restore()
         }
+
+    private fun maxLineWallLCheckValid(l: Float, r: Float): Boolean =
+        l.isFinite() && r.isFinite() && l < r
 
     /** True when most of the text is Devanagari (Hindi): taller glyph metrics. */
     private fun isDevanagari(t: String): Boolean {
