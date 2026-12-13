@@ -11,6 +11,10 @@ object ExtensionNsfw {
 
     /** `.ext` file path → tagged 18+? Only ever holds definite answers. */
     private val cache = ConcurrentHashMap<String, Boolean>()
+    private const val PREF_NAME = "hikari_nsfw_sig_cache"
+
+    private fun sigKey(file: File): String? =
+        if (file.isFile) "${file.absolutePath}|${file.length()}|${file.lastModified()}" else null
 
     fun isNsfw(context: Context, config: ProviderConfig): Boolean {
         config.nsfw?.let { return it }
@@ -18,15 +22,29 @@ object ExtensionNsfw {
         val path = config.url
         if (path.isBlank()) return false
         cache[path]?.let { return it }
+        val file = File(path)
+        val skey = sigKey(file)
+        if (skey != null) {
+            val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            if (prefs.contains(skey)) {
+                val cached = prefs.getBoolean(skey, false)
+                cache[path] = cached
+                return cached
+            }
+        }
         // 3. The extension's own metadata, for the ecosystems that publish it.
         val tagged = when (config.type) {
             ProviderType.MANGA ->
-                MangaExtensionManager.extensionOf(context, File(path))?.isNsfw
+                MangaExtensionManager.extensionOf(context, file)?.isNsfw
             ProviderType.ANIYOMI ->
-                AniyomiExtensionManager.extensionOf(context, File(path))?.isNsfw
+                AniyomiExtensionManager.extensionOf(context, file)?.isNsfw
             else -> false
         } ?: return false
         cache[path] = tagged
+        if (skey != null) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(skey, tagged).apply()
+        }
         return tagged
     }
 

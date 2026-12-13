@@ -68,7 +68,7 @@ class ProviderManager(private val store: AppStore, private val context: Context)
      *  [providers] list, so capping it is what hid installed extensions
      *  (the 64-cap in 0.12.211 showed only 64 of ~791). Warming runs in the
      *  background and still yields to everything interactive (heap,
-     *  interactive-window and playback gates in [launchWarmer]), so startup
+     *  interactive-window and playback gates in launchWarmer), so startup
      *  stays fast and the list fills in behind it; taps and searches
      *  demand-load ([byId]) whatever is not warm yet. */
 
@@ -163,172 +163,39 @@ class ProviderManager(private val store: AppStore, private val context: Context)
                 // Clone-site host map for images + Http (see CloneHosts): kept
                 // fresh on every resolve so saves apply without a restart.
                 runCatching { com.hikari.app.data.CloneHosts.refreshGlobal(configs) }
-                // LAZY: the config phase above is the whole cheap part (read +
-                // dedupe + NSFW filter). Instantiating all 785 providers here
-                // is what held startup for ~17s, so it no longer happens in
-                // this call: providers that vanished are dropped, survivors
-                // stay live, and the rest instantiate in the background (see
-                // [launchWarmer]) or on first touch (see [byId]). Startup
-                // returns as soon as the configs resolve; Home/search rows
-                // pop in as the warmer lands them.
-                val live = _providers.value
-                if (live.isNotEmpty()) {
-                    // A toggled provider keeps its OLD live instance otherwise:
-                    // ContentProvider.config is immutable, so flipping
-                    // enabled in the store changed nothing the pipelines
-                    // filter on (`it.config.enabled`) and the `providers`
-                    // flow never re-emitted — the switch snapped back and
-                    // the addon stayed consulted until an app restart. Swap
-                    // every instance whose config changed (usually one —
-                    // the toggled row) so the toggle takes effect at once.
-                    // The warmer below still owns brand-new ids.
-                    val byId = configs.associateBy { it.id }
-                    val rebuilt = ArrayList<ContentProvider>(live.size)
-                    var changed = false
-                    for (p in live) {
-                        val nc = byId[p.config.id]
-                        if (nc == null) {
-                            changed = true
-                            continue
-                        }
-                        if (nc != p.config) {
-                            val re = runCatching { instantiate(nc) }.getOrNull()
-                            if (re != null) {
-                                rebuilt += re
-                                changed = true
-                            } else {
-                                rebuilt += p
-                            }
+                // Publish ALL installed extensions in a SINGLE atomic pass as
+                // lightweight wrappers (each adapter loads its Dex/JS/network
+                // runtime lazily on first real use). Every extension stays
+                // visible, selectable, browsable, and playable immediately
+                // with zero 33-batch background warmer storm at startup.
+                warmer?.cancel()
+                warmer = null
+                synchronized(demandLock) {
+                    val existing = _providers.value.associateBy { it.config.id }
+                    val rebuilt = ArrayList<ContentProvider>(configs.size)
+                    for (nc in configs) {
+                        val cur = existing[nc.id]
+                        if (cur != null && cur.config == nc) {
+                            rebuilt += cur
                         } else {
-                            rebuilt += p
+                            runCatching { instantiate(nc) }
+                                .onFailure { error ->
+                                    com.hikari.app.data.Logs.log(
+                                        "Providers",
+                                        "failed to wrap ${nc.id}: ${error.message ?: error.javaClass.simpleName}",
+                                    )
+                                }
+                                .getOrNull()?.let { rebuilt += it }
                         }
                     }
-                    if (changed) _providers.value = rebuilt
+                    _providers.value = rebuilt
                 }
-                launchWarmer(configs)
             } while (refreshQueued)
         } finally {
             refreshLock.unlock()
         }
     }
 
-    /**
-     * Background instantiation of every config [refresh] resolved but nothing
-     * has touched yet, in stored order. A bad constructor still never takes
-     * down the process (same guard the old eager build had) — it is logged
-     * and skipped, and a later [byId] demand retries it. Cancelled + replaced
-     * on every refresh so only one warmer ever runs.
-     */
-    /** Heap used as a fraction of this process's ceiling. */
-    private fun heapRatio(): Float {
-        val rt = Runtime.getRuntime()
-        return (rt.totalMemory() - rt.freeMemory()).toFloat() / rt.maxMemory().toFloat()
-    }
-
-    /** Do not let the warmer push a nearly-full heap over the edge. It waits
-     *  for the caches/search to give memory back instead of instantiating
-     *  another plugin/VM. */
-    private suspend fun awaitHeapRoom(): Boolean {
-        var waited = 0L
-        while (heapRatio() > 0.80f && waited < 30_000L) {
-            kotlinx.coroutines.delay(1_500L)
-            waited += 1_500L
-        }
-        // Still high after the grace period: stop warming rather than crash.
-        // The loaded providers keep working; the rest load on demand.
-        return heapRatio() <= 0.85f
-    }
-
-    private fun launchWarmer(configs: List<ProviderConfig>) {
-        warmer?.cancel()
-        warmer = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
-            var done = 0
-            // Publish in chunks instead of one StateFlow emission (and one
-            // list copy) per provider. With 791 installed extensions the old
-            // append-per-provider path made 791 copies + 791 log lines and
-            // held the lock hot while Home/Manga were composing.
-            val batch = ArrayList<ContentProvider>(24)
-            fun flush() {
-                if (batch.isEmpty()) return
-                synchronized(demandLock) {
-                    val have = _providers.value.mapTo(HashSet()) { it.config.id }
-                    val add = batch.filter { it.config.id !in have }
-                    if (add.isNotEmpty()) _providers.value = _providers.value + add
-                }
-                batch.clear()
-            }
-            if (configs.size > _providers.value.size) {
-                com.hikari.app.data.Logs.log(
-                    "Providers",
-                    "warmer filling ${_providers.value.size} of ${configs.size} in background — rest on demand",
-                )
-            }
-            for (config in configs) {
-                if (!isActive) {
-                    flush()
-                    return@launch
-                }
-                if (!awaitHeapRoom()) {
-                    flush()
-                    com.hikari.app.data.Logs.log(
-                        "Providers",
-                        "warmer paused — heap still high after waiting; " +
-                            "${_providers.value.size} of ${configs.size} loaded, rest on demand",
-                    )
-                    return@launch
-                }
-                // Diet: warming never competes with user-facing work. While
-                // an interactive window (search/page load) is open, the
-                // warmer waits (bounded, so a wedged window can't starve
-                // it forever) instead of instantiating extensions behind
-                // the user's scrolling and searching.
-                if (ProviderGate.interactiveActive()) {
-                    var waitedMs = 0L
-                    while (ProviderGate.interactiveActive() && waitedMs < 10_000L) {
-                        kotlinx.coroutines.delay(200L)
-                        waitedMs += 200L
-                    }
-                }
-                // …and while a video is playing. Instantiating extensions
-                // behind a decoder is pure contention: the "buffers every 2
-                // seconds" sessions all had the warmer still running.
-                if (com.hikari.app.data.ContentRepository.playbackYieldingNow()) {
-                    var waitedMs = 0L
-                    while (com.hikari.app.data.ContentRepository.playbackYieldingNow() && waitedMs < 15_000L) {
-                        kotlinx.coroutines.delay(250L)
-                        waitedMs += 250L
-                    }
-                }
-                val known = synchronized(demandLock) {
-                    _providers.value.any { it.config.id == config.id }
-                } || batch.any { it.config.id == config.id }
-                if (!known) {
-                    // An extension is third-party code. A bad constructor or a
-                    // freshly-installed module must never take down the app:
-                    // keep the rest of the installed providers alive and
-                    // record the offending provider for diagnostics.
-                    val loaded = runCatching { instantiate(config) }
-                        .onFailure { error ->
-                            com.hikari.app.data.Logs.log(
-                                "Providers",
-                                "failed to load ${config.id}: ${error.message ?: error.javaClass.simpleName}",
-                            )
-                        }
-                        .getOrNull()
-                    if (loaded != null) {
-                        batch += loaded
-                        if (batch.size >= 24) flush()
-                    }
-                }
-                if (++done % 32 == 0) kotlinx.coroutines.yield()
-            }
-            flush()
-            com.hikari.app.data.Logs.log(
-                "Providers",
-                "warmer finished: ${_providers.value.size} of ${configs.size} installed",
-            )
-        }
-    }
 
     suspend fun learnAdultFlags(limit: Int = 40): Boolean = withContext(Dispatchers.IO) {
         if (com.hikari.app.data.NsfwGate.enabled) return@withContext false
@@ -373,7 +240,7 @@ class ProviderManager(private val store: AppStore, private val context: Context)
 
     /**
      * Demand path: the provider for [id], instantiating it on the spot when
-     * the background warmer has not reached it yet (see [launchWarmer]). The
+     * the background warmer has not reached it yet (see launchWarmer). The
      * constructor cost (~ms for one provider) is paid once, here, instead of
      * ×785 at startup — a first tap on an unwarmed extension waits a beat,
      * every tap after that is instant. Failures are logged and return null,

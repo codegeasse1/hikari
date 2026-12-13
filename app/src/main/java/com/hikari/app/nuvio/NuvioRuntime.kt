@@ -33,21 +33,21 @@ import kotlin.coroutines.resume
 
 object NuvioRuntime {
 
-    private const val MAX_CONCURRENT = 8
+    private const val MAX_CONCURRENT = 14
     /** [MAX_CONCURRENT] with the performance booster on (Settings →
      *  Performance): keeps plenty of engines flying in parallel while still
      *  capping peak QuickJS memory. */
-    private const val PERF_CONCURRENT = 4
-    private const val TV_CONCURRENT = 3
-    private const val FETCH_TIMEOUT_MS = 20_000L
-    private const val CALL_TIMEOUT_MS = 35_000L
-    private const val VALIDATE_TIMEOUT_MS = 20_000L
+    private const val PERF_CONCURRENT = 8
+    private const val TV_CONCURRENT = 4
+    private const val FETCH_TIMEOUT_MS = 12_000L
+    private const val CALL_TIMEOUT_MS = 24_000L
+    private const val VALIDATE_TIMEOUT_MS = 15_000L
 
     private const val ENGINE_MEMORY_LIMIT = 96L * 1024 * 1024
     private const val HOST_COOLDOWN_MS = 3 * 60 * 1000L
 
-    /** Dedicated bounded IO pool so JS engines never saturate Dispatchers.Default. */
-    private val engineDispatcher = Dispatchers.IO.limitedParallelism(6)
+    /** Dedicated bounded IO pool so JS engines never queue behind stalled ones. */
+    private val engineDispatcher = Dispatchers.IO.limitedParallelism(14)
 
     private val engineMemoryLimit: Long
         get() = com.hikari.app.data.PerfMode.tvEngineMemoryLimit ?: ENGINE_MEMORY_LIMIT

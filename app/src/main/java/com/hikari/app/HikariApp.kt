@@ -658,9 +658,8 @@ class HikariApp : Application() {
                     }
                 }
             }
-            providers.providers.value
-                .filterIsInstance<com.hikari.app.cs3.Cs3MainApiProvider>()
-                .forEach { it.warm() }
+            // CloudStream and Aniyomi providers now load lazily on demand (catalog/search/detail/play)
+            // instead of warming all ~240+ DexClassLoaders on every startup.
             runCatching {
                 if (com.hikari.app.cs3.Cs3ProviderSync.reconcile(this@HikariApp, store)) {
                     Logs.log("Providers", "CS3 sync changed the provider list — refreshing")
@@ -750,13 +749,7 @@ class HikariApp : Application() {
                     providers.refresh()
                 }
             }
-            // Warm the installed Aniyomi extensions here so the first catalog or
-            // search tap doesn't pay the class-loading cost on the UI thread.
-            runCatching {
-                providers.providers.value
-                    .filterIsInstance<com.hikari.app.aniyomi.AniyomiProvider>()
-                    .forEach { it.warm() }
-            }
+            // Aniyomi extensions also instantiate lazily on first catalog/search/detail/play tap.
             // Per-extension auto-translate config + persisted translation cache.
             runCatching { com.hikari.app.data.Translator.init(store) }
             runCatching {

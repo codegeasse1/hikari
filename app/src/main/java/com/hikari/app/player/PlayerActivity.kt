@@ -1401,7 +1401,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** How long bursts of new servers are gathered before the open choosers are
      *  rebuilt (see [notifySourcesChanged]). */
-    private val REBUILD_COALESCE_MS = 250L
+    private val REBUILD_COALESCE_MS = 100L
 
     /** The detail screen's live-search session id, when the player was opened
      *  through it. Lets a player whose every server has died ask the still-
@@ -4383,6 +4383,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+                var rejectedKeys = HashSet<String>()
                 StreamsLive.flow(liveId).collect { incoming ->
                     val gen = StreamsLive.refreshGeneration(liveId)
                     if (gen != lastSyncedRefreshGen) {
@@ -4390,33 +4391,49 @@ class PlayerActivity : ComponentActivity() {
                         triedUrls.clear()
                         deadHosts.clear()
                         refreshedUrls.clear()
+                        rejectedKeys.clear()
                         if (incoming.isEmpty() && (player == null || errorPanel?.visibility == View.VISIBLE)) {
                             sources = emptyList()
                             notifySourcesChanged()
                         }
                     }
                     if (incoming.isEmpty()) return@collect
-                    val have = sources.map { it.identityKey() }.toHashSet()
-                    val fresh = incoming
-                        .mapNotNull { runCatching { it.toPlayerSource() }.getOrNull() }
-                        .filter {
-                            val ok = it.acceptedForRequest()
-                            if (!ok) rejectWrongIdentity(it)
-                            ok
+                    val snapHave = HashSet<String>(sources.size + rejectedKeys.size).apply {
+                        for (s in sources) add(s.identityKey())
+                        addAll(rejectedKeys)
+                    }
+                    val (fresh, newlyRejected) = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                        val accepted = ArrayList<PlayerSource>()
+                        val bad = ArrayList<PlayerSource>()
+                        for (raw in incoming) {
+                            val key = raw.identityKey()
+                            if (!snapHave.add(key)) continue
+                            val ps = runCatching { raw.toPlayerSource() }.getOrNull() ?: continue
+                            if (!snapHave.add(ps.identityKey()) && ps.identityKey() != key) continue
+                            if (ps.acceptedForRequest()) {
+                                accepted.add(ps)
+                            } else {
+                                bad.add(ps)
+                            }
                         }
-                        .filter { it.identityKey() !in have }
-                    if (fresh.isEmpty()) return@collect
-                    sources = sources + fresh
+                        accepted to bad
+                    }
+                    for (ps in newlyRejected) {
+                        if (rejectedKeys.add(ps.identityKey())) rejectWrongIdentity(ps)
+                    }
+                    if (fresh.isEmpty() || StreamsLive.refreshGeneration(liveId) != gen) return@collect
+                    val finalHave = HashSet<String>(sources.size).apply {
+                        for (s in sources) add(s.identityKey())
+                    }
+                    val uniqueFresh = fresh.filter { finalHave.add(it.identityKey()) }
+                    if (uniqueFresh.isEmpty()) return@collect
+                    sources = sources + uniqueFresh
                     notifySourcesChanged()
-                    // Resolve the new servers in the background too, so picking
-                    // one from "Select server" doesn't fall back to a probe wait.
+                    // Resolve only a small leading batch in the background so
+                    // HUD/list stays smooth while searching 100+ extensions.
                     lifecycleScope.launch(Dispatchers.IO) {
-                        // Probe only the arrivals near the top of the list. The
-                        // old call warmed every appended server; on a 93-server
-                        // title that was dozens of concurrent probes during
-                        // playback, which is a large part of the HUD lag.
                         runCatching {
-                            StreamProbe.warm(fresh.take(8).map { it.toStreamSource() })
+                            StreamProbe.warm(uniqueFresh.take(4).map { it.toStreamSource() })
                         }
                     }
                     // A stalled server (see [awaitReplacementForStalledServer])
@@ -12630,30 +12647,62 @@ class PlayerActivity : ComponentActivity() {
                 .joinToString(" \u00B7 ")
         }
 
+        // Cache computed display strings (title, sub, addon) per identityKey so
+        // rapid incremental arrivals while searching never re-parse ServerMeta
+        // regexes or allocate O(N^2) filter passes on the Main thread.
+        val rowMetaCache = HashMap<String, Triple<String, String, String>>()
+
         fun buildState(): ServerStreamsPage.State {
             val snap = sources
-            val originIdx = snap.indices.filter { snap[it].isFromOrigin() }
-            val restIdx = snap.indices.filter { !snap[it].isFromOrigin() }
-            val items = (originIdx + restIdx).map { i ->
+            val originIdx = ArrayList<Int>()
+            val restIdx = ArrayList<Int>(snap.size)
+            for (i in snap.indices) {
+                if (snap[i].isFromOrigin()) originIdx.add(i) else restIdx.add(i)
+            }
+            val items = ArrayList<ServerStreamsPage.Item>(snap.size)
+            fun appendIndex(i: Int) {
                 val src = snap[i]
-                ServerStreamsPage.Item(
-                    index = i,
-                    title = serverLabel(src),
-                    sub = subOf(src),
-                    addon = addonOf(src),
-                    selected = isSelectedRow(i),
+                val key = src.identityKey()
+                val meta = rowMetaCache.getOrPut(key) {
+                    Triple(serverLabel(src), subOf(src), addonOf(src))
+                }
+                items.add(
+                    ServerStreamsPage.Item(
+                        index = i,
+                        title = meta.first,
+                        sub = meta.second,
+                        addon = meta.third,
+                        selected = isSelectedRow(i),
+                    )
                 )
             }
+            for (i in originIdx) appendIndex(i)
+            for (i in restIdx) appendIndex(i)
+
             val tally = ContentRepository.crossTally
-            val runningNames = (tally.running.values + tally.primaryRunning.values)
-                .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            val runningNames = ArrayList<String>()
+            val runningLower = HashSet<String>()
+            for (v in tally.running.values) {
+                val t = v.trim()
+                if (t.isNotBlank() && runningLower.add(t.lowercase())) runningNames.add(t)
+            }
+            for (v in tally.primaryRunning.values) {
+                val t = v.trim()
+                if (t.isNotBlank() && runningLower.add(t.lowercase())) runningNames.add(t)
+            }
             val searching = tally.running.size + tally.primaryRunning.size > 0 ||
                 ContentRepository.unfinishedSearchCount() > 0
+
             val names = ArrayList<String>()
-            for (item in items) if (names.none { n -> n.equals(item.addon, ignoreCase = true) }) names.add(item.addon)
-            for (n in runningNames) if (names.none { x -> x.equals(n, ignoreCase = true) }) names.add(n)
+            val seenLower = HashSet<String>()
+            for (item in items) {
+                if (seenLower.add(item.addon.lowercase())) names.add(item.addon)
+            }
+            for (n in runningNames) {
+                if (seenLower.add(n.lowercase())) names.add(n)
+            }
             val addons = names.map { n ->
-                ServerStreamsPage.Addon(n, runningNames.any { r -> r.equals(n, ignoreCase = true) })
+                ServerStreamsPage.Addon(n, n.lowercase() in runningLower)
             }
             return ServerStreamsPage.State(items, addons, searching, chooserEmptyNote)
         }

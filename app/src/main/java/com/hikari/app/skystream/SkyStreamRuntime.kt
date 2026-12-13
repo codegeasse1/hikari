@@ -29,21 +29,21 @@ object SkyStreamRuntime {
 
     // Same reasoning as NuvioRuntime: each engine is a native VM plus a ~450KB
     // cheerio parse, so bound how many run at once and let the rest queue.
-    private const val MAX_CONCURRENT = 6
-    private const val TV_CONCURRENT = 3
-    private const val FETCH_TIMEOUT_MS = 30_000L
-    private const val CALL_TIMEOUT_MS = 90_000L
-    private const val VALIDATE_TIMEOUT_MS = 20_000L
-    private const val CATALOG_TIMEOUT_MS = 75_000L
+    private const val MAX_CONCURRENT = 12
+    private const val TV_CONCURRENT = 4
+    private const val FETCH_TIMEOUT_MS = 12_000L
+    private const val CALL_TIMEOUT_MS = 30_000L
+    private const val VALIDATE_TIMEOUT_MS = 15_000L
+    private const val CATALOG_TIMEOUT_MS = 35_000L
     /** Room on top of a call's budget for the pump loop's own bookkeeping. */
-    private const val CALL_GRACE_MS = 20_000L
+    private const val CALL_GRACE_MS = 10_000L
     /** Budget for one plugin call: catalogs get the long one (see above). */
     private fun budgetFor(fnName: String): Long =
         if (fnName == "getHome" || fnName == "search") CATALOG_TIMEOUT_MS else CALL_TIMEOUT_MS
 
     private const val FETCH_THREADS = 24
     /** Budget for one legacy `loadExtractor` call (a plugin is blocked on it). */
-    private const val EXTRACT_TIMEOUT_MS = 25_000L
+    private const val EXTRACT_TIMEOUT_MS = 15_000L
 
     /** Blocks of timer-pumping between engine rounds; also caps how long one
      *  pending timer may be slept for (a plugin that asks for a 30s delay gets

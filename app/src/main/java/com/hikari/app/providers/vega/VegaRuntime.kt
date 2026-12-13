@@ -36,14 +36,13 @@ object VegaRuntime {
 
     /** Engines running at once. A Vega call is one native VM plus (usually) the
      *  cheerio bundle, so the count is bounded and the rest queue. */
-    private const val MAX_CONCURRENT = 8
+    private const val MAX_CONCURRENT = 14
     /** [MAX_CONCURRENT] with the performance booster on (Settings → Performance). */
-    private const val PERF_CONCURRENT = 4
-    private const val TV_CONCURRENT = 2
-    private const val FETCH_TIMEOUT_MS = 30_000L
-    /** One provider call. Same ceiling nuvio uses: a cold engine plus a slow
-     *  site fetch plus extraction is normal. */
-    private const val CALL_TIMEOUT_MS = 45_000L
+    private const val PERF_CONCURRENT = 8
+    private const val TV_CONCURRENT = 3
+    private const val FETCH_TIMEOUT_MS = 12_000L
+    /** One provider call. Bounded so stuck sites free the JS engine quickly. */
+    private const val CALL_TIMEOUT_MS = 24_000L
     /** getPosts/getSearchPosts/getMeta — a catalog or a detail page needs
      *  several page fetches and can outlast [CALL_TIMEOUT_MS] on a slow link. */
     private const val CATALOG_TIMEOUT_MS = 50_000L

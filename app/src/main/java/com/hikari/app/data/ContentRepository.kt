@@ -279,25 +279,34 @@ class ContentRepository(private val manager: ProviderManager) {
         class RefundableGate(val limit: Int) {
             private val sem = Semaphore(limit)
             private val held = java.util.concurrent.atomic.AtomicInteger(0)
-            private val refunded = java.util.concurrent.atomic.AtomicInteger(0)
+            private val softExtra = java.util.concurrent.atomic.AtomicInteger(0)
+            private val maxExtra = maxOf(limit * 2, 16)
 
             suspend fun acquire() {
                 sem.acquire()
                 held.incrementAndGet()
             }
 
-            fun release() {
+            fun release(wasSoftRefunded: Boolean = false) {
                 held.decrementAndGet()
-                sem.release()
+                if (wasSoftRefunded) {
+                    softExtra.decrementAndGet()
+                } else {
+                    sem.release()
+                }
             }
 
-            /** Give the gate back a slot whose holder will never release it. */
-            fun hang() {
-                if (refunded.incrementAndGet() > limit) {
-                    refunded.decrementAndGet()
-                    return
+            /** Give the gate back a permit early when a holder is slow/stalled
+             *  so other providers behind it never block. Uses bounded transient
+             *  headroom instead of a permanent session cap; slow calls reclaim
+             *  their extra mark when they finish via release(wasSoftRefunded = true). */
+            fun hang(): Boolean {
+                if (softExtra.incrementAndGet() > maxExtra) {
+                    softExtra.decrementAndGet()
+                    return false
                 }
                 sem.release()
+                return true
             }
 
             /** Slots handed out but not yet returned (hung ones included) —
@@ -313,11 +322,11 @@ class ContentRepository(private val manager: ProviderManager) {
             val gate: RefundableGate,
             val at: Long,
             val hangAfterMs: Long,
+            val softRefundMs: Long = hangAfterMs,
         ) {
-            /** Set by the watchdog when it gives this call's slot back, so the
-             *  call's own `finally` does not refund it a second time if it ever
-             *  does come back. */
-            val refunded = java.util.concurrent.atomic.AtomicBoolean(false)
+            var finished = false
+            var slotRefunded = false
+            val hardHung = java.util.concurrent.atomic.AtomicBoolean(false)
         }
 
         val inFlight = ConcurrentHashMap<String, InFlight>()
@@ -332,14 +341,25 @@ class ContentRepository(private val manager: ProviderManager) {
             if (hangWatchdog?.isActive == true) return
             hangWatchdog = HikariApp.instance.appScope.launch {
                 while (true) {
-                    kotlinx.coroutines.delay(15_000L)
+                    kotlinx.coroutines.delay(750L)
+                    if (inFlight.isEmpty()) continue
                     val now = System.currentTimeMillis()
                     for ((token, call) in inFlight) {
-                        if (now - call.at < call.hangAfterMs) continue
-                        // Take the entry first: this is what makes the refund
-                        // happen exactly once per wedged call.
-                        if (call.refunded.compareAndSet(false, true)) {
-                            call.gate.hang()
+                        val elapsed = now - call.at
+                        if (elapsed >= call.softRefundMs) {
+                            synchronized(call) {
+                                if (!call.finished && !call.slotRefunded && call.gate.hang()) {
+                                    call.slotRefunded = true
+                                }
+                            }
+                        }
+                        if (elapsed < call.hangAfterMs) continue
+                        if (call.hardHung.compareAndSet(false, true)) {
+                            synchronized(call) {
+                                if (!call.finished && !call.slotRefunded && call.gate.hang()) {
+                                    call.slotRefunded = true
+                                }
+                            }
                             inFlight.remove(token, call)
                             val id = call.providerId
                             val tally = crossTally
@@ -1027,21 +1047,13 @@ class ContentRepository(private val manager: ProviderManager) {
      *  capping to 3 stops QuickJS/RAM spikes (`RUNNING_CRITICAL`) and heating. */
     private val SWEEP_WORKERS = 3
 
-    private val CROSS_EXT_WAVE_START = 12
+    private val CROSS_EXT_WAVE_START = 18
     /** Ceiling on one wave of repo searches — see [deviceFanOut]. A getter, not
      *  a value: the performance booster can be switched on while the app is
      *  running, and the NEXT lookup has to see it. */
     private val CROSS_EXT_WAVE_MAX: Int get() = deviceFanOut()
-    // Tight stagger so answers arrive in big bursts: the sheet paints every
-    // arrival window as one batch (20-30 rows landing together is the normal
-    // case, not a special path), each paint as soon as it lands — never held
-    // for a full set, never cancelling an in-flight extraction. Gaps are short
-    // so the first servers paint in ~1s and the queue still never cold-loads
-    // dozens of runtimes in the same instant. The wedge
-    // watchdog ([CROSS_EXT_STALL_MS]) and the device fan-out ceiling still
-    // bound the work; TV and booster caps are untouched.
-    private val CROSS_EXT_WAVE_GAP_MS = 60L
-    private val CROSS_EXT_WAVE_SLOW_MS = 150L
+    private val CROSS_EXT_WAVE_GAP_MS = 30L
+    private val CROSS_EXT_WAVE_SLOW_MS = 80L
 
     private val CROSS_EXT_STALL_MS = 8_000L
 
@@ -1120,11 +1132,14 @@ class ContentRepository(private val manager: ProviderManager) {
     private fun homeCatalogCeilingMs(p: ContentProvider) =
         if (isAniyomi(p)) ANIYOMI_HOME_CATALOG_CEILING_MS else HOME_CATALOG_CEILING_MS
 
+    private val PRIMARY_GATE = RefundableGate(
+        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 16
+    )
     private val CROSS_EXT_SEARCH_CONCURRENCY: Int = deviceFanOut()
     private val CROSS_EXT_EXTRACT_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 6 else 10
+        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 16
     private val CROSS_EXT_DETAIL_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 14
+        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 20
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
@@ -1160,8 +1175,8 @@ class ContentRepository(private val manager: ProviderManager) {
         // the heap at 511/512 MB. All providers are still asked; only the
         // number in flight at one instant is capped, and the list streams in.
         if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(8, 16)
-        if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(8, 16)
-        return (cores * 3).coerceIn(12, 24)
+        if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(12, 20)
+        return (cores * 3).coerceIn(16, 28)
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024
@@ -1194,27 +1209,23 @@ class ContentRepository(private val manager: ProviderManager) {
         /** How long this call may be in flight before the watchdog calls it
          *  wedged and gives its slot back (see [InFlight.hangAfterMs]). */
         hangAfterMs: Long = HANG_AFTER_MS,
+        softRefundMs: Long = hangAfterMs,
         block: suspend () -> T,
     ): T {
         ensureHangWatchdog()
         gate.acquire()
-        // A UNIQUE token per call, deliberately not the provider id. A repo is
-        // asked again and again over a session (a fresh pass, the background
-        // sweep, a re-extraction), and keying by provider meant a WEDGED call's
-        // entry was overwritten by the next call for the same repo — so the
-        // watchdog could never refund it, and every wedge quietly shrank the
-        // gate for the rest of the session until searches stopped starting at
-        // all. That is one half of the "stuck at 30 still searching, nothing
-        // new ever arrives" report; with a token the wedged call keeps its own
-        // entry, is refunded on time, and the repo can be asked again.
-        val call = InFlight(providerId, gate, System.currentTimeMillis(), hangAfterMs)
+        val call = InFlight(providerId, gate, System.currentTimeMillis(), hangAfterMs, softRefundMs)
         val token = "call:" + callSeq.incrementAndGet() + ":" + providerId
         inFlight[token] = call
         try {
             return block()
         } finally {
             inFlight.remove(token, call)
-            if (!call.refunded.get()) gate.release()
+            val wasSoft = synchronized(call) {
+                call.finished = true
+                call.slotRefunded
+            }
+            gate.release(wasSoftRefunded = wasSoft)
         }
     }
 
@@ -2693,24 +2704,20 @@ class ContentRepository(private val manager: ProviderManager) {
             var passStalled = false
             try {
                 enterForegroundPass()
-                // 10-slot pool: keeps up to 10 provider searches in flight without
-                // spiking QuickJS heap or network contention.
-                val primaryPool = Semaphore(10)
                 val jobs = targets.mapIndexed { i, p ->
                     scope.async {
                         val isNuvio = p.config.type == ProviderType.NUVIO
-                        // "First search your own provider": the origin's job
-                        // starts immediately; every other primary target (the
-                        // nuvio engines) waits a short head start, so the
-                        // origin's own requests are not queued behind a dozen
-                        // QuickJS engines on a busy phone. Servers from the
-                        // others still stream in a moment later.
                         // No origin head start: every selected provider fires
-                        // simultaneously. The old 250ms delay was a wave.
+                        // simultaneously.
                         val startedJob = System.currentTimeMillis()
                         try {
-                            primaryPool.withPermit {
-                                val got = withTimeoutOrNull(15_000L) {
+                            gated(
+                                PRIMARY_GATE,
+                                p.config.id,
+                                hangAfterMs = 22_000L,
+                                softRefundMs = 4_000L,
+                            ) {
+                                val got = withTimeoutOrNull(18_000L) {
                                     fetchStreams(p, item, episode, passSeq)
                                 }.orEmpty()
                                 tagGroup(got, p)
@@ -4052,7 +4059,7 @@ class ContentRepository(private val manager: ProviderManager) {
         val best = hit.candidate
         // The provider's own load() also rewrites the id to its canonical form,
         // which is what its loadLinks() expects.
-        val meta = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS) {
+        val meta = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 4_000L) {
             withTimeoutOrNull(metaTimeoutMs(p)) {
                 cancellableCatching { p.getMeta(best) }.getOrDefault(best)
             } ?: best
@@ -4061,7 +4068,7 @@ class ContentRepository(private val manager: ProviderManager) {
         if (episode != null) {
             var epFailure: String? = null
             var epTimedOut = false
-            val eps: List<Episode> = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS) {
+            val eps: List<Episode> = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 4_000L) {
                 withTimeoutOrNull(episodesTimeoutMs(p)) {
                     cancellableCatching { p.getEpisodes(best) }
                         .onFailure { e ->
@@ -4089,7 +4096,7 @@ class ContentRepository(private val manager: ProviderManager) {
         var gotFailure: String? = null
         var gotTimedOut = false
         val streamsBudget = streamsTimeoutFor(p)
-        val got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id) {
+        val got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id, softRefundMs = 4_500L) {
             withTimeoutOrNull(streamsBudget) {
                 cancellableCatching { p.getStreams(meta, ep) }
                     .onFailure { e ->
@@ -4246,7 +4253,7 @@ class ContentRepository(private val manager: ProviderManager) {
         /** Ignore the session's "no such title" record for this query and ask
          *  the extension for real (see [cachedEmptyTargets]). */
         ignoreEmpty: Boolean = false,
-    ): SearchAttempt = gated(CROSS_EXT_SEARCH_GATE, p.config.id, SEARCH_HANG_AFTER_MS) {
+    ): SearchAttempt = gated(CROSS_EXT_SEARCH_GATE, p.config.id, SEARCH_HANG_AFTER_MS, softRefundMs = 3_500L) {
         val cacheKey = crossEmptyKey(p.config.id, query)
         val cachedAt = if (ignoreEmpty) null else crossEmpty[cacheKey]
         if (cachedAt != null) {

@@ -8,16 +8,24 @@ import java.io.File
 
 object AniyomiProviderSync {
 
+    private const val PREF_NAME = "hikari_aniyomi_sync_sig"
+
     suspend fun reconcile(context: Context, store: AppStore): Boolean {
         val current = store.providers()
         val mine = current.filter { it.type == ProviderType.ANIYOMI }
         if (mine.isEmpty()) return false
 
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val merged = LinkedHashMap<String, ProviderConfig>()
         var changed = false
 
         for ((path, configs) in mine.groupBy { it.url }) {
             val file = File(path)
+            val sig = if (file.isFile) "${file.length()}:${file.lastModified()}:${configs.size}" else null
+            if (sig != null && prefs.getString(path, null) == sig && configs.none { it.lang.isNullOrBlank() }) {
+                configs.forEach { merged[it.id] = it }
+                continue
+            }
             val ext = if (file.exists()) {
                 runCatching { AniyomiExtensionManager.extensionOf(context, file) }.getOrNull()
             } else {
@@ -50,6 +58,9 @@ object AniyomiProviderSync {
             }
             if (kept.keys != configs.map { it.id }.toSet()) changed = true
             kept.values.forEach { merged[it.id] = it }
+            if (file.isFile) {
+                prefs.edit().putString(path, "${file.length()}:${file.lastModified()}:${kept.size}").apply()
+            }
         }
 
         if (!changed) return false

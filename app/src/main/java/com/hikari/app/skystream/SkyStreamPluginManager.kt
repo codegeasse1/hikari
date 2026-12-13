@@ -276,9 +276,18 @@ object SkyStreamPluginManager {
             var changed = false
             val rows = runCatching { store.providers() }.getOrDefault(emptyList())
                 .filter { it.type == ProviderType.SKYSTREAM }
+            if (rows.isEmpty()) return@withContext false
+            val prefs = context.getSharedPreferences("hikari_skystream_bundle_sig", Context.MODE_PRIVATE)
+            val rowCountByPkg = rows.groupingBy { packageOf(it.id) }.eachCount()
+            val checkedPkgs = HashSet<String>()
+            val editor = prefs.edit()
             for (row in rows) {
                 val pkg = packageOf(row.id)
-                val manifest = manifestOf(scriptFile(context, pkg)) ?: continue
+                val f = scriptFile(context, pkg)
+                val sig = if (f.isFile) "${f.length()}:${f.lastModified()}:${rowCountByPkg[pkg] ?: 0}" else null
+                if (sig != null && prefs.getString(pkg, null) == sig) continue
+                val manifest = manifestOf(f) ?: continue
+                checkedPkgs += pkg
                 val feeds = subFeedsOf(manifest).map { it.id }.toSet()
                 val sub = subIdOf(row.id)
                 if (feeds.isEmpty()) {
@@ -321,6 +330,15 @@ object SkyStreamPluginManager {
                     }
                     changed = true
                 }
+            }
+            if (!changed && checkedPkgs.isNotEmpty()) {
+                for (pkg in checkedPkgs) {
+                    val f = scriptFile(context, pkg)
+                    if (f.isFile) {
+                        editor.putString(pkg, "${f.length()}:${f.lastModified()}:${rowCountByPkg[pkg] ?: 0}")
+                    }
+                }
+                editor.apply()
             }
             if (changed) {
                 runCatching { com.hikari.app.data.MetaCache.bumpEpisodesEpoch() }

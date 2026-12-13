@@ -554,16 +554,23 @@ object MangaExtensionManager {
             it.type == com.hikari.app.data.ProviderType.MANGA && it.lang.isNullOrBlank() && isMangaProviderId(it.id)
         }
         if (rows.isEmpty()) return false
+        val prefs = context.getSharedPreferences("hikari_manga_lang_sig", Context.MODE_PRIVATE)
         var changed = false
         val byFile = LinkedHashMap<String, MutableList<com.hikari.app.data.ProviderConfig>>()
         for (r in rows) {
             val f = java.io.File(r.url)
             if (!f.isFile) continue
+            val sig = "${f.length()}:${f.lastModified()}"
+            if (prefs.getString(f.absolutePath, null) == sig) continue
             byFile.getOrPut(f.absolutePath) { ArrayList() } += r
         }
+        if (byFile.isEmpty()) return false
         val fresh = LinkedHashMap<String, com.hikari.app.data.ProviderConfig>()
+        val editor = prefs.edit()
         for ((path, configs) in byFile) {
-            val ext = runCatching { extensionOf(context, java.io.File(path)) }.getOrNull() ?: continue
+            val file = java.io.File(path)
+            val ext = runCatching { extensionOf(context, file) }.getOrNull() ?: continue
+            editor.putString(path, "${file.length()}:${file.lastModified()}")
             for (c in configs) {
                 val lang = if (isNovelId(c.id)) {
                     runCatching { ext.novels.getOrNull(novelIndexOf(c))?.lang }.getOrNull()
@@ -574,6 +581,7 @@ object MangaExtensionManager {
                 changed = true
             }
         }
+        editor.apply()
         if (!changed) return false
         store.updateProviders { all -> all.map { fresh[it.id] ?: it } }
         return true

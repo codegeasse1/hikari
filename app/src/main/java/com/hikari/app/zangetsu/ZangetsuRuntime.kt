@@ -27,10 +27,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object ZangetsuRuntime {
 
-    private const val MAX_CONCURRENT = 8
-    private const val TV_CONCURRENT = 2
+    private const val MAX_CONCURRENT = 14
+    private const val TV_CONCURRENT = 3
     private const val FETCH_THREADS = 24
-    private const val CALL_TIMEOUT_MS = 45_000L
+    private const val CALL_TIMEOUT_MS = 24_000L
     private const val CATALOG_TIMEOUT_MS = 50_000L
     private const val VALIDATE_TIMEOUT_MS = 20_000L
     private const val CALL_GRACE_MS = 20_000L

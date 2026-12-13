@@ -1,3 +1,10 @@
+## 0.12.221
+- Providers go lazy: every installed extension publishes instantly as a lightweight wrapper and loads its Dex/JS/network runtime on first real use — no more 33-batch background warmer storm or ~17s startup hold; removed the now-dead warmer (would have tripped -Werror).
+- Search/extraction gates get two-stage refunds (fast soft refund + hard wedge reclaim) with wider pools and tighter provider timeouts; Nuvio/Sora/Vega/SkyStream/Anymex/Zangetsu runtimes raise concurrency and cut fetch/call ceilings.
+- MPV seeks reload cleanly at the target (loadfile+start) instead of re-issuing stuck seeks; per-format seekability set in load; gentler cache/readahead tuning.
+- Extension/NSFW/language syncs skip unchanged files via size+mtime signatures; reader cache validates payloads.
+- Carried over: 216/217 MPV instrumentation (demux ring intact in new engine base) and reader float fixes.
+
 ## 0.12.220
 - MPV seeks go gentler: hr-seek default, force-seekable, 20s readahead, progress-gated stall nudges (only re-seek when neither position nor cache advances), hwdec fallback only when the decoder itself is wedged, and in-flight proxy segments cancelled on seek so the new target downloads immediately.
 - Reader cache validates saved images (never serves an HTML/403/corrupt payload) with invalidate + forceRefresh; manga provider caches chapter page lists and resolves pages in parallel (8-way) through a reader-stream lane; reader screens open instantly (no pre-chapter blocking), stream translations in live, and prefetch the next chapter.
