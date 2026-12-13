@@ -44,13 +44,43 @@ data class DlState(
     val error: String? = null,
 )
 
+/** One downloaded chapter entry shown in the Downloads tab and offline chapter lists. */
+data class OfflineChapterSummary(
+    val mangaKey: String,
+    val chapterUrl: String,
+    val chapterLabel: String,
+    val chapterNumber: Double,
+    val downloadedAt: Long,
+    val pageCount: Int,
+    val isNovel: Boolean,
+    val bytes: Long,
+    val previewFile: String?,
+)
+
+/** One downloaded series entry shown in the Manga Downloads tab. */
+data class OfflineMangaSummary(
+    val mangaKey: String,
+    val dirName: String,
+    val providerId: String,
+    val providerName: String,
+    val mangaUrl: String,
+    val title: String,
+    val posterUrl: String?,
+    val isNovel: Boolean,
+    val chapterCount: Int,
+    val bytes: Long,
+    val updatedAt: Long,
+    val previewPageFile: String?,
+    val chapters: List<OfflineChapterSummary>,
+)
+
 /**
  * Offline manga/novel chapters: download one chapter or every chapter of a
  * title, then read them with no network (the readers check here first).
  *
- * Layout under `filesDir/offline/m/<manga>/<chapter>/`: a `meta.json`
- * manifest (page file names + their source urls, or the novel text parts)
- * plus the page image files. State is a process-wide map + a revision
+ * Layout under `filesDir/offline/m/<manga>/<chapter>/`: a `series.json`
+ * descriptor on `<manga>/`, plus a `meta.json` manifest and page image
+ * files inside `<chapter>/`. State is a process-wide map + a revision
  * counter the screens collect; completion is re-derived from the manifests
  * on every launch, so downloads survive restarts.
  */
@@ -60,6 +90,8 @@ object MangaOffline {
 
     private fun mangaDir(mangaKey: String): File =
         File(root(), mangaKey.hashCode().toUInt().toString(16))
+
+    private fun seriesFile(mangaDir: File): File = File(mangaDir, "series.json")
 
     private fun chapterDir(mangaKey: String, chapterUrl: String): File =
         File(mangaDir(mangaKey), chapterUrl.hashCode().toUInt().toString(16))
@@ -139,6 +171,260 @@ object MangaOffline {
     fun mangaBytes(mangaKey: String): Long = runCatching {
         mangaDir(mangaKey).walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }.getOrDefault(0L)
+
+    fun totalDownloadedBytes(): Long = runCatching {
+        root().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+
+    fun activeDownloadCount(): Int =
+        states.values.count { it.status == DlStatus.RUNNING || it.status == DlStatus.QUEUED }
+
+    /** Scans all downloaded series on disk for the Downloads tab, recovering legacy
+     *  folders created before `series.json` existed via [MangaStore]. */
+    fun listDownloadedManga(): List<OfflineMangaSummary> {
+        val base = root()
+        val dirs = base.listFiles()?.filter { it.isDirectory } ?: return emptyList()
+        if (dirs.isEmpty()) return emptyList()
+
+        val legacyByHash = HashMap<String, Pair<String, MangaRecord?>>()
+        val progressByHash = HashMap<String, MangaProgress>()
+        runCatching {
+            for (rec in MangaStore.library()) {
+                legacyByHash[rec.key.hashCode().toUInt().toString(16)] = rec.key to rec
+            }
+            for (p in MangaStore.progress()) {
+                val h = p.key.hashCode().toUInt().toString(16)
+                legacyByHash.putIfAbsent(h, p.key to null)
+                progressByHash[h] = p
+            }
+        }
+
+        val out = ArrayList<OfflineMangaSummary>(dirs.size)
+        for (mDir in dirs) {
+            val sJson = runCatching {
+                val sf = seriesFile(mDir)
+                if (sf.isFile) JSONObject(sf.readText()) else null
+            }.getOrNull()
+
+            var mangaKey = sJson?.optString("mangaKey").orEmpty()
+            var providerId = sJson?.optString("providerId").orEmpty()
+            var providerName = sJson?.optString("providerName").orEmpty()
+            var mangaUrl = sJson?.optString("mangaUrl").orEmpty()
+            var title = sJson?.optString("title").orEmpty()
+            var posterUrl = sJson?.optString("posterUrl")?.takeIf { it.isNotBlank() }
+            var novel = sJson?.optBoolean("isNovel", false) ?: false
+
+            val chDirs = mDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
+            val chapters = ArrayList<OfflineChapterSummary>(chDirs.size)
+            var fallbackTitle = ""
+            var anyText = false
+            var previewPageFile: String? = null
+            var latestAt = sJson?.optLong("updatedAt", 0L) ?: 0L
+
+            for (cDir in chDirs) {
+                val mf = File(cDir, "meta.json")
+                if (!mf.isFile) continue
+                val m = runCatching { JSONObject(mf.readText()) }.getOrNull() ?: continue
+                val type = m.optString("type")
+                if (type != "image" && type != "text") continue
+                val chapterUrl = m.optString("chapterUrl")
+                if (chapterUrl.isBlank()) continue
+                val chapterLabel = m.optString("chapter").ifBlank { chapterUrl }
+                val at = m.optLong("at", mf.lastModified())
+                if (at > latestAt) latestAt = at
+                if (fallbackTitle.isBlank()) fallbackTitle = m.optString("title")
+                if (mangaKey.isBlank()) mangaKey = m.optString("mangaKey")
+                if (providerId.isBlank()) providerId = m.optString("providerId")
+                if (mangaUrl.isBlank()) mangaUrl = m.optString("mangaUrl")
+                if (posterUrl.isNullOrBlank()) {
+                    posterUrl = m.optString("posterUrl").takeIf { it.isNotBlank() }
+                }
+                if (m.has("isNovel")) novel = m.optBoolean("isNovel", novel)
+                if (type == "text") anyText = true
+
+                val pageCount = if (type == "image") {
+                    m.optJSONArray("pages")?.length() ?: 0
+                } else {
+                    m.optJSONArray("parts")?.length() ?: 0
+                }
+                if (pageCount <= 0) continue
+
+                var chapPreview: String? = null
+                if (type == "image") {
+                    val firstFn = m.optJSONArray("pages")?.optJSONObject(0)?.optString("file").orEmpty()
+                    if (firstFn.isNotBlank()) {
+                        val pf = File(cDir, firstFn)
+                        if (pf.isFile) {
+                            chapPreview = pf.absolutePath
+                            if (previewPageFile == null) previewPageFile = chapPreview
+                        }
+                    }
+                }
+                val chBytes = runCatching {
+                    cDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                }.getOrDefault(0L)
+                val chNum = m.optDouble("chapterNumber", Double.NaN).let {
+                    if (it.isNaN()) parseChapterNumber(chapterLabel) else it
+                }
+                chapters += OfflineChapterSummary(
+                    mangaKey = mangaKey,
+                    chapterUrl = chapterUrl,
+                    chapterLabel = chapterLabel,
+                    chapterNumber = chNum,
+                    downloadedAt = at,
+                    pageCount = pageCount,
+                    isNovel = type == "text",
+                    bytes = chBytes,
+                    previewFile = chapPreview,
+                )
+            }
+
+            if (chapters.isEmpty()) continue
+
+            if (mangaKey.isBlank()) {
+                val matched = legacyByHash[mDir.name]
+                if (matched != null) {
+                    mangaKey = matched.first
+                    val rec = matched.second
+                    if (rec != null) {
+                        if (providerId.isBlank()) providerId = rec.providerId
+                        if (providerName.isBlank()) providerName = rec.providerName
+                        if (mangaUrl.isBlank()) mangaUrl = rec.url
+                        if (title.isBlank()) title = rec.title
+                        if (posterUrl.isNullOrBlank()) posterUrl = rec.posterUrl
+                        novel = rec.isNovel
+                    } else {
+                        progressByHash[mDir.name]?.let { p ->
+                            if (providerId.isBlank()) providerId = p.providerId
+                            if (mangaUrl.isBlank()) mangaUrl = p.mangaUrl
+                            if (title.isBlank()) title = p.title
+                            if (posterUrl.isNullOrBlank()) posterUrl = p.posterUrl
+                            novel = p.isNovel
+                        }
+                    }
+                }
+            }
+            if (providerId.isBlank() && mangaKey.contains('|')) {
+                providerId = mangaKey.substringBefore('|')
+                mangaUrl = mangaKey.substringAfter('|')
+            }
+            if (providerName.isBlank() && providerId.isNotBlank()) {
+                providerName = resolveProviderName(providerId)
+            }
+            if (title.isBlank()) title = fallbackTitle.ifBlank { mangaUrl.ifBlank { "Offline title" } }
+            if (!novel && providerId.isNotBlank()) novel = isNovel(providerId) || anyText
+
+            val sortedChapters = chapters.sortedWith(
+                compareByDescending<OfflineChapterSummary> { it.chapterNumber }
+                    .thenByDescending { it.downloadedAt }
+            )
+            val totalBytes = sortedChapters.sumOf { it.bytes }
+            out += OfflineMangaSummary(
+                mangaKey = mangaKey,
+                dirName = mDir.name,
+                providerId = providerId,
+                providerName = providerName.ifBlank { providerId.ifBlank { "Offline" } },
+                mangaUrl = mangaUrl,
+                title = title,
+                posterUrl = posterUrl,
+                isNovel = novel,
+                chapterCount = sortedChapters.size,
+                bytes = totalBytes,
+                updatedAt = latestAt,
+                previewPageFile = previewPageFile,
+                chapters = sortedChapters,
+            )
+        }
+        return out.sortedByDescending { it.updatedAt }
+    }
+
+    fun listDownloadedChapters(mangaKey: String): List<OfflineChapterSummary> {
+        val mDir = mangaDir(mangaKey)
+        if (!mDir.isDirectory) return emptyList()
+        val chDirs = mDir.listFiles()?.filter { it.isDirectory } ?: return emptyList()
+        val out = ArrayList<OfflineChapterSummary>(chDirs.size)
+        for (cDir in chDirs) {
+            val mf = File(cDir, "meta.json")
+            if (!mf.isFile) continue
+            val m = runCatching { JSONObject(mf.readText()) }.getOrNull() ?: continue
+            val type = m.optString("type")
+            if (type != "image" && type != "text") continue
+            val cu = m.optString("chapterUrl")
+            if (cu.isBlank()) continue
+            val label = m.optString("chapter").ifBlank { cu }
+            val count = if (type == "image") m.optJSONArray("pages")?.length() ?: 0
+            else m.optJSONArray("parts")?.length() ?: 0
+            if (count <= 0) continue
+            val chBytes = runCatching {
+                cDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }.getOrDefault(0L)
+            val chNum = m.optDouble("chapterNumber", Double.NaN).let {
+                if (it.isNaN()) parseChapterNumber(label) else it
+            }
+            out += OfflineChapterSummary(
+                mangaKey = mangaKey,
+                chapterUrl = cu,
+                chapterLabel = label,
+                chapterNumber = chNum,
+                downloadedAt = m.optLong("at", mf.lastModified()),
+                pageCount = count,
+                isNovel = type == "text",
+                bytes = chBytes,
+                previewFile = null,
+            )
+        }
+        return out.sortedBy { it.chapterNumber }
+    }
+
+    fun deleteByDirName(dirName: String, mangaKey: String? = null) {
+        if (!mangaKey.isNullOrBlank()) {
+            deleteManga(mangaKey)
+        } else {
+            runCatching { File(root(), dirName).deleteRecursively() }
+            ping()
+        }
+    }
+
+    private fun resolveProviderName(providerId: String): String =
+        runCatching { HikariApp.instance.providers.byId(providerId)?.config?.name }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: providerId
+
+    private fun parseChapterNumber(label: String): Double {
+        val m = Regex("""(\d+(?:\.\d+)?)""").find(label)
+        return m?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+    }
+
+    private fun writeSeriesMeta(
+        providerId: String,
+        mangaUrl: String,
+        title: String,
+        posterUrl: String?,
+        novel: Boolean,
+    ) {
+        val mangaKey = "$providerId|$mangaUrl"
+        val dir = mangaDir(mangaKey).apply { mkdirs() }
+        val f = seriesFile(dir)
+        val prev = if (f.isFile) runCatching { JSONObject(f.readText()) }.getOrNull() else null
+        val pName = resolveProviderName(providerId)
+        val effTitle = title.takeIf { it.isNotBlank() } ?: prev?.optString("title").orEmpty().ifBlank { mangaUrl }
+        val effPoster = posterUrl?.takeIf { it.isNotBlank() }
+            ?: prev?.optString("posterUrl")?.takeIf { it.isNotBlank() }
+        runCatching {
+            f.writeText(
+                JSONObject().apply {
+                    put("v", 1)
+                    put("mangaKey", mangaKey)
+                    put("providerId", providerId)
+                    put("providerName", pName)
+                    put("mangaUrl", mangaUrl)
+                    put("title", effTitle)
+                    if (!effPoster.isNullOrBlank()) put("posterUrl", effPoster)
+                    put("isNovel", novel)
+                    put("updatedAt", System.currentTimeMillis())
+                }.toString()
+            )
+        }
+    }
 
     /** Downloaded image pages in order, null when the chapter is not offline. */
     fun offlinePages(mangaKey: String, chapterUrl: String): List<OfflinePage>? {
@@ -282,6 +568,7 @@ object MangaOffline {
         val mangaKey = "$providerId|$mangaUrl"
         val key = stateKey(mangaKey, chapter.url)
         val novel = isNovel(providerId)
+        writeSeriesMeta(providerId, mangaUrl, title, posterUrl, novel)
         val item = MediaItem(
             providerId = providerId,
             id = mangaUrl,
@@ -300,7 +587,8 @@ object MangaOffline {
             if (novel) {
                 val parts = sources.mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
                 if (parts.isEmpty()) throw Exception("chapter text unavailable")
-                writeTextMeta(mangaKey, chapter, title, parts)
+                writeTextMeta(providerId, mangaUrl, posterUrl, chapter, title, parts)
+                writeSeriesMeta(providerId, mangaUrl, title, posterUrl, true)
                 offlineSet(mangaKey).add(chapter.url)
                 states[key] = DlState(DlStatus.DONE, parts.size, parts.size)
             } else {
@@ -309,7 +597,8 @@ object MangaOffline {
                 if (pages.isEmpty()) throw Exception("no readable pages")
                 states[key] = DlState(DlStatus.RUNNING, 0, pages.size)
                 ping()
-                downloadPages(mangaKey, chapter, title, pages, key)
+                downloadPages(providerId, mangaUrl, posterUrl, chapter, title, pages, key)
+                writeSeriesMeta(providerId, mangaUrl, title, posterUrl, false)
             }
             Logs.log("Manga", "offline [$providerId] ${title.take(40)} saved ${chapter.label}")
         } catch (e: CancellationException) {
@@ -324,12 +613,15 @@ object MangaOffline {
     }
 
     private suspend fun downloadPages(
-        mangaKey: String,
+        providerId: String,
+        mangaUrl: String,
+        posterUrl: String?,
         chapter: MangaChapter,
         title: String,
         pages: List<com.hikari.app.data.StreamSource>,
         key: String,
     ) = coroutineScope {
+        val mangaKey = "$providerId|$mangaUrl"
         val dir = chapterDir(mangaKey, chapter.url)
         val sem = Semaphore(3)
         val failed = java.util.concurrent.atomic.AtomicInteger(0)
@@ -377,8 +669,14 @@ object MangaOffline {
                 JSONObject().apply {
                     put("v", 1)
                     put("type", "image")
+                    put("mangaKey", mangaKey)
+                    put("providerId", providerId)
+                    put("mangaUrl", mangaUrl)
+                    if (!posterUrl.isNullOrBlank()) put("posterUrl", posterUrl)
+                    put("isNovel", false)
                     put("title", title)
                     put("chapter", chapter.label)
+                    put("chapterNumber", chapter.number)
                     put("chapterUrl", chapter.url)
                     put("pages", arr)
                     put("at", System.currentTimeMillis())
@@ -391,19 +689,28 @@ object MangaOffline {
     }
 
     private fun writeTextMeta(
-        mangaKey: String,
+        providerId: String,
+        mangaUrl: String,
+        posterUrl: String?,
         chapter: MangaChapter,
         title: String,
         parts: List<String>,
     ) {
+        val mangaKey = "$providerId|$mangaUrl"
         val arr = JSONArray()
         parts.forEach { arr.put(it) }
         File(chapterDir(mangaKey, chapter.url), "meta.json").apply { parentFile?.mkdirs() }.writeText(
             JSONObject().apply {
                 put("v", 1)
                 put("type", "text")
+                put("mangaKey", mangaKey)
+                put("providerId", providerId)
+                put("mangaUrl", mangaUrl)
+                if (!posterUrl.isNullOrBlank()) put("posterUrl", posterUrl)
+                put("isNovel", true)
                 put("title", title)
                 put("chapter", chapter.label)
+                put("chapterNumber", chapter.number)
                 put("chapterUrl", chapter.url)
                 put("parts", arr)
                 put("at", System.currentTimeMillis())

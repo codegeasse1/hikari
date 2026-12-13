@@ -126,10 +126,12 @@ class MpvPlayerBridge(
     }
 
     override fun getBufferedPosition(): Long {
-        // mpv exposes no per-range buffer to us cheaply; the duration is
-        // known, so report it buffered rather than a stuck bar.
-        val d = runCatching { engine()?.state?.durMs ?: 0L }.getOrDefault(0L)
-        return if (d > 0L) d else getCurrentPosition()
+        val s = runCatching { engine()?.state }.getOrNull() ?: return 0L
+        val pos = s.posMs.coerceAtLeast(0L)
+        val ahead = s.bufferedAheadMs.coerceAtLeast(0L)
+        val raw = if (ahead > 0L) pos + ahead else pos
+        val d = s.durMs
+        return if (d > 0L) raw.coerceAtMost(d) else raw
     }
 
     override fun getBufferedPercentage(): Int {

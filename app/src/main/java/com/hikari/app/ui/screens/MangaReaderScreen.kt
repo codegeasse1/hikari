@@ -1,11 +1,19 @@
 package com.hikari.app.ui.screens
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.WindowManager
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,16 +23,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +58,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -146,12 +159,20 @@ fun MangaReaderScreen(
     val providerName = remember(providerId) { app.providers.byId(providerId)?.config?.name.orEmpty() }
 
     // The chapter list normally arrives cached (the detail screen fetched it);
-    // opened straight from a "continue reading" card it may not be there yet.
+    // opened straight from Downloads or Continue Reading, seed offline chapters immediately.
     LaunchedEffect(key, chapters.isEmpty()) {
-        if (chapters.isNotEmpty()) return@LaunchedEffect
+        if (chapters.isEmpty()) {
+            val offlineCh = withContext(Dispatchers.IO) {
+                com.hikari.app.manga.MangaOffline.listDownloadedChapters(key).map {
+                    MangaChapter(url = it.chapterUrl, name = it.chapterLabel, number = it.chapterNumber)
+                }
+            }
+            if (offlineCh.isNotEmpty()) chapters = offlineCh
+        }
         val p = app.providers.byId(providerId) ?: return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching { p.getEpisodes(item) } }
-        chapters = MangaStore.chaptersFor(key).orEmpty()
+        val refreshed = MangaStore.chaptersFor(key).orEmpty()
+        if (refreshed.isNotEmpty()) chapters = refreshed
     }
 
     // ---- The chapters the ◀ ▶ buttons walk ----
@@ -1008,6 +1029,18 @@ fun MangaReaderScreen(
                         if (isWebtoon) viewerRef.value?.scrollBy(320) else pagerRef.value?.moveToPage(pagerPos + 1)
                         true
                     }
+                    Key.VolumeUp -> {
+                        if (settings.volumeKeyNav) {
+                            if (isWebtoon) viewerRef.value?.scrollBy(-540) else pagerRef.value?.moveToPage(pagerPos - 1)
+                            true
+                        } else false
+                    }
+                    Key.VolumeDown -> {
+                        if (settings.volumeKeyNav) {
+                            if (isWebtoon) viewerRef.value?.scrollBy(540) else pagerRef.value?.moveToPage(pagerPos + 1)
+                            true
+                        } else false
+                    }
                     Key.DirectionCenter, Key.Enter -> {
                         showHud = !showHud
                         true
@@ -1160,6 +1193,55 @@ fun MangaReaderScreen(
             )
         }
 
+        if (!showHud && settings.showReadingHud && pageTotal > 0 && pages.isNotEmpty()) {
+            var nowText by remember { mutableStateOf("") }
+            var batPct by remember { mutableIntStateOf(-1) }
+            LaunchedEffect(settings.showClockAndBattery, showHud) {
+                while (!showHud && settings.showClockAndBattery) {
+                    nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                    val bm = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
+                    batPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
+                    delay(15_000L)
+                }
+            }
+            val cur = currentPage.coerceIn(1, pageTotal)
+            val pct = ((cur.toFloat() / pageTotal.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+            val hudStr = buildString {
+                append("$cur / $pageTotal ($pct%)")
+                if (settings.showClockAndBattery) {
+                    if (nowText.isNotBlank()) append("  •  $nowText")
+                    if (batPct >= 0) append("  •  $batPct%")
+                }
+            }
+            Surface(
+                color = Color.Black.copy(alpha = 0.56f),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+            ) {
+                Text(
+                    text = hudStr,
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        val dlRev by com.hikari.app.manga.MangaOffline.rev().collectAsState()
+        val offlineChapterIds = remember(dlRev, key) {
+            com.hikari.app.manga.MangaOffline.listDownloadedChapters(key).map { it.chapterUrl }.toSet()
+        }
+        val activeDlState = remember(dlRev, key, activeChapterUrl) {
+            com.hikari.app.manga.MangaOffline.stateFor(key, activeChapterUrl)
+        }
+        val chapterDownloaded = activeDlState.status == com.hikari.app.manga.DlStatus.DONE
+        val chapterDownloading = activeDlState.status == com.hikari.app.manga.DlStatus.RUNNING ||
+            activeDlState.status == com.hikari.app.manga.DlStatus.QUEUED
+
         YomiReaderChrome(
             visible = showHud,
             mangaTitle = title,
@@ -1286,12 +1368,92 @@ fun MangaReaderScreen(
                 onEngine = { saveTranslate(translateEffective.copy(engine = it)) },
                 geminiKey = translateEffective.geminiKey,
                 onSaveKey = { saveTranslate(translateEffective.copy(geminiKey = it)) },
+                settings = translateEffective,
+                onSaveSettings = { saveTranslate(it) },
+                onRetranslate = {
+                    MangaTranslateRuntime.clearCache()
+                    viewerRef.value?.reloadPages()
+                    pagerRef.value?.refreshPages()
+                    Toast.makeText(context, I18n.t("Refreshing translations…"), Toast.LENGTH_SHORT).show()
+                },
             ),
             chapters = chromeChapters,
             activeChapterId = activeChapterUrl,
             initialChapterIndex = chapterInitialIndex,
             onSelectChapter = { openChapter(it) },
             chapterCoverModel = posterUrl.takeIf { it.isNotBlank() },
+            chapterDownloaded = chapterDownloaded,
+            chapterDownloading = chapterDownloading,
+            onDownloadChapter = {
+                val curUrl = activeChapterUrl
+                val chObj = chapters.firstOrNull { it.url == curUrl }
+                    ?: MangaChapter(url = curUrl, name = labelOf(curUrl).ifBlank { curUrl }, number = 0.0)
+                if (chapterDownloaded) {
+                    com.hikari.app.manga.MangaOffline.deleteChapter(key, curUrl)
+                    Toast.makeText(context, I18n.t("Removed offline chapter"), Toast.LENGTH_SHORT).show()
+                } else if (chapterDownloading) {
+                    com.hikari.app.manga.MangaOffline.cancelChapter(key, curUrl)
+                } else {
+                    com.hikari.app.manga.MangaOffline.downloadChapter(providerId, mangaUrl, title, posterUrl, chObj)
+                    Toast.makeText(context, I18n.t("Downloading chapter offline…"), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSavePage = {
+                val activeList = streamSegments.getOrNull(streamPosition.first) ?: pages
+                val pageSrc = activeList.getOrNull((currentPage - 1).coerceAtLeast(0))
+                if (pageSrc == null) {
+                    Toast.makeText(context, I18n.t("Page not ready"), Toast.LENGTH_SHORT).show()
+                } else {
+                    scope.launch {
+                        val savedOk = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val bytes = if (pageSrc.url.startsWith("/")) {
+                                    java.io.File(pageSrc.url).takeIf { it.isFile }?.readBytes()
+                                } else {
+                                    val hdrs = knownHeaders[pageSrc.url] ?: pageSrc.headers
+                                    com.hikari.app.net.Http.getBytes(pageSrc.url, hdrs)
+                                } ?: return@withContext false
+                                val cleanTitle = title.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)
+                                val fileName = "Hikari_${cleanTitle}_p${currentPage}.jpg"
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Hikari")
+                                    }
+                                    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                        ?: return@withContext false
+                                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                    true
+                                } else {
+                                    val outDir = java.io.File(
+                                        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                                        "Hikari",
+                                    ).apply { mkdirs() }
+                                    java.io.File(outDir, fileName).writeBytes(bytes)
+                                    true
+                                }
+                            }.getOrDefault(false)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (savedOk) I18n.t("Saved page image to Pictures/Hikari")
+                            else I18n.t("Could not save page image"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+            offlineChapterIds = offlineChapterIds,
+            volumeKeyNav = settings.volumeKeyNav,
+            onToggleVolumeKeyNav = { save(settings.copy(volumeKeyNav = !settings.volumeKeyNav)) },
+            showReadingHud = settings.showReadingHud,
+            onToggleShowReadingHud = { save(settings.copy(showReadingHud = !settings.showReadingHud)) },
+            showClockAndBattery = settings.showClockAndBattery,
+            onToggleShowClockAndBattery = { save(settings.copy(showClockAndBattery = !settings.showClockAndBattery)) },
+            onApplyColorPreset = { enabled, argb, modeIdx ->
+                save(settings.copy(colorFilter = enabled, colorFilterValue = argb, colorFilterMode = modeIdx))
+            },
         )
     }
 }

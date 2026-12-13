@@ -37,6 +37,9 @@ object MpvSelectionBridge {
                     }
                 }
             }
+            if (vid == null && MpvEngine.badVideoSelection(mpvTracks)) {
+                vid = MpvEngine.bestVideoId(mpvTracks)
+            }
             mpv.selectVideo(vid)
             // Audio: same — explicit pick or automatic.
             var aid: Int? = null
@@ -72,7 +75,10 @@ object MpvSelectionBridge {
                     sid = mpvTracks.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isDefault }?.mpvId
                 }
             }
-            mpv.selectSub(sid)
+            val bitmapSub = sid != null && MpvEngine.isBitmapSubCodec(
+                mpvTracks.firstOrNull { it.mpvId == sid }?.codec,
+            )
+            mpv.selectSub(sid, bitmap = bitmapSub)
             // Quality caps (user default quality / compatibility downshift):
             // mpv has no adaptive ladder to clamp, but HLS variant choice
             // honours hls-bitrate — map the bitrate cap onto it.

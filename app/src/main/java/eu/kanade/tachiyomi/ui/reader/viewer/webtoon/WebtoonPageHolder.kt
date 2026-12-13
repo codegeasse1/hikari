@@ -331,11 +331,21 @@ class WebtoonPageHolder(
         // first run (model download + tiled OCR + network) no longer reads as
         // "not translating" and no restart is needed to see it finish.
         val badge = TextView(frame.context).apply {
-            text = "Translating..."
+            text = "Translating…"
+            textSize = 12f
+            setTextColor(0xFFF3F5FA.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(24, 12, 24, 12)
+            setPadding(34, 14, 34, 14)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xD8121520.toInt())
+                cornerRadius = 48f
+                setStroke(2, 0x38FFFFFF)
+            }
         }
-        badge.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER)
+        badge.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = 28
+        }
         frame.addView(badge)
         tlBadge = badge
         // A stuck badge is worse than none: it always comes down — but only

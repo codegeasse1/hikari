@@ -28,10 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.AlertDialog
@@ -78,11 +83,14 @@ import com.hikari.app.data.MediaType
 import com.hikari.app.data.ProviderConfig
 import com.hikari.app.i18n.I18n
 import com.hikari.app.i18n.tr
-import com.hikari.app.manga.MangaProvider
-import com.hikari.app.providers.ContentProvider
+import com.hikari.app.manga.MangaOffline
 import com.hikari.app.manga.MangaProgress
+import com.hikari.app.manga.MangaProvider
 import com.hikari.app.manga.MangaRecord
 import com.hikari.app.manga.MangaStore
+import com.hikari.app.manga.OfflineChapterSummary
+import com.hikari.app.manga.OfflineMangaSummary
+import com.hikari.app.providers.ContentProvider
 import com.hikari.app.tv.TvUi
 import com.hikari.app.tv.tvPress
 import com.hikari.app.ui.ExtensionIcons
@@ -126,11 +134,24 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     val all by app.providers.providers.collectAsState()
     var mangaTab by rememberSaveable { mutableStateOf("manga") }
     val wantNovel = mangaTab == "novel"
+    val wantDownloads = mangaTab == "downloads"
     fun isNovelEngineId(id: String): Boolean =
         com.hikari.app.manga.MangaExtensionManager.isNovelId(id) ||
             com.hikari.app.lnreader.LnReaderProvider.isLnReaderId(id) ||
             com.hikari.app.kotatsu.fork.ForkRegistry.isForkNovelId(id) ||
             com.hikari.app.sora.SoraMangaProvider.isSoraNovelId(id)
+    val allMangaEngines = remember(all) {
+        all.filter { p ->
+            val base = p is MangaProvider ||
+                p is com.hikari.app.sora.SoraMangaProvider ||
+                p is com.hikari.app.cs3.Cs3MangaProvider ||
+                p is com.hikari.app.lnreader.LnReaderProvider ||
+                p.config.type == com.hikari.app.data.ProviderType.ANYMEX_MANGA ||
+                (p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL &&
+                    com.hikari.app.providers.UniversalScraper.isImageMode(p.config))
+            base && !isNovelEngineId(p.config.id)
+        }
+    }
     val engines = remember(all, wantNovel) {
         all.filter { p ->
             val base = p is MangaProvider ||
@@ -146,6 +167,21 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     val engineKey = remember(engines) { engines.joinToString(",") { it.config.id } }
 
     val rev = rememberMangaRevision()
+    val dlRev by MangaOffline.rev().collectAsState()
+    var offlineList by remember { mutableStateOf<List<OfflineMangaSummary>>(emptyList()) }
+    var activeDlCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(dlRev, rev) {
+        val (list, active) = withContext(Dispatchers.IO) {
+            MangaOffline.listDownloadedManga() to MangaOffline.activeDownloadCount()
+        }
+        offlineList = list
+        activeDlCount = active
+    }
+    var dlQuery by rememberSaveable { mutableStateOf("") }
+    var dlFilter by rememberSaveable { mutableStateOf("all") }
+    var expandedOffline by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmDeleteOffline by remember { mutableStateOf<OfflineMangaSummary?>(null) }
+
     val library = remember(rev) { MangaStore.library() }
     val progress = remember(rev, wantNovel) {
         MangaStore.progress().filter { isNovelEngineId(it.providerId) == wantNovel }
@@ -504,17 +540,26 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             // truncated into a random line). The hint wraps to
                             // two lines underneath.
                             Text(
-                                if (wantNovel) tr("Novel") else tr("Manga"),
+                                when {
+                                    wantDownloads -> tr("Downloads")
+                                    wantNovel -> tr("Novel")
+                                    else -> tr("Manga")
+                                },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                             )
                             Text(
-                                if (engines.isEmpty()) tr("No manga engines installed yet.")
-                                else if (progress.isEmpty() && library.isEmpty())
-                                    tr("Follow a title to keep it here, and pick up where you left off.")
-                                else tr("Continue reading, your library, and your engines' own lists."),
+                                when {
+                                    wantDownloads -> if (offlineList.isEmpty())
+                                        tr("Download chapters from any manga or novel to read offline anytime.")
+                                    else tr("Read saved chapters offline with zero internet required.")
+                                    engines.isEmpty() -> tr("No manga engines installed yet.")
+                                    progress.isEmpty() && library.isEmpty() ->
+                                        tr("Follow a title to keep it here, and pick up where you left off.")
+                                    else -> tr("Continue reading, your library, and your engines' own lists.")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
@@ -524,30 +569,52 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     }
                 } else {
                     Text(
-                        if (wantNovel) tr("Novel") else tr("Manga"),
+                        when {
+                            wantDownloads -> tr("Downloads")
+                            wantNovel -> tr("Novel")
+                            else -> tr("Manga")
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        if (engines.isEmpty()) tr("No manga engines installed yet.")
-                        else if (progress.isEmpty() && library.isEmpty())
-                            tr("Follow a title to keep it here, and pick up where you left off.")
-                        else tr("Continue reading, your library, and your engines' own lists."),
+                        when {
+                            wantDownloads -> tr("Read saved chapters offline with zero internet required.")
+                            engines.isEmpty() -> tr("No manga engines installed yet.")
+                            progress.isEmpty() && library.isEmpty() ->
+                                tr("Follow a title to keep it here, and pick up where you left off.")
+                            else -> tr("Continue reading, your library, and your engines' own lists.")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
                 Spacer(Modifier.height(10.dp))
+                val dlLabel = tr("Downloads") + when {
+                    activeDlCount > 0 -> " (${offlineList.size} • $activeDlCount↓)"
+                    offlineList.isNotEmpty() -> " (${offlineList.size})"
+                    else -> ""
+                }
+                val selectedTabIdx = when (mangaTab) {
+                    "novel" -> 1
+                    "downloads" -> 2
+                    else -> 0
+                }
                 if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     PremiumSegmentedBar(
                         labels = listOf(
-                            tr("Manga") + " (" + engines.size + ")",
+                            tr("Manga") + " (" + allMangaEngines.size + ")",
                             tr("Novel"),
+                            dlLabel,
                         ),
-                        selectedIndex = if (wantNovel) 1 else 0,
+                        selectedIndex = selectedTabIdx,
                         onSelect = { idx ->
-                            val targetTab = if (idx == 1) "novel" else "manga"
+                            val targetTab = when (idx) {
+                                1 -> "novel"
+                                2 -> "downloads"
+                                else -> "manga"
+                            }
                             if (targetTab != mangaTab) {
                                 mangaTab = targetTab
                                 tabResetTick++
@@ -558,20 +625,22 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EngineChip(
-                            (if (wantNovel) tr("Novel") else tr("Manga")) + " (" + engines.size + ")",
-                            true
-                        ) { }
-                        EngineChip(
-                            if (wantNovel) tr("Manga") else tr("Novel"),
-                            false
+                            tr("Manga") + " (" + allMangaEngines.size + ")",
+                            selectedTabIdx == 0,
                         ) {
-                            mangaTab = if (wantNovel) "manga" else "novel"
-                            tabResetTick++
+                            if (mangaTab != "manga") { mangaTab = "manga"; tabResetTick++ }
+                        }
+                        EngineChip(tr("Novel"), selectedTabIdx == 1) {
+                            if (mangaTab != "novel") { mangaTab = "novel"; tabResetTick++ }
+                        }
+                        EngineChip(dlLabel, selectedTabIdx == 2) {
+                            if (mangaTab != "downloads") { mangaTab = "downloads"; tabResetTick++ }
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                GlassSearchField(
+                if (!wantDownloads) {
+                    Spacer(Modifier.height(12.dp))
+                    GlassSearchField(
                     value = query,
                     onValueChange = { query = it },
                     // Titles across engines — separate from the engine-name
@@ -612,32 +681,117 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         }
                     },
                 )
-                // The armed tag (see above): clearing it drops back to the
-                // plain keyword search.
-                if (genreTag.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    // The armed tag (see above): clearing it drops back to the
+                    // plain keyword search.
+                    if (genreTag.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                             ) {
-                                Text(
-                                    tr("Tag") + ": " + genreTag,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                IconButton(onClick = { genre = "" }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Filled.Close, contentDescription = tr("Clear tag"))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                ) {
+                                    Text(
+                                        tr("Tag") + ": " + genreTag,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    IconButton(onClick = { genre = "" }, modifier = Modifier.size(24.dp)) {
+                                        Icon(Icons.Filled.Close, contentDescription = tr("Clear tag"))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (wantDownloads) {
+            item(key = "manga-dl-controls", span = { GridItemSpan(maxLineSpan) }) {
+                DownloadsOverviewHeader(
+                    offlineList = offlineList,
+                    activeDlCount = activeDlCount,
+                    dlQuery = dlQuery,
+                    onDlQueryChange = { dlQuery = it },
+                    dlFilter = dlFilter,
+                    onDlFilterChange = { dlFilter = it },
+                )
+            }
+            val qLow = dlQuery.trim().lowercase()
+            val shownOffline = offlineList.filter { s ->
+                (dlFilter == "all" || (dlFilter == "novel") == s.isNovel) &&
+                    (qLow.isEmpty() || s.title.lowercase().contains(qLow) ||
+                        s.providerName.lowercase().contains(qLow))
+            }
+            if (shownOffline.isEmpty()) {
+                item(key = "manga-dl-empty", span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyState(
+                        title = if (offlineList.isEmpty()) tr("No downloaded manga or novels yet")
+                        else tr("No matching downloads"),
+                        subtitle = if (offlineList.isEmpty())
+                            tr("Open any manga or novel and tap Download chapter or Download all to read offline anytime.")
+                        else tr("Try clearing the search or switching the type filter."),
+                        actionLabel = if (offlineList.isEmpty()) tr("Browse titles") else tr("Reset filters"),
+                        action = {
+                            if (offlineList.isEmpty()) {
+                                mangaTab = "manga"
+                                tabResetTick++
+                            } else {
+                                dlQuery = ""
+                                dlFilter = "all"
+                            }
+                        },
+                    )
+                }
+            } else {
+                items(shownOffline, key = { "dl-" + it.dirName }, span = { GridItemSpan(maxLineSpan) }) { entry ->
+                    val expanded = entry.dirName in expandedOffline
+                    OfflineSeriesCard(
+                        entry = entry,
+                        expanded = expanded,
+                        onToggleExpand = {
+                            expandedOffline = if (expanded) expandedOffline - entry.dirName
+                            else expandedOffline + entry.dirName
+                        },
+                        onRead = { ch ->
+                            Routes.safeNavigate(
+                                nav,
+                                Routes.readingRoute(
+                                    entry.providerId,
+                                    entry.mangaUrl,
+                                    ch.chapterUrl,
+                                    entry.title,
+                                    entry.posterUrl,
+                                ),
+                            )
+                        },
+                        onOpenDetail = {
+                            if (entry.providerId.isNotBlank() && entry.mangaUrl.isNotBlank()) {
+                                Routes.safeNavigate(
+                                    nav,
+                                    Routes.mangaDetail(
+                                        entry.providerId,
+                                        entry.mangaUrl,
+                                        entry.title,
+                                        entry.posterUrl,
+                                    ),
+                                )
+                            }
+                        },
+                        onDeleteChapter = { ch ->
+                            if (entry.mangaKey.isNotBlank()) {
+                                MangaOffline.deleteChapter(entry.mangaKey, ch.chapterUrl)
+                            }
+                        },
+                        onDeleteSeries = { confirmDeleteOffline = entry },
+                    )
+                }
+            }
+            return@LazyVerticalGrid
         }
 
         if (engines.isEmpty()) {
@@ -815,13 +969,56 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
 
         item(key = "manga-browse-head", span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-                    PremiumSectionHeader(
-                        title = tr("Browse"),
-                        count = engines.size,
-                    )
-                } else {
-                    MangaSection(title = tr("Browse"), count = engines.size) {}
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                            PremiumSectionHeader(
+                                title = tr("Browse"),
+                                count = engines.size,
+                            )
+                        } else {
+                            MangaSection(title = tr("Browse"), count = engines.size) {}
+                        }
+                    }
+                    // Quick-access Offline Downloads pill right beside Browse N
+                    val palQuick = if (isPremiumUi()) rememberPremiumPalette() else null
+                    Surface(
+                        onClick = {
+                            mangaTab = "downloads"
+                            tabResetTick++
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = palQuick?.pillBg ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            palQuick?.accentRim ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                if (offlineList.isNotEmpty()) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                                contentDescription = tr("Downloads"),
+                                tint = palQuick?.accentStart ?: MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (offlineList.isNotEmpty())
+                                    tr("Downloads") + " (${offlineList.size})"
+                                else tr("Downloads"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palQuick?.accentStart ?: MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
                 GlassSearchField(
                     value = engineFilter,
@@ -899,6 +1096,43 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     }
                 }
             }
+        }
+    }
+
+    confirmDeleteOffline?.let { target ->
+        val msg = tr("Remove all %s downloaded chapters of \"%t\" from device storage?")
+            .replace("%s", target.chapterCount.toString())
+            .replace("%t", target.title)
+        if (isPremiumUi()) {
+            GlassDialog(
+                onDismiss = { confirmDeleteOffline = null },
+                title = tr("Delete downloaded manga?"),
+            ) {
+                Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                    PremiumActionPill(label = tr("Cancel"), primary = false, onClick = { confirmDeleteOffline = null })
+                    PremiumActionPill(label = tr("Delete"), primary = true, onClick = {
+                        confirmDeleteOffline = null
+                        MangaOffline.deleteByDirName(target.dirName, target.mangaKey)
+                    })
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { confirmDeleteOffline = null },
+                title = { Text(tr("Delete downloaded manga?")) },
+                text = { Text(msg) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDeleteOffline = null
+                        MangaOffline.deleteByDirName(target.dirName, target.mangaKey)
+                    }) { Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteOffline = null }) { Text(tr("Cancel")) }
+                },
+            )
         }
     }
 
@@ -1849,4 +2083,367 @@ private fun LibraryMangaCard(rec: MangaRecord, onClick: () -> Unit) {
         // on history shelves, where the cover must keep resuming.
         onCoverClick = onClick,
     )
+}
+
+@Composable
+private fun DownloadsOverviewHeader(
+    offlineList: List<OfflineMangaSummary>,
+    activeDlCount: Int,
+    dlQuery: String,
+    onDlQueryChange: (String) -> Unit,
+    dlFilter: String,
+    onDlFilterChange: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val totalChapters = remember(offlineList) { offlineList.sumOf { it.chapterCount } }
+    val totalBytes = remember(offlineList) { offlineList.sumOf { it.bytes } }
+    val sizeText = remember(totalBytes) {
+        android.text.format.Formatter.formatShortFileSize(context, totalBytes)
+    }
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                pal?.rimTop ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pal?.pillBg ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Folder,
+                        contentDescription = null,
+                        tint = pal?.accentStart ?: MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("%s titles • %c chapters")
+                            .replace("%s", offlineList.size.toString())
+                            .replace("%c", totalChapters.toString()),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (activeDlCount > 0)
+                            tr("%s used offline • %d downloading now")
+                                .replace("%s", sizeText)
+                                .replace("%d", activeDlCount.toString())
+                        else tr("%s used on device • Ready to read offline").replace("%s", sizeText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (offlineList.isNotEmpty()) {
+            GlassSearchField(
+                value = dlQuery,
+                onValueChange = onDlQueryChange,
+                placeholder = tr("Filter downloaded titles or sources…"),
+                height = 44.dp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EngineChip(tr("All") + " (${offlineList.size})", dlFilter == "all") {
+                    onDlFilterChange("all")
+                }
+                val mCount = offlineList.count { !it.isNovel }
+                val nCount = offlineList.count { it.isNovel }
+                EngineChip(tr("Manga") + " ($mCount)", dlFilter == "manga") {
+                    onDlFilterChange("manga")
+                }
+                EngineChip(tr("Novel") + " ($nCount)", dlFilter == "novel") {
+                    onDlFilterChange("novel")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineSeriesCard(
+    entry: OfflineMangaSummary,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onRead: (OfflineChapterSummary) -> Unit,
+    onOpenDetail: () -> Unit,
+    onDeleteChapter: (OfflineChapterSummary) -> Unit,
+    onDeleteSeries: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem) rememberPremiumPalette() else null
+    val progress = remember(entry.mangaKey, entry.chapterCount) {
+        if (entry.mangaKey.isNotBlank()) MangaStore.progressFor(entry.mangaKey) else null
+    }
+    val resumeChapter = remember(entry.chapters, progress) {
+        if (progress != null) {
+            entry.chapters.firstOrNull { it.chapterUrl == progress.chapterUrl }
+        } else null
+    } ?: entry.chapters.lastOrNull() ?: entry.chapters.firstOrNull()
+    val sizeText = remember(entry.bytes) {
+        android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            pal?.rimTop ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(62.dp)
+                        .height(88.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { resumeChapter?.let(onRead) ?: onToggleExpand() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val model: Any? = entry.previewPageFile?.let { java.io.File(it) } ?: entry.posterUrl
+                    if (model != null) {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = entry.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.AutoStories,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(topEnd = 8.dp),
+                        modifier = Modifier.align(Alignment.BottomStart),
+                    ) {
+                        Text(
+                            text = if (entry.isNovel) tr("NOVEL") else tr("MANGA"),
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onToggleExpand() },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${entry.providerName} • ${entry.chapterCount} ${if (entry.chapterCount == 1) tr("ch") else tr("chs")} • $sizeText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        if (resumeChapter != null) {
+                            val resumeLabel = if (progress != null && progress.chapterUrl == resumeChapter.chapterUrl)
+                                tr("Resume")
+                            else tr("Read")
+                            val pillBg = pal?.accentStart ?: MaterialTheme.colorScheme.primary
+                            val pillInk = pal?.onAccent ?: MaterialTheme.colorScheme.onPrimary
+                            Surface(
+                                onClick = { onRead(resumeChapter) },
+                                shape = RoundedCornerShape(50),
+                                color = pillBg,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = pillInk,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = resumeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pillInk,
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = onToggleExpand,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = if (expanded) tr("Hide") else tr("Chapters"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Icon(
+                                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                        if (entry.providerId.isNotBlank() && entry.mangaUrl.isNotBlank()) {
+                            TextButton(
+                                onClick = onOpenDetail,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) {
+                                Text(tr("Details"), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onDeleteSeries,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = tr("Delete downloads"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    entry.chapters.forEach { ch ->
+                        val isLastRead = progress?.chapterUrl == ch.chapterUrl
+                        val chSize = android.text.format.Formatter.formatShortFileSize(context, ch.bytes)
+                        val unitLabel = if (ch.isNovel) tr("parts") else tr("pages")
+                        Surface(
+                            onClick = { onRead(ch) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isLastRead) {
+                                (pal?.accentStart ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                            },
+                            border = if (isLastRead) {
+                                androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    (pal?.accentStart ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.45f),
+                                )
+                            } else null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = pal?.accentStart ?: MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ch.chapterLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isLastRead) FontWeight.Bold else FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${ch.pageCount} $unitLabel • $chSize" +
+                                            if (isLastRead) " • ${tr("Last read")}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isLastRead) {
+                                            pal?.accentStart ?: MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = tr("Read"),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                if (entry.mangaKey.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { onDeleteChapter(ch) },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            contentDescription = tr("Delete chapter"),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

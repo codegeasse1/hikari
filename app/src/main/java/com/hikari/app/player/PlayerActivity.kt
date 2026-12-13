@@ -399,11 +399,15 @@ class PlayerActivity : ComponentActivity() {
     private fun currentTracksObj(): Tracks =
         if (useMpv()) (mpv?.syntheticTracks(mpvTracks) ?: Tracks(emptyList()))
         else (player?.currentTracks ?: Tracks(emptyList()))
-    /** First format of a track type, for the codec readout on mpv (whose
-     *  bridge has no loaded media behind its video/audio Format). */
+    /** Selected format of a track type (falling back to the first track), for
+     *  the codec readout on mpv (whose bridge has no loaded media behind its
+     *  video/audio Format). */
     private fun trackFormatOf(type: Int): Format? {
         val g = currentTracksObj().groups.firstOrNull { it.type == type && it.length > 0 }
             ?: return null
+        for (i in 0 until g.length) {
+            if (g.isTrackSelected(i)) return runCatching { g.getTrackFormat(i) }.getOrNull()
+        }
         return runCatching { g.getTrackFormat(0) }.getOrNull()
     }
     private fun applyTrackParams(p: TrackSelectionParameters) {
@@ -411,6 +415,8 @@ class PlayerActivity : ComponentActivity() {
             mpvShadowParams = p
             val m = mpv ?: return
             runCatching { MpvSelectionBridge.sync(m, p, currentTracksObj(), mpvTracks) }
+            val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
+            runCatching { m.setSubDelayMs(if (activeExt) 0L else subtitleOffsetMs) }
         } else {
             player?.trackSelectionParameters = p
         }
@@ -497,11 +503,32 @@ class PlayerActivity : ComponentActivity() {
     private fun videoSurface(): android.view.SurfaceView? =
         playerView?.videoSurfaceView as? android.view.SurfaceView
 
+    private fun currentMpvSurfaceSize(): Pair<Int, Int> {
+        val sv = videoSurface()
+        val frame = sv?.holder?.surfaceFrame
+        val w = sv?.width?.takeIf { it > 0 } ?: (frame?.width()?.takeIf { it > 0 } ?: 0)
+        val h = sv?.height?.takeIf { it > 0 } ?: (frame?.height()?.takeIf { it > 0 } ?: 0)
+        return w to h
+    }
+
+    private fun syncMpvResizeMode() {
+        val m = mpv ?: return
+        val (w, h) = currentMpvSurfaceSize()
+        val mode = when (resizeIndex) {
+            1 -> 2 // crop (panscan=1.0)
+            2 -> 1 // fill / stretch (keepaspect=no)
+            else -> 0 // fit
+        }
+        runCatching { m.setResizeMode(mode, w, h) }
+    }
+
     private val mpvHolderCallback = object : android.view.SurfaceHolder.Callback {
         override fun surfaceCreated(holder: android.view.SurfaceHolder) {
             val s = runCatching { holder.surface }.getOrNull()
             if (s != null && s.isValid) {
-                runCatching { mpv?.attachSurface(s) }
+                val (w, h) = currentMpvSurfaceSize()
+                runCatching { mpv?.attachSurface(s, w, h) }
+                syncMpvResizeMode()
                 pendingMpvLoad?.let { (url, params) ->
                     pendingMpvLoad = null
                     if (engineMode == "mpv") {
@@ -520,7 +547,9 @@ class PlayerActivity : ComponentActivity() {
         ) {
             val s = runCatching { holder.surface }.getOrNull()
             if (s != null && s.isValid) {
-                runCatching { mpv?.attachSurface(s) }
+                runCatching { mpv?.attachSurface(s, width, height) }
+                runCatching { mpv?.updateSurfaceSize(width, height) }
+                syncMpvResizeMode()
                 pendingMpvLoad?.let { (url, params) ->
                     pendingMpvLoad = null
                     if (engineMode == "mpv") {
@@ -532,7 +561,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
-            runCatching { mpv?.attachSurface(null) }
+            runCatching { mpv?.detachSurfaceSync() }
         }
     }
 
@@ -3381,6 +3410,7 @@ class PlayerActivity : ComponentActivity() {
                                 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                                 else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                             }
+                            syncMpvResizeMode()
                             updateResizeButton()
                         }
                         5 -> cycleRotation()
@@ -4754,6 +4784,13 @@ class PlayerActivity : ComponentActivity() {
                 startCodecTicker()
             }
         }
+        if (useMpv()) {
+            pv.post {
+                val (sw, sh) = currentMpvSurfaceSize()
+                if (sw > 0 && sh > 0) runCatching { mpv?.updateSurfaceSize(sw, sh) }
+                syncMpvResizeMode()
+            }
+        }
     }
 
     /**
@@ -5298,6 +5335,11 @@ class PlayerActivity : ComponentActivity() {
             lines += I18n.t("DECODED") + "   " +
                 counters.renderedOutputBufferCount + " " + I18n.t("frames") + " · " +
                 counters.droppedBufferCount + " " + I18n.t("dropped")
+        } else if (useMpv()) {
+            val st = mpv?.state
+            val dec = st?.decoder?.takeIf { it.isNotBlank() && it != "no" } ?: "software"
+            val drops = st?.droppedFrames ?: 0L
+            lines += I18n.t("DECODED") + "   mpv ($dec) · $drops " + I18n.t("dropped")
         }
         val source = sources.getOrNull(currentIndex)
         val bits = ArrayList<String>(4)
@@ -5536,6 +5578,7 @@ class PlayerActivity : ComponentActivity() {
             2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
+        syncMpvResizeMode()
         updateResizeButton()
         anchorSubtitlesToScreen()
     }
@@ -13589,11 +13632,15 @@ class PlayerActivity : ComponentActivity() {
             syncValue.text = syncLabel(subtitleOffsetMs)
             subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
             attachExternalSubtitles()
-            // A shift only re-times downloaded subtitle files — a track that
-            // is baked into the stream itself cannot be moved, so adjusting
+            if (useMpv()) {
+                val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
+                mpv?.setSubDelayMs(if (activeExt) 0L else subtitleOffsetMs)
+            }
+            // A shift only re-times downloaded subtitle files on ExoPlayer — a track that
+            // is baked into the stream itself cannot be moved there, so adjusting
             // Sync while one of those plays used to look like "sync does
-            // nothing". Say so instead of moving nothing in silence.
-            if (subtitleOffsetMs != 0L && pickText != null &&
+            // nothing". Say so on ExoPlayer instead of moving nothing in silence.
+            if (!useMpv() && subtitleOffsetMs != 0L && pickText != null &&
                 !(pickText?.label?.startsWith(USER_SUB_PREFIX) == true)
             ) {
                 Toast.makeText(
@@ -15471,11 +15518,7 @@ class PlayerActivity : ComponentActivity() {
      *  readable. A fatal donor error releases the pair and gives the video
      *  its sound back — never a muted picture with dead sound. */
     private fun attachDualAudioPlayer(src: PlayerSource, audioIndex: Int) {
-        if (useMpv()) {
-            attachMpvDonorPlayer(src, audioIndex)
-            return
-        }
-        val primary = player ?: return
+        if (!mainReady()) return
         if (audioIndex !in sources.indices || audioIndex == currentIndex) return
         stopDualAudio()
         try {
@@ -15529,9 +15572,9 @@ class PlayerActivity : ComponentActivity() {
             val itemBuilder = MediaItem.Builder().setUri(src.url)
             mainMimeOf(src)?.let { itemBuilder.setMimeType(it) }
             dual.setMediaItem(itemBuilder.build())
-            dual.playWhenReady = primary.playWhenReady
+            dual.playWhenReady = mainPlayWhenReadyNow()
             dual.prepare()
-            val pos = primary.currentPosition
+            val pos = posMs()
             if (pos > 0L) dual.seekTo(pos)
             dualPlayer = dual
             dualAudioIndex = audioIndex
@@ -15582,115 +15625,6 @@ class PlayerActivity : ComponentActivity() {
             // A Multi/Dual-Audio second server carries its languages INSIDE one
             // stream — offer its embedded track list so Hindi / English / French
             // can be picked instead of "selected multi" with no sound choice.
-            maybeOfferDualTrackPicker(audioIndex)
-        } catch (t: Throwable) {
-            stopDualAudio()
-            Toast.makeText(
-                this,
-                I18n.t("Dual audio failed: %s").replace("%s", rootMessage(t)),
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-
-    /** Ends a dual-audio pairing and gives the video player its sound back. */
-    /** MPV twin of [attachDualAudioPlayer]: a second mpv instance with video
-     *  and subtitles off, playing the donor server for sound only. The main
-     *  mpv instance is muted while it lives (same as the Exo pair). */
-    private fun attachMpvDonorPlayer(src: PlayerSource, audioIndex: Int) {
-        if (audioIndex !in sources.indices || audioIndex == currentIndex) return
-        if (!useMpv() || mpv == null) return
-        stopDualAudio()
-        try {
-            val isCs3Attach = src.providerId.startsWith("cs3|")
-            var donorHeaders = if (isCs3Attach) sanitizeHeaders(src.headers)
-                else withKnownHotlinkReferer(src.url, sanitizeHeaders(src.headers))
-            if (!isCs3Attach && src.providerId.isBlank() &&
-                donorHeaders.keys.none { it.equals("Cookie", true) }
-            ) {
-                runCatching {
-                    android.webkit.CookieManager.getInstance().getCookie(src.url)
-                }.getOrNull()?.takeIf { it.isNotBlank() }?.let { donorHeaders = donorHeaders + ("Cookie" to it) }
-            }
-            val ua = donorHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: Http.UA
-            val pos = posMs()
-            val donor = MpvEngine(this)
-            val params = MpvEngine.StartParams(
-                headers = donorHeaders,
-                userAgent = ua,
-                referer = donorHeaders["Referer"],
-                startMs = pos,
-                speed = 1f,
-                volume01 = 1f,
-                decoderMode = "sw",
-            )
-            mpvDonorParams = TrackSelectionParameters.DEFAULT.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-            donor.listener = object : MpvEngine.Listener {
-                override fun onReady() {
-                    if (mpvDonor !== donor || dualAudioIndex != audioIndex) return
-                    mpvDonorTracks = donor.tracks()
-                    runCatching {
-                        MpvSelectionBridge.sync(donor, mpvDonorParams, donor.syntheticTracks(mpvDonorTracks), mpvDonorTracks)
-                    }
-                    runCatching { donor.seekTo(pos) }
-                    if (mainPlayWhenReadyNow()) runCatching { donor.play() }
-                }
-
-                override fun onTracksChanged() {
-                    if (mpvDonor !== donor || dualAudioIndex != audioIndex) return
-                    mpvDonorTracks = donor.tracks()
-                    runCatching {
-                        MpvSelectionBridge.sync(donor, mpvDonorParams, donor.syntheticTracks(mpvDonorTracks), mpvDonorTracks)
-                    }
-                }
-
-                override fun onError(msg: String) {
-                    com.hikari.app.data.Logs.log(
-                        "Player",
-                        "dual audio error on \"${src.name}\": ${msg.take(220)}",
-                    )
-                    if (dualAudioIndex == audioIndex && tryNextDonorTrack(audioIndex)) {
-                        runOnUiThread {
-                            Toast.makeText(
-                                this@PlayerActivity,
-                                I18n.t("Trying compatible audio…"),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        return
-                    }
-                    runOnUiThread {
-                        Toast.makeText(
-                            this@PlayerActivity,
-                            I18n.t("Dual audio failed: %s").replace("%s", msg.take(120)),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        if (dualAudioIndex == audioIndex) stopDualAudio()
-                    }
-                }
-            }
-            if (!donor.create(params)) {
-                donor.listener = null
-                runCatching { donor.destroy() }
-                Toast.makeText(this, I18n.t("Dual audio failed: sound server would not start"), Toast.LENGTH_SHORT).show()
-                return
-            }
-            mpvDonor = donor
-            mpvDonorTracks = emptyList()
-            dualAudioIndex = audioIndex
-            dualPickerShownFor = -1
-            dualTriedDonorTracks.clear()
-            donor.load(src.url, params)
-            runCatching { setVolume01(0f) }
-            startDualSync()
-            Toast.makeText(
-                this,
-                I18n.t("Dual audio — sound from %s").replace("%s", src.name),
-                Toast.LENGTH_SHORT,
-            ).show()
             maybeOfferDualTrackPicker(audioIndex)
         } catch (t: Throwable) {
             stopDualAudio()
@@ -17337,6 +17271,10 @@ class PlayerActivity : ComponentActivity() {
         val wantEngine = effectiveEngine()
         val mpvBlocked = mpvUnsupportedReason(src)
         if (wantEngine == "mpv" && !forceExo && mpvBlocked == null) {
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "engine mpv build \"${src.name}\" (server ${index + 1}/${sources.size})",
+            )
             buildMpvSource(src, sourceHeaders, ua)
             return
         }
@@ -17358,50 +17296,7 @@ class PlayerActivity : ComponentActivity() {
                     "ref=${sourceHeaders["Referer"]?.take(70) ?: "-"} hdrVar=$headerVariant uaVar=$uaVariant",
             )
         }
-        // CloudStream parity for CloudStream sources (CS3-only): play through
-        // CloudStream's OWN shared client (MainActivityKt.getApp().baseClient —
-        // the exact client extraction used, same cookies/TLS/profile), plus
-        // the provider's own video interceptor when it declared one
-        // (MainAPI.getVideoInterceptor — CS3IPlayer honors it). A separate
-        // playback-only client loses the extractor's session, which is a
-        // 403-vs-play difference on signed CDNs no header tweak can fix.
-        // Every other engine keeps the stable path. Extension-server URLs (an
-        // Aniyomi extension's own localhost HTTP server, e.g. its /m3u8
-        // proxy) play through the loopback client: no shared cookie jar, no
-        // Cloudflare-verifier interceptor — the reference apps' stack for
-        // these links — PLUS the gunzip-magic pass (the proxy answers gzip
-        // bytes labelled mpegurl; see PlayerHttp.loopbackClient). A loopback
-        // address can never need clearance cookies or verification, so
-        // nothing is lost, and any stray state the shared stack attaches is
-        // removed as a variable.
-        val isLoopbackUrl = isLoopbackHost(src.url)
-        var playbackClient = when {
-            isCs3Source -> com.hikari.app.cs3.Cs3MainApiProvider.cs3BaseClient()
-            isLoopbackUrl -> PlayerHttp.loopbackClient
-            else -> client
-        }
-        if (isCs3Source) {
-            runCatching {
-                com.hikari.app.cs3.Cs3MainApiProvider.videoInterceptorFor(src.url)
-            }.getOrNull()?.let { inter ->
-                playbackClient = playbackClient.newBuilder().addInterceptor(inter).build()
-            }
-        }
-        // Strip ad breaks spliced into HLS media playlists (foreign-segment
-        // groups behind discontinuities) before the extractor ever sees them.
-        // newBuilder() copies, so the shared base client is never mutated and
-        // retries/failovers do not stack duplicate interceptors.
-        playbackClient = playbackClient.newBuilder()
-            .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
-            .build()
-        // Captured streams lose every Set-Cookie sent on a redirect hop (the
-        // okhttp data source keeps no jar). Merge them back in, the way the
-        // reference client's session-cookie interceptor does.
-        if (!isCs3Source && src.providerId.isBlank()) {
-            playbackClient = playbackClient.newBuilder()
-                .addInterceptor(sessionCookies)
-                .build()
-        }
+        val playbackClient = buildPlaybackClientFor(src, isCs3Source)
         // Local downloads read off the filesystem through DefaultDataSource
         // (which handles file:// and any local .m3u8's relative segment paths);
         // network sources keep the header-aware OkHttp factory.
@@ -17674,7 +17569,13 @@ class PlayerActivity : ComponentActivity() {
         val frameTask = object : Runnable {
             override fun run() {
                 firstFrameTask = null
-                if (!mainReady()) return
+                if (!mainReady()) {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "exo first-frame watch stood down for \"${sources.getOrNull(index)?.name ?: "?"}\" (player gone)"
+                    )
+                    return
+                }
                 if (renderedFirstFrame || currentIndex != index) return
                 val state = playbackStateNow()
                 if (state != Player.STATE_READY) {
@@ -19113,6 +19014,7 @@ class PlayerActivity : ComponentActivity() {
                     2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 }
+                syncMpvResizeMode()
                 updateResizeButton()
                 anchorSubtitlesToScreen()
             }
@@ -20999,6 +20901,11 @@ class PlayerActivity : ComponentActivity() {
             (exoView("exo_content_frame") as? AspectRatioFrameLayout)
                 ?.setAspectRatio(width.toFloat() / height.toFloat())
         }
+        if (useMpv()) {
+            val (sw, sh) = currentMpvSurfaceSize()
+            if (sw > 0 && sh > 0) runCatching { mpv?.updateSurfaceSize(sw, sh) }
+            syncMpvResizeMode()
+        }
         if (autoRotated || userRotated) return
         autoRotated = true
         val landscape = width > height
@@ -21169,19 +21076,68 @@ class PlayerActivity : ComponentActivity() {
     // every control above works untouched. mpv renders into the PlayerView's
     // own surface — no second view, no z-order tricks.
 
+    private fun buildPlaybackClientFor(src: PlayerSource, isCs3Source: Boolean): OkHttpClient {
+        val isLoopbackUrl = isLoopbackHost(src.url)
+        var playbackClient = when {
+            isCs3Source -> com.hikari.app.cs3.Cs3MainApiProvider.cs3BaseClient()
+            isLoopbackUrl -> PlayerHttp.loopbackClient
+            else -> client
+        }
+        if (isCs3Source) {
+            runCatching {
+                com.hikari.app.cs3.Cs3MainApiProvider.videoInterceptorFor(src.url)
+            }.getOrNull()?.let { inter ->
+                playbackClient = playbackClient.newBuilder().addInterceptor(inter).build()
+            }
+        }
+        playbackClient = playbackClient.newBuilder()
+            .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
+            .build()
+        if (!isCs3Source && src.providerId.isBlank()) {
+            playbackClient = playbackClient.newBuilder()
+                .addInterceptor(sessionCookies)
+                .build()
+        }
+        return playbackClient
+    }
+
+    /** True when mpv's current track list holds a playable feature track
+     *  (non-image codec with real dimensions) — as opposed to only the
+     *  HLS poster's mjpeg still (see the mpv first-frame watch below). */
+    private fun hasRealMpvVideo(): Boolean =
+        mpvTracks.any {
+            it.type == C.TRACK_TYPE_VIDEO &&
+                !MpvEngine.isImageCodec(it.codec) && it.width > 0 && it.height > 0
+        }
+
+    /** One line per mpv track-list event: codec, dimensions and selection
+     *  for every track, so the next exported log shows exactly what mpv's
+     *  demuxer surfaced (poster-only vs feature) instead of only the
+     *  first-seen codec line from [logVideoFormat]. */
+    private fun logMpvTracks(why: String, ts: List<MpvEngine.MpvTrack>) {
+        if (ts.isEmpty()) return
+        com.hikari.app.data.Logs.log(
+            "Player",
+            "mpv tracks ($why) \"${sources.getOrNull(currentIndex)?.name ?: "?"}\": " +
+                ts.joinToString(" ") {
+                    "${it.mpvId}:" +
+                        (if (it.type == C.TRACK_TYPE_VIDEO) "v" else if (it.type == C.TRACK_TYPE_AUDIO) "a" else "s") +
+                        "=${it.codec ?: "?"}${it.width}x${it.height}${if (it.selected) "*" else ""}"
+                },
+        )
+    }
+
     private val mpvListener = object : MpvEngine.Listener {
         override fun onLoaded() {
             if (!useMpv()) return
             val m = mpv ?: return
-            // track-list reads block in native code: off the UI thread, or a
-            // slow open wedges the main looper into an ANR with no Java stack.
             lifecycleScope.launch(Dispatchers.IO) {
                 val ts = runCatching { m.tracks() }.getOrDefault(emptyList())
                 withContext(Dispatchers.Main) {
                     if (!useMpv() || mpv !== m) return@withContext
                     mpvTracks = ts
+                    logMpvTracks("loaded", ts)
                     mpvBridge?.fireLoaded()
-                    runCatching { m.ensureBestVideoTrack() }
                 }
             }
         }
@@ -21195,12 +21151,11 @@ class PlayerActivity : ComponentActivity() {
                     if (!useMpv() || mpv !== m) return@withContext
                     readyFiredMpv = true
                     mpvTracks = ts
-                    // Poster-track auto-fix (mjpeg/-1x-1 instead of the feature)
-                    // before anything reads the selection.
-                    runCatching { m.ensureBestVideoTrack() }
+                    logMpvTracks("ready", ts)
                     mpvBridge?.fireReady()
                     commonTracksChanged()
                     commonReady()
+                    syncMpvResizeMode()
                 }
             }
         }
@@ -21224,6 +21179,13 @@ class PlayerActivity : ComponentActivity() {
                 "mpv error on ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
                     "(server ${currentIndex + 1}/${sources.size}): ${msg.take(300)}",
             )
+            if ((msg.startsWith("HTTP 403") || msg.startsWith("HTTP 404") ||
+                    msg.startsWith("HTTP 410") || msg.startsWith("HTTP 502") ||
+                    msg.startsWith("HTTP 503") || msg.startsWith("HTTP 504")) &&
+                tryNextAlt()
+            ) {
+                return
+            }
             showMpvFailure(msg)
         }
 
@@ -21260,11 +21222,9 @@ class PlayerActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) {
                     if (!useMpv() || mpv !== m) return@withContext
                     mpvTracks = ts
+                    logMpvTracks("changed", ts)
                     mpvBridge?.fireTracks()
                     commonTracksChanged()
-                    // Converges: a switch triggers one more pass that finds
-                    // the best track already selected and stops.
-                    runCatching { m.ensureBestVideoTrack() }
                 }
             }
         }
@@ -21315,6 +21275,10 @@ class PlayerActivity : ComponentActivity() {
         }
         applyQualityMode()
         val startMs = if (seekPending && startPositionMs > 0L) startPositionMs else mpvResumeMs
+        val isCs3Source = src.providerId.startsWith("cs3|")
+        val playbackClient = buildPlaybackClientFor(src, isCs3Source)
+        val isM3u8 = src.isM3u8 || src.url.contains(".m3u8", true) || src.url.contains("master.txt", true)
+        val isMpd = src.isMpd || src.url.contains(".mpd", true)
         val params = MpvEngine.StartParams(
             headers = sourceHeaders,
             userAgent = ua,
@@ -21330,17 +21294,13 @@ class PlayerActivity : ComponentActivity() {
             subFontScale = subtitleScale,
             hlsMaxBps = if (compatDownshift) 1_200_000L else null,
             glslShaders = emptyList(),
+            isM3u8 = isM3u8,
+            isMpd = isMpd,
+            httpClient = playbackClient,
         )
         val gen = ++mpvBuildGen
         val buildIndex = currentIndex
-        // MPVLib's 0.4.1 API is a process-wide singleton: the previous
-        // instance's async native destroy must finish before a new create,
-        // and create() itself blocks — both off the UI thread, or the app
-        // wedges into a black freeze with no Java stack (the reported ANR).
-        // The grade applies post-load via commonTracksChanged (see
-        // applyVideoEnhance), never pre-load on a fresh instance.
         lifecycleScope.launch(Dispatchers.IO) {
-            delay(500L)
             if (gen != mpvBuildGen || buildIndex != currentIndex || engineMode != "mpv") return@launch
             val engine = MpvEngine(this@PlayerActivity)
             engine.listener = mpvListener
@@ -21366,11 +21326,19 @@ class PlayerActivity : ComponentActivity() {
                 bridge.reset()
                 playerView?.player = bridge
                 val surface = runCatching { videoSurface()?.holder?.surface?.takeIf { it.isValid } }.getOrNull()
+                val (sw, sh) = currentMpvSurfaceSize()
+                runCatching {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "mpv surface ${if (surface != null) "valid ${sw}x${sh}" else "none yet"} for \"${src.name}\"",
+                    )
+                }
                 lastPlayedUrl = src.url
                 if (dualPlayer != null || mpvDonor != null) runCatching { setVolume01(0f) }
                 if (surface != null) {
                     pendingMpvLoad = null
-                    engine.attachSurface(surface)
+                    engine.attachSurface(surface, sw, sh)
+                    syncMpvResizeMode()
                     engine.load(src.url, params)
                 } else {
                     // No surface yet (rotation / hot-swap): the holder
@@ -21386,13 +21354,33 @@ class PlayerActivity : ComponentActivity() {
         val frameTask = object : Runnable {
             override fun run() {
                 firstFrameTask = null
-                if (!useMpv() || renderedFirstFrame || currentIndex !in sources.indices) return
+                if (!useMpv() || renderedFirstFrame || currentIndex !in sources.indices) {
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "mpv first-frame watch stood down for \"${sources.getOrNull(currentIndex)?.name ?: "?"}\" " +
+                            "(useMpv=${useMpv()} rendered=$renderedFirstFrame index=$currentIndex)",
+                    )
+                    return
+                }
                 if (!playbackReadyNow()) {
                     firstFrameTask = this
                     bufferingWatchdog.postDelayed(this, firstFramePollMs)
                     return
                 }
                 val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
+                if (hasVideo && !hasRealMpvVideo()) {
+                    // The Nebula class: mpv parked on the HLS poster's
+                    // mjpeg still and the feature track never arrived. A
+                    // still is not a picture — recover (same-server Exo
+                    // rebuild) instead of sitting on black.
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "mpv has only a poster/still video track after " +
+                            "${firstFrameMs / 1000}s on \"${sources.getOrNull(currentIndex)?.name ?: "?"}\" — treating as no picture",
+                    )
+                    recoverNoPicture(currentIndex)
+                    return
+                }
                 if (!hasVideo) {
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (noVideoSince == 0L) noVideoSince = now
@@ -21461,6 +21449,19 @@ class PlayerActivity : ComponentActivity() {
         hideLoadingBanner(immediate = true)
         ContentRepository.setPlaybackYielding(false)
         val cleanReason = MpvEngine.cleanMpvError(reason)
+        // mpv's own demux/stream chatter goes to the shared log (bounded,
+        // failure-only): the poster-only class and any open failure carry
+        // mpv's explanation (403 variant, key fetch, parse) with them.
+        runCatching {
+            val lines = mpv?.drainDemuxLog().orEmpty()
+            if (lines.isNotEmpty()) {
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "mpv demux log (${lines.size} lines) for \"${sources.getOrNull(currentIndex)?.name ?: "?"}\":",
+                )
+                lines.forEach { com.hikari.app.data.Logs.log("Player", "mpv demux | $it") }
+            }
+        }
         val pos = posMs().takeIf { it > 2_000L } ?: 0L
         fun rebuildExo() {
             if (pos > 0L) {
@@ -21554,16 +21555,23 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Colour-grade presets as an mpv `eq` (+`hue`) video filter — the same
-     *  [ColorGradeEffect] numbers the Exo pipeline grades with, mapped onto
-     *  mpv's brightness/contrast/saturation/gamma/hue. RGB scales and HDR
-     *  curves have no mpv-eq equivalent and are skipped (logged, once). */
+    /** Colour-grade presets mapped onto mpv's GPU brightness/contrast/saturation/gamma/hue
+     *  properties. RGB scales and HDR curves have no mpv property equivalent and are skipped. */
     private var mpvGradeLogged = false
 
-    private fun gradeEqFor(key: String, hdr: Boolean): Pair<String?, Float?> {
-        if (enhanceIsNatural(key) || thermalShedEffects) return null to null
+    private fun applyMpvGrade() {
+        val m = mpv ?: return
+        val key = enhancePresetKey
+        val hdr = isCurrentVideoHdr()
+        if (enhanceIsNatural(key) || thermalShedEffects) {
+            m.setColorGrade(0, 0, 0, 0, 0)
+            return
+        }
         val grades = enhanceEffects(key, hdr).filterIsInstance<ColorGradeEffect>()
-        if (grades.isEmpty()) return null to null
+        if (grades.isEmpty()) {
+            m.setColorGrade(0, 0, 0, 0, 0)
+            return
+        }
         var sat = 0f
         var light = 0f
         var con = 0f
@@ -21583,20 +21591,16 @@ class PlayerActivity : ComponentActivity() {
         if (skipped && !mpvGradeLogged) {
             mpvGradeLogged = true
             com.hikari.app.data.Logs.log(
-                "Player", "mpv grade skips RGB scales for \"$key\" (no eq equivalent)",
+                "Player", "mpv grade skips RGB scales for \"$key\" (no GPU property equivalent)",
             )
         }
-        val eq = "brightness=${(light / 100f * 0.5f + bri).coerceIn(-1f, 1f)}" +
-            ":contrast=${(1f + con / 100f).coerceIn(0f, 2f)}" +
-            ":saturation=${(1f + sat / 100f).coerceIn(0f, 3f)}" +
-            ":gamma=${(1f + gam / 100f).coerceIn(0.1f, 3f)}"
-        return eq to if (hue == 0f) null else hue
-    }
-
-    private fun applyMpvGrade() {
-        val m = mpv ?: return
-        val (eq, hue) = gradeEqFor(enhancePresetKey, isCurrentVideoHdr())
-        m.setEqFilter(eq, hue)
+        m.setColorGrade(
+            brightness = (light * 0.5f + bri * 100f).roundToInt().coerceIn(-100, 100),
+            contrast = con.roundToInt().coerceIn(-100, 100),
+            saturation = sat.roundToInt().coerceIn(-100, 100),
+            gamma = gam.roundToInt().coerceIn(-100, 100),
+            hue = (hue / 180f * 100f).roundToInt().coerceIn(-100, 100),
+        )
     }
 
     private val listener = object : Player.Listener {
@@ -24068,6 +24072,7 @@ class PlayerActivity : ComponentActivity() {
             if (shed && !thermalShedEffects) {
                 thermalShedEffects = true
                 runCatching { player?.setVideoEffects(emptyList()) }
+                if (useMpv()) runCatching { mpv?.setColorGrade(0, 0, 0, 0, 0) }
                 runCatching {
                     com.hikari.app.data.Logs.log(
                         "Player",

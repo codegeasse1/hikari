@@ -13,8 +13,11 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import com.hikari.app.data.Logs
 import dev.jdtech.mpv.MPVLib
+import okhttp3.OkHttpClient
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * MPV playback engine (libmpv via `dev.jdtech.mpv:libmpv`).
@@ -27,8 +30,10 @@ import java.util.concurrent.Executors
  * mpv has no MediaDrm path, so DRM/Telegram/SmoothStreaming sources never
  * reach this engine — the player gates them to Exo before building (see
  * PlayerActivity's mpv fallback). Everything else (progressive, HLS, DASH,
- * torrents-via-URL, local files) plays here with Bearer/UA/Referer/Origin/
- * Cookie/Authorization/x-* headers applied per file.
+ * torrents-via-URL, local files) plays here, with remote HTTP(S) streams
+ * relayed through [MpvHttpProxy] so ExoPlayer's DoH, Cloudflare cookies,
+ * CloneHosts, HLS ad-stripping, and disguised-segment unwrapping apply
+ * identically to mpv.
  */
 class MpvEngine(private val appCtx: Context) {
 
@@ -53,6 +58,7 @@ class MpvEngine(private val appCtx: Context) {
     data class MpvState(
         val posMs: Long = 0L,
         val durMs: Long = 0L,
+        val bufferedAheadMs: Long = 0L,
         val playing: Boolean = false,
         val buffering: Boolean = false,
         val seekable: Boolean = true,
@@ -93,6 +99,9 @@ class MpvEngine(private val appCtx: Context) {
         val subFontScale: Float = 1f,
         val hlsMaxBps: Long? = null,
         val glslShaders: List<String> = emptyList(),
+        val isM3u8: Boolean = false,
+        val isMpd: Boolean = false,
+        val httpClient: OkHttpClient? = null,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -103,8 +112,14 @@ class MpvEngine(private val appCtx: Context) {
     @Volatile
     var listener: Listener? = null
 
+    @Volatile
     private var created = false
     private var surface: Surface? = null
+    private var attachedSurface: Surface? = null
+    @Volatile
+    private var surfaceWidth: Int = 0
+    @Volatile
+    private var surfaceHeight: Int = 0
     private var audioManager: AudioManager? = null
     private var audioFocusHeld = false
     private var pausedByFocusLoss = false
@@ -112,16 +127,21 @@ class MpvEngine(private val appCtx: Context) {
 
     @Volatile
     private var destroyed = false
+    @Volatile
     private var loaded = false
+    @Volatile
     private var firstFrameFired = false
+    @Volatile
     private var readyFired = false
+    @Volatile
+    private var sawVideoTrack = false
     private var pendingSubs: List<MpvSubFile> = emptyList()
     private var pendingStartMs: Long = 0L
-    private var lastCue: String? = null
+    private var lastCue: String = ""
     private var lastErrorLines: ArrayDeque<String> = ArrayDeque()
-    /** True once a grade filter was ever added: plain removes on a fresh
-     *  instance only produce "item label not found" warnings. */
-    private var gradeFilterArmed = false
+    private var proxySessionId: String? = null
+    private var lastResizeMode: Int = 0
+    private var lastSubDelayMs: Long = 0L
 
     @Volatile
     var state: MpvState = MpvState()
@@ -164,7 +184,10 @@ class MpvEngine(private val appCtx: Context) {
 
         override fun eventProperty(property: String, value: Long) {
             when (property) {
-                "track-list/count", "vid", "aid", "sid" -> post { listener?.onTracksChanged() }
+                "track-list/count", "vid", "aid", "sid" -> {
+                    ensureBestVideoTrackAsync()
+                    post { listener?.onTracksChanged() }
+                }
                 "dwidth", "dheight" -> onVideoReconfig()
                 "decoder-frame-drop-count" -> {
                     state = state.copy(droppedFrames = value)
@@ -173,9 +196,15 @@ class MpvEngine(private val appCtx: Context) {
         }
 
         override fun eventProperty(property: String, value: Double) {
-            if (property == "duration") {
-                val ms = if (value.isNaN() || value < 0) 0L else (value * 1000).toLong()
-                state = state.copy(durMs = ms)
+            when (property) {
+                "duration" -> {
+                    val ms = if (value.isNaN() || value < 0) 0L else (value * 1000).toLong()
+                    state = state.copy(durMs = ms)
+                }
+                "demuxer-cache-duration" -> {
+                    val ms = if (value.isNaN() || value < 0) 0L else (value * 1000).toLong()
+                    state = state.copy(bufferedAheadMs = ms)
+                }
             }
         }
 
@@ -201,7 +230,7 @@ class MpvEngine(private val appCtx: Context) {
             when (property) {
                 "sub-text" -> {
                     val t = value.trim()
-                    if (t.isNotEmpty() && t != lastCue) {
+                    if (t != lastCue) {
                         lastCue = t
                         post { listener?.onCue(t) }
                     }
@@ -211,18 +240,48 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
-    private val logObserver = MPVLib.LogObserver { _, level, text ->
+    private val logObserver = MPVLib.LogObserver { prefix, level, text ->
         if (level <= MPVLib.MPV_LOG_LEVEL_WARN) {
             val t = text.trim().take(220)
             if (t.isNotEmpty() && !isNoiseLine(t)) {
-                lastErrorLines.addLast(t)
-                while (lastErrorLines.size > 4) lastErrorLines.removeFirst()
+                synchronized(lastErrorLines) {
+                    lastErrorLines.addLast(t)
+                    while (lastErrorLines.size > 4) lastErrorLines.removeFirst()
+                }
+            }
+        } else if (prefix == "demux" || prefix == "stream" || prefix == "hls" || prefix == "http") {
+            // Demux/stream chatter (playlist parse, variant opens, HTTP
+            // failures) for failure diagnosis: the parse-phase head plus a
+            // rolling tail, drained into the shared log on failure paths.
+            val t = "$prefix: ${text.trim().take(200)}"
+            if (t.isNotBlank()) {
+                synchronized(demuxLock) {
+                    if (demuxHead.size < 60) demuxHead.addLast(t)
+                    demuxTail.addLast(t)
+                    while (demuxTail.size > 40) demuxTail.removeFirst()
+                }
             }
         }
     }
 
-    /** Filter chatter that must never become a failure reason (the
-     *  "MPV reported: vf-remove ..." dialog over a healthy link). */
+    private val demuxLock = Any()
+    private val demuxHead = ArrayDeque<String>()
+    private val demuxTail = ArrayDeque<String>()
+
+    /** Demux/stream chatter since load (parse-phase head + recent tail) for
+     *  failure diagnosis; consumed (cleared) on read. */
+    fun drainDemuxLog(): List<String> {
+        synchronized(demuxLock) {
+            val out = ArrayList<String>(demuxHead.size + demuxTail.size)
+            out.addAll(demuxHead)
+            out.addAll(demuxTail)
+            demuxHead.clear()
+            demuxTail.clear()
+            return out
+        }
+    }
+
+    /** Filter chatter that must never become a failure reason. */
     private fun isNoiseLine(t: String): Boolean {
         if ("vf-remove" in t && "not found" in t) return true
         if ("item label" in t && "not found" in t) return true
@@ -238,6 +297,8 @@ class MpvEngine(private val appCtx: Context) {
     /** Creates the instance and applies engine options. Surface may be attached later. */
     fun create(params: StartParams): Boolean {
         if (created) return true
+        awaitPreviousDestroy()
+        if (destroyed) return false
         runCatching { MPVLib.create(appCtx) }.onFailure {
             Logs.log("MpvEngine", "MPVLib.create failed: " + (it.message ?: "?"))
             return false
@@ -249,27 +310,36 @@ class MpvEngine(private val appCtx: Context) {
         opt("gpu-context", "android")
         opt("opengl-es", "yes")
         opt("ao", "audiotrack")
-        opt("hwdec", when (params.decoderMode) {
-            "hw" -> "mediacodec-copy"
-            "sw" -> "no"
-            else -> "auto"
-        })
+        opt("hwdec", hwdecFor(params.decoderMode))
         opt("ytdl", "no")
-        opt("msg-level", "all=warn")
+        opt("msg-level", "all=warn,demux=v,stream=v")
         opt("sub-auto", "no")
+        opt("sub-visibility", "no")
+        opt("sub-ass-override", "strip")
+        opt("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0")
+        opt("tls-verify", "no")
+        opt("network-timeout", "20")
+        opt("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+        opt("cache", "yes")
         opt("cache-secs", "30")
-        opt("demuxer-max-bytes", "32MiB")
+        opt("demuxer-max-bytes", "48MiB")
+        opt("demuxer-max-back-bytes", "16MiB")
         opt("volume-max", if (params.volumeBoostOn) "200" else "100")
         opt("volume", ((params.volume01.coerceIn(0f, 1f)) * 100f).toInt().coerceIn(0, 200).toString())
         opt("speed", params.speed.toString())
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            opt("android-surface-size", "${surfaceWidth}x${surfaceHeight}")
+        }
         params.hlsMaxBps?.takeIf { it > 0 }?.let { opt("hls-bitrate", it.toString()) }
         if (params.glslShaders.isNotEmpty()) {
             opt("glsl-shaders", params.glslShaders.joinToString(":"))
         }
-        if (params.userAgent.isNotBlank()) opt("user-agent", params.userAgent)
-        params.referer?.takeIf { it.isNotBlank() }?.let { opt("referrer", it) }
-        val fields = httpHeaderFields(params.headers)
-        if (fields.isNotBlank()) opt("http-header-fields", fields)
+        if (params.httpClient == null) {
+            if (params.userAgent.isNotBlank()) opt("user-agent", params.userAgent)
+            params.referer?.takeIf { it.isNotBlank() }?.let { opt("referrer", it) }
+            val fields = httpHeaderFields(params.headers)
+            if (fields.isNotBlank()) opt("http-header-fields", fields)
+        }
         runCatching { MPVLib.init() }.onFailure {
             Logs.log("MpvEngine", "init failed: ${it.message}")
             destroy()
@@ -280,6 +350,7 @@ class MpvEngine(private val appCtx: Context) {
         MPVLib.observeProperty("cache-buffering-state", MPVLib.MPV_FORMAT_INT64)
         MPVLib.observeProperty("seekable", MPVLib.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("duration", MPVLib.MPV_FORMAT_DOUBLE)
+        MPVLib.observeProperty("demuxer-cache-duration", MPVLib.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("dwidth", MPVLib.MPV_FORMAT_INT64)
         MPVLib.observeProperty("dheight", MPVLib.MPV_FORMAT_INT64)
         MPVLib.observeProperty("track-list/count", MPVLib.MPV_FORMAT_INT64)
@@ -295,40 +366,136 @@ class MpvEngine(private val appCtx: Context) {
         return true
     }
 
-    fun attachSurface(s: Surface?) {
+    fun attachSurface(s: Surface?, width: Int = 0, height: Int = 0) {
         surface = s
-        if (!created) return
+        if (width > 0 && height > 0) {
+            surfaceWidth = width
+            surfaceHeight = height
+        }
+        if (!created || destroyed) return
+        val w = if (width > 0) width else surfaceWidth
+        val h = if (height > 0) height else surfaceHeight
         mpvCalls.execute {
             runCatching {
-                if (s != null) MPVLib.attachSurface(s) else MPVLib.detachSurface()
+                if (s != null) {
+                    if (s !== attachedSurface) {
+                        MPVLib.attachSurface(s)
+                        attachedSurface = s
+                    }
+                    if (w > 0 && h > 0) {
+                        MPVLib.setPropertyString("android-surface-size", "${w}x${h}")
+                    }
+                    applyResizeModeOnMpvThread(lastResizeMode, w, h)
+                } else {
+                    if (attachedSurface != null) {
+                        MPVLib.detachSurface()
+                        attachedSurface = null
+                    }
+                }
             }.onFailure { Logs.log("MpvEngine", "surface attach failed: ${it.message}") }
         }
     }
 
+    fun updateSurfaceSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        surfaceWidth = width
+        surfaceHeight = height
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching {
+                MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+                if (lastResizeMode != 0) {
+                    applyResizeModeOnMpvThread(lastResizeMode, width, height)
+                }
+            }.onFailure { Logs.log("MpvEngine", "surface size update failed: ${it.message}") }
+        }
+    }
+
+    /**
+     * Synchronously detaches the native surface before Android destroys the
+     * underlying ANativeWindow (rotation, backgrounding, PiP transitions).
+     */
+    fun detachSurfaceSync(timeoutMs: Long = 1500L) {
+        surface = null
+        if (!created || destroyed) return
+        val latch = CountDownLatch(1)
+        val submitted = runCatching {
+            mpvCalls.execute {
+                try {
+                    if (attachedSurface != null) {
+                        runCatching { MPVLib.detachSurface() }
+                        attachedSurface = null
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            true
+        }.getOrDefault(false)
+        if (submitted) {
+            runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        }
+    }
+
     fun load(url: String, params: StartParams) {
-        if (!created) return
+        if (!created || destroyed) return
+        MpvHttpProxy.unregister(proxySessionId)
+        proxySessionId = null
+
+        val useProxy = params.httpClient != null &&
+            (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) &&
+            !MpvHttpProxy.isOwnProxyUrl(url)
+
+        val playUrl = if (useProxy) {
+            val reg = MpvHttpProxy.register(
+                url = url,
+                client = params.httpClient!!,
+                headers = params.headers,
+                userAgent = params.userAgent,
+                isM3u8 = params.isM3u8,
+                isMpd = params.isMpd,
+            )
+            if (reg != null) {
+                proxySessionId = reg.first
+                reg.second
+            } else url
+        } else url
+
         lastUrl = url
         loaded = false
         firstFrameFired = false
         readyFired = false
-        lastCue = null
-        lastErrorLines.clear()
+        sawVideoTrack = false
+        lastCue = ""
+        synchronized(lastErrorLines) { lastErrorLines.clear() }
+        synchronized(demuxLock) { demuxHead.clear(); demuxTail.clear() }
         pendingSubs = params.subFiles
         pendingStartMs = params.startMs
         state = MpvState()
         mpvCalls.execute {
             runCatching {
-                // Per-file headers win over anything earlier: set them right
-                // before this file opens (one file plays at a time, so a
-                // global set here is exactly per-file in practice).
-                if (params.userAgent.isNotBlank()) MPVLib.setPropertyString("user-agent", params.userAgent)
-                params.referer?.takeIf { it.isNotBlank() }?.let { MPVLib.setPropertyString("referrer", it) }
-                val fields = httpHeaderFields(params.headers)
-                if (fields.isNotBlank()) MPVLib.setPropertyString("http-header-fields", fields)
+                if (proxySessionId != null) {
+                    runCatching { MPVLib.command(arrayOf("del", "http-header-fields")) }
+                    runCatching { MPVLib.command(arrayOf("del", "referrer")) }
+                } else {
+                    if (params.userAgent.isNotBlank()) MPVLib.setPropertyString("user-agent", params.userAgent)
+                    val ref = params.referer?.takeIf { it.isNotBlank() }
+                    if (ref != null) MPVLib.setPropertyString("referrer", ref)
+                    else runCatching { MPVLib.command(arrayOf("del", "referrer")) }
+                    val fields = httpHeaderFields(params.headers)
+                    if (fields.isNotBlank()) MPVLib.setPropertyString("http-header-fields", fields)
+                    else runCatching { MPVLib.command(arrayOf("del", "http-header-fields")) }
+                }
                 MPVLib.setPropertyString("sid", "no")
+                MPVLib.setPropertyString("sub-visibility", "no")
                 MPVLib.setPropertyDouble("speed", params.speed.toDouble())
-                if (params.title.isNotBlank()) runCatching { MPVLib.setPropertyString("force-media-title", params.title) }
-                MPVLib.command(arrayOf("loadfile", url, "replace"))
+                if (lastSubDelayMs != 0L) {
+                    MPVLib.setPropertyDouble("sub-delay", lastSubDelayMs / 1000.0)
+                }
+                if (params.title.isNotBlank()) {
+                    runCatching { MPVLib.setPropertyString("force-media-title", params.title) }
+                }
+                MPVLib.command(arrayOf("loadfile", playUrl, "replace"))
             }.onFailure { e ->
                 Logs.log("MpvEngine", "load failed: ${e.message}")
                 post { listener?.onError(e.message ?: "mpv load failed") }
@@ -343,13 +510,31 @@ class MpvEngine(private val appCtx: Context) {
         abandonAudioFocus()
         releaseWifiLock()
         listener = null
+        val wasCreated = created
         created = false
         surface = null
-        runCatching { MPVLib.removeObserver(observer) }
-        runCatching { MPVLib.removeLogObserver(logObserver) }
-        mpvCalls.execute {
-            runCatching { MPVLib.detachSurface() }
-            runCatching { MPVLib.destroy() }
+        MpvHttpProxy.unregister(proxySessionId)
+        proxySessionId = null
+        if (wasCreated) {
+            runCatching { MPVLib.removeObserver(observer) }
+            runCatching { MPVLib.removeLogObserver(logObserver) }
+            val latch = CountDownLatch(1)
+            synchronized(nativeLifecycleLock) { pendingDestroyLatch = latch }
+            val submitted = runCatching {
+                mpvCalls.execute {
+                    try {
+                        if (attachedSurface != null) {
+                            runCatching { MPVLib.detachSurface() }
+                            attachedSurface = null
+                        }
+                        runCatching { MPVLib.destroy() }
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (!submitted) latch.countDown()
         }
         mpvCalls.shutdown()
     }
@@ -357,35 +542,35 @@ class MpvEngine(private val appCtx: Context) {
     // ---- transport ----------------------------------------------------------
 
     fun play() {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute { runCatching { MPVLib.setPropertyBoolean("pause", false) } }
     }
 
     fun pause() {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute { runCatching { MPVLib.setPropertyBoolean("pause", true) } }
     }
 
     fun seekTo(ms: Long) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching { MPVLib.command(arrayOf("seek", (ms / 1000.0).toString(), "absolute+exact")) }
         }
     }
 
     fun setSpeed(speed: Float) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute { runCatching { MPVLib.setPropertyDouble("speed", speed.toDouble()) } }
     }
 
     fun setVolume01(v: Float) {
-        if (!created) return
+        if (!created || destroyed) return
         val pct = (v.coerceIn(0f, 1f) * 100f).toInt()
         mpvCalls.execute { runCatching { MPVLib.setPropertyInt("volume", pct) } }
     }
 
     fun setVolumeBoost(on: Boolean) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
                 MPVLib.setPropertyString("volume-max", if (on) "200" else "100")
@@ -396,7 +581,7 @@ class MpvEngine(private val appCtx: Context) {
     // ---- tracks ---------------------------------------------------------------
 
     fun selectVideo(mpvId: Int?) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
                 if (mpvId == null) MPVLib.command(arrayOf("set", "vid", "auto"))
@@ -406,7 +591,7 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     fun selectAudio(mpvId: Int?) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
                 if (mpvId == null) MPVLib.command(arrayOf("set", "aid", "auto"))
@@ -415,91 +600,120 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
-    fun selectSub(mpvId: Int?) {
-        if (!created) return
+    fun selectSub(mpvId: Int?, bitmap: Boolean = false) {
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
-                if (mpvId == null) MPVLib.setPropertyString("sid", "no")
-                else MPVLib.setPropertyInt("sid", mpvId)
-            }
-        }
-    }
-
-    /**
-     * If mpv auto-selected a poster/thumbnail (mjpeg, -1x-1) instead of the
-     * feature (the Nebula HLS class: Exo plays avc1 1080p while mpv sits on
-     * mjpeg), switch to the largest real video track. Returns true when it switched.
-     */
-    fun ensureBestVideoTrack(): Boolean {
-        if (!created) return false
-        return runCatching {
-            val ts = tracks()
-            if (!badVideoSelection(ts)) return false
-            val best = bestVideoId(ts) ?: return false
-            val cur = ts.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.selected }?.mpvId
-            if (cur != null && cur == best) return false
-            runCatching { MPVLib.setPropertyInt("vid", best) }
-            Logs.log("MpvEngine", "vid auto-fix: ${cur ?: "-"} -> $best")
-            true
-        }.getOrDefault(false)
-    }
-
-    fun setSubPos01(fraction: Float) {
-        if (!created) return
-        mpvCalls.execute {
-            runCatching { MPVLib.setPropertyDouble("sub-pos", (fraction.coerceIn(0f, 1f) * 100.0)) }
-        }
-    }
-
-    fun setSubFontScale(scale: Float) {
-        if (!created) return
-        mpvCalls.execute {
-            runCatching { MPVLib.setPropertyDouble("sub-font-size", 55.0 * scale.coerceIn(0.4f, 3f).toDouble()) }
-        }
-    }
-
-    fun setHwdec(mode: String) {
-        if (!created) return
-        mpvCalls.execute {
-            runCatching {
-                MPVLib.setPropertyString("hwdec", when (mode) {
-                    "hw" -> "mediacodec-copy"
-                    "sw" -> "no"
-                    else -> "auto"
-                })
-            }
-        }
-    }
-
-    /** 0 = fit, 1 = fill, 2 = zoom(crop). */
-    fun setResizeMode(mode: Int, surfaceW: Int = 0, surfaceH: Int = 0) {
-        if (!created) return
-        mpvCalls.execute {
-            runCatching {
-                when (mode) {
-                    1 -> {
-                        MPVLib.setPropertyDouble("panscan", 0.0)
-                        if (surfaceW > 0 && surfaceH > 0) {
-                            MPVLib.setPropertyString("video-aspect-override", "$surfaceW:$surfaceH")
-                        } else {
-                            MPVLib.command(arrayOf("del", "video-aspect-override"))
-                        }
-                    }
-                    2 -> {
-                        MPVLib.command(arrayOf("del", "video-aspect-override"))
-                        MPVLib.setPropertyDouble("panscan", 1.0)
-                    }
-                    else -> {
-                        MPVLib.command(arrayOf("del", "video-aspect-override"))
-                        MPVLib.setPropertyDouble("panscan", 0.0)
+                if (mpvId == null) {
+                    MPVLib.setPropertyString("sid", "no")
+                    MPVLib.setPropertyString("sub-visibility", "no")
+                    lastCue = ""
+                    post { listener?.onCue("") }
+                } else {
+                    MPVLib.setPropertyInt("sid", mpvId)
+                    MPVLib.setPropertyString("sub-visibility", if (bitmap) "yes" else "no")
+                    if (bitmap) {
+                        lastCue = ""
+                        post { listener?.onCue("") }
                     }
                 }
             }
         }
     }
 
+    fun setSubDelayMs(offsetMs: Long) {
+        lastSubDelayMs = offsetMs
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching { MPVLib.setPropertyDouble("sub-delay", offsetMs / 1000.0) }
+        }
+    }
+
+    private fun ensureBestVideoTrackAsync() {
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            if (ensureBestVideoTrackOnMpvThread()) {
+                post { listener?.onTracksChanged() }
+            }
+        }
+    }
+
+    /**
+     * If mpv auto-selected a poster/thumbnail (mjpeg, -1x-1) instead of the
+     * feature, switch to the largest real video track. Must run on [mpvCalls].
+     */
+    private fun ensureBestVideoTrackOnMpvThread(): Boolean {
+        if (!created || destroyed) return false
+        return runCatching {
+            val ts = tracks()
+            if (!badVideoSelection(ts)) return false
+            val best = bestVideoId(ts) ?: return false
+            val cur = ts.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.selected }?.mpvId
+            if (cur != null && cur == best) return false
+            MPVLib.setPropertyInt("vid", best)
+            Logs.log("MpvEngine", "vid auto-fix: ${cur ?: "-"} -> $best")
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setSubPos01(fraction: Float) {
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching { MPVLib.setPropertyDouble("sub-pos", (fraction.coerceIn(0f, 1f) * 100.0)) }
+        }
+    }
+
+    fun setSubFontScale(scale: Float) {
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching { MPVLib.setPropertyDouble("sub-font-size", 55.0 * scale.coerceIn(0.4f, 3f).toDouble()) }
+        }
+    }
+
+    fun setHwdec(mode: String) {
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching { MPVLib.setPropertyString("hwdec", hwdecFor(mode)) }
+        }
+    }
+
+    /** 0 = fit, 1 = fill (stretch), 2 = zoom (crop). */
+    fun setResizeMode(mode: Int, surfaceW: Int = 0, surfaceH: Int = 0) {
+        lastResizeMode = mode
+        if (!created || destroyed) return
+        val w = if (surfaceW > 0) surfaceW else surfaceWidth
+        val h = if (surfaceH > 0) surfaceH else surfaceHeight
+        mpvCalls.execute {
+            runCatching { applyResizeModeOnMpvThread(mode, w, h) }
+        }
+    }
+
+    private fun applyResizeModeOnMpvThread(mode: Int, surfaceW: Int, surfaceH: Int) {
+        when (mode) {
+            1 -> {
+                MPVLib.setPropertyString("keepaspect", "no")
+                MPVLib.setPropertyDouble("panscan", 0.0)
+                if (surfaceW > 0 && surfaceH > 0) {
+                    MPVLib.setPropertyString("video-aspect-override", "$surfaceW:$surfaceH")
+                } else {
+                    runCatching { MPVLib.command(arrayOf("del", "video-aspect-override")) }
+                }
+            }
+            2 -> {
+                MPVLib.setPropertyString("keepaspect", "yes")
+                runCatching { MPVLib.command(arrayOf("del", "video-aspect-override")) }
+                MPVLib.setPropertyDouble("panscan", 1.0)
+            }
+            else -> {
+                MPVLib.setPropertyString("keepaspect", "yes")
+                runCatching { MPVLib.command(arrayOf("del", "video-aspect-override")) }
+                MPVLib.setPropertyDouble("panscan", 0.0)
+            }
+        }
+    }
+
     fun setHlsMaxBitrate(bps: Long?) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
                 if (bps == null || bps <= 0) MPVLib.setPropertyString("hls-bitrate", "no")
@@ -509,7 +723,7 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     fun setGlslShaders(files: List<String>) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
                 if (files.isEmpty()) MPVLib.command(arrayOf("del", "glsl-shaders"))
@@ -520,57 +734,67 @@ class MpvEngine(private val appCtx: Context) {
 
     /** Removes one side-loaded subtitle track (see [addSubFile]). */
     fun removeSubFile(mpvId: Int) {
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching { MPVLib.command(arrayOf("sub-remove", mpvId.toString())) }
                 .onFailure { Logs.log("MpvEngine", "sub-remove failed: ${it.message}") }
-            // Same delayed refresh as the add path (see [addSubFile]).
             main.postDelayed({
                 if (!destroyed) post { listener?.onTracksChanged() }
             }, 800L)
         }
     }
 
-    /** Colour-grade filter for the enhance presets (see PlayerActivity's
-     *  grade mapping): a single `eq` video filter plus an optional `hue`
-     *  filter, both under stable names so re-applying replaces instead of
-     *  stacking. Null/blank clears the grade back to the untouched picture. */
-    fun setEqFilter(eqArgs: String?, hueDeg: Float?) {
-        if (!created) return
-        // Fresh instance with no grade ever applied: plain remove commands
-        // only produce "item label not found" warnings that later pollute
-        // the failure dialog — skip them entirely.
-        if (eqArgs.isNullOrBlank() && (hueDeg == null || hueDeg == 0f) && !gradeFilterArmed) return
+    /**
+     * Hardware-shader colour grading on `vo=gpu` (brightness/contrast/
+     * saturation/gamma/hue in -100..100). Runs directly in the GPU output
+     * pass without breaking zero-copy `mediacodec` or forcing CPU `vf=eq`.
+     */
+    fun setColorGrade(
+        brightness: Int = 0,
+        contrast: Int = 0,
+        saturation: Int = 0,
+        gamma: Int = 0,
+        hue: Int = 0,
+    ) {
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
-                if (eqArgs.isNullOrBlank()) {
-                    if (gradeFilterArmed) runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_grade")) }
-                } else {
-                    // add@name fails when the label exists; remove-then-add
-                    // makes every apply idempotent.
-                    runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_grade")) }
-                    MPVLib.command(arrayOf("vf", "add", "@hikari_grade", "eq=$eqArgs"))
-                    gradeFilterArmed = true
-                }
-                if (hueDeg == null || hueDeg == 0f) {
-                    if (gradeFilterArmed) runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_hue")) }
-                } else {
-                    runCatching { MPVLib.command(arrayOf("vf", "remove", "@hikari_hue")) }
-                    MPVLib.command(arrayOf("vf", "add", "@hikari_hue", "hue=h=$hueDeg"))
-                    gradeFilterArmed = true
-                }
-                // Scrub stale filter-label noise so END_FILE reports the real cause.
-                while (lastErrorLines.isNotEmpty() && isNoiseLine(lastErrorLines.last())) lastErrorLines.removeLast()
-            }.onFailure { Logs.log("MpvEngine", "grade filter failed: ${it.message}") }
+                MPVLib.setPropertyInt("brightness", brightness.coerceIn(-100, 100))
+                MPVLib.setPropertyInt("contrast", contrast.coerceIn(-100, 100))
+                MPVLib.setPropertyInt("saturation", saturation.coerceIn(-100, 100))
+                MPVLib.setPropertyInt("gamma", gamma.coerceIn(-100, 100))
+                MPVLib.setPropertyInt("hue", hue.coerceIn(-100, 100))
+            }.onFailure { Logs.log("MpvEngine", "color grade failed: ${it.message}") }
         }
     }
 
-    /** Side-loads one more subtitle file into the RUNNING file (provider
-     *  tracks that finished validating after the load, Sync results, user
-     *  picks): `select` shows it at once, otherwise it just joins the list
-     *  and the track list below is refreshed so the sheets see it. */
+    /** Legacy helper kept for compatibility — parses `eq` args onto GPU properties. */
+    fun setEqFilter(eqArgs: String?, hueDeg: Float?) {
+        if (eqArgs.isNullOrBlank() && (hueDeg == null || hueDeg == 0f)) {
+            setColorGrade(0, 0, 0, 0, 0)
+            return
+        }
+        var bri = 0
+        var con = 0
+        var sat = 0
+        var gam = 0
+        eqArgs?.split(':')?.forEach { pair ->
+            val k = pair.substringBefore('=').trim()
+            val v = pair.substringAfter('=', "").toFloatOrNull() ?: return@forEach
+            when (k) {
+                "brightness" -> bri = (v * 100f).toInt()
+                "contrast" -> con = ((v - 1f) * 100f).toInt()
+                "saturation" -> sat = ((v - 1f) * 100f).toInt()
+                "gamma" -> gam = ((v - 1f) * 100f).toInt()
+            }
+        }
+        val hue = ((hueDeg ?: 0f) / 180f * 100f).toInt()
+        setColorGrade(bri, con, sat, gam, hue)
+    }
+
+    /** Side-loads one more subtitle file into the RUNNING file. */
     fun addSubFile(path: String, title: String?, lang: String?, select: Boolean) {
-        if (!created) return
+        if (!created || destroyed) return
         if (path.isBlank()) return
         mpvCalls.execute {
             runCatching {
@@ -581,8 +805,6 @@ class MpvEngine(private val appCtx: Context) {
                 }
                 MPVLib.command(cmd)
             }.onFailure { Logs.log("MpvEngine", "sub-add failed: ${it.message}") }
-            // mpv publishes the new track a moment later; refresh then so
-            // the sheets and sticky picks see it.
             main.postDelayed({
                 if (!destroyed) post { listener?.onTracksChanged() }
             }, 800L)
@@ -591,7 +813,7 @@ class MpvEngine(private val appCtx: Context) {
 
     /** Snapshot of the current mpv track list (empty until the file loads). */
     fun tracks(): List<MpvTrack> {
-        if (!created) return emptyList()
+        if (!created || destroyed) return emptyList()
         return runCatching {
             val n = MPVLib.getPropertyInt("track-list/count") ?: return emptyList()
             val vid = MPVLib.getPropertyInt("vid")
@@ -684,15 +906,30 @@ class MpvEngine(private val appCtx: Context) {
         if (rc != 0) Logs.log("MpvEngine", "option $name=$value rejected ($rc)")
     }
 
+    private fun hwdecFor(mode: String): String = when (mode) {
+        "hw" -> "mediacodec,mediacodec-copy"
+        "sw" -> "no"
+        else -> "auto"
+    }
+
     /**
      * 0.4.1 delivers no end-file reason with MPV_EVENT_END_FILE, so a clean
-     * EOF and a fatal error look the same here. If playback never reached
-     * READY it is a load failure (fail over); otherwise it is a real end.
-     * A source that produces no event at all is caught by the player's
-     * buffering watchdog, which is armed for every source. */
+     * EOF and a fatal error look the same here. If a video source never drew
+     * a real non-image video frame (e.g. stuck on `mjpeg` 0:01) or the relay
+     * saw an HTTP >= 400 status, report failure so failover/fallback runs.
+     */
     private fun onEndFile() {
-        if (!readyFired && !firstFrameFired) {
-            val msg = lastErrorLines.filterNot { isNoiseLine(it) }.joinToString(" | ").take(300).ifBlank { "mpv could not open this source" }
+        val httpErr = MpvHttpProxy.lastHttpError(proxySessionId)
+        val audioOnlyFinished = !sawVideoTrack && readyFired && state.posMs > 2_000L && httpErr < 400
+        if ((!firstFrameFired && !audioOnlyFinished) || (!readyFired && httpErr >= 400)) {
+            val lines = synchronized(lastErrorLines) { lastErrorLines.filterNot { isNoiseLine(it) } }
+            val baseMsg = lines.joinToString(" | ").take(260)
+            val msg = when {
+                httpErr >= 400 && baseMsg.isNotBlank() -> "HTTP $httpErr ($baseMsg)"
+                httpErr >= 400 -> "HTTP $httpErr"
+                baseMsg.isNotBlank() -> baseMsg
+                else -> "mpv could not open this source"
+            }
             post { listener?.onError(msg) }
         } else {
             post { listener?.onEnded() }
@@ -701,11 +938,10 @@ class MpvEngine(private val appCtx: Context) {
 
     private fun onFileLoaded() {
         loaded = true
-        if (!created) return
+        if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
-                // External subtitles ride on this file (added, not selected —
-                // the selection bridge below applies the sticky/default pick).
+                ensureBestVideoTrackOnMpvThread()
                 for (s in pendingSubs) {
                     runCatching {
                         val cmd = arrayOf(
@@ -722,56 +958,82 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     private fun onPlaybackRestart() {
-        if (!created) return
-        state = state.copy(
-            playing = !(MPVLib.getPropertyBoolean("pause") ?: true),
-            buffering = false,
-            seekable = MPVLib.getPropertyBoolean("seekable") ?: true,
-        )
-        // Deferred start position (live/unseekable sources ignore it).
-        val start = pendingStartMs
-        if (start > 2000L) {
-            pendingStartMs = 0L
-            if (state.seekable) seekTo(start)
-        }
-        post {
-            listener?.onPlayingChanged(state.playing)
-            listener?.onBuffering(false)
-            if (!readyFired) {
-                readyFired = true
-                listener?.onReady()
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            runCatching {
+                ensureBestVideoTrackOnMpvThread()
+                val playing = !(MPVLib.getPropertyBoolean("pause") ?: true)
+                val seekable = MPVLib.getPropertyBoolean("seekable") ?: true
+                state = state.copy(
+                    playing = playing,
+                    buffering = false,
+                    seekable = seekable,
+                )
+                val start = pendingStartMs
+                if (start > 2000L) {
+                    pendingStartMs = 0L
+                    if (seekable) {
+                        runCatching { MPVLib.command(arrayOf("seek", (start / 1000.0).toString(), "absolute+exact")) }
+                    }
+                }
+                post {
+                    listener?.onPlayingChanged(state.playing)
+                    listener?.onBuffering(false)
+                    if (!readyFired) {
+                        readyFired = true
+                        listener?.onReady()
+                    }
+                }
+                checkFirstFrameOnMpvThread()
             }
         }
-        // First frame ≈ first restart with an advancing clock.
-        if (!firstFrameFired) {
-            firstFrameFired = true
-            poller.post {
-                val pos = if (created) MPVLib.getPropertyDouble("time-pos") else null
-                if (pos != null && !pos.isNaN() && pos > 0.0) {
-                    post { listener?.onFirstFrame() }
-                } else {
-                    // Clock not advancing yet (slow open): retry briefly.
-                    main.postDelayed({
-                        val p2 = if (!destroyed && created) MPVLib.getPropertyDouble("time-pos") else null
-                        if (p2 != null && !p2.isNaN() && p2 >= 0.0) post { listener?.onFirstFrame() }
-                    }, 1500L)
+    }
+
+    private fun checkFirstFrameOnMpvThread() {
+        if (!created || destroyed || !loaded || firstFrameFired) return
+        val ts = tracks()
+        val vids = ts.filter { it.type == C.TRACK_TYPE_VIDEO }
+        if (vids.isNotEmpty()) {
+            sawVideoTrack = true
+            if (badVideoSelection(ts)) {
+                if (ensureBestVideoTrackOnMpvThread()) {
+                    post { listener?.onTracksChanged() }
+                }
+                return
+            }
+            val sel = vids.firstOrNull { it.selected } ?: return
+            if (isImageCodec(sel.codec)) return
+            val dw = MPVLib.getPropertyInt("dwidth") ?: 0
+            val dh = MPVLib.getPropertyInt("dheight") ?: 0
+            val pos = MPVLib.getPropertyDouble("time-pos") ?: -1.0
+            val vfFps = MPVLib.getPropertyDouble("estimated-vf-fps") ?: 0.0
+            if (dw > 0 && dh > 0 && ((!pos.isNaN() && pos > 0.05) || (!vfFps.isNaN() && vfFps > 0.0))) {
+                firstFrameFired = true
+                state = state.copy(videoW = dw, videoH = dh)
+                post {
+                    listener?.onVideoSize(dw, dh)
+                    listener?.onFirstFrame()
                 }
             }
         }
     }
 
     private fun onVideoReconfig() {
-        if (!created) return
+        if (!created || destroyed) return
         val w = MPVLib.getPropertyInt("dwidth") ?: 0
         val h = MPVLib.getPropertyInt("dheight") ?: 0
         if (w > 0 && h > 0) {
             state = state.copy(videoW = w, videoH = h)
+            Logs.log("MpvEngine", "video size ${w}x$h")
             post { listener?.onVideoSize(w, h) }
+        }
+        if (!firstFrameFired && loaded) {
+            mpvCalls.execute { checkFirstFrameOnMpvThread() }
         }
     }
 
     private fun readBuffering(): Boolean {
-        if (!created) return false
+        if (!created || destroyed) return false
         if (MPVLib.getPropertyBoolean("paused-for-cache") == true) return true
         return (MPVLib.getPropertyInt("cache-buffering-state") ?: 100) < 100
     }
@@ -786,13 +1048,11 @@ class MpvEngine(private val appCtx: Context) {
                 return
             }
             if (created && loaded) {
-                // Blocking getProperty calls must never run on the UI thread:
-                // under load they stall the main looper into an ANR (black
-                // freeze with no Java stack). Read on the mpv thread, publish on main.
                 mpvCalls.execute {
                     val snap = runCatching {
                         val pos = MPVLib.getPropertyDouble("time-pos")
                         val dur = MPVLib.getPropertyDouble("duration")
+                        val cacheDur = MPVLib.getPropertyDouble("demuxer-cache-duration")
                         val paused = MPVLib.getPropertyBoolean("pause")
                         var s = state
                         if (pos != null && !pos.isNaN() && pos >= 0) {
@@ -801,11 +1061,17 @@ class MpvEngine(private val appCtx: Context) {
                         if (dur != null && !dur.isNaN() && dur >= 0) {
                             s = s.copy(durMs = (dur * 1000).toLong())
                         }
+                        if (cacheDur != null && !cacheDur.isNaN() && cacheDur >= 0) {
+                            s = s.copy(bufferedAheadMs = (cacheDur * 1000).toLong())
+                        }
                         if (paused != null) s = s.copy(playing = !paused)
                         s
                     }.getOrNull()
                     if (snap != null) {
                         state = snap
+                    }
+                    if (!firstFrameFired) {
+                        checkFirstFrameOnMpvThread()
                     }
                 }
             }
@@ -886,11 +1152,18 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     companion object {
-        /** mpv http-header-fields value from the player's header map: the same
-         *  UA/Referer/Origin/Cookie/Authorization/x-* set Exo sends (already
-         *  filtered by [CapturedHeaders] upstream). Commas are vanishingly
-         *  rare in these values; mpv splits list items on commas, so a value
-         *  carrying one is dropped rather than sent mangled. */
+        private val nativeLifecycleLock = Any()
+        @Volatile
+        private var pendingDestroyLatch: CountDownLatch? = null
+
+        private fun awaitPreviousDestroy() {
+            val latch = synchronized(nativeLifecycleLock) { pendingDestroyLatch } ?: return
+            runCatching { latch.await(3000L, TimeUnit.MILLISECONDS) }
+            synchronized(nativeLifecycleLock) {
+                if (pendingDestroyLatch === latch) pendingDestroyLatch = null
+            }
+        }
+
         fun httpHeaderFields(headers: Map<String, String>): String {
             val out = ArrayList<String>(headers.size)
             for ((k, v) in headers) {
@@ -920,8 +1193,7 @@ class MpvEngine(private val appCtx: Context) {
             m
         }
 
-        /** mpv reports ISO-639-2 ("eng"); the player matches ISO-639-1
-         *  ("en"). Normalize so default/sticky picks keep working. */
+        /** mpv reports ISO-639-2 ("eng"); the player matches ISO-639-1 ("en"). */
         fun normalizeLang(lang: String?): String? {
             if (lang.isNullOrBlank() || lang == "und") return null
             val l = lang.trim().lowercase()
@@ -942,7 +1214,13 @@ class MpvEngine(private val appCtx: Context) {
         fun isImageCodec(codec: String?): Boolean {
             if (codec.isNullOrBlank()) return false
             val c = codec.lowercase()
-            return c == "mjpeg" || c == "mjpg" || c == "png" || c == "bmp" || "mjpeg" in c
+            return c == "mjpeg" || c == "mjpg" || c == "png" || c == "bmp" || c == "webp" || c == "gif" || "mjpeg" in c
+        }
+
+        fun isBitmapSubCodec(codec: String?): Boolean {
+            if (codec.isNullOrBlank()) return false
+            val c = codec.lowercase()
+            return "pgs" in c || "dvd_subtitle" in c || "vobsub" in c || "dvb" in c || "xsub" in c
         }
 
         /** Best playable video id: largest non-image track with real dimensions, else null. */
@@ -950,7 +1228,7 @@ class MpvEngine(private val appCtx: Context) {
             val vids = tracks.filter { it.type == C.TRACK_TYPE_VIDEO }
             if (vids.isEmpty()) return null
             val real = vids.filter { !isImageCodec(it.codec) && it.width > 0 && it.height > 0 }
-            val pool = if (real.isNotEmpty()) real else vids.filter { it.width > 0 && it.height > 0 }
+            val pool = if (real.isNotEmpty()) real else vids.filter { !isImageCodec(it.codec) }
             if (pool.isEmpty()) return null
             return pool.maxWithOrNull(compareBy({ it.width.toLong() * it.height.toLong() }, { it.bitrate }))?.mpvId
         }
@@ -962,11 +1240,12 @@ class MpvEngine(private val appCtx: Context) {
             val sel = vids.firstOrNull { it.selected } ?: return true
             if (isImageCodec(sel.codec)) return true
             if (sel.width <= 0 || sel.height <= 0) return true
-            // A tiny image track selected while a full-size rendition exists.
             val best = bestVideoId(tracks)
             if (best != null && best != sel.mpvId) {
                 val b = tracks.firstOrNull { it.mpvId == best }
-                if (b != null && b.width * b.height > (sel.width * sel.height * 4)) return true
+                if (b != null && b.width > 0 && b.height > 0 &&
+                    b.width.toLong() * b.height.toLong() > sel.width.toLong() * sel.height.toLong() * 4L
+                ) return true
             }
             return false
         }

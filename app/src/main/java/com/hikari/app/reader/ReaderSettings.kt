@@ -105,6 +105,10 @@ data class ReaderSettings(
     val webtoonFade: Boolean = false,
     val autoScroll: Boolean = false,
     val autoScrollSpeedDp: Float = 30f,
+    val volumeKeyNav: Boolean = false,
+    val showReadingHud: Boolean = true,
+    val blueLightPreset: Int = 0,
+    val showClockAndBattery: Boolean = true,
 ) {
 
     /** The reader background as a Compose-visible ARGB int. */
@@ -167,6 +171,10 @@ data class ReaderSettings(
         put("webtoonFade", webtoonFade)
         put("autoScroll", autoScroll)
         put("autoScrollSpeedDp", autoScrollSpeedDp.toDouble())
+        put("volumeKeyNav", volumeKeyNav)
+        put("showReadingHud", showReadingHud)
+        put("blueLightPreset", blueLightPreset)
+        put("showClockAndBattery", showClockAndBattery)
     }
 
     companion object {
@@ -240,6 +248,10 @@ data class ReaderSettings(
                 webtoonFade = o.optBoolean("webtoonFade", d.webtoonFade),
                 autoScroll = o.optBoolean("autoScroll", d.autoScroll),
                 autoScrollSpeedDp = o.optDouble("autoScrollSpeedDp", d.autoScrollSpeedDp.toDouble()).toFloat(),
+                volumeKeyNav = o.optBoolean("volumeKeyNav", d.volumeKeyNav),
+                showReadingHud = o.optBoolean("showReadingHud", d.showReadingHud),
+                blueLightPreset = o.optInt("blueLightPreset", d.blueLightPreset),
+                showClockAndBattery = o.optBoolean("showClockAndBattery", d.showClockAndBattery),
             )
         }
     }

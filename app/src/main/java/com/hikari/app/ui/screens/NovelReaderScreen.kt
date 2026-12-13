@@ -708,7 +708,7 @@ fun NovelReaderScreen(
         // Floating translator: same engines + languages as manga.
         if (!loading && error == null) {
             FloatingActionButton(
-                onClick = { keyText = novelEffective.geminiKey; showTranslate = true },
+                onClick = { keyText = novelEffective.activeKey(); showTranslate = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(20.dp),
@@ -760,15 +760,15 @@ fun NovelReaderScreen(
                         Text("Engine", modifier = Modifier.weight(1f))
                         TextButton(onClick = { showEnginePicker = true }) { Text(novelEffective.engine.title) }
                     }
-                    if (novelEffective.engine == MangaTranslateEngine.GEMINI) {
+                    if (novelEffective.engine.isAi) {
                         OutlinedTextField(
                             value = keyText,
                             onValueChange = { keyText = it },
-                            label = { Text("Gemini API key") },
+                            label = { Text(MangaTranslateSettings.keyHintFor(novelEffective.engine)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        TextButton(onClick = { saveNovel(novelEffective.copy(geminiKey = keyText.trim())) }) {
+                        TextButton(onClick = { saveNovel(novelEffective.withKey(keyText.trim())) }) {
                             Text("Save key")
                         }
                     }
@@ -863,7 +863,9 @@ fun NovelReaderScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    saveNovel(novelEffective.copy(engine = o))
+                                    val next = novelEffective.copy(engine = o)
+                                    keyText = next.activeKey()
+                                    saveNovel(next)
                                     showEnginePicker = false
                                 }
                                 .padding(vertical = 10.dp, horizontal = 4.dp),

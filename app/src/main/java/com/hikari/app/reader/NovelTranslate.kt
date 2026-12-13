@@ -39,7 +39,7 @@ object NovelTranslateRuntime {
     ): List<String>? {
         if (!st.enabled || paras.isEmpty()) return null
         val d = dir ?: return null
-        val hk = sha1("$pageKey|${st.orig.name}|${st.target.name}|${st.engine.name}|${st.geminiKey}|v3")
+        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v4")
         val cacheFile = File(d, "$hk.json")
         readCache(cacheFile, paras.size)?.let { return it }
         val def = inflight.getOrPut(hk) { scope.async { runTranslate(paras, st) } }

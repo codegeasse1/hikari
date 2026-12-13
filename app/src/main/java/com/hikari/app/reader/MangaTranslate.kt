@@ -14,10 +14,14 @@ import android.graphics.RectF
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.AttributeSet
+import android.util.Base64
 import android.view.View
 import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -31,6 +35,7 @@ import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.hikari.app.data.Logs
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -44,6 +49,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -54,14 +62,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-enum class MangaTranslateEngine(val title: String, val subtitle: String) {
-    MLKIT("ML Kit", "Offline, basic quality"),
-    GOOGLE("Google Translate", "Online, good quality"),
-    GEMINI("Gemini", "Best quality, needs an API key"),
+enum class MangaTranslateEngine(
+    val title: String,
+    val subtitle: String,
+    val isAi: Boolean = false,
+    val supportsVision: Boolean = false,
+) {
+    MLKIT("Offline Neural Models", "100% offline • Download languages once"),
+    GOOGLE("Google Translate", "Online, fast & free"),
+    GEMINI("Google Gemini", "Vision + AI translation (API key)", isAi = true, supportsVision = true),
+    OPENAI("ChatGPT (OpenAI)", "GPT-4o / GPT-4.1 • Vision & text (API key)", isAi = true, supportsVision = true),
+    CLAUDE("Claude (Anthropic)", "Natural dialogue & Vision (API key)", isAi = true, supportsVision = true),
+    GROK("Grok (xAI)", "Grok Vision & text (API key)", isAi = true, supportsVision = true),
+    CUSTOM("Custom AI API", "DeepSeek, OpenRouter, Groq, Ollama (OpenAI-compatible)", isAi = true, supportsVision = true),
 }
 
 /** Source-text language of the page. */
@@ -72,6 +90,16 @@ enum class MangaOrigLang(val code: String, val label: String) {
     KO("ko", "Korean"),
     HI("hi", "Hindi"),
     EN("en", "English"),
+    ES("es", "Spanish"),
+    FR("fr", "French"),
+    DE("de", "German"),
+    PT("pt", "Portuguese"),
+    IT("it", "Italian"),
+    RU("ru", "Russian"),
+    AR("ar", "Arabic"),
+    TH("th", "Thai"),
+    VI("vi", "Vietnamese"),
+    ID("id", "Indonesian"),
 }
 
 /** Language the page text is translated into. */
@@ -80,19 +108,43 @@ enum class MangaTargetLang(val code: String, val label: String) {
     JA("ja", "Japanese"),
     KO("ko", "Korean"),
     ZH("zh", "Chinese"),
-    BN("bn", "Bengali"),
     HI("hi", "Hindi"),
+    BN("bn", "Bengali"),
+    UR("ur", "Urdu"),
+    TA("ta", "Tamil"),
+    TE("te", "Telugu"),
+    MR("mr", "Marathi"),
+    GU("gu", "Gujarati"),
+    KN("kn", "Kannada"),
+    ML("ml", "Malayalam"),
+    PA("pa", "Punjabi"),
     ID("id", "Indonesian"),
+    MS("ms", "Malay"),
+    TL("tl", "Tagalog"),
+    VI("vi", "Vietnamese"),
+    TH("th", "Thai"),
     ES("es", "Spanish"),
     PT("pt", "Portuguese"),
-    RU("ru", "Russian"),
-    AR("ar", "Arabic"),
     FR("fr", "French"),
     DE("de", "German"),
-    TR("tr", "Turkish"),
-    UR("ur", "Urdu"),
     IT("it", "Italian"),
+    RU("ru", "Russian"),
+    UK("uk", "Ukrainian"),
+    PL("pl", "Polish"),
+    NL("nl", "Dutch"),
+    AR("ar", "Arabic"),
+    FA("fa", "Persian"),
+    TR("tr", "Turkish"),
 }
+
+/** One downloadable on-device ML Kit neural translation model. */
+data class OfflineLangModel(
+    val code: String,
+    val label: String,
+    val mlKitTag: String,
+    val downloaded: Boolean,
+    val downloading: Boolean = false,
+)
 
 /** The whole translate surface as one JSON blob (global or per-series). */
 data class MangaTranslateSettings(
@@ -101,16 +153,124 @@ data class MangaTranslateSettings(
     val target: MangaTargetLang = MangaTargetLang.EN,
     val engine: MangaTranslateEngine = MangaTranslateEngine.GOOGLE,
     val geminiKey: String = "",
+    val openAiKey: String = "",
+    val claudeKey: String = "",
+    val grokKey: String = "",
+    val customKey: String = "",
+    val customBaseUrl: String = "",
+    val geminiModel: String = "gemini-2.5-flash",
+    val openAiModel: String = "gpt-4o-mini",
+    val claudeModel: String = "claude-sonnet-4-20250514",
+    val grokModel: String = "grok-3-mini",
+    val customModel: String = "deepseek-chat",
+    val visionOcr: Boolean = true,
+    val overlayScale: Float = 1.0f,
+    val adaptiveBubble: Boolean = true,
+    val tapPeekOriginal: Boolean = true,
 ) {
+    fun activeKey(e: MangaTranslateEngine = engine): String = when (e) {
+        MangaTranslateEngine.GEMINI -> geminiKey
+        MangaTranslateEngine.OPENAI -> openAiKey
+        MangaTranslateEngine.CLAUDE -> claudeKey
+        MangaTranslateEngine.GROK -> grokKey
+        MangaTranslateEngine.CUSTOM -> customKey
+        else -> ""
+    }
+
+    fun withKey(key: String, e: MangaTranslateEngine = engine): MangaTranslateSettings = when (e) {
+        MangaTranslateEngine.GEMINI -> copy(geminiKey = key)
+        MangaTranslateEngine.OPENAI -> copy(openAiKey = key)
+        MangaTranslateEngine.CLAUDE -> copy(claudeKey = key)
+        MangaTranslateEngine.GROK -> copy(grokKey = key)
+        MangaTranslateEngine.CUSTOM -> copy(customKey = key)
+        else -> this
+    }
+
+    fun activeModel(e: MangaTranslateEngine = engine): String = when (e) {
+        MangaTranslateEngine.GEMINI -> geminiModel.ifBlank { "gemini-2.5-flash" }
+        MangaTranslateEngine.OPENAI -> openAiModel.ifBlank { "gpt-4o-mini" }
+        MangaTranslateEngine.CLAUDE -> claudeModel.ifBlank { "claude-sonnet-4-20250514" }
+        MangaTranslateEngine.GROK -> grokModel.ifBlank { "grok-3-mini" }
+        MangaTranslateEngine.CUSTOM -> customModel.ifBlank { "deepseek-chat" }
+        else -> ""
+    }
+
+    fun withModel(model: String, e: MangaTranslateEngine = engine): MangaTranslateSettings = when (e) {
+        MangaTranslateEngine.GEMINI -> copy(geminiModel = model)
+        MangaTranslateEngine.OPENAI -> copy(openAiModel = model)
+        MangaTranslateEngine.CLAUDE -> copy(claudeModel = model)
+        MangaTranslateEngine.GROK -> copy(grokModel = model)
+        MangaTranslateEngine.CUSTOM -> copy(customModel = model)
+        else -> this
+    }
+
+    fun cacheKeyTag(): String =
+        "${orig.name}|${target.name}|${engine.name}|${activeModel()}|${activeKey().hashCode()}|$visionOcr|$adaptiveBubble"
+
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
         .put("orig", orig.name)
         .put("target", target.name)
         .put("engine", engine.name)
         .put("geminiKey", geminiKey)
+        .put("openAiKey", openAiKey)
+        .put("claudeKey", claudeKey)
+        .put("grokKey", grokKey)
+        .put("customKey", customKey)
+        .put("customBaseUrl", customBaseUrl)
+        .put("geminiModel", geminiModel)
+        .put("openAiModel", openAiModel)
+        .put("claudeModel", claudeModel)
+        .put("grokModel", grokModel)
+        .put("customModel", customModel)
+        .put("visionOcr", visionOcr)
+        .put("overlayScale", overlayScale.toDouble())
+        .put("adaptiveBubble", adaptiveBubble)
+        .put("tapPeekOriginal", tapPeekOriginal)
 
     companion object {
         val DEFAULTS = MangaTranslateSettings()
+
+        fun modelPresetsFor(e: MangaTranslateEngine): List<String> = when (e) {
+            MangaTranslateEngine.GEMINI -> listOf(
+                "gemini-2.5-flash",
+                "gemini-2.5-pro",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash-lite",
+            )
+            MangaTranslateEngine.OPENAI -> listOf(
+                "gpt-4o-mini",
+                "gpt-4o",
+                "gpt-4.1-mini",
+                "gpt-4.1",
+            )
+            MangaTranslateEngine.CLAUDE -> listOf(
+                "claude-sonnet-4-20250514",
+                "claude-3-7-sonnet-latest",
+                "claude-3-5-haiku-latest",
+            )
+            MangaTranslateEngine.GROK -> listOf(
+                "grok-3-mini",
+                "grok-3",
+                "grok-2-vision-1212",
+            )
+            MangaTranslateEngine.CUSTOM -> listOf(
+                "deepseek-chat",
+                "deepseek-reasoner",
+                "google/gemini-2.5-flash",
+                "meta-llama/llama-3.3-70b-instruct",
+            )
+            else -> emptyList()
+        }
+
+        fun keyHintFor(e: MangaTranslateEngine): String = when (e) {
+            MangaTranslateEngine.GEMINI -> "Gemini API key (AIza...)"
+            MangaTranslateEngine.OPENAI -> "OpenAI API key (sk-...)"
+            MangaTranslateEngine.CLAUDE -> "Anthropic API key (sk-ant-...)"
+            MangaTranslateEngine.GROK -> "xAI Grok API key (xai-...)"
+            MangaTranslateEngine.CUSTOM -> "Custom API key (Bearer token)"
+            else -> ""
+        }
 
         fun fromJson(raw: String?): MangaTranslateSettings {
             if (raw.isNullOrBlank()) return DEFAULTS
@@ -129,6 +289,20 @@ data class MangaTranslateSettings(
                             ?: MangaTranslateEngine.GOOGLE
                     },
                     geminiKey = o.optString("geminiKey", ""),
+                    openAiKey = o.optString("openAiKey", ""),
+                    claudeKey = o.optString("claudeKey", ""),
+                    grokKey = o.optString("grokKey", ""),
+                    customKey = o.optString("customKey", ""),
+                    customBaseUrl = o.optString("customBaseUrl", ""),
+                    geminiModel = o.optString("geminiModel", DEFAULTS.geminiModel).ifBlank { DEFAULTS.geminiModel },
+                    openAiModel = o.optString("openAiModel", DEFAULTS.openAiModel).ifBlank { DEFAULTS.openAiModel },
+                    claudeModel = o.optString("claudeModel", DEFAULTS.claudeModel).ifBlank { DEFAULTS.claudeModel },
+                    grokModel = o.optString("grokModel", DEFAULTS.grokModel).ifBlank { DEFAULTS.grokModel },
+                    customModel = o.optString("customModel", DEFAULTS.customModel).ifBlank { DEFAULTS.customModel },
+                    visionOcr = o.optBoolean("visionOcr", true),
+                    overlayScale = o.optDouble("overlayScale", 1.0).toFloat().coerceIn(0.75f, 1.45f),
+                    adaptiveBubble = o.optBoolean("adaptiveBubble", true),
+                    tapPeekOriginal = o.optBoolean("tapPeekOriginal", true),
                 )
             } catch (e: Exception) {
                 DEFAULTS
@@ -148,11 +322,15 @@ data class MangaTranslateUi(
     val onEngine: (MangaTranslateEngine) -> Unit,
     val geminiKey: String,
     val onSaveKey: (String) -> Unit,
+    val settings: MangaTranslateSettings = MangaTranslateSettings.DEFAULTS,
+    val onSaveSettings: (MangaTranslateSettings) -> Unit = {},
+    val onRetranslate: () -> Unit = {},
 )
 
 /** One translated text block, in full-image pixels. [bl,bt,br,bb] carries the
- *  measured white room around the text (for centering in any language);
- *  [art] marks art lettering/SFX (drawn stroked, no white cover). */
+ *  measured room around the text (for centering in any language);
+ *  [art] marks art lettering/SFX (drawn stroked, no box cover);
+ *  [dark] marks a dark-filled speech bubble/narration box. */
 data class TLBox(
     val l: Float,
     val t: Float,
@@ -165,6 +343,7 @@ data class TLBox(
     val br: Float = 0f,
     val bb: Float = 0f,
     val art: Boolean = false,
+    val dark: Boolean = false,
 )
 
 private data class RawBox(val l: Float, val t: Float, val r: Float, val b: Float, val text: String)
@@ -200,6 +379,15 @@ object MangaTranslateRuntime {
     private var dir: File? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inflight = ConcurrentHashMap<String, Deferred<TLPage>>()
+    private val _modelRev = MutableStateFlow(0L)
+    fun modelRev(): StateFlow<Long> = _modelRev.asStateFlow()
+    private val downloadingModels = ConcurrentHashMap.newKeySet<String>()
+
+    /** Force-clear cached translated pages (optionally all pages) and trigger refresh. */
+    fun clearCache() {
+        runCatching { dir?.listFiles()?.forEach { it.delete() } }
+        notifyChanged()
+    }
 
     /** Point at the app's files dir once (the cache lives under it). */
     fun configure(ctx: Context) {
@@ -285,9 +473,8 @@ object MangaTranslateRuntime {
             return TLPage(emptyList(), TLStatus.ENGINE_FAILED, "")
         }
         Logs.log("Manga", "tl-page start img=" + imgW + "x" + imgH + " orig=" + st.orig.name + " target=" + st.target.name + " engine=" + st.engine.name + " file=" + file.exists() + "/" + runCatching { file.length() }.getOrDefault(-1L))
-        // v10: multi-tile script probe + runner-up second chance + full-res
-        // re-pass change what a page yields, so older partial caches rescan.
-        val hk = sha1("$pageKey|${st.orig.name}|${st.target.name}|${st.engine.name}|${st.geminiKey}|v10")
+        // v11: multi-script weighted probe, CJK column grouping, dark-bubble detection, AI Vision + multi-provider cache key
+        val hk = sha1("$pageKey|${st.cacheKeyTag()}|v11")
         val cacheFile = File(d, "$hk.json")
         readCache(cacheFile)?.let {
             Logs.log("Manga", "tl-page cache-hit boxes=" + it.size)
@@ -346,14 +533,17 @@ object MangaTranslateRuntime {
         }
         onStatus("Translating " + kept.size + "…")
         val texts = kept.map { cleanOcr(it.text) }
-        Logs.log("Manga", "tl-tr run engine=" + st.engine.name + " orig=" + st.orig.name + " target=" + st.target.code + " boxes=" + texts.size)
-        // ALL-CAPS shouting ("LET GO! LET ME GO!") translates badly as-is:
-        // Google keeps words like GO in Latin. Sentence-case it for the
-        // engine; the equality check below still uses the original.
+        Logs.log("Manga", "tl-tr run engine=" + st.engine.name + " orig=" + st.orig.name + " target=" + st.target.code + " boxes=" + texts.size + " vision=" + st.visionOcr)
         val sendTexts = texts.map { normalizeCaps(it) }
         var translated = try {
-            translateAll(sendTexts, st)
-
+            val useVision = st.visionOcr && st.engine.supportsVision && st.activeKey().isNotBlank()
+            if (useVision) {
+                onStatus("AI Vision translating ${kept.size}…")
+                translateWithVision(file, imgW, imgH, kept, sendTexts, st)
+                    ?: translateAll(sendTexts, st)
+            } else {
+                translateAll(sendTexts, st)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -389,30 +579,28 @@ object MangaTranslateRuntime {
             if (t.isBlank() || t.equals(texts.getOrNull(i), ignoreCase = true)) null
             else if (!hasTargetScript(t, st.target)) null
             else {
-                if (hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target)) {
-                    val stripped = cleanTrans(stripLatinWords(t))
-                    if (stripped.isBlank() || !hasTargetScript(stripped, st.target) ||
-                        hasLeftoverSource(stripped, texts.getOrNull(i).orEmpty(), st.target)
-                    ) null
-                    else {
+                // Only prune echoed source fragments if a translation STILL mostly echoes source Latin words
+                if (hasLeftoverSource(t, texts.getOrNull(i).orEmpty(), st.target) &&
+                    st.engine == MangaTranslateEngine.GOOGLE
+                ) {
+                    val stripped = cleanTrans(stripLeakedWords(t, texts.getOrNull(i).orEmpty()))
+                    if (stripped.isNotBlank() && hasTargetScript(stripped, st.target)) {
                         t = stripped
-                        t
                     }
+                    t
                 } else t
             }?.let { tt ->
                 val rm = rooms.getOrNull(i)
                 val bub = bubbles.getOrNull(i)
-                // Outline wins over room; art lettering ONLY when the glyphs are
-                // truly large SFX on dark art (tall boxes, dark crop border).
-                // Small/medium text with no room is still dialogue (white cover,
-                // centered on the source) — never huge stroked spill.
-                val isArt = (rm?.art == true) && (b.b - b.t) >= imgW * 0.045f
-                if (bub != null) TLBox(b.l, b.t, b.r, b.b, b.text, tt, bub.left, bub.top, bub.right, bub.bottom, false)
+                val isDark = bub?.dark ?: (rm?.art == true && b.text.length > 2)
+                val bubRect = bub?.rect
+                val isArt = !isDark && (rm?.art == true) && (b.b - b.t) >= imgW * 0.045f
+                if (bubRect != null) TLBox(b.l, b.t, b.r, b.b, b.text, tt, bubRect.left, bubRect.top, bubRect.right, bubRect.bottom, false, isDark)
                 else if (rm?.room != null) {
                     val o = rm.room!!
-                    TLBox(b.l, b.t, b.r, b.b, b.text, tt, o.left, o.top, o.right, o.bottom, false)
-                } else if (isArt) TLBox(b.l, b.t, b.r, b.b, b.text, tt, art = true)
-                else TLBox(b.l, b.t, b.r, b.b, b.text, tt)
+                    TLBox(b.l, b.t, b.r, b.b, b.text, tt, o.left, o.top, o.right, o.bottom, false, isDark)
+                } else if (isArt) TLBox(b.l, b.t, b.r, b.b, b.text, tt, art = true, dark = false)
+                else TLBox(b.l, b.t, b.r, b.b, b.text, tt, dark = isDark)
             }
         }
         if (done.isEmpty()) {
@@ -446,16 +634,25 @@ object MangaTranslateRuntime {
         return s.replace(Regex("""\s+"""), " ").trim()
     }
 
-    /** Non-Latin targets must contain the target script, else the box is an untranslated echo. */
+    /** Non-Latin targets should contain at least one native-script char unless purely symbolic/numeric. */
     private fun hasTargetScript(t: String, target: MangaTargetLang): Boolean {
-        val range = when (target) {
-            MangaTargetLang.HI -> '\u0900'..'\u097F'
-            MangaTargetLang.BN -> '\u0980'..'\u09FF'
-            MangaTargetLang.AR -> '\u0600'..'\u06FF'
-            MangaTargetLang.RU -> '\u0400'..'\u04FF'
+        val hasLetters = t.any { it.isLetter() }
+        if (!hasLetters) return true
+        val ranges: List<CharRange> = when (target) {
+            MangaTargetLang.HI, MangaTargetLang.MR -> listOf('\u0900'..'\u097F')
+            MangaTargetLang.BN -> listOf('\u0980'..'\u09FF')
+            MangaTargetLang.TA -> listOf('\u0B80'..'\u0BFF')
+            MangaTargetLang.TE -> listOf('\u0C00'..'\u0C7F')
+            MangaTargetLang.GU -> listOf('\u0A80'..'\u0AFF')
+            MangaTargetLang.KN -> listOf('\u0C80'..'\u0CFF')
+            MangaTargetLang.ML -> listOf('\u0D00'..'\u0D7F')
+            MangaTargetLang.PA -> listOf('\u0A00'..'\u0A7F')
+            MangaTargetLang.AR, MangaTargetLang.UR, MangaTargetLang.FA -> listOf('\u0600'..'\u06FF', '\u0750'..'\u077F')
+            MangaTargetLang.RU, MangaTargetLang.UK -> listOf('\u0400'..'\u04FF')
+            MangaTargetLang.TH -> listOf('\u0E00'..'\u0E7F')
             else -> return true
         }
-        return t.any { it in range }
+        return t.any { ch -> ranges.any { ch in it } }
     }
 
 
@@ -625,8 +822,18 @@ object MangaTranslateRuntime {
         MangaOrigLang.KO -> Script.KO
         MangaOrigLang.ZH -> Script.ZH
         MangaOrigLang.HI -> Script.HI
-        MangaOrigLang.EN -> Script.LATIN
-        MangaOrigLang.AUTO -> null
+        MangaOrigLang.EN,
+        MangaOrigLang.ES,
+        MangaOrigLang.FR,
+        MangaOrigLang.DE,
+        MangaOrigLang.PT,
+        MangaOrigLang.IT,
+        MangaOrigLang.VI,
+        MangaOrigLang.ID -> Script.LATIN
+        MangaOrigLang.AUTO,
+        MangaOrigLang.RU,
+        MangaOrigLang.AR,
+        MangaOrigLang.TH -> null
     }
 
     /**
@@ -801,6 +1008,12 @@ object MangaTranslateRuntime {
      * blanks gets a second chance with it instead of staying empty.
      * Bounded to this probe, so the common path costs nothing extra.
      */
+    /**
+     * Multi-script page probe across up to 3 representative tiles (top/mid/bottom).
+     * Never aborts on small Latin watermarks/credits ("raw.com", SFX): scores all 5
+     * recognizers by their actual script characters so Japanese/Korean/Chinese/Hindi
+     * raws are detected accurately even when English credit lines exist on the page.
+     */
     private suspend fun detectScripts(tiles: List<Pair<Int, Bitmap>>): Pair<Script, Script?> {
         val first = tiles.firstOrNull()
         val mid = tiles.getOrNull(tiles.size / 2)
@@ -810,35 +1023,60 @@ object MangaTranslateRuntime {
             mid?.takeIf { it.first != first?.first },
             last?.takeIf { it.first != first?.first && it.first != mid?.first },
         ).take(3)
-        var latinTotal = 0
-        val latinText = StringBuilder()
-        for ((_, bmp) in probeTiles) {
-            try {
-                val t = latinRec.process(InputImage.fromBitmap(bmp, 0)).awaitTask()
-                    .textBlocks.joinToString("\n") { it.text ?: "" }.take(2000)
-                latinTotal += t.trim().length
-                if (latinText.length < 2000) latinText.append(t, 0, min(2000 - latinText.length, t.length))
-            } catch (e: Exception) {
-            }
-        }
-        if (latinTotal >= 4) {
-            val primary = scriptOf(latinText.toString())
-            Logs.log("Manga", "tl-probe latin=" + latinTotal + " script=" + primary)
-            return primary to null
-        }
-        val ranked = coroutineScope {
+
+        val scores = coroutineScope {
             listOf(
-                async { Script.JA to probeLen(jaRec, probeTiles) },
-                async { Script.KO to probeLen(koRec, probeTiles) },
-                async { Script.ZH to probeLen(zhRec, probeTiles) },
-                async { Script.HI to probeLen(hiRec, probeTiles) },
+                async { Script.JA to probeScriptChars(jaRec, probeTiles, Script.JA) },
+                async { Script.KO to probeScriptChars(koRec, probeTiles, Script.KO) },
+                async { Script.ZH to probeScriptChars(zhRec, probeTiles, Script.ZH) },
+                async { Script.HI to probeScriptChars(hiRec, probeTiles, Script.HI) },
+                async { Script.LATIN to probeScriptChars(latinRec, probeTiles, Script.LATIN) },
             ).awaitAll()
-        }.sortedByDescending { it.second }
-        Logs.log("Manga", "tl-probe multi " + ranked.joinToString(" ") { it.first.name + "=" + it.second })
-        val best = ranked.firstOrNull()
-        if (best == null || best.second < 2) return Script.LATIN to null
-        val second = ranked.getOrNull(1)?.takeIf { it.second >= 2 && it.first != best.first }?.first
+        }
+        // CJK/Hangul/Devanagari glyphs carry 2x weight vs Latin so a 10-char URL watermark
+        // never steals a Japanese/Korean page.
+        val weighted = scores.map { (sc, cnt) ->
+            val w = if (sc == Script.LATIN) cnt else cnt * 2
+            Triple(sc, cnt, w)
+        }.sortedByDescending { it.third }
+
+        Logs.log(
+            "Manga",
+            "tl-probe " + weighted.joinToString(" ") { "${it.first.name}=${it.second}(w${it.third})" },
+        )
+        val best = weighted.firstOrNull { it.second >= 2 } ?: return Script.LATIN to null
+        val second = weighted.drop(1).firstOrNull { it.second >= 2 && it.first != best.first }?.first
         return best.first to second
+    }
+
+    private suspend fun probeScriptChars(rec: TextRecognizer, tiles: List<Pair<Int, Bitmap>>, expect: Script): Int {
+        var total = 0
+        for ((_, bmp) in tiles) {
+            val txt = try {
+                rec.process(InputImage.fromBitmap(bmp, 0)).awaitTask()
+                    .textBlocks.joinToString(" ") { it.text.orEmpty() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ""
+            }
+            if (txt.isBlank()) continue
+            var hits = 0
+            for (ch in txt) {
+                val ok = when (expect) {
+                    Script.JA -> ch in '\u3040'..'\u30ff' || ch in '\u4e00'..'\u9fff'
+                    Script.KO -> ch in '\uac00'..'\ud7af' || ch in '\u1100'..'\u11ff'
+                    Script.ZH -> ch in '\u4e00'..'\u9fff' || ch in '\u3400'..'\u4dbf'
+                    Script.HI -> ch in '\u0900'..'\u097f'
+                    Script.LATIN -> ch in 'a'..'z' || ch in 'A'..'Z'
+                }
+                if (ok) hits++
+            }
+            // Also detect pure kana presence on JA vs ZH tie-breaking
+            if (expect == Script.JA && txt.any { it in '\u3040'..'\u30ff' }) hits += 6
+            total += hits
+        }
+        return total
     }
 
     /** How much text [rec] reads across the probe tiles (0 when the model is still down). */
@@ -1077,20 +1315,27 @@ object MangaTranslateRuntime {
      * Rejects regions touching 3+ crop edges (that's page background, not a
      * bubble) and tiny slivers (a gap between letters, not the bubble).
      */
-    private fun detectBubbles(file: File, imgW: Int, imgH: Int, boxes: List<RawBox>): List<RectF?> {
+    private data class BubbleHit(val rect: RectF?, val dark: Boolean)
+
+    /**
+     * Light or dark bubble outline around each text box, in full-image pixels.
+     * Detects white bubbles (R,G,B > 195) AND dark narration/speech boxes
+     * (R,G,B < 78), returning [BubbleHit.dark] so overlays match panel polarity.
+     */
+    private fun detectBubbles(file: File, imgW: Int, imgH: Int, boxes: List<RawBox>): List<BubbleHit> {
         if (boxes.isEmpty()) return emptyList()
         val dec = try {
             BitmapRegionDecoder.newInstance(file.absolutePath, false)
         } catch (e: Exception) {
             null
-        } ?: return boxes.map { null }
+        } ?: return boxes.map { BubbleHit(null, false) }
         return try {
             val w = if (dec.width > 0) dec.width else imgW
             val h = if (dec.height > 0) dec.height else imgH
-            if (w <= 0 || h <= 0) boxes.map { null }
+            if (w <= 0 || h <= 0) boxes.map { BubbleHit(null, false) }
             else boxes.map { detectOne(dec, w, h, it) }
         } catch (e: Exception) {
-            boxes.map { null }
+            boxes.map { BubbleHit(null, false) }
         } finally {
             try {
                 dec.recycle()
@@ -1099,14 +1344,10 @@ object MangaTranslateRuntime {
         }
     }
 
-    private fun detectOne(dec: BitmapRegionDecoder, w: Int, h: Int, b: RawBox): RectF? {
+    private fun detectOne(dec: BitmapRegionDecoder, w: Int, h: Int, b: RawBox): BubbleHit {
         return try {
             val bw = (b.r - b.l).coerceAtLeast(1f)
             val bh = (b.b - b.t).coerceAtLeast(1f)
-            // Crop wide enough to hold the WHOLE bubble on white pages (the
-            // old 1.1x crop never saw the outline, so no outline was ever
-            // found where it matters). A merged neighbour is rejected below
-            // by the width guard instead.
             val ex = bw * 2.0f
             val ey = bh * 2.0f
             val cl = max(0f, b.l - ex).toInt()
@@ -1115,7 +1356,7 @@ object MangaTranslateRuntime {
             val cb = min(h.toFloat(), b.b + ey).toInt()
             val cw = cr - cl
             val ch = cb - ct
-            if (cw < 16 || ch < 16) return null
+            if (cw < 16 || ch < 16) return BubbleHit(null, false)
             val scale = min(1f, 160f / max(cw, ch))
             val sw = max(10, (cw * scale).toInt())
             val sh = max(10, (ch * scale).toInt())
@@ -1123,43 +1364,69 @@ object MangaTranslateRuntime {
             val bmp = dec.decodeRegion(
                 Rect(cl, ct, cr, cb),
                 BitmapFactory.Options().apply { inSampleSize = sample },
-            ) ?: return null
+            ) ?: return BubbleHit(null, false)
             try {
                 val dw = bmp.width
                 val dh = bmp.height
-                if (dw < 10 || dh < 10) return null
+                if (dw < 10 || dh < 10) return BubbleHit(null, false)
                 val px = IntArray(dw * dh)
                 bmp.getPixels(px, 0, dw, 0, 0, dw, dh)
-                val white = BooleanArray(dw * dh)
-                for (i in px.indices) {
-                    val p = px[i]
-                    white[i] = ((p shr 16) and 0xff) > 195 &&
-                        ((p shr 8) and 0xff) > 195 && (p and 0xff) > 195
-                }
-                // Seeds: white pixels overlapping the OCR text box (crop space).
-                // The text sits inside its bubble, so the fill starts there.
                 val tl = (((b.l - cl).toFloat() / cw * dw).toInt()).coerceIn(0, dw - 1)
                 val tr = (((b.r - cl).toFloat() / cw * dw).toInt()).coerceIn(0, dw - 1)
                 val tt = (((b.t - ct).toFloat() / ch * dh).toInt()).coerceIn(0, dh - 1)
                 val tb = (((b.b - ct).toFloat() / ch * dh).toInt()).coerceIn(0, dh - 1)
+
+                var darkCount = 0
+                var lightCount = 0
+                var innerTotal = 0
+                val padX = max(1, (tr - tl) / 5)
+                val padY = max(1, (tb - tt) / 5)
+                for (y in max(0, tt - padY)..min(dh - 1, tb + padY)) {
+                    for (x in max(0, tl - padX)..min(dw - 1, tr + padX)) {
+                        val p = px[y * dw + x]
+                        val r = (p shr 16) and 0xff
+                        val g = (p shr 8) and 0xff
+                        val bl = p and 0xff
+                        val lum = (r * 3 + g * 6 + bl) / 10
+                        if (lum < 72) darkCount++
+                        else if (lum > 188) lightCount++
+                        innerTotal++
+                    }
+                }
+                val isDarkBubble = innerTotal > 0 && darkCount > lightCount && darkCount * 10 >= innerTotal * 4
+
+                val mask = BooleanArray(dw * dh)
+                if (isDarkBubble) {
+                    for (i in px.indices) {
+                        val p = px[i]
+                        val r = (p shr 16) and 0xff
+                        val g = (p shr 8) and 0xff
+                        val bl = p and 0xff
+                        mask[i] = (r * 3 + g * 6 + bl) / 10 < 82
+                    }
+                } else {
+                    for (i in px.indices) {
+                        val p = px[i]
+                        mask[i] = ((p shr 16) and 0xff) > 195 &&
+                            ((p shr 8) and 0xff) > 195 && (p and 0xff) > 195
+                    }
+                }
                 val seen = BooleanArray(dw * dh)
                 val queue = ArrayDeque<Int>()
                 for (y in tt..tb) {
                     for (x in tl..tr) {
                         val i = y * dw + x
-                        if (white[i] && !seen[i]) {
+                        if (mask[i] && !seen[i]) {
                             seen[i] = true
                             queue.add(i)
                         }
                     }
                 }
                 if (queue.isEmpty()) {
-                    // Text pixels aren't white (dark bubble?): try the box
-                    // center — a white interior still fills from there.
                     val cx = (tl + tr) / 2
                     val cy = (tt + tb) / 2
                     val i = cy * dw + cx
-                    if (!white[i]) return null
+                    if (!mask[i]) return BubbleHit(null, isDarkBubble)
                     seen[i] = true
                     queue.add(i)
                 }
@@ -1168,7 +1435,6 @@ object MangaTranslateRuntime {
                 var maxX = -1
                 var maxY = -1
                 var count = 0
-                var touches = 0
                 var touchL = false
                 var touchR = false
                 var touchT = false
@@ -1186,35 +1452,29 @@ object MangaTranslateRuntime {
                     if (x == dw - 1) touchR = true
                     if (y == 0) touchT = true
                     if (y == dh - 1) touchB = true
-                    if (x > 0 && white[i - 1] && !seen[i - 1]) {
+                    if (x > 0 && mask[i - 1] && !seen[i - 1]) {
                         seen[i - 1] = true
                         queue.add(i - 1)
                     }
-                    if (x < dw - 1 && white[i + 1] && !seen[i + 1]) {
+                    if (x < dw - 1 && mask[i + 1] && !seen[i + 1]) {
                         seen[i + 1] = true
                         queue.add(i + 1)
                     }
-                    if (y > 0 && white[i - dw] && !seen[i - dw]) {
+                    if (y > 0 && mask[i - dw] && !seen[i - dw]) {
                         seen[i - dw] = true
                         queue.add(i - dw)
                     }
-                    if (y < dh - 1 && white[i + dw] && !seen[i + dw]) {
+                    if (y < dh - 1 && mask[i + dw] && !seen[i + dw]) {
                         seen[i + dw] = true
                         queue.add(i + dw)
                     }
                 }
-                touches = (if (touchL) 1 else 0) + (if (touchR) 1 else 0) +
+                val touches = (if (touchL) 1 else 0) + (if (touchR) 1 else 0) +
                     (if (touchT) 1 else 0) + (if (touchB) 1 else 0)
-                // Page background floods the whole crop (3-4 edges); a real
-                // bubble interior touches at most the side it opens through.
-                if (touches >= 3) return null
-                // Crop sitting fully INSIDE a big bubble (or on blank page)
-                // fills ~everything: ambiguous, not a usable outline.
-                if (count > dw * dh * 0.85f) return null
-                // Sliver between glyphs, not a bubble.
-                if (count < dw * dh * 0.02f) return null
-                if (maxX < minX || maxY < minY) return null
-                // Back to full-image pixels, inset so the oval stays inside ink.
+                if (touches >= 3) return BubbleHit(null, isDarkBubble)
+                if (count > dw * dh * 0.85f) return BubbleHit(null, isDarkBubble)
+                if (count < dw * dh * 0.02f) return BubbleHit(null, isDarkBubble)
+                if (maxX < minX || maxY < minY) return BubbleHit(null, isDarkBubble)
                 val fl = cl + minX.toFloat() / dw * cw
                 val ft = ct + minY.toFloat() / dh * ch
                 val fr = cl + (maxX + 1).toFloat() / dw * cw
@@ -1222,41 +1482,39 @@ object MangaTranslateRuntime {
                 val ix = max(2f, (fr - fl) * 0.03f)
                 val iy = max(2f, (fb - ft) * 0.03f)
                 val out = RectF(fl + ix, ft + iy, fr - ix, fb - iy)
-                // Must still contain the text, with sane proportions.
-                if (out.right - out.left < bw * 0.5f) return null
-                if (out.bottom - out.top < bh * 0.5f) return null
-                // Merged two neighbouring bubbles through the gutter: not a
-                // bubble, and centering in it would sit between bubbles.
-                if (out.right - out.left > bw * 6f) return null
+                if (out.right - out.left < bw * 0.5f) return BubbleHit(null, isDarkBubble)
+                if (out.bottom - out.top < bh * 0.5f) return BubbleHit(null, isDarkBubble)
+                if (out.right - out.left > bw * 6f) return BubbleHit(null, isDarkBubble)
                 if (out.left > b.l || out.top > b.t || out.right < b.r || out.bottom < b.b) {
-                    // Outline missed the text (outline gap leaked out): clamp
-                    // to a padded text box instead of a wrong bubble.
-                    return RectF(b.l - bw * 0.15f, b.t - bh * 0.15f, b.r + bw * 0.15f, b.b + bh * 0.15f)
+                    return BubbleHit(
+                        RectF(b.l - bw * 0.15f, b.t - bh * 0.15f, b.r + bw * 0.15f, b.b + bh * 0.15f),
+                        isDarkBubble,
+                    )
                 }
-                out
+                BubbleHit(out, isDarkBubble)
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
             }
         } catch (e: Exception) {
-            null
+            BubbleHit(null, false)
         }
     }
 
     /**
-     * Stacked text lines of one speech bubble become one block (union bounds,
-     * words joined). Thresholds stay conservative: neighbouring bubbles keep
-     * their own blocks.
+     * Stacked lines (horizontal) AND adjacent vertical CJK columns inside one
+     * speech bubble merge into a single coherent sentence block while keeping
+     * separate side-by-side bubbles distinct.
      */
     private fun groupBubbles(boxes: List<RawBox>): List<RawBox> {
         if (boxes.size < 2) return boxes
         val sorted = boxes.sortedWith(compareBy({ it.t }, { it.l }))
-        val groups = ArrayList<MutableList<RawBox>>()
+        val horiz = ArrayList<MutableList<RawBox>>()
         for (b in sorted) {
-            val g = groups.lastOrNull()
+            val g = horiz.lastOrNull()
             if (g != null && sameBubble(g.last(), b)) g.add(b)
-            else groups.add(mutableListOf(b))
+            else horiz.add(mutableListOf(b))
         }
-        return groups.map { g ->
+        val pass1 = horiz.map { g ->
             if (g.size == 1) g[0]
             else RawBox(
                 l = g.minOf { it.l }, t = g.minOf { it.t },
@@ -1264,6 +1522,44 @@ object MangaTranslateRuntime {
                 text = g.joinToString(" ") { it.text },
             )
         }
+        // Second pass: vertical CJK columns read right-to-left inside the same bubble
+        val vertSorted = pass1.sortedWith(compareByDescending<RawBox> { it.r }.thenBy { it.t })
+        val vGroups = ArrayList<MutableList<RawBox>>()
+        for (b in vertSorted) {
+            val match = vGroups.lastOrNull { g -> sameVerticalBubble(g.last(), b) }
+            if (match != null) match.add(b) else vGroups.add(mutableListOf(b))
+        }
+        return vGroups.map { g ->
+            if (g.size == 1) g[0]
+            else {
+                // Vertical manga columns read right-to-left
+                val ordered = g.sortedByDescending { (it.l + it.r) / 2f }
+                RawBox(
+                    l = ordered.minOf { it.l }, t = ordered.minOf { it.t },
+                    r = ordered.maxOf { it.r }, b = ordered.maxOf { it.b },
+                    text = ordered.joinToString("") { it.text.trim() },
+                )
+            }
+        }
+    }
+
+    private fun isVerticalCjk(b: RawBox): Boolean {
+        val w = (b.r - b.l).coerceAtLeast(1f)
+        val h = (b.b - b.t).coerceAtLeast(1f)
+        return h > w * 1.15f && b.text.any {
+            it in '\u3040'..'\u30ff' || it in '\u4e00'..'\u9fff' || it in '\u3400'..'\u4dbf'
+        }
+    }
+
+    private fun sameVerticalBubble(a: RawBox, b: RawBox): Boolean {
+        if (!isVerticalCjk(a) || !isVerticalCjk(b)) return false
+        val colW = min(a.r - a.l, b.r - b.l).coerceAtLeast(1f)
+        val horizGap = min(abs(a.l - b.r), abs(b.l - a.r))
+        val overlapsX = b.r >= a.l && b.l <= a.r
+        if (!overlapsX && horizGap > colW * 1.45f) return false
+        val yInter = min(a.b, b.b) - max(a.t, b.t)
+        val yMinH = min(a.b - a.t, b.b - b.t).coerceAtLeast(1f)
+        return yInter >= yMinH * 0.35f
     }
 
     /** True when [b] reads as the next line inside [a]'s bubble. */
@@ -1336,69 +1632,149 @@ object MangaTranslateRuntime {
     }
 
     /**
-     * True when the translation still carries source-script words (e.g. a
-     * Latin "GO" inside a Hindi reply that also matches the source box).
-     * Single letters and numbers never count — only words of 2+ letters.
+     * True when [trans] for a non-Latin target echoes source Latin words (>=3 letters)
+     * verbatim from [src] (so genuine English loanwords / game stats like HP, MP, OK
+     * or proper names introduced by the translator are preserved).
      */
     private fun hasLeftoverSource(trans: String, src: String, target: MangaTargetLang): Boolean {
         val needLatinFree = when (target) {
-            MangaTargetLang.HI, MangaTargetLang.BN,
-            MangaTargetLang.AR, MangaTargetLang.RU -> true
+            MangaTargetLang.HI, MangaTargetLang.BN, MangaTargetLang.MR,
+            MangaTargetLang.TA, MangaTargetLang.TE, MangaTargetLang.GU,
+            MangaTargetLang.KN, MangaTargetLang.ML, MangaTargetLang.PA,
+            MangaTargetLang.AR, MangaTargetLang.UR, MangaTargetLang.FA,
+            MangaTargetLang.RU, MangaTargetLang.UK -> true
             else -> false
         }
         if (!needLatinFree) return false
-        // Strict: for Latin-free targets ANY surviving Latin word is a leak
-        // (transliterated leftovers like "RA" inside Hindi). The caller strips
-        // the Latin words but keeps the rest + the white cover, instead of
-        // drawing mixed garbage huge across the bubble.
-        if (Regex("[A-Za-z]{2,}").containsMatchIn(trans)) return true
-        return false
+        val srcWords = Regex("[A-Za-z]{3,}").findAll(src).map { it.value.lowercase() }.toSet()
+        if (srcWords.isEmpty()) return false
+        return Regex("[A-Za-z]{3,}").findAll(trans).any { it.value.lowercase() in srcWords }
     }
 
-    /** Remove Latin words (2+ letters) for Latin-free targets, keep the rest. */
-    private fun stripLatinWords(t: String): String {
-        return t.replace(Regex("[A-Za-z]{2,}"), " ").replace(Regex("\\s+"), " ").trim()
+    /** Remove only verbatim-leaked English source words, never stripping genuine target/game acronyms. */
+    private fun stripLeakedWords(t: String, src: String): String {
+        val srcWords = Regex("[A-Za-z]{3,}").findAll(src).map { it.value.lowercase() }.toSet()
+        if (srcWords.isEmpty()) return t
+        return t.replace(Regex("[A-Za-z]{3,}")) { m ->
+            if (m.value.lowercase() in srcWords) " " else m.value
+        }.replace(Regex("\\s+"), " ").trim()
     }
 
-    // ---- Translation ----
+    // ---- Translation & Offline Models ----
 
-    private fun mlCode(code: String): String = when (code) {
-        "en" -> TranslateLanguage.ENGLISH
-        "bn" -> TranslateLanguage.BENGALI
-        "hi" -> TranslateLanguage.HINDI
-        "id" -> TranslateLanguage.INDONESIAN
-        "es" -> TranslateLanguage.SPANISH
-        "pt" -> TranslateLanguage.PORTUGUESE
-        "ru" -> TranslateLanguage.RUSSIAN
-        "ar" -> TranslateLanguage.ARABIC
-        "fr" -> TranslateLanguage.FRENCH
-        "de" -> TranslateLanguage.GERMAN
-        "tr" -> TranslateLanguage.TURKISH
-        "ur" -> TranslateLanguage.URDU
-        "it" -> TranslateLanguage.ITALIAN
-        "ja" -> TranslateLanguage.JAPANESE
-        "ko" -> TranslateLanguage.KOREAN
-        "zh" -> TranslateLanguage.CHINESE
-        else -> TranslateLanguage.ENGLISH
+    private fun mlCode(code: String): String =
+        TranslateLanguage.fromLanguageTag(code) ?: TranslateLanguage.ENGLISH
+
+    fun offlineModelCatalog(): List<Pair<String, String>> = listOf(
+        "en" to "English",
+        "ja" to "Japanese",
+        "ko" to "Korean",
+        "zh" to "Chinese",
+        "hi" to "Hindi",
+        "bn" to "Bengali",
+        "ur" to "Urdu",
+        "ta" to "Tamil",
+        "te" to "Telugu",
+        "mr" to "Marathi",
+        "gu" to "Gujarati",
+        "kn" to "Kannada",
+        "id" to "Indonesian",
+        "ms" to "Malay",
+        "tl" to "Tagalog",
+        "vi" to "Vietnamese",
+        "th" to "Thai",
+        "es" to "Spanish",
+        "pt" to "Portuguese",
+        "fr" to "French",
+        "de" to "German",
+        "it" to "Italian",
+        "ru" to "Russian",
+        "uk" to "Ukrainian",
+        "pl" to "Polish",
+        "nl" to "Dutch",
+        "ar" to "Arabic",
+        "fa" to "Persian",
+        "tr" to "Turkish",
+    )
+
+    suspend fun listOfflineModels(): List<OfflineLangModel> = withContext(Dispatchers.IO) {
+        val mgr = RemoteModelManager.getInstance()
+        val downloadedTags = try {
+            mgr.getDownloadedModels(TranslateRemoteModel::class.java).awaitTask()
+                .map { it.language }
+                .toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptySet()
+        }
+        offlineModelCatalog().mapNotNull { (code, label) ->
+            val tag = TranslateLanguage.fromLanguageTag(code) ?: return@mapNotNull null
+            OfflineLangModel(
+                code = code,
+                label = label,
+                mlKitTag = tag,
+                downloaded = tag in downloadedTags,
+                downloading = tag in downloadingModels,
+            )
+        }
+    }
+
+    suspend fun downloadOfflineModel(code: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val tag = TranslateLanguage.fromLanguageTag(code)
+            ?: return@withContext Result.failure(IllegalArgumentException("Unsupported offline model: $code"))
+        downloadingModels.add(tag)
+        _modelRev.value += 1
+        try {
+            val model = TranslateRemoteModel.Builder(tag).build()
+            RemoteModelManager.getInstance()
+                .download(model, DownloadConditions.Builder().build())
+                .awaitTask()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            downloadingModels.remove(tag)
+            _modelRev.value += 1
+        }
+    }
+
+    suspend fun downloadMangaPack(targetCode: String): Result<Int> = withContext(Dispatchers.IO) {
+        val codes = linkedSetOf("en", "ja", "ko", "zh", targetCode)
+        var ok = 0
+        var lastErr: Throwable? = null
+        for (c in codes) {
+            val res = downloadOfflineModel(c)
+            if (res.isSuccess) ok++ else lastErr = res.exceptionOrNull()
+        }
+        if (ok > 0) Result.success(ok)
+        else Result.failure(lastErr ?: Exception("Model download failed"))
+    }
+
+    suspend fun deleteOfflineModel(code: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val tag = TranslateLanguage.fromLanguageTag(code)
+            ?: return@withContext Result.failure(IllegalArgumentException("Unsupported model: $code"))
+        try {
+            val model = TranslateRemoteModel.Builder(tag).build()
+            RemoteModelManager.getInstance().deleteDownloadedModel(model).awaitTask()
+            _modelRev.value += 1
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private val translators = ConcurrentHashMap<String, Translator>()
 
-    /** First-seen translation-call failure signatures, logged once per
-     *  process: names every failure mode (http code, timeout, parse, key)
-     *  without per-box log spam. Per-page totals ride the tl-tr lines in
-     *  [translateGoogle]/[runTranslate] instead. */
     private val trSeen = ConcurrentHashMap.newKeySet<String>()
     private fun trNote(sig: String) {
         if (trSeen.add(sig)) Logs.log("Manga", "tl-tr " + sig)
     }
 
-    /**
-     * App-wide Google gate: every gtx request on every page (and the novel
-     * reader) serializes here with >=250ms between calls. The old code fired
-     * 4 concurrent calls per page on every open page at once and Google
-     * 429'd the burst — the stuck "Translating N..." badge.
-     */
     private val gtxGate = Mutex()
     private var gtxLastAt = 0L
 
@@ -1407,13 +1783,17 @@ object MangaTranslateRuntime {
             MangaTranslateEngine.MLKIT -> translateMlKit(texts, st)
             MangaTranslateEngine.GOOGLE -> translateGoogle(texts, st)
             MangaTranslateEngine.GEMINI -> translateGemini(texts, st)
+            MangaTranslateEngine.OPENAI,
+            MangaTranslateEngine.GROK,
+            MangaTranslateEngine.CUSTOM -> translateOpenAiCompat(texts, st)
+            MangaTranslateEngine.CLAUDE -> translateClaude(texts, st)
         }
     }
 
     private suspend fun translateMlKit(texts: List<String>, st: MangaTranslateSettings): List<String?> =
         withContext(Dispatchers.IO) {
             val src = if (st.orig == MangaOrigLang.AUTO) {
-                identify(texts.firstOrNull { it.isNotBlank() }.orEmpty()) ?: return@withContext texts.map { null }
+                identifyPageLang(texts) ?: return@withContext texts.map { null }
             } else {
                 mlCode(st.orig.code)
             }
@@ -1426,9 +1806,8 @@ object MangaTranslateRuntime {
                 )
             }
             try {
-                // First use downloads the language models (any network is fine).
                 client.downloadModelIfNeeded(
-                    com.google.mlkit.common.model.DownloadConditions.Builder().build()
+                    DownloadConditions.Builder().build()
                 ).awaitTask()
             } catch (e: CancellationException) {
                 throw e
@@ -1436,6 +1815,7 @@ object MangaTranslateRuntime {
                 trNote("mlkit-download-" + e.javaClass.simpleName)
                 return@withContext texts.map { null }
             }
+            _modelRev.value += 1
             texts.map { t ->
                 if (t.isBlank()) null else try {
                     client.translate(t).awaitTask()
@@ -1446,6 +1826,26 @@ object MangaTranslateRuntime {
                 }
             }
         }
+
+    /** Multi-box language identification across the page's longest speech blocks. */
+    private suspend fun identifyPageLang(texts: List<String>): String? {
+        val sample = texts
+            .filter { it.isNotBlank() }
+            .sortedByDescending { it.length }
+            .take(5)
+            .joinToString(" ")
+            .take(800)
+        if (sample.isBlank()) return null
+        val detected = identify(sample)
+        if (detected != null) return detected
+        return when (scriptOf(sample)) {
+            Script.JA -> mlCode("ja")
+            Script.KO -> mlCode("ko")
+            Script.ZH -> mlCode("zh")
+            Script.HI -> mlCode("hi")
+            Script.LATIN -> mlCode("en")
+        }
+    }
 
     private val langIdentifier by lazy { LanguageIdentification.getClient() }
 
@@ -1637,58 +2037,360 @@ object MangaTranslateRuntime {
         return out.toString().trim().ifEmpty { null }
     }
 
-    private suspend fun translateGemini(texts: List<String>, st: MangaTranslateSettings): List<String?> =
-        withContext(Dispatchers.IO) {
-            val key = st.geminiKey.trim()
-            if (key.isEmpty()) {
-                trNote("gemini-no-key")
-                return@withContext texts.map { null }
-            }
-            val nonBlank = texts.mapIndexedNotNull { i, t -> if (t.isBlank()) null else i to t }
-            if (nonBlank.isEmpty()) return@withContext texts.map { null }
-            val origLabel = st.orig.label
-            val numbered = nonBlank.joinToString("\n") { (i, t) -> "${i + 1}. ${t.replace('\n', ' ')}" }
-            val prompt = JSONObject().put(
-                "text",
-                "Translate these numbered manga/manhwa speech lines from $origLabel to ${st.target.label}. " +
-                    "Write like a professional manhwa translator: fluent dialogue that sounds actually spoken, never word-for-word; " +
-                    "keep the same meaning, tone and energy (a shout stays a shout, a whisper stays a whisper); " +
-                    "names of people, places and titles transliterated, never translated; exclamation and question marks kept with their full force. " +
-                    "Reply with ONLY the translations, one per line, keeping the same numbers " +
-                    "in the form \"1. ...\". Do not add explanations.\n$numbered",
-            ).toString()
-            val body = JSONObject()
-                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                .toString()
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$key"
-            val raw = com.hikari.app.net.Http.postStringQuiet(url, body)
-            if (raw == null) {
-                trNote("gemini-http-fail")
-                return@withContext texts.map { null }
-            }
-            try {
-                val root = JSONObject(raw)
-                val out = root.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    .orEmpty()
-                val mapped = parseNumbered(out, nonBlank.size) ?: emptyMap()
-                // Numbered reply: map by number; unnumbered fallback: in order.
-                val result: MutableList<String?> = texts.map { null }.toMutableList()
-                if (mapped.isNotEmpty()) {
-                    for ((i, _) in nonBlank) result[i] = mapped[i]?.ifEmpty { null }
-                } else {
-                    val lines = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(nonBlank.size)
-                    nonBlank.forEachIndexed { k, (i, _) -> result[i] = lines.getOrNull(k) }
-                }
-                result
-            } catch (e: Exception) {
-                texts.map { null }
+    private fun mangaPrompt(
+        nonBlank: List<Pair<Int, String>>,
+        st: MangaTranslateSettings,
+        withVision: Boolean = false,
+        boxes: List<RawBox>? = null,
+        imgW: Int = 1,
+        imgH: Int = 1,
+    ): String {
+        val origLabel = if (st.orig == MangaOrigLang.AUTO) "its source language" else st.orig.label
+        val lines = nonBlank.joinToString("\n") { (i, t) ->
+            val hint = t.replace('\n', ' ')
+            val b = boxes?.getOrNull(i)
+            if (withVision && b != null && imgW > 0 && imgH > 0) {
+                val lPct = ((b.l / imgW) * 100).toInt().coerceIn(0, 100)
+                val tPct = ((b.t / imgH) * 100).toInt().coerceIn(0, 100)
+                val rPct = ((b.r / imgW) * 100).toInt().coerceIn(0, 100)
+                val bPct = ((b.b / imgH) * 100).toInt().coerceIn(0, 100)
+                "${i + 1}. [box ${lPct}%-${rPct}% x ${tPct}%-${bPct}%] OCR hint: $hint"
+            } else {
+                "${i + 1}. $hint"
             }
         }
+        val visionNote = if (withVision) {
+            "You are looking at the actual manga/manhwa page image. For each numbered [box ...] item below, READ the real artwork text inside that box yourself (correcting any garbled OCR hint, vertical text splits, or missing characters) and translate it accurately in context of the scene and speaker! "
+        } else ""
+        return "${visionNote}Translate these numbered manga/manhwa speech bubbles from $origLabel to ${st.target.label}. " +
+            "Write like an elite official manga localizer: natural spoken dialogue matching emotion, tone, honorific nuance, and panel pacing; " +
+            "keep character names, skills, and titles consistent and naturally transliterated into ${st.target.label}; " +
+            "preserve punctuation (!, ?, ...). " +
+            "Reply with ONLY the final translations, one per numbered line \"1. ...\" with nothing else.\n$lines"
+    }
+
+    private fun mapAiReply(
+        out: String,
+        texts: List<String>,
+        nonBlank: List<Pair<Int, String>>,
+    ): List<String?> {
+        val mapped = parseNumbered(out, nonBlank.size) ?: emptyMap()
+        val result: MutableList<String?> = texts.map { null }.toMutableList()
+        if (mapped.isNotEmpty()) {
+            for ((i, _) in nonBlank) result[i] = mapped[i]?.ifEmpty { null }
+        } else {
+            val lines = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(nonBlank.size)
+            nonBlank.forEachIndexed { k, (i, _) -> result[i] = lines.getOrNull(k) }
+        }
+        return result
+    }
+
+    private fun postHttpJson(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String?> {
+        return try {
+            com.hikari.app.net.Http.post(url, body, headers).use { resp ->
+                resp.code to resp.body?.string()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            -1 to e.message
+        }
+    }
+
+    private fun encodePageJpegBase64(file: File): String? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = max(1, max(bounds.outWidth / 1280, bounds.outHeight / 2048))
+            val bmp = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: return null
+            try {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private suspend fun translateGemini(
+        texts: List<String>,
+        st: MangaTranslateSettings,
+        imageB64: String? = null,
+        boxes: List<RawBox>? = null,
+        imgW: Int = 1,
+        imgH: Int = 1,
+    ): List<String?> = withContext(Dispatchers.IO) {
+        val key = st.geminiKey.trim()
+        if (key.isEmpty()) {
+            trNote("gemini-no-key")
+            return@withContext texts.map { null }
+        }
+        val nonBlank = texts.mapIndexedNotNull { i, t -> if (t.isBlank()) null else i to t }
+        if (nonBlank.isEmpty()) return@withContext texts.map { null }
+        val promptText = mangaPrompt(nonBlank, st, withVision = imageB64 != null, boxes = boxes, imgW = imgW, imgH = imgH)
+        val parts = JSONArray().apply {
+            put(JSONObject().put("text", promptText))
+            if (imageB64 != null) {
+                put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject().put("mimeType", "image/jpeg").put("data", imageB64),
+                    )
+                )
+            }
+        }
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+            .put("generationConfig", JSONObject().put("temperature", 0.25))
+            .toString()
+        val model = st.activeModel(MangaTranslateEngine.GEMINI)
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(model, "UTF-8")}:generateContent?key=${URLEncoder.encode(key, "UTF-8")}"
+        val (code, raw) = postHttpJson(url, body)
+        if (code !in 200..299 || raw.isNullOrBlank()) {
+            trNote("gemini-http-$code")
+            return@withContext texts.map { null }
+        }
+        try {
+            val out = JSONObject(raw).optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                .orEmpty()
+            mapAiReply(out, texts, nonBlank)
+        } catch (e: Exception) {
+            texts.map { null }
+        }
+    }
+
+    private fun openAiEndpointFor(st: MangaTranslateSettings): String = when (st.engine) {
+        MangaTranslateEngine.GROK -> "https://api.x.ai/v1/chat/completions"
+        MangaTranslateEngine.CUSTOM -> {
+            val base = st.customBaseUrl.trim().trimEnd('/')
+            when {
+                base.isEmpty() -> "https://api.deepseek.com/v1/chat/completions"
+                base.endsWith("/chat/completions") -> base
+                else -> "$base/chat/completions"
+            }
+        }
+        else -> "https://api.openai.com/v1/chat/completions"
+    }
+
+    private suspend fun translateOpenAiCompat(
+        texts: List<String>,
+        st: MangaTranslateSettings,
+        imageB64: String? = null,
+        boxes: List<RawBox>? = null,
+        imgW: Int = 1,
+        imgH: Int = 1,
+    ): List<String?> = withContext(Dispatchers.IO) {
+        val key = st.activeKey().trim()
+        if (key.isEmpty()) {
+            trNote("${st.engine.name.lowercase()}-no-key")
+            return@withContext texts.map { null }
+        }
+        val nonBlank = texts.mapIndexedNotNull { i, t -> if (t.isBlank()) null else i to t }
+        if (nonBlank.isEmpty()) return@withContext texts.map { null }
+        val promptText = mangaPrompt(nonBlank, st, withVision = imageB64 != null, boxes = boxes, imgW = imgW, imgH = imgH)
+        val userContent: Any = if (imageB64 != null) {
+            JSONArray()
+                .put(JSONObject().put("type", "text").put("text", promptText))
+                .put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageB64")),
+                )
+        } else promptText
+        val body = JSONObject()
+            .put("model", st.activeModel())
+            .put("temperature", 0.25)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", userContent),
+                ),
+            )
+            .toString()
+        val url = openAiEndpointFor(st)
+        val (code, raw) = postHttpJson(url, body, mapOf("Authorization" to "Bearer $key"))
+        if (code !in 200..299 || raw.isNullOrBlank()) {
+            trNote("${st.engine.name.lowercase()}-http-$code")
+            return@withContext texts.map { null }
+        }
+        try {
+            val out = JSONObject(raw)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+            mapAiReply(out, texts, nonBlank)
+        } catch (e: Exception) {
+            texts.map { null }
+        }
+    }
+
+    private suspend fun translateClaude(
+        texts: List<String>,
+        st: MangaTranslateSettings,
+        imageB64: String? = null,
+        boxes: List<RawBox>? = null,
+        imgW: Int = 1,
+        imgH: Int = 1,
+    ): List<String?> = withContext(Dispatchers.IO) {
+        val key = st.claudeKey.trim()
+        if (key.isEmpty()) {
+            trNote("claude-no-key")
+            return@withContext texts.map { null }
+        }
+        val nonBlank = texts.mapIndexedNotNull { i, t -> if (t.isBlank()) null else i to t }
+        if (nonBlank.isEmpty()) return@withContext texts.map { null }
+        val promptText = mangaPrompt(nonBlank, st, withVision = imageB64 != null, boxes = boxes, imgW = imgW, imgH = imgH)
+        val contentArr = JSONArray().apply {
+            if (imageB64 != null) {
+                put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put(
+                            "source",
+                            JSONObject()
+                                .put("type", "base64")
+                                .put("media_type", "image/jpeg")
+                                .put("data", imageB64),
+                        ),
+                )
+            }
+            put(JSONObject().put("type", "text").put("text", promptText))
+        }
+        val body = JSONObject()
+            .put("model", st.activeModel(MangaTranslateEngine.CLAUDE))
+            .put("max_tokens", 2048)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put("content", contentArr),
+                ),
+            )
+            .toString()
+        val (code, raw) = postHttpJson(
+            "https://api.anthropic.com/v1/messages",
+            body,
+            mapOf(
+                "x-api-key" to key,
+                "anthropic-version" to "2023-06-01",
+            ),
+        )
+        if (code !in 200..299 || raw.isNullOrBlank()) {
+            trNote("claude-http-$code")
+            return@withContext texts.map { null }
+        }
+        try {
+            val arr = JSONObject(raw).optJSONArray("content")
+            val out = buildString {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        if (item.optString("type") == "text") append(item.optString("text"))
+                    }
+                }
+            }
+            mapAiReply(out, texts, nonBlank)
+        } catch (e: Exception) {
+            texts.map { null }
+        }
+    }
+
+    private suspend fun translateWithVision(
+        file: File,
+        imgW: Int,
+        imgH: Int,
+        boxes: List<RawBox>,
+        texts: List<String>,
+        st: MangaTranslateSettings,
+    ): List<String?>? = withContext(Dispatchers.IO) {
+        val b64 = encodePageJpegBase64(file) ?: return@withContext null
+        val out = when (st.engine) {
+            MangaTranslateEngine.GEMINI -> translateGemini(texts, st, b64, boxes, imgW, imgH)
+            MangaTranslateEngine.CLAUDE -> translateClaude(texts, st, b64, boxes, imgW, imgH)
+            MangaTranslateEngine.OPENAI,
+            MangaTranslateEngine.GROK,
+            MangaTranslateEngine.CUSTOM -> translateOpenAiCompat(texts, st, b64, boxes, imgW, imgH)
+            else -> return@withContext null
+        }
+        out.takeIf { it.any { line -> !line.isNullOrBlank() } }
+    }
+
+    /** Live diagnostic test for the currently configured AI engine, key, model, and custom URL. */
+    suspend fun testApiConnection(st: MangaTranslateSettings): Result<String> = withContext(Dispatchers.IO) {
+        if (!st.engine.isAi) return@withContext Result.success("${st.engine.title} ready")
+        val key = st.activeKey().trim()
+        if (key.isEmpty()) return@withContext Result.failure(Exception("API key is empty"))
+        val probe = listOf("こんにちは")
+        val res = when (st.engine) {
+            MangaTranslateEngine.GEMINI -> {
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/${URLEncoder.encode(st.activeModel(), "UTF-8")}:generateContent?key=${URLEncoder.encode(key, "UTF-8")}"
+                val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Reply with ONLY: OK"))))).toString()
+                val (code, raw) = postHttpJson(url, body)
+                if (code in 200..299) Result.success("Connected (${st.activeModel()})")
+                else Result.failure(Exception(extractApiError(code, raw)))
+            }
+            MangaTranslateEngine.CLAUDE -> {
+                val body = JSONObject()
+                    .put("model", st.activeModel())
+                    .put("max_tokens", 16)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with ONLY: OK")))
+                    .toString()
+                val (code, raw) = postHttpJson(
+                    "https://api.anthropic.com/v1/messages",
+                    body,
+                    mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"),
+                )
+                if (code in 200..299) Result.success("Connected (${st.activeModel()})")
+                else Result.failure(Exception(extractApiError(code, raw)))
+            }
+            MangaTranslateEngine.OPENAI,
+            MangaTranslateEngine.GROK,
+            MangaTranslateEngine.CUSTOM -> {
+                val body = JSONObject()
+                    .put("model", st.activeModel())
+                    .put("max_tokens", 16)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with ONLY: OK")))
+                    .toString()
+                val (code, raw) = postHttpJson(openAiEndpointFor(st), body, mapOf("Authorization" to "Bearer $key"))
+                if (code in 200..299) Result.success("Connected (${st.activeModel()})")
+                else Result.failure(Exception(extractApiError(code, raw)))
+            }
+            else -> Result.success(probe.first())
+        }
+        res
+    }
+
+    private fun extractApiError(code: Int, raw: String?): String {
+        val msg = try {
+            val j = JSONObject(raw.orEmpty())
+            j.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: j.optString("message").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+        return if (msg != null) "HTTP $code: ${msg.take(120)}"
+        else if (code > 0) "HTTP $code error"
+        else "Network error: ${raw?.take(100) ?: "unknown"}"
+    }
 
     // ---- Disk cache ----
 
@@ -1714,6 +2416,7 @@ object MangaTranslateRuntime {
                             b.optDouble("br", r.toDouble()).toFloat(),
                             b.optDouble("bb", bb.toDouble()).toFloat(),
                             b.optBoolean("art", false),
+                            b.optBoolean("dark", false),
                         )
                     )
                 }
@@ -1732,6 +2435,7 @@ object MangaTranslateRuntime {
                         .put("text", b.text).put("trans", b.trans)
                         .put("bl", b.bl).put("bt", b.bt).put("br", b.br).put("bb", b.bb)
                         .put("art", b.art)
+                        .put("dark", b.dark)
                 )
             }
             f.writeText(JSONObject().put("blocks", arr).toString())
@@ -1771,18 +2475,30 @@ class TranslationOverlayView @JvmOverloads constructor(
     var locator: ((Float, Float) -> PointF?)? = null
 
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        // Fully opaque: no trace of the source lettering may show through.
         color = AndroidColor.WHITE
         alpha = 255
         style = Paint.Style.FILL
+    }
+    private val darkBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF13161E.toInt()
+        alpha = 248
+        style = Paint.Style.FILL
+    }
+    private val darkBoxRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x44FFFFFF
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
     }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.BLACK
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         // MUST stay LEFT: line centering comes from StaticLayout's own
-        // ALIGN_CENTER. A CENTER textAlign here double-shifts every line
-        // (lines end up right-edge-aligned in the layout's left half), which
-        // is exactly the "Hindi hugs the left / spills left" bug.
+        // ALIGN_CENTER. A CENTER textAlign here double-shifts every line.
+        textAlign = Paint.Align.LEFT
+    }
+    private val darkTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF4F6FA.toInt()
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.LEFT
     }
 
@@ -1901,17 +2617,17 @@ class TranslationOverlayView @JvmOverloads constructor(
             val pgT = if (pg0 != null && pg1 != null) max(0f, min(pg0.y, pg1.y)) else 0f
             val pgR = if (pg0 != null && pg1 != null) min(width.toFloat(), max(pg0.x, pg1.x)) else width.toFloat()
             val pgB = if (pg0 != null && pg1 != null) min(height.toFloat(), max(pg0.y, pg1.y)) else height.toFloat()
-            if (!b.art) canvas.drawRect(max(el, pgL), max(et, pgT), min(er, pgR), min(eb, pgB), boxPaint)
+            val curSettings = MangaTranslateRuntime.settings
+            val useDark = b.dark && curSettings.adaptiveBubble
+            val activeBoxPaint = if (useDark) darkBoxPaint else boxPaint
+            val activeTextPaint = if (useDark) darkTextPaint else textPaint
+            val scaleFactor = curSettings.overlayScale.coerceIn(0.75f, 1.45f)
+
+            if (!b.art) canvas.drawRect(max(el, pgL), max(et, pgT), min(er, pgR), min(eb, pgB), activeBoxPaint)
             val srcW = er - el
             val srcH = eb - et
             if (b.art) {
-                // SFX / art lettering: NO white box (a box stickers the art
-                // and half-hides big glyphs - the BANG double-show).
-                // Translated words draw straight on the art, white with a
-                // black outline, sized to the original lettering.
-                // Capped to the source neighbourhood so true SFX stays inside
-                // it instead of spilling huge across the panel.
-                val st = fitStroked(b.trans, srcW * 1.25f, srcH * 1.5f, min(srcW * 0.35f, srcH * 0.60f).coerceAtLeast(10f))
+                val st = fitStroked(b.trans, srcW * 1.25f, srcH * 1.5f, min(srcW * 0.35f, srcH * 0.60f).coerceAtLeast(10f) * scaleFactor)
                     ?: return
                 val acx = (el + er) / 2f
                 val acy = (et + eb) / 2f
@@ -1964,16 +2680,14 @@ class TranslationOverlayView @JvmOverloads constructor(
             // a leaked oversized room must not blow the words past the ink).
             val boxW = if (hasRoom) min(roomW, srcW * 2.2f).coerceAtLeast(16f) else srcW
             var boxH = if (hasRoom) min(roomH, srcH * 2.5f).coerceAtLeast(16f) else srcH
-            var f = fit(b.trans, boxW, boxH) ?: return
+            var f = fit(b.trans, boxW, boxH, activeTextPaint, scaleFactor) ?: return
             val needH = f.layout.height + 8f
             if (needH > boxH) {
                 boxH = if (hasRoom) min(roomH, srcH * 2.5f).coerceAtLeast(16f) else min(needH, srcH * 1.35f)
-                fit(b.trans, boxW, boxH)?.let { f = it }
+                fit(b.trans, boxW, boxH, activeTextPaint, scaleFactor)?.let { f = it }
             }
-            // Floor-size words can still stand taller than the capped box:
-            // shrink below the floor (down to 8px) rather than spill up/down.
             if (f.layout.height > boxH * 0.92f) {
-                f = shrinkToFit(b.trans, boxW, boxH * 0.92f) ?: return
+                f = shrinkToFit(b.trans, boxW, boxH * 0.92f, activeTextPaint) ?: return
             }
             // Placement: the bubble/room CENTER (never the skewed source box),
             // then clamped inside the page. A partially-OCR'd source used to
@@ -2006,10 +2720,9 @@ class TranslationOverlayView @JvmOverloads constructor(
                 cy = if (loY <= hiY) cy.coerceIn(loY, hiY) else (pgT + pgB) / 2f
             }
             val rad = min(boxW, boxH) * 0.30f
-            // The words draw CLIPPED to the cover: even an extreme translation
-            // can no longer spill outside the bubble and run down the page.
             val cover = RectF(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
-            canvas.drawRoundRect(cover, rad, rad, boxPaint)
+            canvas.drawRoundRect(cover, rad, rad, activeBoxPaint)
+            if (useDark) canvas.drawRoundRect(cover, rad, rad, darkBoxRimPaint)
             val key = "${(boxW / 6).toInt()}x${(boxH / 6).toInt()}|${b.trans.hashCode()}"
             fitted[index] = key to f
             canvas.save()
@@ -2038,13 +2751,14 @@ class TranslationOverlayView @JvmOverloads constructor(
      * tiny speck, and the final pass always returns a layout (the caller grows
      * the oval cover when even the floor overflows) instead of dropping the box.
      */
-    private fun fit(text: String, w: Float, h: Float): Fitted? {
+    private fun fit(
+        text: String,
+        w: Float,
+        h: Float,
+        basePaint: TextPaint = textPaint,
+        scale: Float = 1.0f,
+    ): Fitted? {
         if (text.isBlank() || w <= 14 || h <= 14) return null
-        // Centered (ALIGN_CENTER below + one shared center in onDraw) and
-        // sized to the bubble: short labels keep a MODEST floor (the old
-        // 0.24/min-44px floor drew one-word Hindi huge), Devanagari starts
-        // smaller with wider side bearing (taller glyphs + matras spill at
-        // Latin metrics and looked "left side" when clipped).
         val dev = isDevanagari(text)
         val short = text.length <= 26
         val floor = when {
@@ -2052,13 +2766,11 @@ class TranslationOverlayView @JvmOverloads constructor(
             dev -> 10.5f
             else -> 10f
         }
-        val startRaw = min(h * 0.55f, w * 0.30f)
+        val startRaw = min(h * 0.55f, w * 0.30f) * scale
         var size = (if (dev) startRaw * 0.80f else startRaw).coerceIn(floor, 140f)
         val availW = (w * if (dev) 0.86f else 0.94f).coerceAtLeast(8f)
         val availH = (h * if (dev) 0.88f else 0.92f).coerceAtLeast(8f)
-        // Fresh paint per layout: StaticLayout draws with its paint live, so a
-        // shared paint resized for the next box would corrupt this one.
-        val paint = TextPaint(textPaint)
+        val paint = TextPaint(basePaint)
         var last: StaticLayout? = null
         while (true) {
             paint.textSize = size
@@ -2165,12 +2877,12 @@ class TranslationOverlayView @JvmOverloads constructor(
      * the words fit a capped box vertically so nothing spills up/down. Only
      * reached when even the floor layout stands taller than the 1.35x cap.
      */
-    private fun shrinkToFit(text: String, w: Float, h: Float): Fitted? {
+    private fun shrinkToFit(text: String, w: Float, h: Float, basePaint: TextPaint = textPaint): Fitted? {
         if (text.isBlank() || w < 16 || h < 16) return null
         var size = 11f
         val availW = (w * 0.94f).coerceAtLeast(8f)
         val availH = h.coerceAtLeast(8f)
-        val paint = TextPaint(textPaint)
+        val paint = TextPaint(basePaint)
         var last: StaticLayout? = null
         while (true) {
             paint.textSize = size

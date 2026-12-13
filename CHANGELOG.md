@@ -1,3 +1,15 @@
+## 0.12.217
+- MPV now plays through a local loopback relay (MpvHttpProxy): every mpv request goes through the app's own HTTP stack (DoH DNS, Cloudflare clearance, cookie jar, redirect-cookie capture, HLS ad stripping, extension interceptors) instead of libmpv/FFmpeg's own C stack — and HLS manifests are cleaned/rewritten so sub-fetches stay on the relay, with image-disguised TS/fMP4 segments unwrapped on the fly. This is the actual fix for the Cinejoy-class poster-trap (mpv saw only mjpeg because the segments were disguised), plus per-file headers/UA/referer and byte-exact Range forwarding for seeking.
+- MPV poster-trap safety net: an HLS whose mpv track list never grows past the mjpeg poster is treated as no-picture after the first-frame budget and routes to the MPV-failure choice (same-server Exo rebuild) instead of sitting on black.
+- Watchdog transparency (engine choice per source, guard stand-down logs) and MPV picture-path logging (full track list, decoded size, surface size); MPV demux/stream chatter is captured and dumped into the log on every MPV failure.
+- Manga/reader fixes: MangaScreen, MangaReaderScreen, NovelReaderScreen, MangaTranslate, NovelTranslate, ReaderSettings, YomiReaderChrome, MangaOffline, and the Tachiyomi webtoon/pager page holders.
+- Still includes 0.12.216.
+## 0.12.216
+- MPV poster-trap fix: an HLS whose mpv track list never grows past the mjpeg poster (no feature track to switch to) is now treated as no-picture after the first-frame budget and routes to the MPV-failure choice — same-server Exo rebuild — instead of sitting on black at 0:00.
+- Watchdog transparency: the first-frame guards now log when they stand down, and every source logs its engine choice (mpv build vs Exo), so the next exported log shows the engine, the guard, and the failover.
+- MPV demux capture: demux/stream chatter (playlist parse, variant opens, HTTP failures) is kept per source and dumped into the log on every MPV failure — the next Cinejoy-class log will carry mpv's own explanation, which is what the actual mpv-side fix needs.
+- MPV picture-path logging: full track list (codec/dimensions/selection) at load/ready/change, plus decoded video size and video-surface size per source, so small-video reports are measurable from the log.
+- Still includes 0.12.215.
 ## 0.12.215
 - MPV reliability: same video Exo plays now plays on MPV — if mpv auto-picks a poster/thumbnail track (mjpeg) instead of the feature, it switches to the largest real video track automatically.
 - MPV failure dialog now reports the real cause (filter-label noise no longer fills it), and a picture-less MPV source routes to the MPV-failure choice (same-server Exo rebuild) instead of walking the server list.
