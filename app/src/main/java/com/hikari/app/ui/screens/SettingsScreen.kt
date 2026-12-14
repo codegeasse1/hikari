@@ -650,6 +650,7 @@ private fun searchSettings(rawQuery: String): List<SettingsSearchEntry> {
     section("sec-streaming-row", "Streaming services row", "Customize", "customize", null, null, "streaming services row home netflix disney apple hbo hide toggle customize")
     section("sec-player-style", "Player UI style", "Customize", "customize", null, null, "player ui style buttons icons size bigger colour color shape round square circle position move opacity customize")
     section("sec-server-screen-style", "Server screen style", "Customize", "customize", null, "customize.server_screen", "server screen style page list loading streams chips extension hero banner look classic new design customize")
+    section("sec-webview-sniff", "WebView server sniffing", "Customize", "customize", null, null, "webview sniff server extract scrape fallback always background broken extension customize")
     section("sec-cs3-recommendations", "Recommendations source", "Customize", "customize", null, "customize.cs3_recommendations", "recommendations recommended related similar tmdb plugin provider extension cloudstream cs3 site own source detail page customize")
     section("sec-player-gestures", "Player gestures & decoder", "Customize", "customize", null, null, "player gestures decoder brightness volume swipe slide seek pinch zoom hardware software video")
     section("sec-default-playback", "Default quality & audio", "Player", "player", null, null, "default quality audio language voice dub hindi english 1080p 720p 480p resolution auto")
@@ -1158,6 +1159,7 @@ fun SettingsScreen(nav: NavHostController) {
                     }
                     item { SettingsCard { PosterCardsCard(onOpen = { showPosterCards = true }) } }
                     item { SettingsCard { ServerScreenStyleCard(app) } }
+                    item { SettingsCard { WebViewSniffingCard(app) } }
                     item { SettingsCard { Cs3RecommendationsCard(app) } }
                     item { SettingsCard { PlayerStyleCard(onOpen = { showPlayerStyle = true }) } }
                     item { SettingsCard { PlayerGesturesCard(onOpen = { showPlayerGestures = true }) } }
@@ -2767,6 +2769,86 @@ private fun HideHelpCard(app: HikariApp) {
                 // See [Modifier.tvToggle].
                 modifier = Modifier.tvToggle(!hidden) { on ->
                     scope.launch { runCatching { app.store.setHideHelp(!on) } }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WebViewSniffingCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val sniffFlow = remember { app.store.webviewServerSniffFlow() }
+    val alwaysFlow = remember { app.store.webviewSniffAlwaysFlow() }
+    val sniffOn by sniffFlow.collectAsState(initial = true)
+    val alwaysOn by alwaysFlow.collectAsState(initial = false)
+    Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr("WebView server sniffing"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(4.dp))
+                if (!LocalHideHelp.current) {
+                    Text(
+                        tr("Silently opens the title/episode page in a background WebView to extract playable video links when an extension fails to scrape servers."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = sniffOn,
+                onCheckedChange = { v ->
+                    scope.launch { runCatching { app.store.setWebviewServerSniff(v) } }
+                },
+                modifier = Modifier.tvToggle(sniffOn) { v ->
+                    scope.launch { runCatching { app.store.setWebviewServerSniff(v) } }
+                },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr("Always sniff even when extension finds servers"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (sniffOn) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                )
+                Spacer(Modifier.height(4.dp))
+                if (!LocalHideHelp.current) {
+                    Text(
+                        if (!sniffOn) {
+                            tr("Turn on WebView server sniffing above to use this option.")
+                        } else if (alwaysOn) {
+                            tr("On — Always runs background WebView sniffing in addition to the extension's scraper.")
+                        } else {
+                            tr("Off — Only runs WebView sniffing when the extension finds no servers.")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = if (sniffOn) 1f else 0.55f,
+                        ),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = sniffOn && alwaysOn,
+                enabled = sniffOn,
+                onCheckedChange = { v ->
+                    scope.launch { runCatching { app.store.setWebviewSniffAlways(v) } }
+                },
+                modifier = Modifier.tvToggle(sniffOn && alwaysOn) { v ->
+                    if (sniffOn) {
+                        scope.launch { runCatching { app.store.setWebviewSniffAlways(v) } }
+                    }
                 },
             )
         }

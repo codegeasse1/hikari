@@ -43,6 +43,12 @@ object MpvHttpProxy {
 
     private enum class Kind { ENTRY, PLAYLIST, SEGMENT, GENERIC }
 
+    private class CachedManifest(
+        val body: ByteArray,
+        val contentType: String,
+        val storedAt: Long,
+    )
+
     private class Session(
         val id: String,
         val baseUrl: String,
@@ -56,7 +62,11 @@ object MpvHttpProxy {
         val lastHttpError = AtomicInteger(0)
         val inFlight: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap())
         val segmentCalls: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap())
+        val manifestCache = ConcurrentHashMap<String, CachedManifest>()
     }
+
+    private const val MANIFEST_CACHE_TTL_MS = 25_000L
+    private const val MANIFEST_CACHE_MAX = 64
 
     private val sessions = ConcurrentHashMap<String, Session>()
     private val serverLock = Any()
@@ -86,7 +96,17 @@ object MpvHttpProxy {
     ): Pair<String, String>? {
         val port = ensureStarted() ?: return null
         val id = UUID.randomUUID().toString().replace("-", "").take(16)
-        val session = Session(id, url, client, headers, userAgent, isM3u8, isMpd)
+        // Give each MPV proxy session its own Dispatcher headroom so seeks and
+        // segment fetches never queue behind PlayerHttp background probes.
+        val dedicatedClient = client.newBuilder()
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 24
+                }
+            )
+            .build()
+        val session = Session(id, url, dedicatedClient, headers, userAgent, isM3u8, isMpd)
         sessions[id] = session
         val name = entryFileName(url, isM3u8, isMpd)
         return id to "http://127.0.0.1:$port/m/$id/$name"
@@ -192,6 +212,25 @@ object MpvHttpProxy {
 
             val rangeHeader = reqHeaders["range"]
             val ifRangeHeader = reqHeaders["if-range"]
+            val rangeFromZeroInitial = rangeHeader.isNullOrBlank() ||
+                rangeHeader.trim().equals("bytes=0-", ignoreCase = true)
+            if (method == "GET" && rangeFromZeroInitial && (kind == Kind.PLAYLIST || (kind == Kind.ENTRY && (session.isM3u8 || session.isMpd)))) {
+                val cached = session.manifestCache[upstreamUrl]
+                if (cached != null && System.currentTimeMillis() - cached.storedAt < MANIFEST_CACHE_TTL_MS) {
+                    writeHeaders(
+                        output,
+                        200,
+                        "OK",
+                        cached.contentType,
+                        cached.body.size.toLong(),
+                        null,
+                        null,
+                    )
+                    output.write(cached.body)
+                    output.flush()
+                    return
+                }
+            }
             val reqBuilder = Request.Builder().url(upstreamUrl)
             if (method == "HEAD") reqBuilder.head() else reqBuilder.get()
 
@@ -221,7 +260,7 @@ object MpvHttpProxy {
 
             val call = session.client.newCall(reqBuilder.build())
             session.inFlight.add(call)
-            if (kind == Kind.SEGMENT || (kind == Kind.ENTRY && !rangeHeader.isNullOrBlank())) {
+            if (kind == Kind.SEGMENT || (kind == Kind.ENTRY && (!rangeHeader.isNullOrBlank() || (!session.isM3u8 && !session.isMpd)))) {
                 session.segmentCalls.add(call)
             }
             try {
@@ -311,6 +350,14 @@ object MpvHttpProxy {
                             session.lastManifestUrl = finalUrl
                             val rewritten = rewriteM3u8(cleaned, finalUrl, session.id)
                             val outBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
+                            if (session.manifestCache.size >= MANIFEST_CACHE_MAX) {
+                                session.manifestCache.clear()
+                            }
+                            session.manifestCache[upstreamUrl] = CachedManifest(
+                                outBytes,
+                                "application/vnd.apple.mpegurl",
+                                System.currentTimeMillis(),
+                            )
                             writeHeaders(
                                 output,
                                 200,
@@ -334,6 +381,14 @@ object MpvHttpProxy {
                             session.lastManifestUrl = finalUrl
                             val rewritten = rewriteMpdBaseUrls(rawText, finalUrl, session.id)
                             val outBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
+                            if (session.manifestCache.size >= MANIFEST_CACHE_MAX) {
+                                session.manifestCache.clear()
+                            }
+                            session.manifestCache[upstreamUrl] = CachedManifest(
+                                outBytes,
+                                "application/dash+xml",
+                                System.currentTimeMillis(),
+                            )
                             writeHeaders(
                                 output,
                                 200,

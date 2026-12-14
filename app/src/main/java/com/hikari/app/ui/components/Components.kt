@@ -432,6 +432,7 @@ fun PosterImage(
     val imageModel = remember(model, attempt, epoch) {
         PosterLoader.retryModel(model, attempt, epoch)
     }
+    if (imageModel == null) return
     AsyncImage(
         model = imageModel,
         contentDescription = contentDescription,

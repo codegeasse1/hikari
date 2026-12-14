@@ -21,7 +21,23 @@ object PosterLoader {
      *  grid still renders them ([model] resolves the token back to bytes). */
     private const val CACHE_TOKEN = "data:cache/"
 
-    private const val DISK_BUDGET_BYTES = 192L * 1024 * 1024
+    private const val DISK_BUDGET_BYTES = 384L * 1024 * 1024
+
+    /** Hashes written or touched during the active session so LRU pruning never
+     *  evicts posters belonging to a catalog while it is still composing. */
+    private val sessionProtected = ConcurrentHashMap.newKeySet<String>()
+
+    private fun protectHash(name: String) {
+        if (sessionProtected.size >= 8192) sessionProtected.clear()
+        sessionProtected.add(name)
+    }
+
+    fun isCacheTokenValid(url: String?): Boolean {
+        val u = normalize(url) ?: return true
+        if (!u.startsWith(CACHE_TOKEN)) return true
+        val name = u.substring(CACHE_TOKEN.length)
+        return existingFile(name) != null
+    }
 
     /** Set by the scrolling lists (ScrollKeeper) while a fling is in
      *  progress: poster prep pauses so decode churn never competes with
@@ -282,7 +298,10 @@ object PosterLoader {
         if (!u.startsWith(DATA_IMAGE)) return u
 
         val name = fnv1a(u)
-        if (existingFile(name) != null) return CACHE_TOKEN + name
+        if (existingFile(name) != null) {
+            protectHash(name)
+            return CACHE_TOKEN + name
+        }
 
         val bytes = decodeDataUri(u)
         if (bytes == null) {
@@ -309,6 +328,7 @@ object PosterLoader {
             ) { "could not persist decoded poster hash=$name bytes=${bytes.size}" }
             return poolGiant(u)
         }
+        protectHash(name)
         pruneIfNeeded()
         // Success census: without it a screen of clean decodes looks exactly
         // like a screen that never tried (zero lines either way).
@@ -346,7 +366,14 @@ object PosterLoader {
     /** Existing bytes for [name], in the durable store or (for posters decoded
      *  by an older build) the legacy cache directory. */
     private fun existingFile(name: String): File? {
-        storeDir?.let { f -> File(f, name).takeIf { it.length() > 0 } }?.let { return it }
+        storeDir?.let { f ->
+            File(f, name).takeIf { it.length() > 0 }?.let { hit ->
+                protectHash(name)
+                val now = System.currentTimeMillis()
+                if (now - hit.lastModified() > 60_000L) runCatching { hit.setLastModified(now) }
+                return hit
+            }
+        }
         legacyDir?.let { f -> File(f, name).takeIf { it.length() > 0 } }?.let { return it }
         return null
     }
@@ -393,6 +420,7 @@ object PosterLoader {
                 if (bytes != null && bytes.isNotEmpty() && file != null) {
                     runCatching { file.writeBytes(bytes) }
                     if (file.length() > 0) {
+                        protectHash(name)
                         writesSincePrune.incrementAndGet()
                         // Decoded: no cooldown needed anymore.
                         lastAttempt.remove(name)
@@ -504,10 +532,26 @@ object PosterLoader {
         var total = 0L
         for (f in files) total += f.length()
         if (total <= DISK_BUDGET_BYTES) return
-        for (f in files.sortedBy { it.lastModified() }) {
+        val sorted = files.sortedBy { it.lastModified() }
+        // Pass 1: evict only older/unreferenced posters outside the active session.
+        for (f in sorted) {
             if (total <= DISK_BUDGET_BYTES) break
+            if (f.name in sessionProtected) continue
             val len = f.length()
             if (f.delete()) total -= len
+        }
+        // Pass 2: only trim session posters if storage exceeds 2x budget.
+        val hardCap = DISK_BUDGET_BYTES * 2L
+        if (total > hardCap) {
+            for (f in sorted) {
+                if (total <= hardCap) break
+                if (!f.exists()) continue
+                val len = f.length()
+                if (f.delete()) {
+                    sessionProtected.remove(f.name)
+                    total -= len
+                }
+            }
         }
     }
 }

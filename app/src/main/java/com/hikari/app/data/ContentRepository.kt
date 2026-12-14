@@ -1143,6 +1143,7 @@ class ContentRepository(private val manager: ProviderManager) {
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
+    private val webFallbackGate = Semaphore(2)
 
     /**
      * Diet order for a search pass: the origin first, then providers that
@@ -1255,6 +1256,7 @@ class ContentRepository(private val manager: ProviderManager) {
          *  pass (a sweep, a detached re-ask): only a pass stamps verdicts, so
          *  only a pass can claim them as its own unfinished work. */
         passSeq: Long = -1L,
+        skipWebFallback: Boolean = false,
     ): List<StreamSource> {
         val isOrigin = p.config.id == item.providerId
         val playEp = resolveOwnEpisode(p, item, episode, isOrigin)
@@ -1378,6 +1380,22 @@ class ContentRepository(private val manager: ProviderManager) {
                             "${combined.size} server(s)",
                     )
                     return combined
+                }
+                if (!skipWebFallback && isOrigin && runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)) {
+                    val webExtracted = webViewFallbackExtract(p, item, playEp)
+                    if (webExtracted.isNotEmpty()) {
+                        providerOutcome.remove(p.config.id)
+                        if (passSeq >= 0L) providerOutcomeSeq.remove(p.config.id)
+                        com.hikari.app.providers.ExtensionRecovery.noteSuccess(p.config.id)
+                        com.hikari.app.data.Logs.log(
+                            "Provider",
+                            p.config.name.ifBlank { p.config.id } +
+                                " [${p.config.type.groupLabel}]" +
+                                " (this title's own extension): WebView fallback extracted " +
+                                "${webExtracted.size} server(s)",
+                        )
+                        return webExtracted
+                    }
                 }
                 val why = lastWhy ?: "no servers for this episode"
                 val said = providerStreamMessage(p)
@@ -2704,6 +2722,9 @@ class ContentRepository(private val manager: ProviderManager) {
             var passStalled = false
             try {
                 enterForegroundPass()
+                val sniffEnabledNow = runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)
+                val sniffAlwaysNow = sniffEnabledNow &&
+                    runCatching { HikariApp.instance.store.webviewSniffAlways() }.getOrDefault(false)
                 val jobs = targets.mapIndexed { i, p ->
                     scope.async {
                         val isNuvio = p.config.type == ProviderType.NUVIO
@@ -2711,14 +2732,16 @@ class ContentRepository(private val manager: ProviderManager) {
                         // simultaneously.
                         val startedJob = System.currentTimeMillis()
                         try {
+                            val isOriginTarget = p.config.id == item.providerId
                             gated(
                                 PRIMARY_GATE,
                                 p.config.id,
-                                hangAfterMs = 22_000L,
+                                hangAfterMs = if (isOriginTarget) 32_000L else 22_000L,
                                 softRefundMs = 4_000L,
                             ) {
-                                val got = withTimeoutOrNull(18_000L) {
-                                    fetchStreams(p, item, episode, passSeq)
+                                val primaryBudget = if (isOriginTarget) 28_000L else 18_000L
+                                val got = withTimeoutOrNull(primaryBudget) {
+                                    fetchStreams(p, item, episode, passSeq, skipWebFallback = sniffAlwaysNow)
                                 }.orEmpty()
                                 tagGroup(got, p)
                             }
@@ -2743,6 +2766,15 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                 }
                 val started = System.currentTimeMillis()
+                val alwaysSniffJob = if (sniffAlwaysNow && origin != null) {
+                    scope.async {
+                        val epResolved = resolveOwnEpisode(origin, item, episode, isOrigin = true)
+                        val extracted = cancellableCatching {
+                            webViewFallbackExtract(origin, item, epResolved)
+                        }.getOrDefault(emptyList())
+                        if (extracted.isEmpty()) emptyList() else tagGroup(extracted, origin)
+                    }
+                } else null
                 val originJob = targets.indexOfFirst { it.config.id == item.providerId }
                     .takeIf { it >= 0 }?.let { jobs[it] }
                 // Tell the player the moment that provider has ANSWERED — with
@@ -2886,7 +2918,12 @@ class ContentRepository(private val manager: ProviderManager) {
                         extractJobs += scope.async {
                             val out: Pair<List<StreamSource>, String?> =
                                 cancellableCatching {
-                                    crossExtensionExtract(hit, item, episode)
+                                    crossExtensionExtract(
+                                        hit,
+                                        item,
+                                        episode,
+                                        allowWebFallback = sniffEnabledNow && (passFound.isEmpty() || sniffAlwaysNow),
+                                    )
                                 }.getOrElse {
                                     emptyList<StreamSource>() to
                                         ("extraction threw ${it.javaClass.simpleName}")
@@ -2935,6 +2972,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
                 while (true) {
                     jobs.forEach { merge(it) }
+                    alwaysSniffJob?.let { merge(it) }
                     extractJobs.forEach { merge(it) }
                     var progress: List<StreamSource>? = null
                     if (onProgress != null) {
@@ -3010,7 +3048,9 @@ class ContentRepository(private val manager: ProviderManager) {
                             break
                         }
                     }
-                    val allDone = jobs.all { it.isCompleted } && searchQueue.isEmpty() &&
+                    val allDone = jobs.all { it.isCompleted } &&
+                        (alwaysSniffJob == null || alwaysSniffJob.isCompleted) &&
+                        searchQueue.isEmpty() &&
                         searchJobs.isEmpty() && extractJobs.all { it.isCompleted }
                     if (allDone) break
                     val nuvioStillRunning = targets.indices.any { i ->
@@ -3028,6 +3068,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     kotlinx.coroutines.delay(80)
                 }
                 jobs.forEach { it.cancel() }
+                alwaysSniffJob?.cancel()
                 searchJobs.forEach { it.cancel() }
                 extractJobs.forEach { it.cancel() }
                 passFound = merged.values.toList()
@@ -4054,6 +4095,7 @@ class ContentRepository(private val manager: ProviderManager) {
         hit: CrossHit,
         item: MediaItem,
         episode: Episode?,
+        allowWebFallback: Boolean = false,
     ): Pair<List<StreamSource>, String?> {
         val p = hit.provider
         val best = hit.candidate
@@ -4096,7 +4138,7 @@ class ContentRepository(private val manager: ProviderManager) {
         var gotFailure: String? = null
         var gotTimedOut = false
         val streamsBudget = streamsTimeoutFor(p)
-        val got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id, softRefundMs = 4_500L) {
+        var got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id, softRefundMs = 4_500L) {
             withTimeoutOrNull(streamsBudget) {
                 cancellableCatching { p.getStreams(meta, ep) }
                     .onFailure { e ->
@@ -4104,6 +4146,11 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                     .getOrDefault(emptyList())
             } ?: run { gotTimedOut = true; emptyList<StreamSource>() }
+        }
+        if (got.isEmpty() && allowWebFallback &&
+            runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)
+        ) {
+            got = webViewFallbackExtract(p, meta, ep, timeoutMs = 8_500L)
         }
         if (got.isEmpty()) {
             val why = when {
@@ -5797,6 +5844,131 @@ class ContentRepository(private val manager: ProviderManager) {
             } else e
         }
         return if (anyChanged) out else eps
+    }
+
+    private fun providerSiteUrl(p: ContentProvider): String? = runCatching {
+        com.hikari.app.data.CloneHosts.mainOverride(p.config)?.let { return@runCatching it }
+        when (p.config.type) {
+            ProviderType.HIKARI -> com.hikari.app.hiki.HikariRuntime.providerFor(p.config)?.mainUrl
+            ProviderType.SKYSTREAM -> com.hikari.app.skystream.SkyStreamPluginManager.siteUrlOf(p.config)
+            ProviderType.ANIYOMI -> com.hikari.app.aniyomi.AniyomiExtensionManager.siteUrlOf(p.config)
+            ProviderType.ANYMEX -> com.hikari.app.anymex.AnymexPluginManager.siteUrlOf(p.config)
+            ProviderType.SORA -> com.hikari.app.sora.SoraPluginManager.siteUrlOf(p.config)
+            ProviderType.ZANGETSU -> com.hikari.app.zangetsu.ZangetsuPluginManager.siteUrlOf(p.config)
+            ProviderType.CS3 -> {
+                val file = java.io.File(p.config.url)
+                if (!file.exists()) null
+                else {
+                    val apis = com.hikari.app.cs3.Cs3PluginManager.apisFor(HikariApp.instance, file)
+                    apis.getOrNull(p.config.id.substringAfterLast("|").toIntOrNull() ?: 0)?.mainUrl
+                }
+            }
+            else -> null
+        }
+    }.getOrNull()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        ?.let { com.hikari.app.data.CloneHosts.rewriteGlobal(it) ?: it }
+
+    private fun fallbackWebUrlOf(
+        p: ContentProvider,
+        item: MediaItem,
+        episode: Episode?,
+    ): String? {
+        if (p.config.type == ProviderType.NUVIO || p.config.type == ProviderType.STREMIO) return null
+        val candidates = listOfNotNull(
+            episode?.id?.trim()?.takeIf { it.isNotBlank() },
+            item.id.trim().takeIf { it.isNotBlank() },
+        )
+        var baseUrl: String? = null
+        for (raw in candidates) {
+            if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
+                return com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw
+            }
+            if (raw.startsWith("{") || raw.startsWith("[") || raw.startsWith("tmdb:", true)) continue
+            if (!raw.startsWith("/") && !raw.contains("/")) continue
+            val root = baseUrl ?: providerSiteUrl(p).also { baseUrl = it } ?: continue
+            val resolved = runCatching { java.net.URI(root).resolve(raw).toString() }.getOrNull()
+            if (resolved != null && (resolved.startsWith("http://", true) || resolved.startsWith("https://", true))) {
+                return com.hikari.app.data.CloneHosts.rewriteGlobal(resolved) ?: resolved
+            }
+        }
+        return null
+    }
+
+    /**
+     * Last-resort background WebView extractor when an extension's own video
+     * scraper returned 0 servers (e.g., player/embed host changed on the site).
+     * Never attempts to auto-solve or bypass interactive Cloudflare/CAPTCHA checks.
+     */
+    private suspend fun webViewFallbackExtract(
+        p: ContentProvider,
+        item: MediaItem,
+        episode: Episode?,
+        timeoutMs: Long = 10_500L,
+    ): List<StreamSource> {
+        val pageUrl = fallbackWebUrlOf(p, item, episode) ?: return emptyList()
+        return webFallbackGate.withPermit {
+            val captured = withTimeoutOrNull(timeoutMs + 1_500L) {
+                com.hikari.app.web.HeadlessCapture.capturePageStreams(
+                    HikariApp.instance,
+                    pageUrl,
+                    referer = pageUrl,
+                    timeoutMs = timeoutMs,
+                )
+            } ?: return@withPermit emptyList()
+            if (captured.needsVerification) {
+                com.hikari.app.net.CloudflareVerifier.markBlocked(pageUrl)
+                Logs.log("Search", "web fallback paused — human verification needed on $pageUrl")
+                return@withPermit emptyList()
+            }
+            val label = p.config.name.ifBlank { p.config.type.groupLabel }
+            val engineLabel = p.config.type.groupLabel
+            val subs = captured.subtitles.map { (u, lang) ->
+                SubtitleSource(lang = lang, url = u, name = lang)
+            }
+            val out = ArrayList<StreamSource>()
+            for ((idx, s) in captured.streams.withIndex()) {
+                if (isGarbageUrl(s.url)) continue
+                val qTag = s.quality?.let { " $it" }.orEmpty()
+                val nTag = if (captured.streams.size > 1) " #${idx + 1}" else ""
+                out += StreamSource(
+                    name = "$label · Web Extract$nTag$qTag",
+                    url = s.url,
+                    headers = s.headers,
+                    subtitles = subs,
+                    isM3u8 = s.isM3u8,
+                    isMpd = s.isMpd,
+                    provider = engineLabel,
+                    providerId = p.config.id,
+                    providerName = p.config.name,
+                    pageUrl = pageUrl,
+                )
+            }
+            if (out.isEmpty() && captured.iframes.isNotEmpty()) {
+                val iframeResults = coroutineScope {
+                    captured.iframes.take(3).map { iframeUrl ->
+                        async {
+                            withTimeoutOrNull(7_500L) {
+                                cancellableCatching {
+                                    com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
+                                }.getOrDefault(emptyList())
+                            }.orEmpty()
+                        }
+                    }.awaitAll().flatten()
+                }
+                for (s in iframeResults) {
+                    if (isGarbageUrl(s.url)) continue
+                    out += s.copy(
+                        name = "$label · ${s.name.ifBlank { "Web Embed" }}",
+                        subtitles = (s.subtitles + subs).distinctBy { it.url },
+                        provider = engineLabel,
+                        providerId = p.config.id,
+                        providerName = p.config.name,
+                        pageUrl = pageUrl,
+                    )
+                }
+            }
+            out.distinctBy { mergeKey(it) }
+        }
     }
 }
 

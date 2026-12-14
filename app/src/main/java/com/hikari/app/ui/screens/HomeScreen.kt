@@ -483,7 +483,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
         // extension — [rows] below is then held to that extension's rows only.
         val soloPick = kept.singleOrNull()?.takeIf { !isCollectionKey(it) && !isTrackerKey(it) }
         lastLoadedCollection = folderCollection
-        val cached = homeCache[key]
+        val rawCached = homeCache[key]
+        val cached = rawCached?.takeUnless { rows ->
+            rows.any { r -> r.items.any { !PosterLoader.isCacheTokenValid(it.posterUrl) } }
+        }
+        if (rawCached != null && cached == null) {
+            homeCache.remove(key)
+        }
         if (folderCollection != null) {
             // Folders are already in memory (the collections store), so the
             // folder strip paints on the first frame; there is nothing to fetch.

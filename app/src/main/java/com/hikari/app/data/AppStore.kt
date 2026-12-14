@@ -170,6 +170,8 @@ class AppStore(private val ctx: Context) {
         val PLAY_WAIT_SERVERS = booleanPreferencesKey("playWaitServers")
         val PLAY_MIN_SERVERS = intPreferencesKey("playMinServers")
         val ASK_SERVER = booleanPreferencesKey("askServerOnPlay")
+        val WEBVIEW_SERVER_SNIFF = booleanPreferencesKey("webviewServerSniff")
+        val WEBVIEW_SNIFF_ALWAYS = booleanPreferencesKey("webviewSniffAlways")
         val FAILOVER_ASK = booleanPreferencesKey("failoverAskOnFailure")
         val SHOW_LOADING_BANNER = booleanPreferencesKey("showLoadingBanner")
         val SLOW_TIP_ENABLED = booleanPreferencesKey("slowTipEnabled")
@@ -2269,6 +2271,26 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setAskServerOnPlay(ask: Boolean) {
         write("ASK_SERVER") { it[K.ASK_SERVER] = ask }
+    }
+
+    /** Master toggle for background WebView server extraction (Settings -> Customize). */
+    fun webviewServerSniffFlow(): Flow<Boolean> =
+        store.data.map { it[K.WEBVIEW_SERVER_SNIFF] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun webviewServerSniff(): Boolean = webviewServerSniffFlow().first()
+
+    suspend fun setWebviewServerSniff(enabled: Boolean) {
+        write("WEBVIEW_SERVER_SNIFF") { it[K.WEBVIEW_SERVER_SNIFF] = enabled }
+    }
+
+    /** Always sniff title/episode page in WebView even when extension already scraped servers. */
+    fun webviewSniffAlwaysFlow(): Flow<Boolean> =
+        store.data.map { it[K.WEBVIEW_SNIFF_ALWAYS] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun webviewSniffAlways(): Boolean = webviewSniffAlwaysFlow().first()
+
+    suspend fun setWebviewSniffAlways(always: Boolean) {
+        write("WEBVIEW_SNIFF_ALWAYS") { it[K.WEBVIEW_SNIFF_ALWAYS] = always }
     }
 
     fun failoverAskOnFailureFlow(): Flow<Boolean> =

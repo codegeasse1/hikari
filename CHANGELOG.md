@@ -1,3 +1,10 @@
+## 0.12.222
+- WebView server sniffing fallback: when a broken scraper returns 0 streams, a background WebView extractor (multi-stream/iframe, stops on verification gates) fills in — for the title's own extension first, optionally always, with origin-priority budgets (28s vs 18s).
+- MPV loop hardened: manifest caching on the relay, dedicated dispatcher headroom, force-seekable always on, bounded reload attempts (hw drop + subtitle mute only on #2), far-jump segment cancel.
+- Poster cache protects the active session from LRU eviction (384MB budget, 2-pass prune) and Home drops rows whose cache tokens died.
+- New Customize toggles: WebView sniffing on/off + always-sniff mode.
+- Carried over: 216/217 MPV instrumentation (demux ring intact) and reader float fixes.
+
 ## 0.12.221
 - Providers go lazy: every installed extension publishes instantly as a lightweight wrapper and loads its Dex/JS/network runtime on first real use — no more 33-batch background warmer storm or ~17s startup hold; removed the now-dead warmer (would have tripped -Werror).
 - Search/extraction gates get two-stage refunds (fast soft refund + hard wedge reclaim) with wider pools and tighter provider timeouts; Nuvio/Sora/Vega/SkyStream/Anymex/Zangetsu runtimes raise concurrency and cut fetch/call ceilings.
