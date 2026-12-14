@@ -444,19 +444,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
     private suspend fun loadInternal(forceRefresh: Boolean = false) {
         loadJob?.cancel()
         val token = ++loadToken
-        if (manager.providers.value.isEmpty()) {
-            val ready = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
-                manager.providers.first { it.isNotEmpty() }
-            }
-            if (ready == null) {
-                com.hikari.app.data.Logs.log("Home", "providers never became ready — loading anyway")
-            }
-            if (token != loadToken) return
-        }
         val picks = _selection.value
-        // A collection pick resolves to a saved collection; when it has been
-        // deleted (or its id is stale) fall back to All instead of leaving the
-        // user on an empty screen.
         val known = runCatching { store.collections() }.getOrDefault(emptyList())
         if (token != loadToken) {
             com.hikari.app.data.Logs.log(
@@ -483,13 +471,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
         // extension — [rows] below is then held to that extension's rows only.
         val soloPick = kept.singleOrNull()?.takeIf { !isCollectionKey(it) && !isTrackerKey(it) }
         lastLoadedCollection = folderCollection
-        val rawCached = homeCache[key]
-        val cached = rawCached?.takeUnless { rows ->
-            rows.any { r -> r.items.any { !PosterLoader.isCacheTokenValid(it.posterUrl) } }
-        }
-        if (rawCached != null && cached == null) {
-            homeCache.remove(key)
-        }
         if (folderCollection != null) {
             // Folders are already in memory (the collections store), so the
             // folder strip paints on the first frame; there is nothing to fetch.
@@ -497,9 +478,25 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
             _loading.value = false
             return
         }
+        val rawCached = homeCache[key] ?: withContext(Dispatchers.IO) {
+            val cfgs = runCatching { manager.configs() }.getOrDefault(emptyList())
+            val installedIds = if (cfgs.isNotEmpty()) cfgs.mapTo(HashSet()) { it.id } else null
+            val enabledIds = if (cfgs.isNotEmpty()) cfgs.filter { it.enabled }.mapTo(HashSet()) { it.id } else null
+            com.hikari.app.data.MetaCache.cachedHomeSnapshot(key, installedIds, enabledIds)?.rows
+        }
+        val cached = rawCached?.takeUnless { rows ->
+            rows.any { r -> r.items.any { !PosterLoader.isCacheTokenValid(it.posterUrl) } }
+        }
+        if (rawCached != null && cached == null) {
+            homeCache.remove(key)
+        }
+        if (cached != null) {
+            homeCache[key] = cached
+        }
         if (cached != null && !forceRefresh) {
-            // Stale-while-revalidate: show the previous feed immediately (no
-            // spinner) and refresh underneath.
+            // Stale-while-revalidate: show the disk/RAM feed immediately —
+            // even before extensions finish booting on cold startup — then
+            // refresh quietly underneath.
             _rows.value = cached
             _loading.value = false
         } else if (cached == null) {
@@ -509,6 +506,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
                 _loading.value = true
                 _rows.value = emptyList()
             }
+        }
+        if (manager.providers.value.isEmpty()) {
+            val ready = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                manager.providers.first { it.isNotEmpty() }
+            }
+            if (ready == null) {
+                com.hikari.app.data.Logs.log("Home", "providers never became ready — loading anyway")
+            }
+            if (token != loadToken) return
         }
         val work = com.hikari.app.work.BackgroundWork.begin(
             when {
@@ -566,6 +572,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
             }
             if (latest.isNotEmpty()) {
                 homeCache[key] = latest
+                withContext(Dispatchers.IO) {
+                    com.hikari.app.data.MetaCache.putHomeSnapshot(key, latest)
+                }
                 _rows.value = latest
                 _loading.value = false
                 com.hikari.app.data.Logs.log(
@@ -576,7 +585,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
                             .joinToString(","),
                 )
             } else {
-                _rows.value = homeCache[key].orEmpty()
+                _rows.value = (homeCache[key] ?: cached).orEmpty()
                 _loading.value = false
                 val why = if (key.startsWith(TRACKER_PREFIX)) {
                     TrackerLibraryRepository.errors[key]

@@ -12047,6 +12047,16 @@ class PlayerActivity : ComponentActivity() {
                 runCatching { switchRestore() }
             } else if (startChoicePending) {
                 startChoicePending = false
+                if (!serverPickActed && !playbackCommitted) {
+                    liveStreamsJob?.cancel()
+                    liveStreamsJob = null
+                    liveStatusJob?.cancel()
+                    liveStatusJob = null
+                    liveSessionId?.let { StreamsLive.abandon(it) }
+                    liveSessionId = null
+                    runCatching { ContentRepository.cancelAllSweeps() }
+                    runCatching { ContentRepository.cancelAllSearches() }
+                }
                 if (!isFinishing && !isDestroyed && !isChangingConfigurations) finish()
             }
             // Backed out of the DOWNLOAD chooser without picking a server: there
@@ -12056,7 +12066,13 @@ class PlayerActivity : ComponentActivity() {
             // download sheet, which must be allowed to finish (that flow leaves
             // the player itself, via leaveAfterDownloadPick, once the task is
             // queued or the pick is abandoned).
-            if (forDownload && !serverPickActed && !playbackCommitted && !isFinishing) finish()
+            if (forDownload && !serverPickActed && !playbackCommitted) {
+                liveSessionId?.let { StreamsLive.abandon(it) }
+                liveSessionId = null
+                runCatching { ContentRepository.cancelAllSweeps() }
+                runCatching { ContentRepository.cancelAllSearches() }
+                if (!isFinishing) finish()
+            }
         }
         val baseHint = if (forDownload) {
             I18n.t("Pick the server to download from \u2014 nothing starts playing.")
@@ -12887,9 +12903,25 @@ class PlayerActivity : ComponentActivity() {
                 runCatching { switchRestore() }
             } else if (startChoicePending) {
                 startChoicePending = false
+                if (!serverPickActed && !playbackCommitted) {
+                    liveStreamsJob?.cancel()
+                    liveStreamsJob = null
+                    liveStatusJob?.cancel()
+                    liveStatusJob = null
+                    liveSessionId?.let { StreamsLive.abandon(it) }
+                    liveSessionId = null
+                    runCatching { ContentRepository.cancelAllSweeps() }
+                    runCatching { ContentRepository.cancelAllSearches() }
+                }
                 if (!isFinishing && !isDestroyed && !isChangingConfigurations) finish()
             }
-            if (forDownload && !serverPickActed && !playbackCommitted && !isFinishing) finish()
+            if (forDownload && !serverPickActed && !playbackCommitted) {
+                liveSessionId?.let { StreamsLive.abandon(it) }
+                liveSessionId = null
+                runCatching { ContentRepository.cancelAllSweeps() }
+                runCatching { ContentRepository.cancelAllSearches() }
+                if (!isFinishing) finish()
+            }
         }
 
         dialog.setContentView(
@@ -17574,6 +17606,8 @@ class PlayerActivity : ComponentActivity() {
         // searching behind it" report) — cancel them outright and keep the
         // window parked for as long as a video is likely to run.
         runCatching { ContentRepository.cancelAllSweeps() }
+        runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
+        runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         runCatching { ContentRepository.quietFor(30 * 60_000L) }
         if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
             (!enhanceIsNatural(enhancePresetKey) || fsrConfig() != null)
@@ -21307,6 +21341,8 @@ class PlayerActivity : ComponentActivity() {
         readyFiredMpv = false
         ContentRepository.setPlaybackYielding(true)
         runCatching { ContentRepository.cancelAllSweeps() }
+        runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
+        runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         runCatching { ContentRepository.quietFor(30 * 60_000L) }
         if (noSubsRetry) {
             mpvShadowParams = mpvShadowParams.buildUpon()
@@ -23905,7 +23941,7 @@ class PlayerActivity : ComponentActivity() {
                 // long before the episode is over — without claiming progress.
                 if (WatchProgress.isWatched(pos, dur)) {
                     TrackerSync.pushWatched(app.store, TrackerSync.mediaOf(h), h.uniqueKey)
-                } else {
+                } else if (pos >= 45_000L || (dur in 1L..89_999L && pos >= 10_000L)) {
                     TrackerSync.markWatching(app.store, TrackerSync.mediaOf(h), h.uniqueKey)
                 }
             } catch (_: Throwable) {
@@ -24219,7 +24255,11 @@ class PlayerActivity : ComponentActivity() {
         // so dead-host sockets stop burning threads/CPU the moment the
         // player closes, instead of finishing 20-45s later behind the
         // next screen and making scrolling feel laggy.
-        runCatching { StreamProbe.cancelInFlight() }
+        runCatching { StreamProbe.cancelAll() }
+        if (!isChangingConfigurations) {
+            runCatching { ContentRepository.cancelAllSweeps() }
+            runCatching { ContentRepository.cancelAllSearches() }
+        }
         runCatching { unregisterThermalListener() }
         runCatching { enhanceStudioDialog?.dismiss() }
         enhanceStudioDialog = null

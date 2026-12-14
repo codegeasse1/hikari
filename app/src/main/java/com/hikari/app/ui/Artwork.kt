@@ -74,10 +74,11 @@ object Artwork {
 
     /** Grid/row cell model: the item's own art, else the art we looked up. */
     fun model(item: MediaItem): Any? {
-        // Butter: warm the TMDB entry the moment a row paints its own art,
-        // so the detail header's TMDB art is usually resolved before the tap.
-        // Single-flight + memory-checked, so repeats are nearly free.
-        prefetch(item)
+        if ((item.posterUrl.isNullOrBlank() || item.backdropUrl.isNullOrBlank()) &&
+            !com.hikari.app.data.ContentRepository.playbackYieldingNow()
+        ) {
+            prefetch(item)
+        }
         val mangaPid = item.providerId
             .takeIf { com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(it) }
         if (mangaPid != null) {
@@ -135,8 +136,13 @@ object Artwork {
     }
 
     fun warmRow(items: List<MediaItem>) {
+        if (com.hikari.app.data.ContentRepository.playbackYieldingNow()) return
         runCatching {
-            items.take(20).forEach { prefetch(it); retryMiss(it) }
+            items
+                .asSequence()
+                .filter { it.posterUrl.isNullOrBlank() || it.backdropUrl.isNullOrBlank() }
+                .take(10)
+                .forEach { prefetch(it) }
         }
     }
 
@@ -179,7 +185,7 @@ object Artwork {
             runCatching { keysFor(item) }.getOrNull()?.forEach { k ->
                 if (k != key) memory[k] = e
             }
-            saveCache()
+            scheduleSaveCache()
             bumpRevision()
         }
     }
@@ -261,7 +267,11 @@ object Artwork {
         return out
     }
 
+    private const val MAX_BG_INFLIGHT = 12
+
     private fun enqueue(key: String, item: MediaItem) {
+        if (com.hikari.app.data.ContentRepository.playbackYieldingNow()) return
+        if (inFlight.size >= MAX_BG_INFLIGHT) return
         // Single-flight: a catalog that scrolls past the same title ten times
         // must produce one lookup, not ten.
         if (!inFlight.add(key)) return
@@ -355,7 +365,7 @@ object Artwork {
             )
             if (merged.poster != null || merged.backdrop != null) memory[k] = merged
         }
-        saveCache()
+        scheduleSaveCache()
         if (immediateBump) bumpRevisionImmediate() else bumpRevision()
     }
 
@@ -408,6 +418,21 @@ object Artwork {
         }
     }
 
+    private val saveScheduled = AtomicBoolean(false)
+
+    private fun scheduleSaveCache() {
+        if (!saveScheduled.compareAndSet(false, true)) return
+        executor.execute {
+            try {
+                Thread.sleep(2_500L)
+            } catch (_: InterruptedException) {
+            } finally {
+                saveScheduled.set(false)
+            }
+            saveCache()
+        }
+    }
+
     private fun saveCache() {
         val f = cacheFile ?: return
         runCatching {
@@ -425,7 +450,9 @@ object Artwork {
                 kept++
             }
             f.parentFile?.mkdirs()
-            f.writeText(arr.toString())
+            val tmp = File(f.parent, f.name + ".tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) f.writeText(arr.toString())
         }
     }
 }

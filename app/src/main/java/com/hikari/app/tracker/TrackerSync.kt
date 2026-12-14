@@ -13,6 +13,9 @@ import com.hikari.app.data.TrackerStore
 import com.hikari.app.data.TRACKER_AUTO_THRESHOLD
 import com.hikari.app.data.matchScoreAny
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -101,6 +104,14 @@ object TrackerSync {
      *  progress every few seconds, but the services only need to hear it once. */
     private val touchedWatching = ConcurrentHashMap.newKeySet<String>()
 
+    /** Recent NO-MATCH lookups per (kind, title, year, season, movie) so a
+     *  non-anime title (or missing entry) does not re-hit AniList/MAL/Simkl. */
+    private val sessionNoMatchAt = ConcurrentHashMap<String, Long>()
+    private const val NO_MATCH_TTL_MS = 6L * 60L * 60L * 1000L
+
+    private fun noMatchKey(kind: com.hikari.app.data.TrackerKind, media: TrackerMedia): String =
+        "${kind.key}|${media.title.trim().lowercase()}|${media.year}|${media.season}|${media.movie}|${media.manga}"
+
     /**
      * Announces a title as currently being watched the moment playback starts,
      * long before the episode counts as watched. Progress is never claimed:
@@ -124,36 +135,46 @@ object TrackerSync {
         val done = runCatching { store.trackerDone() }.getOrDefault(emptyMap())
         val matches = runCatching { store.trackerMatches() }.getOrDefault(emptyMap())
 
-        for (account in accounts) {
+        val pending = accounts.mapNotNull { account ->
             val kind = account.kind
             val client = clients.firstOrNull { it.kind == kind } ?: TrackerClient(kind)
-            if (!client.ready) continue
+            if (!client.ready) return@mapNotNull null
             if (media.manga && kind != com.hikari.app.data.TrackerKind.ANILIST &&
                 kind != com.hikari.app.data.TrackerKind.MAL
-            ) continue
+            ) return@mapNotNull null
             val doneKey = kind.key + "|" + historyKey + "|" + media.episode
-            if (done.containsKey(doneKey)) continue
-            if (!touchedWatching.add(doneKey)) continue
-            val live = freshAccount(store, client, account)
-
-            val cached = matches[TrackerStore.matchKey(kind, media.title)]
-                ?.takeIf { matchScoreAny(media.title, it.title, media.year, it.year) >= TRACKER_AUTO_THRESHOLD }
-            val match = if (cached != null) {
-                cached
-            } else {
-                resolve(store, client, live, media)
-            }
-            if (match == null) continue
-            TrackerApi.touch(client, live, match, media)
-                .onSuccess { note ->
-                    Logs.log("Tracker", "${kind.label} watching [\"${media.title}\"] id=${match.id} $note")
-                }
-                .onFailure { error ->
-                    Logs.log("Tracker", "${kind.label} watching FAIL [\"${media.title}\"] id=${match.id}: ${error.message}")
-                    runCatching { store.dropTrackerMatch(TrackerStore.matchKey(kind, media.title)) }
-                }
+            if (done.containsKey(doneKey)) return@mapNotNull null
+            if (!touchedWatching.add(doneKey)) return@mapNotNull null
+            Triple(account, client, doneKey)
         }
-        notes = notes.distinct()
+        if (pending.isEmpty()) return@withContext notes
+        val results = coroutineScope {
+            pending.map { (account, client, _) ->
+                async {
+                    val kind = account.kind
+                    val live = freshAccount(store, client, account)
+                    val cached = matches[TrackerStore.matchKey(kind, media.title)]
+                        ?.takeIf { matchScoreAny(media.title, it.title, media.year, it.year) >= TRACKER_AUTO_THRESHOLD }
+                    val match = if (cached != null) {
+                        cached
+                    } else {
+                        resolve(store, client, live, media)
+                    } ?: return@async null
+                    var note: String? = null
+                    TrackerApi.touch(client, live, match, media)
+                        .onSuccess { n ->
+                            Logs.log("Tracker", "${kind.label} watching [\"${media.title}\"] id=${match.id} $n")
+                            note = n
+                        }
+                        .onFailure { error ->
+                            Logs.log("Tracker", "${kind.label} watching FAIL [\"${media.title}\"] id=${match.id}: ${error.message}")
+                            runCatching { store.dropTrackerMatch(TrackerStore.matchKey(kind, media.title)) }
+                        }
+                    note
+                }
+            }.awaitAll().filterNotNull()
+        }
+        notes = results.distinct()
         notes
     }
 
@@ -176,6 +197,11 @@ object TrackerSync {
         account: TrackerAccount,
         media: TrackerMedia,
     ): TrackerMatch? {
+        val missKey = noMatchKey(client.kind, media)
+        sessionNoMatchAt[missKey]?.let { at ->
+            if (System.currentTimeMillis() - at < NO_MATCH_TTL_MS) return null
+            sessionNoMatchAt.remove(missKey)
+        }
         val candidates = TrackerApi.search(client, account.token, media).getOrNull().orEmpty()
         Logs.log(
             "Tracker",
@@ -197,6 +223,8 @@ object TrackerSync {
             runCatching { store.putTrackerMatch(TrackerStore.matchKey(client.kind, media.title), alias) }
             return alias
         }
+        sessionNoMatchAt[missKey] = System.currentTimeMillis()
+        if (sessionNoMatchAt.size > 500) runCatching { sessionNoMatchAt.clear() }
         Logs.log(
             "Tracker",
             "${client.kind.label} decide [\"${media.title}\"] NO-MATCH " +

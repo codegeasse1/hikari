@@ -16,6 +16,7 @@ import com.hikari.app.HikariApp
 import com.hikari.app.data.Logs
 import com.hikari.app.net.AdBlocker
 import com.hikari.app.net.Http
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +25,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Bounded off-screen Chromium capture for JS/token-bound embed pages (MixDrop,
@@ -51,6 +54,56 @@ object HeadlessCapture {
     private val main = Handler(Looper.getMainLooper())
     private const val PROGRESSIVE_GRACE_MS = 2_000L
     private const val MULTI_SETTLE_MS = 2_600L
+    private const val HOST_COOLDOWN_MS = 3 * 60_000L
+
+    private val cancelGen = AtomicInteger(0)
+    private val activeSignals = ConcurrentHashMap.newKeySet<CompletableDeferred<*>>()
+    private val failedHostUntil = ConcurrentHashMap<String, Long>()
+    private val hostFailCounts = ConcurrentHashMap<String, Int>()
+
+    /** Immediately aborts every in-flight headless WebView capture (called when
+     *  server search is cancelled or playback/sheet closes). */
+    fun cancelAll() {
+        cancelGen.incrementAndGet()
+        activeSignals.toList().forEach { sig ->
+            runCatching { sig.cancel() }
+        }
+        activeSignals.clear()
+    }
+
+    /** Clears dead-host cooldowns (called on explicit fresh-play/refresh). */
+    fun clearHostCooldowns() {
+        failedHostUntil.clear()
+        hostFailCounts.clear()
+    }
+
+    fun isHostCoolingDown(url: String?): Boolean {
+        val h = url?.let { runCatching { URI(it).host?.lowercase(Locale.ROOT) }.getOrNull() }
+            ?.takeIf { it.isNotBlank() } ?: return false
+        val until = failedHostUntil[h] ?: return false
+        if (System.currentTimeMillis() > until) {
+            failedHostUntil.remove(h)
+            hostFailCounts.remove(h)
+            return false
+        }
+        return true
+    }
+
+    private fun noteHostFailure(host: String?, immediate: Boolean) {
+        if (host.isNullOrBlank()) return
+        val n = (hostFailCounts[host] ?: 0) + 1
+        hostFailCounts[host] = n
+        if (immediate || n >= 2) {
+            failedHostUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+            if (failedHostUntil.size > 400) runCatching { failedHostUntil.clear() }
+        }
+    }
+
+    private fun noteHostSuccess(host: String?) {
+        if (host.isNullOrBlank()) return
+        failedHostUntil.remove(host)
+        hostFailCounts.remove(host)
+    }
 
     private const val NUDGE_JS = """(function(){
   function scanIframes(){
@@ -93,168 +146,187 @@ object HeadlessCapture {
         pageUrl: String,
         referer: String? = null,
         timeoutMs: Long = 12_000L,
-    ): CapturedResult? = withContext(Dispatchers.Main) {
-        val appCtx = context.applicationContext
-        val result = CompletableDeferred<CapturedResult?>()
-        var web: WebView? = null
-        var pendingProg: Runnable? = null
-        try {
-            val wv = runCatching { WebView(appCtx) }.getOrNull() ?: return@withContext null
-            web = wv
-            wv.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                loadsImagesAutomatically = false
-                blockNetworkImage = true
-                setSupportMultipleWindows(false)
-                javaScriptCanOpenWindowsAutomatically = false
-                userAgentString = runCatching { (appCtx as HikariApp).effectiveWebViewUa() }.getOrElse { Http.UA }
-            }
-            val ua = wv.settings.userAgentString.ifBlank { Http.UA }
-            val cookies = CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(wv, true)
-            }
-            val engine = AdBlocker.currentEngineOrNull() ?: AdBlocker.fastEngine()
+    ): CapturedResult? {
+        if (isHostCoolingDown(pageUrl)) return null
+        val startGen = cancelGen.get()
+        return withContext(Dispatchers.Main) {
+            if (startGen != cancelGen.get() || isHostCoolingDown(pageUrl)) return@withContext null
+            val appCtx = context.applicationContext
+            val result = CompletableDeferred<CapturedResult?>()
+            activeSignals.add(result)
+            var web: WebView? = null
+            var pendingProg: Runnable? = null
             val pageHost = runCatching { URI(pageUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
+            try {
+                val wv = runCatching { WebView(appCtx) }.getOrNull() ?: return@withContext null
+                web = wv
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
+                    setSupportMultipleWindows(false)
+                    javaScriptCanOpenWindowsAutomatically = false
+                    userAgentString = runCatching { (appCtx as HikariApp).effectiveWebViewUa() }.getOrElse { Http.UA }
+                }
+                val ua = wv.settings.userAgentString.ifBlank { Http.UA }
+                val cookies = CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(wv, true)
+                }
+                val engine = AdBlocker.currentEngineOrNull() ?: AdBlocker.fastEngine()
 
-            fun completeWith(rawUrl: String, kind: PrismMediaExtractor.MediaKind, reqHdrs: Map<String, String>, frameHref: String?) {
-                if (result.isCompleted) return
-                val hdrs = LinkedHashMap<String, String>()
-                reqHdrs.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) hdrs[k] = v }
-                val effectiveRef = hdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-                    ?: frameHref?.takeIf { it.startsWith("http", true) }
-                    ?: pageUrl
-                hdrs["Referer"] = effectiveRef
-                if (!hdrs.keys.any { it.equals("Origin", true) }) {
-                    runCatching { URI(effectiveRef) }.getOrNull()?.let { u ->
-                        if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
-                            hdrs["Origin"] = "${u.scheme}://${u.authority}"
+                fun completeWith(rawUrl: String, kind: PrismMediaExtractor.MediaKind, reqHdrs: Map<String, String>, frameHref: String?) {
+                    if (result.isCompleted) return
+                    val hdrs = LinkedHashMap<String, String>()
+                    reqHdrs.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) hdrs[k] = v }
+                    val effectiveRef = hdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+                        ?: frameHref?.takeIf { it.startsWith("http", true) }
+                        ?: pageUrl
+                    hdrs["Referer"] = effectiveRef
+                    if (!hdrs.keys.any { it.equals("Origin", true) }) {
+                        runCatching { URI(effectiveRef) }.getOrNull()?.let { u ->
+                            if (!u.scheme.isNullOrBlank() && !u.authority.isNullOrBlank()) {
+                                hdrs["Origin"] = "${u.scheme}://${u.authority}"
+                            }
                         }
                     }
+                    if (!hdrs.keys.any { it.equals("User-Agent", true) }) hdrs["User-Agent"] = ua
+                    val cookie = runCatching { cookies.getCookie(rawUrl) }.getOrNull()
+                    if (!cookie.isNullOrBlank() && !hdrs.keys.any { it.equals("Cookie", true) }) hdrs["Cookie"] = cookie
+                    noteHostSuccess(pageHost)
+                    result.complete(
+                        CapturedResult(
+                            url = rawUrl,
+                            headers = hdrs,
+                            isM3u8 = kind == PrismMediaExtractor.MediaKind.HLS || rawUrl.contains(".m3u8", true),
+                            isMpd = kind == PrismMediaExtractor.MediaKind.DASH || rawUrl.contains(".mpd", true),
+                            quality = PrismMediaExtractor.qualityFromUrl(rawUrl),
+                        ),
+                    )
                 }
-                if (!hdrs.keys.any { it.equals("User-Agent", true) }) hdrs["User-Agent"] = ua
-                val cookie = runCatching { cookies.getCookie(rawUrl) }.getOrNull()
-                if (!cookie.isNullOrBlank() && !hdrs.keys.any { it.equals("Cookie", true) }) hdrs["Cookie"] = cookie
-                result.complete(
-                    CapturedResult(
-                        url = rawUrl,
-                        headers = hdrs,
-                        isM3u8 = kind == PrismMediaExtractor.MediaKind.HLS || rawUrl.contains(".m3u8", true),
-                        isMpd = kind == PrismMediaExtractor.MediaKind.DASH || rawUrl.contains(".mpd", true),
-                        quality = PrismMediaExtractor.qualityFromUrl(rawUrl),
-                    ),
-                )
-            }
 
-            fun deliver(rawUrl: String, kind: PrismMediaExtractor.MediaKind, reqHdrs: Map<String, String>, frameHref: String?) {
-                if (result.isCompleted) return
-                if (PrismMediaExtractor.isIgnoredMediaUrl(rawUrl) || PrismMediaExtractor.looksLikeAdMedia(rawUrl, pageHost)) return
-                if (kind == PrismMediaExtractor.MediaKind.SEGMENT || kind == PrismMediaExtractor.MediaKind.SUBTITLE) return
-                if (kind == PrismMediaExtractor.MediaKind.HLS || kind == PrismMediaExtractor.MediaKind.DASH) {
-                    pendingProg?.let { main.removeCallbacks(it) }
-                    pendingProg = null
-                    completeWith(rawUrl, kind, reqHdrs, frameHref)
-                    return
-                }
-                if (pendingProg == null) {
-                    val r = Runnable {
+                fun deliver(rawUrl: String, kind: PrismMediaExtractor.MediaKind, reqHdrs: Map<String, String>, frameHref: String?) {
+                    if (result.isCompleted) return
+                    if (PrismMediaExtractor.isIgnoredMediaUrl(rawUrl) || PrismMediaExtractor.looksLikeAdMedia(rawUrl, pageHost)) return
+                    if (kind == PrismMediaExtractor.MediaKind.SEGMENT || kind == PrismMediaExtractor.MediaKind.SUBTITLE) return
+                    if (kind == PrismMediaExtractor.MediaKind.HLS || kind == PrismMediaExtractor.MediaKind.DASH) {
+                        pendingProg?.let { main.removeCallbacks(it) }
                         pendingProg = null
                         completeWith(rawUrl, kind, reqHdrs, frameHref)
+                        return
                     }
-                    pendingProg = r
-                    main.postDelayed(r, PROGRESSIVE_GRACE_MS)
-                }
-            }
-
-            wv.addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onPrismMedia(json: String) {
-                        val o = runCatching { JSONObject(json) }.getOrNull() ?: return
-                        val u = o.optString("url")
-                        val mime = o.optString("mime").ifBlank { null }
-                        val size = o.optLong("size", 0L)
-                        if (size in 1L until PrismMediaExtractor.MIN_DIRECT_MEDIA_BYTES &&
-                            !u.contains(".m3u8", true) && !u.contains(".mpd", true)
-                        ) return
-                        val frame = o.optString("frameUrl").ifBlank { null }
-                        val kind = PrismMediaExtractor.classifyMedia(u, mime, "media") ?: PrismMediaExtractor.MediaKind.VIDEO
-                        main.post { deliver(u, kind, emptyMap(), frame) }
+                    if (pendingProg == null) {
+                        val r = Runnable {
+                            pendingProg = null
+                            completeWith(rawUrl, kind, reqHdrs, frameHref)
+                        }
+                        pendingProg = r
+                        main.postDelayed(r, PROGRESSIVE_GRACE_MS)
                     }
-                    @JavascriptInterface fun onPrismSubtitle(url: String, lang: String) {}
-                    @JavascriptInterface fun onPrismIframe(iframeUrl: String) {}
-                },
-                "HikariBridge",
-            )
-
-            runCatching {
-                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, PrismMediaExtractor.PRISM_SNIFFER_JS, setOf("*"))
-                }
-            }
-
-            wv.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val scheme = request?.url?.scheme?.lowercase(Locale.ROOT)
-                    return scheme != "http" && scheme != "https"
                 }
 
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
-                    val u = request.url.toString()
-                    val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
-                    if (scheme != "http" && scheme != "https") return null
-                    val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
-                    if (h.isNotEmpty() && engine.enabled) {
-                        val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
-                        val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
-                        if (dec.action == AdBlocker.Action.BLOCK) {
-                            return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                wv.addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun onPrismMedia(json: String) {
+                            val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+                            val u = o.optString("url")
+                            val mime = o.optString("mime").ifBlank { null }
+                            val size = o.optLong("size", 0L)
+                            if (size in 1L until PrismMediaExtractor.MIN_DIRECT_MEDIA_BYTES &&
+                                !u.contains(".m3u8", true) && !u.contains(".mpd", true)
+                            ) return
+                            val frame = o.optString("frameUrl").ifBlank { null }
+                            val kind = PrismMediaExtractor.classifyMedia(u, mime, "media") ?: PrismMediaExtractor.MediaKind.VIDEO
+                            main.post { deliver(u, kind, emptyMap(), frame) }
+                        }
+                        @JavascriptInterface fun onPrismSubtitle(url: String, lang: String) {}
+                        @JavascriptInterface fun onPrismIframe(iframeUrl: String) {}
+                        @JavascriptInterface
+                        fun onVerifyGate() {
+                            noteHostFailure(pageHost, immediate = true)
+                            main.post { if (!result.isCompleted) result.complete(null) }
+                        }
+                    },
+                    "HikariBridge",
+                )
+
+                runCatching {
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, PrismMediaExtractor.PRISM_SNIFFER_JS, setOf("*"))
+                    }
+                }
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val scheme = request?.url?.scheme?.lowercase(Locale.ROOT)
+                        return scheme != "http" && scheme != "https"
+                    }
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+                        val u = request.url.toString()
+                        val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
+                        if (scheme != "http" && scheme != "https") return null
+                        val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
+                        if (h.isNotEmpty() && engine.enabled) {
+                            val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
+                            val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
+                            if (dec.action == AdBlocker.Action.BLOCK) {
+                                return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                            }
+                        }
+                        if (!PrismMediaExtractor.isIgnoredMediaUrl(u) && !PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) {
+                            val kind = PrismMediaExtractor.classifyMedia(u, null, null)
+                            if (kind == PrismMediaExtractor.MediaKind.HLS ||
+                                kind == PrismMediaExtractor.MediaKind.DASH ||
+                                kind == PrismMediaExtractor.MediaKind.VIDEO
+                            ) {
+                                main.post { deliver(u, kind, request.requestHeaders.orEmpty(), null) }
+                            }
+                        }
+                        return null
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (result.isCompleted) return
+                        runCatching {
+                            view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
+                            view?.evaluateJavascript(NUDGE_JS, null)
                         }
                     }
-                    if (!PrismMediaExtractor.isIgnoredMediaUrl(u) && !PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) {
-                        val kind = PrismMediaExtractor.classifyMedia(u, null, null)
-                        if (kind == PrismMediaExtractor.MediaKind.HLS ||
-                            kind == PrismMediaExtractor.MediaKind.DASH ||
-                            kind == PrismMediaExtractor.MediaKind.VIDEO
-                        ) {
-                            main.post { deliver(u, kind, request.requestHeaders.orEmpty(), null) }
+
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        if (!result.isCompleted) result.complete(null)
+                        return true
+                    }
+                }
+
+                val navHeaders = referer?.takeIf { it.startsWith("http", true) }?.let { mapOf("Referer" to it) } ?: emptyMap()
+                wv.loadUrl(pageUrl, navHeaders)
+                val out = withTimeoutOrNull(timeoutMs.coerceAtMost(8_500L)) { result.await() }
+                if (out == null) noteHostFailure(pageHost, immediate = !result.isCompleted)
+                out
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                noteHostFailure(pageHost, immediate = false)
+                Logs.log("HeadlessCapture", "capture error host=${WebPageShield.hostOf(pageUrl) ?: "-"}: ${t.message}")
+                null
+            } finally {
+                activeSignals.remove(result)
+                if (!result.isCompleted) result.cancel()
+                pendingProg?.let { main.removeCallbacks(it) }
+                web?.let { w ->
+                    main.post {
+                        runCatching {
+                            w.stopLoading()
+                            w.onPause()
+                            w.loadUrl("about:blank")
+                            w.destroy()
                         }
-                    }
-                    return null
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (result.isCompleted) return
-                    runCatching {
-                        view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
-                        view?.evaluateJavascript(NUDGE_JS, null)
-                    }
-                }
-
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    if (!result.isCompleted) result.complete(null)
-                    return true
-                }
-            }
-
-            val navHeaders = referer?.takeIf { it.startsWith("http", true) }?.let { mapOf("Referer" to it) } ?: emptyMap()
-            wv.loadUrl(pageUrl, navHeaders)
-            withTimeoutOrNull(timeoutMs) { result.await() }
-        } catch (t: Throwable) {
-            Logs.log("HeadlessCapture", "capture error host=${WebPageShield.hostOf(pageUrl) ?: "-"}: ${t.message}")
-            null
-        } finally {
-            pendingProg?.let { main.removeCallbacks(it) }
-            web?.let { w ->
-                main.post {
-                    runCatching {
-                        w.stopLoading()
-                        w.onPause()
-                        w.loadUrl("about:blank")
-                        w.destroy()
                     }
                 }
             }
@@ -273,9 +345,12 @@ object HeadlessCapture {
         referer: String? = null,
         timeoutMs: Long = 10_500L,
     ): PageCapture = withContext(Dispatchers.Main) {
+        val startGen = cancelGen.get()
+        if (startGen != cancelGen.get()) return@withContext PageCapture(emptyList(), emptyList(), emptyList(), false)
         val effectivePageUrl = com.hikari.app.data.CloneHosts.rewriteGlobal(pageUrl) ?: pageUrl
         val appCtx = context.applicationContext
         val done = CompletableDeferred<Unit>()
+        activeSignals.add(done)
         val streams = java.util.Collections.synchronizedMap(LinkedHashMap<String, CapturedResult>())
         val iframes = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         val subtitles = java.util.Collections.synchronizedMap(LinkedHashMap<String, Pair<String, String>>())
@@ -459,9 +534,13 @@ object HeadlessCapture {
                 ?.let { mapOf("Referer" to it) } ?: emptyMap()
             wv.loadUrl(effectivePageUrl, navHeaders)
             withTimeoutOrNull(timeoutMs) { done.await() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             Logs.log("HeadlessCapture", "page extract error host=${WebPageShield.hostOf(pageUrl) ?: "-"}: ${t.message}")
         } finally {
+            activeSignals.remove(done)
+            if (!done.isCompleted) done.cancel()
             settleTask?.let { main.removeCallbacks(it) }
             web?.let { w ->
                 main.post {

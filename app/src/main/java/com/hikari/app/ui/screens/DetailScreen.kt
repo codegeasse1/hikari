@@ -821,6 +821,9 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         liveSink = null
         if (item != null) ContentRepository.abandonSweepFor(item, episode)
         StreamsLive.abandon(sid)
+        if (!StreamsLive.isActive(sid)) {
+            runCatching { ContentRepository.cancelAllSearches() }
+        }
     }
 
     /** How many addons were asked for sources on the last lookup. */
@@ -1022,6 +1025,20 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (type != MediaType.SERIES) {
                 startPrefetch(base)
+            }
+            // Stale-while-revalidate for title metadata too: paint any disk-cached
+            // overview/art/rating right away while live meta refreshes underneath.
+            launch {
+                val diskMeta = runCatching { repo.metaFastOrNull(base) }.getOrNull() ?: return@launch
+                if (snapGen == shelvesGeneration) {
+                    val cur = _meta.value
+                    if (cur == null || cur == base || (cur.overview.isNullOrBlank() && !diskMeta.overview.isNullOrBlank())) {
+                        _meta.value = diskMeta.copy(
+                            title = base.title.ifBlank { diskMeta.title },
+                            originalTitle = base.originalTitle.ifBlank { diskMeta.originalTitle },
+                        )
+                    }
+                }
             }
             val metaDeferred = async { runCatching { repo.metaFor(base) }.getOrDefault(base) }
             val gen = newEpisodeGeneration()
@@ -2476,6 +2493,14 @@ fun DetailScreen(
         // on the old one. The player therefore showed only the first batch
         // (one engine's servers) and never grew, which reads exactly like "the
         // search stopped in the middle and only one category loaded".
+        // Cancel any previous search / poster prefetch BEFORE flipping
+        // serverPageOpen = true so the cancelled prefetch cannot mistake the new
+        // flag for an active server sheet and spawn a 102-provider sweep.
+        vm.liveSearchJob?.cancel()
+        vm.liveSearchJob = null
+        vm.prefetchJob?.cancel()
+        vm.prefetchJob = null
+        vm.resetLiveStreams()
         val sid = UUID.randomUUID().toString()
         sessionId = sid
         com.hikari.app.data.SearchScope.serverPageOpen = true
@@ -2495,18 +2520,6 @@ fun DetailScreen(
                 "play tap → S${ep.season}E${ep.number} id=${ep.id.take(10)}",
             )
         }
-        // A previous tap's search must not keep running behind this one (a
-        // tap per episode otherwise stacks full searches that outlive their
-        // pages). A launched player is unaffected: it holds its own session
-        // and sweep, and its return cancels this job (see playerLauncher).
-        vm.liveSearchJob?.cancel()
-        vm.liveSearchJob = null
-        // The poster prefetch is only useful before the Play tap. Leaving it
-        // running alongside the Play pass was the second duplicate
-        // "Search: start" for the same title (prefetch + full pass).
-        vm.prefetchJob?.cancel()
-        vm.prefetchJob = null
-        vm.resetLiveStreams()
         // Fresh-play guarantee: clear cached stream lists, old probe redirects,
         // and PlayableResolver extractions so every Play tap asks providers for
         // brand-new playable links carrying live tokens and full headers.

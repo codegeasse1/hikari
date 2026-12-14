@@ -9,6 +9,7 @@ import com.hikari.app.data.TmdbMeta
 import com.hikari.app.data.AioMetadata
 import com.hikari.app.net.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,8 +40,10 @@ object TmdbResolver {
     private val cacheFile get() = File(HikariApp.instance.filesDir, "nuvio/tmdb-cache-v4.json")
 
     private val memory = ConcurrentHashMap<String, Resolved>()
+    private val loggedResolveKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val inflight = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Resolved?>>()
+    private val networkGate = kotlinx.coroutines.sync.Semaphore(6)
 
     /** Cheap pre-filter: can we plausibly resolve this item to a TMDB id? */
     fun isLikelyResolvable(item: MediaItem): Boolean {
@@ -56,29 +59,36 @@ object TmdbResolver {
         // what stops wrong-show / wrong-episode TMDB hits. Miss -> TMDB below.
         // allowAio=false is AioMetadata's own id lookup (recursion guard).
         if (allowAio) runCatching { AioMetadata.resolveId(item) }.getOrNull()?.let {
-            com.hikari.app.data.Logs.log(
-                "Meta",
-                "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.id} via aio",
-            )
+            if (loggedResolveKeys.add("aio|${it.mediaType}|${it.id}")) {
+                com.hikari.app.data.Logs.log(
+                    "Meta",
+                    "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.id} via aio",
+                )
+            }
             return Resolved(it.id, it.mediaType)
         }
         val start = System.currentTimeMillis()
         val key = cacheKey(item)
+        if (loggedResolveKeys.size > 1200) runCatching { loggedResolveKeys.clear() }
         memory[key]?.let {
-            com.hikari.app.data.Logs.log(
-                "Meta",
-                "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (mem)",
-            )
+            if (loggedResolveKeys.add("mem|$key")) {
+                com.hikari.app.data.Logs.log(
+                    "Meta",
+                    "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (mem)",
+                )
+            }
             return it
         }
         val trackerRow = isTrackerAnime(item)
         if (!trackerRow) {
             loadCache()[key]?.let {
                 memory[key] = it
-                com.hikari.app.data.Logs.log(
-                    "Meta",
-                    "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (disk)",
-                )
+                if (loggedResolveKeys.add("disk|$key")) {
+                    com.hikari.app.data.Logs.log(
+                        "Meta",
+                        "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (disk)",
+                    )
+                }
                 return it
             }
         }
@@ -89,9 +99,12 @@ object TmdbResolver {
         val prev = inflight.putIfAbsent(key, deferred)
         if (prev != null) return prev.await()
         try {
-            val r = resolveNetwork(item)
+            val r = networkGate.withPermit {
+                withContext(Dispatchers.IO) { resolveNetwork(item) }
+            }
             if (r != null) {
                 memory[key] = r
+                loggedResolveKeys.add("mem|$key")
                 if (!isTrackerAnime(item)) saveCache(key, r)
                 com.hikari.app.data.Logs.log(
                     "Meta",

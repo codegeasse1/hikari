@@ -4,11 +4,16 @@ import com.hikari.app.data.Logs
 import com.hikari.app.data.StreamSource
 import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
+import com.hikari.app.net.StreamProbe
+import com.hikari.app.web.HeadlessCapture
 import com.hikari.app.web.PrismMediaExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -205,9 +210,12 @@ object PlayableResolver {
 
     private val bgGate = Semaphore(BG_PARALLEL)
 
+    private val resolveGen = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** Hard stop when the server page/player closes: no extraction may keep
      *  walking pages in the background. */
     fun cancelAll() {
+        resolveGen.incrementAndGet()
         runCatching { bgScope.coroutineContext.cancelChildren() }
         claimed.clear()
     }
@@ -320,7 +328,13 @@ object PlayableResolver {
                 { -com.hikari.app.data.ServerMemory.bucket(apiId, it.name, it.url) },
             ))
         }.getOrDefault(sources)
+        val startGen = resolveGen.get()
         for (s in ordered) {
+            currentCoroutineContext().ensureActive()
+            if (startGen != resolveGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) {
+                Logs.log("PlayableResolver", "Cancelled/closed — stopping resolve loop early")
+                break
+            }
             if (!isLinkRow(s)) {
                 Logs.log("PlayableResolver", "Skipping non-link row: ${s.name.take(30)}")
                 out += s
@@ -359,17 +373,29 @@ object PlayableResolver {
     }
 
     private suspend fun resolveOne(s: StreamSource): List<StreamSource> {
+        currentCoroutineContext().ensureActive()
         s.ytId?.let { return YouTubePlayables.resolve(it) }
         if (!s.url.startsWith("http") || !isLinkRow(s)) return emptyList()
         // Unmarked rows are only walked when the URL really looks like a player
         // page; a bare CDN/file endpoint is left to the player's own probe.
         if (!s.externalUrl && !looksEmbedish(s.url)) return emptyList()
+        if (StreamProbe.knownBad(s.url) || StreamProbe.knownDeadPage(s.url)) return emptyList()
         resolvedCache[s.url]?.let { return it }
         if (!looksLikeHtmlPage(s.url, s.headers)) return emptyList()
+        currentCoroutineContext().ensureActive()
         val referer = s.headers.entries
             .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
         var found = FallbackResolver.resolveEmbedUrl(s.url, referer = referer)
-        if (found.isEmpty()) found = webViewFallback(s)
+        currentCoroutineContext().ensureActive()
+        if (found.isEmpty() &&
+            com.hikari.app.data.SearchScope.serverPageOpen &&
+            !StreamProbe.knownDeadPage(s.url) &&
+            !StreamProbe.knownBad(s.url) &&
+            !StreamProbe.knownChallenge(s.url) &&
+            !HeadlessCapture.isHostCoolingDown(s.url)
+        ) {
+            found = webViewFallback(s)
+        }
         if (found.isNotEmpty()) {
             resolvedCache[s.url] = found
             com.hikari.app.data.Logs.log(
@@ -390,22 +416,42 @@ object PlayableResolver {
         probeHeaders["Range"] = "bytes=0-8191"
         var bytes: ByteArray? = null
         var needPlainRetry = false
-        runCatching {
+        var terminalHttp = false
+        var nonHtmlCt = false
+        try {
             Http.get(url, probeHeaders).use { r ->
-                if (r.isSuccessful) {
+                val ct = r.headers["Content-Type"]?.lowercase().orEmpty()
+                if (ct.contains("json") || ct.contains("zip") || ct.startsWith("video/") || ct.startsWith("audio/")) {
+                    nonHtmlCt = true
+                } else if (r.isSuccessful) {
                     bytes = r.body?.source()?.readByteArray(8 * 1024)
+                } else if (r.code == 404 || r.code == 410 || r.code >= 500) {
+                    terminalHttp = true
                 } else if (r.code == 403 || r.code == 405 || r.code == 416) {
                     needPlainRetry = true
                 }
             }
-        }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) { }
+        if (terminalHttp || nonHtmlCt) return@withContext false
         if (needPlainRetry) {
             val plainHeaders = LinkedHashMap(headers).apply { keys.removeAll { it.equals("Range", true) } }
-            runCatching {
+            try {
                 Http.get(url, plainHeaders).use { r ->
-                    if (r.isSuccessful) bytes = r.body?.source()?.readByteArray(8 * 1024)
+                    val ct = r.headers["Content-Type"]?.lowercase().orEmpty()
+                    if (ct.contains("json") || ct.contains("zip") || ct.startsWith("video/") || ct.startsWith("audio/")) {
+                        nonHtmlCt = true
+                    } else if (r.isSuccessful) {
+                        bytes = r.body?.source()?.readByteArray(8 * 1024)
+                    } else if (r.code == 404 || r.code == 410 || r.code >= 500) {
+                        terminalHttp = true
+                    }
                 }
-            }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) { }
+            if (terminalHttp || nonHtmlCt) return@withContext false
         }
         // Nothing readable: let the normal walker try (it has its own timeouts
         // and error handling), rather than declaring the row dead here.
@@ -432,7 +478,8 @@ object PlayableResolver {
      *  sniffer + uBlock ad-blocking) and capture the media request its JS
      *  fires (Cloudflare/JS-only/extensionless embeds). */
     private suspend fun webViewFallback(s: StreamSource): List<StreamSource> {
-        val found = runCatching {
+        currentCoroutineContext().ensureActive()
+        val found = try {
             com.hikari.ext.HikariNet.resolveWithWebView(
                 s.url,
                 capture = MEDIA_CAPTURE,
@@ -443,9 +490,13 @@ object PlayableResolver {
                     Regex("""(?i)\.(mp4|m4v|webm|mkv|mov)(\?|#|$)"""),
                     Regex("""(?i)videoplayback"""),
                 ),
-                timeoutMs = 25_000L,
+                timeoutMs = 15_000L,
             )
-        }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
         val pageHost = runCatching { java.net.URI(s.url).host }.getOrNull()
         val filtered = found
             .distinctBy { it.url }

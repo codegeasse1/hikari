@@ -8,6 +8,9 @@ import com.hikari.app.web.HeadlessCapture
 import com.hikari.app.web.PrismMediaExtractor
 import java.net.URI
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -110,14 +113,27 @@ object UniversalExtractor {
     }
 
     suspend fun resolve(pageUrl: String, referer: String? = null, allowHeadless: Boolean = true): List<StreamSource> {
+        currentCoroutineContext().ensureActive()
         if (isResolvedFile(pageUrl)) return emptyList()
         if (!isPage(pageUrl)) return emptyList()
+        if (com.hikari.app.net.StreamProbe.knownDeadPage(pageUrl) ||
+            com.hikari.app.net.StreamProbe.knownBad(pageUrl)
+        ) return emptyList()
         val host = runCatching { URI(pageUrl).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return emptyList()
         val ref = referer?.takeIf { it.isNotBlank() } ?: "${originOf(pageUrl) ?: ""}/"
         val headers = LinkedHashMap<String, String>(DOC_HEADERS)
         if (ref.isNotBlank()) headers["Referer"] = ref
 
-        val html = runCatching { Http.getStringQuiet(pageUrl, headers) }.getOrNull()
+        val html = try {
+            Http.getStringQuiet(pageUrl, headers)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        val trimmedHtml = html?.trimStart().orEmpty()
+        val isJsonOrEmptyDeadEnd = trimmedHtml.startsWith("{") || trimmedHtml.startsWith("[")
         val mined = if (html.isNullOrBlank()) emptyList() else mine(html, pageUrl)
         val verified = probeAll(mined, pageUrl, ref)
         if (verified.isNotEmpty()) {
@@ -126,10 +142,19 @@ object UniversalExtractor {
         }
 
         // The page assembles its URL in JavaScript — run it once, bounded.
-        if (allowHeadless) {
-            val captured = runCatching {
-                HeadlessCapture.capture(HikariApp.instance, pageUrl, referer, timeoutMs = 12_000L)
-            }.getOrNull()
+        if (allowHeadless &&
+            !isJsonOrEmptyDeadEnd &&
+            !com.hikari.app.net.StreamProbe.knownChallenge(pageUrl) &&
+            !HeadlessCapture.isHostCoolingDown(pageUrl) &&
+            com.hikari.app.data.SearchScope.serverPageOpen
+        ) {
+            val captured = try {
+                HeadlessCapture.capture(HikariApp.instance, pageUrl, referer, timeoutMs = 8_500L)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
             val u = captured?.url?.takeIf { it.startsWith("http", true) }
             if (u != null) {
                 markFile(u)

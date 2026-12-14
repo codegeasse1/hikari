@@ -9,6 +9,7 @@ import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
 import com.hikari.app.web.HeadlessCapture
 import com.hikari.app.web.PrismMediaExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -271,9 +272,26 @@ object FallbackResolver {
             }
             return
         }
-        val html = runCatching { app.get(embedUrl, referer = pageUrl).text }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (com.hikari.app.net.StreamProbe.knownBad(embedUrl) ||
+            com.hikari.app.net.StreamProbe.knownDeadPage(embedUrl)
+        ) return
+        val html = try {
+            app.get(embedUrl, referer = pageUrl).text
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
         if (html.isNullOrBlank()) {
-            if (depth == 0) captureViaHeadless(embedUrl, pageUrl, raws)
+            currentCoroutineContext().ensureActive()
+            if (depth == 0 &&
+                !com.hikari.app.net.StreamProbe.knownChallenge(embedUrl) &&
+                !HeadlessCapture.isHostCoolingDown(embedUrl) &&
+                com.hikari.app.data.SearchScope.serverPageOpen
+            ) {
+                captureViaHeadless(embedUrl, pageUrl, raws)
+            }
             return
         }
         // A race loser cancelled by first-success polling stops here instead
@@ -357,12 +375,15 @@ object FallbackResolver {
         // Follow nested player iframes (up to two levels) if nothing landed.
         if (raws.isEmpty() && depth < 2 && bundle.iframes.isNotEmpty()) {
             for (nested in bundle.iframes.take(3)) {
+                currentCoroutineContext().ensureActive()
                 if (nested != embedUrl) {
-                    runCatching {
+                    try {
                         withTimeoutOrNull(6_000) {
                             resolveEmbed(nested, embedUrl, raws, subs, depth + 1)
                         }
-                    }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) { }
                 }
             }
         }
@@ -370,7 +391,15 @@ object FallbackResolver {
         // Live headless capture fallback for JS/token-protected embed pages
         // (e.g. MixDrop / dynamic tokenized CDNs that static HTTP scrapes miss).
         if (raws.isEmpty() && depth == 0) {
-            captureViaHeadless(embedUrl, pageUrl, raws)
+            currentCoroutineContext().ensureActive()
+            if (!com.hikari.app.net.StreamProbe.knownDeadPage(embedUrl) &&
+                !com.hikari.app.net.StreamProbe.knownBad(embedUrl) &&
+                !com.hikari.app.net.StreamProbe.knownChallenge(embedUrl) &&
+                !HeadlessCapture.isHostCoolingDown(embedUrl) &&
+                com.hikari.app.data.SearchScope.serverPageOpen
+            ) {
+                captureViaHeadless(embedUrl, pageUrl, raws)
+            }
         }
     }
 
@@ -379,9 +408,15 @@ object FallbackResolver {
         referer: String?,
         raws: MutableMap<String, RawStream>,
     ) {
-        val captured = runCatching {
-            HeadlessCapture.capture(HikariApp.instance, targetUrl, referer, timeoutMs = 9_500L)
-        }.getOrNull() ?: return
+        currentCoroutineContext().ensureActive()
+        if (HeadlessCapture.isHostCoolingDown(targetUrl)) return
+        val captured = try {
+            HeadlessCapture.capture(HikariApp.instance, targetUrl, referer, timeoutMs = 8_500L)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return
         val u = cleanUrl(captured.url) ?: return
         val q = PrismMediaExtractor.qualityHeight(captured.quality).takeIf { it > 0 } ?: Qualities.Unknown.value
         val baseName = streamNameFor(u)

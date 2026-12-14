@@ -2,6 +2,7 @@ package com.hikari.app.data
 
 import android.content.Context
 import com.hikari.app.HikariApp
+import com.hikari.app.ui.PosterLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -144,12 +145,20 @@ object MetaCache {
         d.digest().joinToString("") { "%02x".format(it) }
     }.getOrNull() ?: (s.hashCode().toUInt().toString(16) + s.length.toString(16))
 
+    /** Writes via tmp + rename so an app kill mid-write never corrupts cache JSON. */
+    private fun writeAtomically(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parent, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) target.writeText(text)
+    }
+
     private fun storeUrl(u: String?): String? {
         if (u == null || u.length < DATA_MIN || !u.startsWith("data:", ignoreCase = true)) return u
         val h = sha1Hex(u)
         runCatching {
             val f = File(dir(), "u$h.txt")
-            if (!f.exists()) f.writeText(u)
+            if (!f.exists()) writeAtomically(f, u)
         }
         return DATA_TOKEN + h
     }
@@ -189,7 +198,7 @@ object MetaCache {
         val json = payload.toString()
         memPut(key, Payload(json, at))
         runCatching {
-            file(key).writeText(JSONObject().put("at", at).put("p", json).toString())
+            writeAtomically(file(key), JSONObject().put("at", at).put("p", json).toString())
             trim()
         }
     }
@@ -235,8 +244,142 @@ object MetaCache {
         return runCatching { itemOf(o.getJSONObject("item")) }.getOrNull()
     }
 
+    /** Returns cached title meta even when past [META_TTL_MS], paired with whether
+     *  it is still fresh inside [META_TTL_MS], for instant stale-while-revalidate. */
+    fun cachedMetaWithFreshness(key: String, ttlMs: Long = META_TTL_MS): Pair<MediaItem, Boolean>? {
+        val now = System.currentTimeMillis()
+        val held = memGet(key)
+        val payload = held ?: runCatching {
+            val f = file(key)
+            if (!f.exists()) return@runCatching null
+            val o = JSONObject(f.readText())
+            Payload(o.optString("p"), o.optLong("at")).also { memPut(key, it) }
+        }.getOrNull() ?: return null
+        val obj = runCatching { JSONObject(payload.json) }.getOrNull() ?: return null
+        val item = runCatching { itemOf(obj.getJSONObject("item")) }.getOrNull() ?: return null
+        val fresh = now - payload.at <= ttlMs
+        return item to fresh
+    }
+
     fun putMeta(key: String, item: MediaItem) {
         write(key, JSONObject().put("item", itemJson(item)))
+    }
+
+    // ---- Home feed disk snapshots (catalog-only, never video servers) ------
+
+    data class HomeSnapshot(
+        val rows: List<CatalogRow>,
+        val atMs: Long,
+        val fresh: Boolean,
+    )
+
+    private const val HOME_DISK_MAX_AGE_MS = 72L * 60 * 60 * 1000L
+    private const val HOME_SOFT_FRESH_MS = 12L * 60 * 1000L
+    private const val HOME_SNAPSHOT_MAX_FILES = 24
+
+    private fun homeDir(): File = File(ctx().filesDir, "home_snapshots").apply { mkdirs() }
+
+    private fun homeFile(feedKey: String): File = File(homeDir(), "h_${sha1Hex(feedKey)}.json")
+
+    private fun trimHomeDir() {
+        val all = homeDir().listFiles()?.filter { !it.name.endsWith(".tmp") } ?: return
+        if (all.size <= HOME_SNAPSHOT_MAX_FILES) return
+        all.sortedBy { it.lastModified() }
+            .take(all.size - HOME_SNAPSHOT_MAX_FILES)
+            .forEach { runCatching { it.delete() } }
+    }
+
+    fun cachedHomeSnapshot(
+        feedKey: String,
+        installedIds: Set<String>? = null,
+        enabledIds: Set<String>? = null,
+        maxAgeMs: Long = HOME_DISK_MAX_AGE_MS,
+        softFreshMs: Long = HOME_SOFT_FRESH_MS,
+    ): HomeSnapshot? {
+        val f = runCatching { homeFile(feedKey) }.getOrNull() ?: return null
+        if (!f.exists()) return null
+        val root = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
+        if (root.optInt("appVer", -1) != appVer()) return null
+        val at = root.optLong("at", 0L)
+        if (at <= 0L) return null
+        val age = System.currentTimeMillis() - at
+        if (age > maxAgeMs) return null
+        val arr = root.optJSONArray("rows") ?: return null
+        val filterByProviders = !installedIds.isNullOrEmpty() && enabledIds != null
+        val out = ArrayList<CatalogRow>(arr.length())
+        for (i in 0 until arr.length()) {
+            val ro = arr.optJSONObject(i) ?: continue
+            val pid = ro.optString("providerId")
+            val isBuiltin = pid == "tmdb" || pid.startsWith("anime") || pid.startsWith("tracker:")
+            if (filterByProviders && pid.isNotBlank() && !isBuiltin) {
+                if (pid !in enabledIds!!) continue
+            }
+            val itemsArr = ro.optJSONArray("items") ?: continue
+            val items = ArrayList<MediaItem>(itemsArr.length())
+            for (j in 0 until itemsArr.length()) {
+                val rawItem = runCatching { itemOf(itemsArr.getJSONObject(j)) }.getOrNull() ?: continue
+                val rewrittenPoster = CloneHosts.rewriteGlobal(rawItem.posterUrl) ?: rawItem.posterUrl
+                val rewrittenBackdrop = CloneHosts.rewriteGlobal(rawItem.backdropUrl) ?: rawItem.backdropUrl
+                if (!PosterLoader.isCacheTokenValid(rewrittenPoster)) continue
+                val item = if (rewrittenPoster == rawItem.posterUrl && rewrittenBackdrop == rawItem.backdropUrl) {
+                    rawItem
+                } else {
+                    rawItem.copy(posterUrl = rewrittenPoster, backdropUrl = rewrittenBackdrop)
+                }
+                items += item
+            }
+            if (items.isEmpty()) continue
+            out += CatalogRow(
+                providerId = pid,
+                providerName = ro.optString("providerName"),
+                title = ro.optString("title"),
+                items = items,
+                key = ro.optString("key"),
+                catalogId = ro.optString("catalogId"),
+                type = runCatching { MediaType.valueOf(ro.optString("type", "UNKNOWN")) }
+                    .getOrDefault(MediaType.UNKNOWN),
+                rawType = ro.optString("rawType", ""),
+            )
+        }
+        if (out.isEmpty()) return null
+        return HomeSnapshot(rows = out, atMs = at, fresh = age <= softFreshMs)
+    }
+
+    fun putHomeSnapshot(feedKey: String, rows: List<CatalogRow>) {
+        if (rows.isEmpty()) return
+        runCatching {
+            val arr = JSONArray()
+            rows.take(120).forEach { r ->
+                if (r.items.isEmpty()) return@forEach
+                val itemsArr = JSONArray()
+                r.items.take(40).forEach { item ->
+                    val p = PosterLoader.tokenize(item.posterUrl)
+                    val b = PosterLoader.tokenize(item.backdropUrl)
+                    val compact = if (p == item.posterUrl && b == item.backdropUrl) item
+                    else item.copy(posterUrl = p, backdropUrl = b)
+                    itemsArr.put(itemJson(compact))
+                }
+                if (itemsArr.length() == 0) return@forEach
+                arr.put(
+                    JSONObject()
+                        .put("providerId", r.providerId)
+                        .put("providerName", r.providerName)
+                        .put("title", r.title)
+                        .put("key", r.key)
+                        .put("catalogId", r.catalogId)
+                        .put("type", r.type.name)
+                        .put("rawType", r.rawType)
+                        .put("items", itemsArr)
+                )
+            }
+            if (arr.length() == 0) return
+            val root = JSONObject()
+                .put("at", System.currentTimeMillis())
+                .put("appVer", appVer())
+                .put("rows", arr)
+            writeAtomically(homeFile(feedKey), root.toString())
+            trimHomeDir()
+        }
     }
 
     // ---- Episode lists -------------------------------------------------------
@@ -323,6 +466,8 @@ fun episodesKey(uniqueId: String): String = "eps|${episodesEpoch()}|v${appVer()}
         if (i.originalTitle.isNotEmpty()) put("originalTitle", i.originalTitle)
         if (i.nsfw) put("nsfw", true)
         i.quality?.let { put("quality", it) }
+        i.nextEpisodeDate?.let { put("nextEpisodeDate", it) }
+        i.metadataSource?.let { put("metadataSource", it) }
     }
 
     private fun itemOf(o: JSONObject): MediaItem = MediaItem(
@@ -342,5 +487,7 @@ fun episodesKey(uniqueId: String): String = "eps|${episodesEpoch()}|v${appVer()}
         originalTitle = o.optString("originalTitle", ""),
         nsfw = o.optBoolean("nsfw", false),
         quality = o.stringOrNull("quality"),
+        nextEpisodeDate = o.stringOrNull("nextEpisodeDate"),
+        metadataSource = o.stringOrNull("metadataSource"),
     )
 }

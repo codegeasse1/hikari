@@ -23,6 +23,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -603,6 +604,7 @@ class ContentRepository(private val manager: ProviderManager) {
             // The other background machines that outlive a page.
             runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
             runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
+            runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
             runCatching { com.hikari.app.nuvio.NuvioRuntime.cancelAll() }
             if (scopes.isNotEmpty()) {
                 Logs.log(
@@ -1970,19 +1972,27 @@ class ContentRepository(private val manager: ProviderManager) {
         (ids?.sorted()?.joinToString(",") ?: (providerId ?: "*")) + "|" + allowManga
 
     private fun homeCacheGet(key: String): List<CatalogRow>? {
-        val hit = homeRowCache[key] ?: return null
-        if (System.currentTimeMillis() - hit.first > 10 * 60_000L) return null
-        return hit.second
+        val hit = homeRowCache[key]
+        if (hit != null && System.currentTimeMillis() - hit.first <= 10 * 60_000L) {
+            return hit.second
+        }
+        val configs = runCatching { manager.configs() }.getOrDefault(emptyList())
+        val installedIds = if (configs.isNotEmpty()) configs.mapTo(HashSet()) { it.id } else null
+        val enabledIds = if (configs.isNotEmpty()) configs.filter { it.enabled }.mapTo(HashSet()) { it.id } else null
+        return MetaCache.cachedHomeSnapshot(key, installedIds, enabledIds)?.rows?.also { diskRows ->
+            homeRowCache[key] = System.currentTimeMillis() to diskRows
+        }
     }
 
     private fun homeCachePut(key: String, rows: List<CatalogRow>) {
         if (rows.isEmpty()) return
         homeRowCache[key] = System.currentTimeMillis() to rows
+        MetaCache.putHomeSnapshot(key, rows)
     }
 
     fun homeRowsStreaming(providerId: String? = null, allowManga: Boolean = false): Flow<List<CatalogRow>> = flow {
         val cacheKey = homeCacheKey(providerId, allowManga)
-        homeCacheGet(cacheKey)?.let { emit(it) }
+        withContext(Dispatchers.IO) { homeCacheGet(cacheKey) }?.let { emit(it) }
         val providerCatalogsEnabled = runCatching { HikariApp.instance.store.providerCatalogsEnabled() }.getOrDefault(true)
         val animeFallback = if (!providerCatalogsEnabled && providerId == null) {
             runCatching { AnimeCatalogRepository.homeRows() }.getOrDefault(emptyList())
@@ -2000,7 +2010,7 @@ class ContentRepository(private val manager: ProviderManager) {
 
     fun homeRowsStreamingFor(ids: Set<String>, allowManga: Boolean = false): Flow<List<CatalogRow>> = flow {
         val cacheKey = homeCacheKey(null, allowManga, ids)
-        homeCacheGet(cacheKey)?.let { emit(it) }
+        withContext(Dispatchers.IO) { homeCacheGet(cacheKey) }?.let { emit(it) }
         homeRowsStreamingWhere(
             match = { it.config.id in ids },
             allowDisabledProviderFallback = true,
@@ -3236,10 +3246,16 @@ class ContentRepository(private val manager: ProviderManager) {
                             ") — re-asking them in the background",
                     )
                 }
-                // A pass that was cut off by closing the page must not start a
-                // background sweep in its finally block. Only a live server
-                // page/player may continue a sweep.
-                if ((worthSweeping || primaryLeft.isNotEmpty()) && SearchScope.serverPageOpen) {
+                // A pass that was cut off by closing the page (or an origin-only
+                // prefetch) must not start a background sweep in its finally block.
+                // Also skip spawning a leftover Nuvio tail sweep when playback is
+                // already yielding or plenty of playable servers were found.
+                val skipLeftoverNuvioSweep = playbackYieldingNow() ||
+                    (passFound.size >= 25 && sweepTargets.isEmpty() &&
+                        primaryLeft.size <= 12 && primaryLeft.all { it.config.type == ProviderType.NUVIO })
+                if (!originOnly && !skipLeftoverNuvioSweep &&
+                    (worthSweeping || primaryLeft.isNotEmpty()) && SearchScope.serverPageOpen
+                ) {
                     startSweepIfNeeded(
                         item,
                         episode,
@@ -3273,17 +3289,13 @@ class ContentRepository(private val manager: ProviderManager) {
             }
             var finalResult = result.filterNot { isGarbageUrl(it.url) }
                 .distinctBy { mergeKey(it) }
-            // (A bundled yt-dlp engine used to take one last shot at the page
-            // here when every provider type came up empty. It was removed in
-            // 0.9.1 — see the CHANGELOG. Everything above still applies; the
-            // remaining engines are the plugin's own loadLinks, the jar
-            // extractor registry, MovieBlast, FallbackResolver and the
-            // Nuvio/SkyStream JS runtimes.)
             // Remember disabled per user: every lookup is a fresh live search.
             // No kept-list merge, no save — fresh result stands on its own.
-            val resolvedResult = com.hikari.app.cs3.PlayableResolver.resolve(finalResult)
-            if (resolvedResult !== finalResult) {
-                finalResult = resolvedResult
+            if (!originOnly && SearchScope.serverPageOpen && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                val resolvedResult = com.hikari.app.cs3.PlayableResolver.resolve(finalResult)
+                if (resolvedResult !== finalResult) {
+                    finalResult = resolvedResult
+                }
             }
             // The repos this pass answered OUT OF MEMORY ([crossEmpty], the
             // session's own "no such title" record) are re-asked for real
@@ -4551,25 +4563,38 @@ class ContentRepository(private val manager: ProviderManager) {
     suspend fun metaFor(item: MediaItem): MediaItem =
         com.hikari.app.providers.ProviderGate.interactive { metaForInner(item) }
 
-    private suspend fun metaForInner(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
+    private fun metaKeyFor(item: MediaItem): String {
         val keyFamily = manager.byId(item.providerId)?.config?.type
         val addonsKey = manager.providers.value
             .filterIsInstance<com.hikari.app.providers.StremioAddon>()
             .joinToString("|") { it.config.id + ":" + it.config.enabled }
-        val metaKey = MetaCache.metaKey(item.uniqueId) +
+        return MetaCache.metaKey(item.uniqueId) +
             if (TrackerAnimeResolver.isTrackerAnime(item)) "|trk2" else "" +
             runCatching { MetaSources.fingerprint(item, keyFamily, addonsKey) }.getOrDefault("")
+    }
+
+    /** Instant RAM/disk read for stale-while-revalidate detail paint (even when
+     *  the entry has passed META_TTL_MS). Never hits the network. */
+    suspend fun metaFastOrNull(item: MediaItem): MediaItem? = withContext(Dispatchers.IO) {
+        val metaKey = metaKeyFor(item)
+        synchronized(metaCache) { metaCache[metaKey] }?.let { return@withContext it }
+        MetaCache.cachedMetaWithFreshness(metaKey)?.first
+    }
+
+    private suspend fun metaForInner(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
+        val metaKey = metaKeyFor(item)
         // In-memory mirror is keyed by the FULL disk key (which now carries
         // the app build, the sources epoch and the metadata-source
         // fingerprint): a keyed-by-id entry would keep serving the previous
         // toggle's rows for the rest of the session, i.e. "the toggle does
         // nothing" until restart.
         synchronized(metaCache) { metaCache[metaKey] }?.let { return@withContext it }
-        MetaCache.cachedMeta(metaKey)?.let { cached ->
-            if (!cached.overview.isNullOrBlank()) {
-                synchronized(metaCache) { metaCache[metaKey] = cached }
-                return@withContext cached
-            }
+        val diskPair = MetaCache.cachedMetaWithFreshness(metaKey)
+        val diskCached = diskPair?.first
+        val diskFresh = diskPair?.second == true
+        if (diskCached != null && diskFresh && !diskCached.overview.isNullOrBlank()) {
+            synchronized(metaCache) { metaCache[metaKey] = diskCached }
+            return@withContext diskCached
         }
         val originProvider = manager.byId(item.providerId)
         if (originProvider != null) {
@@ -4678,9 +4703,19 @@ class ContentRepository(private val manager: ProviderManager) {
                 backdropUrl = translated.backdropUrl ?: it.backdropUrl,
             )
         } ?: translated
-        synchronized(metaCache) { metaCache[metaKey] = finalMeta }
-        if (finalMeta != item) MetaCache.putMeta(metaKey, finalMeta)
-        finalMeta
+        val resolvedMeta = if (diskCached != null &&
+            finalMeta.overview.isNullOrBlank() &&
+            !diskCached.overview.isNullOrBlank()
+        ) {
+            diskCached
+        } else {
+            finalMeta
+        }
+        synchronized(metaCache) { metaCache[metaKey] = resolvedMeta }
+        if (resolvedMeta != item && (resolvedMeta !== diskCached || !diskFresh)) {
+            MetaCache.putMeta(metaKey, resolvedMeta)
+        }
+        resolvedMeta
     }
 
     /** Episodes from the origin addon, falling back to the first other addon

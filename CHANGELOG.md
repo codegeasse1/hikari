@@ -1,3 +1,9 @@
+## 0.12.223
+- Headless capture goes cancellable: generation-tracked WebView jobs with global cancelAll, per-host cooldowns (3min) + failure counts, no headless on JSON dead-ends/challenges/closed sheets, render-process-gone recovery, deferred-cookie capture.
+- Resolver hygiene: cancellation-cooperative fallbacks, StreamProbe pre-checks (bad/dead/challenge) before network, host-cooldown gates, resolve-generation guards.
+- Home + detail paint instantly from disk snapshots (stale-while-revalidate), tracker syncs accounts in parallel with no-match memory, TMDB dedupes repeat logs behind a 6-permit gate, artwork/meta caches write atomically.
+- Carried over: WebView sniff toggles, MPV instrumentation, AtomicBoolean needsVerify fix (re-applied; user base reverted it).
+
 ## 0.12.222
 - WebView server sniffing fallback: when a broken scraper returns 0 streams, a background WebView extractor (multi-stream/iframe, stops on verification gates) fills in — for the title's own extension first, optionally always, with origin-priority budgets (28s vs 18s).
 - MPV loop hardened: manifest caching on the relay, dedicated dispatcher headroom, force-seekable always on, bounded reload attempts (hw drop + subtitle mute only on #2), far-jump segment cancel.
