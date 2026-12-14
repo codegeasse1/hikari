@@ -1168,6 +1168,8 @@ class ContentRepository(private val manager: ProviderManager) {
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
     private val webFallbackGate = Semaphore(2)
+    private val inFlightWebFallback =
+        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<StreamSource>>>()
 
     /**
      * Diet order for a search pass: the origin first, then providers that
@@ -2773,7 +2775,7 @@ class ContentRepository(private val manager: ProviderManager) {
                             ) {
                                 val primaryBudget = if (isOriginTarget) 28_000L else 18_000L
                                 val got = withTimeoutOrNull(primaryBudget) {
-                                    fetchStreams(p, item, episode, passSeq, skipWebFallback = sniffAlwaysNow)
+                                    fetchStreams(p, item, episode, passSeq, skipWebFallback = sniffEnabledNow && isOriginTarget)
                                 }.orEmpty()
                                 tagGroup(got, p)
                             }
@@ -2798,16 +2800,34 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                 }
                 val started = System.currentTimeMillis()
-                val alwaysSniffJob = if (sniffAlwaysNow && origin != null) {
+                val originJob = targets.indexOfFirst { it.config.id == item.providerId }
+                    .takeIf { it >= 0 }?.let { jobs[it] }
+                val alwaysSniffJob = if (sniffEnabledNow && origin != null) {
                     scope.async {
+                        if (!sniffAlwaysNow && originJob != null) {
+                            // Fallback-only mode: give the origin extension a brief 2.0s head start
+                            // instead of waiting out 3 failed retries (15-45s) before sniffing starts.
+                            val waitUntil = System.currentTimeMillis() + 2_000L
+                            while (!originJob.isCompleted && System.currentTimeMillis() < waitUntil) {
+                                kotlinx.coroutines.delay(100)
+                            }
+                            if (originJob.isCompleted) {
+                                val alreadyFound = runCatching { originJob.getCompleted() }.getOrDefault(emptyList())
+                                if (alreadyFound.isNotEmpty()) return@async emptyList()
+                            }
+                        }
                         val epResolved = if (episode == null && item.type == MediaType.SERIES) {
                             withTimeoutOrNull(4_000L) {
                                 resolveOwnEpisode(origin, item, null, isOrigin = true)
                             }
                         } else episode
                         val extracted = cancellableCatching {
-                            webViewFallbackExtract(origin, item, epResolved)
+                            webViewFallbackExtract(origin, item, epResolved, timeoutMs = 13_500L)
                         }.getOrDefault(emptyList())
+                        if (!sniffAlwaysNow && originJob != null && originJob.isCompleted) {
+                            val originGot = runCatching { originJob.getCompleted() }.getOrDefault(emptyList())
+                            if (originGot.isNotEmpty()) return@async emptyList()
+                        }
                         if (extracted.isEmpty()) emptyList() else {
                             val tagged = tagGroup(extracted, origin)
                             onOriginSettled?.invoke()
@@ -2815,8 +2835,6 @@ class ContentRepository(private val manager: ProviderManager) {
                         }
                     }
                 } else null
-                val originJob = targets.indexOfFirst { it.config.id == item.providerId }
-                    .takeIf { it >= 0 }?.let { jobs[it] }
                 // Tell the player the moment that provider has ANSWERED — with
                 // servers or without. It holds its auto-start until then, so a
                 // title opened inside an extension plays that extension's link
@@ -5976,7 +5994,8 @@ class ContentRepository(private val manager: ProviderManager) {
                 cand.matches(Regex("^(?:tt)?\\d+$"))
             ) continue
             val root = baseUrl ?: providerSiteUrl(p).also { baseUrl = it } ?: continue
-            val resolved = runCatching { java.net.URI(root).resolve(cand).toString() }.getOrNull()
+            val joinBase = if (cand.startsWith("?") || root.endsWith("/")) root else "$root/"
+            val resolved = runCatching { java.net.URI(joinBase).resolve(cand).toString() }.getOrNull()
             if (resolved != null && (resolved.startsWith("http://", true) || resolved.startsWith("https://", true))) {
                 return com.hikari.app.data.CloneHosts.rewriteGlobal(resolved) ?: resolved
             }
@@ -5993,7 +6012,7 @@ class ContentRepository(private val manager: ProviderManager) {
         p: ContentProvider,
         item: MediaItem,
         episode: Episode?,
-        timeoutMs: Long = 10_500L,
+        timeoutMs: Long = 13_500L,
     ): List<StreamSource> {
         val pageUrl = fallbackWebUrlOf(p, item, episode)
         if (pageUrl == null) {
@@ -6003,90 +6022,18 @@ class ContentRepository(private val manager: ProviderManager) {
             )
             return emptyList()
         }
-        return webFallbackGate.withPermit {
-            val captured = withTimeoutOrNull(timeoutMs + 1_500L) {
-                com.hikari.app.web.HeadlessCapture.capturePageStreams(
-                    HikariApp.instance,
-                    pageUrl,
-                    referer = pageUrl,
-                    timeoutMs = timeoutMs,
-                )
-            } ?: return@withPermit emptyList()
-            if (captured.needsVerification) {
-                com.hikari.app.net.CloudflareVerifier.markBlocked(pageUrl)
-                Logs.log("Search", "web fallback paused — human verification needed on $pageUrl")
-                return@withPermit emptyList()
-            }
-            val label = p.config.name.ifBlank { p.config.type.groupLabel }
-            val engineLabel = p.config.type.groupLabel
-            val subs = captured.subtitles.map { (u, lang) ->
-                SubtitleSource(lang = lang, url = u, name = lang)
-            }
-            val out = ArrayList<StreamSource>()
-            for ((idx, s) in captured.streams.withIndex()) {
-                if (isGarbageUrl(s.url)) continue
-                val qTag = s.quality?.let { " $it" }.orEmpty()
-                val nTag = if (captured.streams.size > 1) " #${idx + 1}" else ""
-                out += StreamSource(
-                    name = "$label · Web Extract$nTag$qTag",
-                    url = s.url,
-                    headers = s.headers,
-                    subtitles = subs,
-                    isM3u8 = s.isM3u8,
-                    isMpd = s.isMpd,
-                    provider = engineLabel,
-                    providerId = p.config.id,
-                    providerName = p.config.name,
-                    pageUrl = pageUrl,
-                )
-            }
-            if (out.isEmpty() && captured.iframes.isNotEmpty()) {
-                val iframeResults = coroutineScope {
-                    captured.iframes.take(3).map { iframeUrl ->
-                        async {
-                            val staticRes = withTimeoutOrNull(7_500L) {
-                                cancellableCatching {
-                                    com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
-                                }.getOrDefault(emptyList())
-                            }.orEmpty()
-                            if (staticRes.isNotEmpty()) {
-                                staticRes
-                            } else {
-                                // Modern JS-driven embed players need real WebView capture when static HTTP extraction fails.
-                                val cap = withTimeoutOrNull(9_000L) {
-                                    cancellableCatching {
-                                        com.hikari.app.web.HeadlessCapture.capture(
-                                            HikariApp.instance,
-                                            iframeUrl,
-                                            referer = pageUrl,
-                                            timeoutMs = 8_500L,
-                                        )
-                                    }.getOrNull()
-                                }
-                                if (cap != null && !isGarbageUrl(cap.url)) {
-                                    listOf(
-                                        StreamSource(
-                                            name = "Web Embed" + (cap.quality?.let { " $it" }.orEmpty()),
-                                            url = cap.url,
-                                            headers = cap.headers,
-                                            isM3u8 = cap.isM3u8,
-                                            isMpd = cap.isMpd,
-                                            provider = engineLabel,
-                                            providerId = p.config.id,
-                                            providerName = p.config.name,
-                                            pageUrl = pageUrl,
-                                        ),
-                                    )
-                                } else emptyList()
-                            }
-                        }
-                    }.awaitAll().flatten()
-                }
-                for (s in iframeResults) {
-                    if (isGarbageUrl(s.url)) continue
-                    out += s.copy(
-                        name = "$label · ${s.name.ifBlank { "Web Embed" }}",
-                        subtitles = (s.subtitles + subs).distinctBy { it.url },
+        val label = p.config.name.ifBlank { p.config.type.groupLabel }
+        val engineLabel = p.config.type.groupLabel
+        val existing = inFlightWebFallback[pageUrl]
+        if (existing != null) {
+            val shared = withTimeoutOrNull(timeoutMs + 2_500L) {
+                runCatching { existing.await() }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (shared.isNotEmpty()) {
+                return shared.map { s ->
+                    val suffix = s.name.substringAfter(" · ", "Web Extract")
+                    s.copy(
+                        name = "$label · $suffix",
                         provider = engineLabel,
                         providerId = p.config.id,
                         providerName = p.config.name,
@@ -6094,12 +6041,146 @@ class ContentRepository(private val manager: ProviderManager) {
                     )
                 }
             }
-            val finalOut = out.distinctBy { mergeKey(it) }
-            Logs.log(
-                "Search",
-                "${p.config.name} web fallback url=${pageUrl.take(80)} streams=${captured.streams.size} iframes=${captured.iframes.size} extracted=${finalOut.size}",
-            )
-            finalOut
+        }
+        val mine = kotlinx.coroutines.CompletableDeferred<List<StreamSource>>()
+        val race = inFlightWebFallback.putIfAbsent(pageUrl, mine)
+        if (race != null) {
+            val shared = withTimeoutOrNull(timeoutMs + 2_500L) {
+                runCatching { race.await() }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (shared.isNotEmpty()) {
+                return shared.map { s ->
+                    val suffix = s.name.substringAfter(" · ", "Web Extract")
+                    s.copy(
+                        name = "$label · $suffix",
+                        provider = engineLabel,
+                        providerId = p.config.id,
+                        providerName = p.config.name,
+                        pageUrl = pageUrl,
+                    )
+                }
+            }
+        }
+        var mineResult: List<StreamSource> = emptyList()
+        return try {
+            val res = webFallbackGate.withPermit {
+                var captured = withTimeoutOrNull(timeoutMs + 1_500L) {
+                    com.hikari.app.web.HeadlessCapture.capturePageStreams(
+                        HikariApp.instance,
+                        pageUrl,
+                        referer = pageUrl,
+                        timeoutMs = timeoutMs,
+                    )
+                } ?: return@withPermit emptyList()
+                // One quick warm retry when a cold JS/Cloudflare page timed out before rendering
+                // any media or iframes (skipped immediately on verification gate or DNS error).
+                if (captured.streams.isEmpty() && captured.iframes.isEmpty() &&
+                    !captured.needsVerification && !captured.hardError
+                ) {
+                    captured = withTimeoutOrNull(10_500L) {
+                        com.hikari.app.web.HeadlessCapture.capturePageStreams(
+                            HikariApp.instance,
+                            pageUrl,
+                            referer = pageUrl,
+                            timeoutMs = 9_500L,
+                        )
+                    } ?: captured
+                }
+                if (captured.needsVerification) {
+                    com.hikari.app.net.CloudflareVerifier.markBlocked(pageUrl)
+                    Logs.log("Search", "web fallback paused — human verification needed on $pageUrl")
+                    return@withPermit emptyList()
+                }
+                if (captured.hardError) {
+                    return@withPermit emptyList()
+                }
+                val subs = captured.subtitles.map { (u, lang) ->
+                    SubtitleSource(lang = lang, url = u, name = lang)
+                }
+                val out = ArrayList<StreamSource>()
+                for ((idx, s) in captured.streams.withIndex()) {
+                    if (isGarbageUrl(s.url)) continue
+                    val qTag = s.quality?.let { " $it" }.orEmpty()
+                    val nTag = if (captured.streams.size > 1) " #${idx + 1}" else ""
+                    out += StreamSource(
+                        name = "$label · Web Extract$nTag$qTag",
+                        url = s.url,
+                        headers = s.headers,
+                        subtitles = subs,
+                        isM3u8 = s.isM3u8,
+                        isMpd = s.isMpd,
+                        provider = engineLabel,
+                        providerId = p.config.id,
+                        providerName = p.config.name,
+                        pageUrl = pageUrl,
+                    )
+                }
+                if (out.isEmpty() && captured.iframes.isNotEmpty()) {
+                    val iframeResults = coroutineScope {
+                        captured.iframes.take(3).map { iframeUrl ->
+                            async {
+                                val staticRes = withTimeoutOrNull(7_500L) {
+                                    cancellableCatching {
+                                        com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
+                                    }.getOrDefault(emptyList())
+                                }.orEmpty()
+                                if (staticRes.isNotEmpty()) {
+                                    staticRes
+                                } else {
+                                    // Modern JS-driven embed players need real WebView capture when static HTTP extraction fails.
+                                    val cap = withTimeoutOrNull(9_500L) {
+                                        cancellableCatching {
+                                            com.hikari.app.web.HeadlessCapture.capture(
+                                                HikariApp.instance,
+                                                iframeUrl,
+                                                referer = pageUrl,
+                                                timeoutMs = 8_500L,
+                                            )
+                                        }.getOrNull()
+                                    }
+                                    if (cap != null && !isGarbageUrl(cap.url)) {
+                                        listOf(
+                                            StreamSource(
+                                                name = "Web Embed" + (cap.quality?.let { " $it" }.orEmpty()),
+                                                url = cap.url,
+                                                headers = cap.headers,
+                                                isM3u8 = cap.isM3u8,
+                                                isMpd = cap.isMpd,
+                                                provider = engineLabel,
+                                                providerId = p.config.id,
+                                                providerName = p.config.name,
+                                                pageUrl = pageUrl,
+                                            ),
+                                        )
+                                    } else emptyList()
+                                }
+                            }
+                        }.awaitAll().flatten()
+                    }
+                    for (s in iframeResults) {
+                        if (isGarbageUrl(s.url)) continue
+                        out += s.copy(
+                            name = "$label · ${s.name.ifBlank { "Web Embed" }}",
+                            subtitles = (s.subtitles + subs).distinctBy { it.url },
+                            provider = engineLabel,
+                            providerId = p.config.id,
+                            providerName = p.config.name,
+                            pageUrl = pageUrl,
+                        )
+                    }
+                }
+                val finalOut = out.distinctBy { mergeKey(it) }
+                Logs.log(
+                    "Search",
+                    "${p.config.name} web fallback url=${pageUrl.take(80)} streams=${captured.streams.size} iframes=${captured.iframes.size} extracted=${finalOut.size}",
+                )
+                finalOut
+            }
+            mineResult = res
+            res
+        } finally {
+            inFlightWebFallback.remove(pageUrl, mine)
+            if (!mine.isCompleted) mine.complete(mineResult)
         }
     }
 }

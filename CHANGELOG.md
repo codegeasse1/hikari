@@ -1,3 +1,10 @@
+## 0.12.227
+- Headless capture reports DNS/refused/SSL main-frame failures immediately (host cooldown + fast settle) and flags hard errors so the web fallback skips instead of retrying dead pages.
+- Web fallback is single-flight per page URL (concurrent searches share one capture, relabeled per provider) with a warm retry for cold JS pages and a longer 13.5s budget; failed origins only force fallback-skips in always-sniff mode.
+- Sniff pass gives a healthy origin a 2s head start in fallback-only mode and stands down the moment the origin answers.
+- Relative-URL resolution handles query-style page links; JSON-embedded URL extraction kept.
+- Fix on top: removed reintroduced unused pageBackground import + duplicate Brush import in MusicMode (-Werror).
+
 ## 0.12.226
 - Detail opens paint instantly from nav-arg/stashed poster + RAM meta; TMDB/translation names resolve off the critical path (3s immediate remap, deferred background fill).
 - Navigation poster stash: data-URL posters tokenized + stashed so detail never loses its thumbnail across the 600-char route cap.

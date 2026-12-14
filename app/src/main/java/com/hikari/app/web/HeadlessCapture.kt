@@ -49,6 +49,7 @@ object HeadlessCapture {
         val iframes: List<String>,
         val subtitles: List<Pair<String, String>>,
         val needsVerification: Boolean = false,
+        val hardError: Boolean = false,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -308,6 +309,27 @@ object HeadlessCapture {
                         }
                     }
 
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: android.webkit.WebResourceError?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            val code = error?.errorCode ?: 0
+                            val desc = error?.description?.toString().orEmpty()
+                            Logs.log("HeadlessCapture", "capture error host=${pageHost ?: "-"} code=$code desc=$desc")
+                            if (code == WebViewClient.ERROR_HOST_LOOKUP ||
+                                code == WebViewClient.ERROR_CONNECT ||
+                                code == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE ||
+                                desc.contains("ERR_NAME_NOT_RESOLVED", true) ||
+                                desc.contains("ERR_CONNECTION_REFUSED", true)
+                            ) {
+                                noteHostFailure(pageHost, immediate = false)
+                                main.post { if (!result.isCompleted) result.complete(null) }
+                            }
+                        }
+                    }
+
                     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                         if (!result.isCompleted) result.complete(null)
                         return true
@@ -365,6 +387,7 @@ object HeadlessCapture {
         val iframes = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         val subtitles = java.util.Collections.synchronizedMap(LinkedHashMap<String, Pair<String, String>>())
         val needsVerify = java.util.concurrent.atomic.AtomicBoolean(false)
+        val hardError = java.util.concurrent.atomic.AtomicBoolean(false)
         var web: WebView? = null
         var settleTask: Runnable? = null
         var settleIsStream = false
@@ -541,6 +564,28 @@ object HeadlessCapture {
                     }
                 }
 
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?,
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        val code = error?.errorCode ?: 0
+                        val desc = error?.description?.toString().orEmpty()
+                        Logs.log("HeadlessCapture", "page mainFrame error host=${pageHost ?: "-"} code=$code desc=$desc")
+                        if (code == WebViewClient.ERROR_HOST_LOOKUP ||
+                            code == WebViewClient.ERROR_CONNECT ||
+                            code == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE ||
+                            desc.contains("ERR_NAME_NOT_RESOLVED", true) ||
+                            desc.contains("ERR_CONNECTION_REFUSED", true)
+                        ) {
+                            hardError.set(true)
+                            noteHostFailure(pageHost, immediate = false)
+                            main.post { if (!done.isCompleted) done.complete(Unit) }
+                        }
+                    }
+                }
+
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                     if (!done.isCompleted) done.complete(Unit)
                     return true
@@ -575,10 +620,11 @@ object HeadlessCapture {
             iframes = synchronized(iframes) { iframes.toList() },
             subtitles = synchronized(subtitles) { subtitles.values.toList() },
             needsVerification = needsVerify.get(),
+            hardError = hardError.get(),
         )
         Logs.log(
             "HeadlessCapture",
-            "page host=${WebPageShield.hostOf(pageUrl) ?: "-"} streams=${res.streams.size} iframes=${res.iframes.size} verify=${res.needsVerification}",
+            "page host=${WebPageShield.hostOf(pageUrl) ?: "-"} streams=${res.streams.size} iframes=${res.iframes.size} verify=${res.needsVerification} hardErr=${res.hardError}",
         )
         res
     }
