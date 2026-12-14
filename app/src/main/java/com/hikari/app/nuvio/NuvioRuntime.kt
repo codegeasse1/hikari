@@ -6,8 +6,11 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.hikari.app.net.DohDns
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
@@ -101,6 +104,7 @@ object NuvioRuntime {
     private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
     private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
     private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val hostFailureStrikes = ConcurrentHashMap<String, Int>()
 
     /** Hard stop when the server page/player closes: cancels all in-flight
      *  QuickJS bridge fetches and closes running JS runtimes right away. */
@@ -356,6 +360,7 @@ object NuvioRuntime {
             },
         )
         if (wantsCheerio || !cheerioRetryWorthwhile(first)) return first
+        currentCoroutineContext().ensureActive()
         com.hikari.app.data.Logs.log(
             "Nuvio",
             "$providerId: failed without cheerio — retrying with it",
@@ -433,6 +438,8 @@ object NuvioRuntime {
                     try {
                         qjs.evaluate<Any?>(buildCall(cid), "call.js", false)
                         deferred.await()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Throwable) {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
@@ -521,6 +528,7 @@ object NuvioRuntime {
         }
         val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
         if (fetched == null) {
+            noteHostFetchFailure(host, strikeLimit = 2)
             fetchLogLine(
                 host, m, "TIMEOUT", 0, System.currentTimeMillis() - started,
                 " fetch did not finish in " + (FETCH_TIMEOUT_MS / 1000) + "s",
@@ -528,14 +536,30 @@ object NuvioRuntime {
             return failureJson(url, "fetch timed out")
         }
         return when (fetched) {
-            is Fetched.Ok -> okFetchJson(url, m, started, fetched)
+            is Fetched.Ok -> {
+                hostFailureStrikes.remove(host)
+                okFetchJson(url, m, started, fetched)
+            }
             is Fetched.Failure -> {
+                if (!fetched.reason.contains("cancel", ignoreCase = true)) {
+                    noteHostFetchFailure(host, strikeLimit = 3)
+                }
                 fetchLogLine(
                     host, m, "ERR", 0, System.currentTimeMillis() - started,
                     " " + fetched.reason,
                 )
                 failureJson(url, fetched.reason)
             }
+        }
+    }
+
+    private fun noteHostFetchFailure(host: String, strikeLimit: Int) {
+        if (host.isBlank()) return
+        val strikes = (hostFailureStrikes[host] ?: 0) + 1
+        hostFailureStrikes[host] = strikes
+        if (strikes >= strikeLimit) {
+            if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
+            hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
         }
     }
 

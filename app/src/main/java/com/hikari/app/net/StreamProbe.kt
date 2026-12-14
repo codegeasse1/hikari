@@ -54,7 +54,15 @@ object StreamProbe {
      *  hit network errors or JSON/HTML dead-ends in a row. */
     private val deadHostUntil = ConcurrentHashMap<String, Long>()
     private val deadHostStrikes = ConcurrentHashMap<String, Int>()
+    private val hostLocks = ConcurrentHashMap<String, Mutex>()
     private const val DEAD_HOST_COOLDOWN_MS = 2 * 60_000L
+
+    private fun hostLockFor(host: String): Mutex {
+        val h = host.lowercase()
+        hostLocks[h]?.let { return it }
+        val fresh = Mutex()
+        return if (hostLocks.size < 400) hostLocks.putIfAbsent(h, fresh) ?: fresh else fresh
+    }
 
     private fun isDeadHostCooling(url: String): Boolean {
         val h = hostOf(url)?.lowercase() ?: return false
@@ -71,7 +79,7 @@ object StreamProbe {
         val h = hostOf(url)?.lowercase() ?: return
         val n = (deadHostStrikes[h] ?: 0) + 1
         deadHostStrikes[h] = n
-        if (n >= 3) {
+        if (n >= 2) {
             deadHostUntil[h] = System.currentTimeMillis() + DEAD_HOST_COOLDOWN_MS
             if (deadHostUntil.size > 300) runCatching { deadHostUntil.clear() }
         }
@@ -108,6 +116,8 @@ object StreamProbe {
     fun clearCacheForFreshPlay() {
         cancelAll()
         runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
+        runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
+        runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
         cache.clear()
         cacheAt.clear()
         badUrls.clear()
@@ -359,6 +369,11 @@ object StreamProbe {
                     )
                     return@withContext res
                 }
+                if (com.hikari.app.cs3.EmbedFileResolver.isHostCooling(url)) {
+                    badUrls.add(url)
+                    noteDeadHostStrike(url)
+                    return@withContext null
+                }
             }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
@@ -366,91 +381,108 @@ object StreamProbe {
                 return@withContext withTimeoutOrNull(SHARED_WAIT_MS) { existing.await() }
             }
             try {
-                val deadline = System.currentTimeMillis() + RESOLVE_TIMEOUT_MS
-                // Fix 5: follow() does blocking socket reads that
-                // withTimeoutOrNull cannot interrupt on its own. Run it as a
-                // child task and cancel its Calls on timeout so the thread is
-                // actually freed instead of parking forever.
-                val task = bgScope.async {
-                    resolveGate.withPermit { follow(url, headers, 0, deadline) }
-                }
-                var resolved: Resolved? = null
-                try {
-                    resolved = withTimeoutOrNull(RESOLVE_TIMEOUT_MS + 1_500L) { task.await() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) { resolved = null }
-                if (task.isActive) {
-                    task.cancel()
-                    cancelInFlight(url)
-                }
-                currentCoroutineContext().ensureActive()
-                val aborted = startGen != cancelGen.get() ||
-                    knownDeadPage(url) || knownBad(url) || knownChallenge(url)
-                // Bounded quick fallback for unresolved embed/token hosts so we
-                // never block switching to working servers for 35+ seconds.
-                if (resolved == null && !aborted && isYtDlpCandidate(url)) {
-                    val yt = try {
-                        withTimeoutOrNull(6_000L) { YtDlpExtractor.extractBest(url, headers) }
+                hostLockFor(host).withLock {
+                    currentCoroutineContext().ensureActive()
+                    if (startGen != cancelGen.get() ||
+                        knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url)
+                    ) {
+                        runCatching { mine.complete(null) }
+                        return@withContext null
+                    }
+                    val deadline = System.currentTimeMillis() + RESOLVE_TIMEOUT_MS
+                    // Fix 5: follow() does blocking socket reads that
+                    // withTimeoutOrNull cannot interrupt on its own. Run it as a
+                    // child task and cancel its Calls on timeout so the thread is
+                    // actually freed instead of parking forever.
+                    val task = bgScope.async {
+                        resolveGate.withPermit { follow(url, headers, 0, deadline) }
+                    }
+                    var resolved: Resolved? = null
+                    try {
+                        resolved = withTimeoutOrNull(RESOLVE_TIMEOUT_MS + 1_500L) { task.await() }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Throwable) {
-                        null
+                    } catch (_: Throwable) { resolved = null }
+                    val timedOutFollow = task.isActive
+                    if (timedOutFollow) {
+                        task.cancel()
+                        cancelInFlight(url)
+                        badUrls.add(url)
+                        noteDeadHostStrike(url)
                     }
-                    if (!yt.isNullOrBlank()) {
-                        com.hikari.app.data.Logs.log(
-                            "Probe",
-                            "yt-dlp resolved host=$host in ${System.currentTimeMillis() - t0}ms",
-                        )
-                        resolved = Resolved(yt, null)
-                    }
-                }
-                currentCoroutineContext().ensureActive()
-                // Nothing from the direct walk: this may be an ordinary page
-                // whose player builds the URL in JS. Mine it (and, if needed,
-                // let it run headless once — unless it already proved dead/403).
-                if (resolved == null && !aborted &&
-                    !knownDeadPage(url) && !knownBad(url) && !knownChallenge(url) &&
-                    com.hikari.app.cs3.UniversalExtractor.isPage(url)
-                ) {
-                    val srcs = try {
-                        withTimeoutOrNull(10_000L) {
-                            com.hikari.app.cs3.UniversalExtractor.resolve(url, headers["Referer"])
+                    currentCoroutineContext().ensureActive()
+                    val aborted = startGen != cancelGen.get() ||
+                        !com.hikari.app.data.SearchScope.serverPageOpen ||
+                        com.hikari.app.data.ContentRepository.playbackYieldingNow() ||
+                        knownDeadPage(url) || knownBad(url) || knownChallenge(url) ||
+                        isDeadHostCooling(url)
+                    // Bounded quick fallback for unresolved embed/token hosts so we
+                    // never block switching to working servers for 35+ seconds.
+                    if (resolved == null && !aborted && isYtDlpCandidate(url)) {
+                        val yt = try {
+                            withTimeoutOrNull(6_000L) { YtDlpExtractor.extractBest(url, headers) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    val best = srcs?.firstOrNull()
-                    if (best != null) {
-                        val mime = when {
-                            best.isM3u8 -> MimeTypes.APPLICATION_M3U8
-                            best.isMpd -> MimeTypes.APPLICATION_MPD
-                            else -> null
+                        if (!yt.isNullOrBlank()) {
+                            com.hikari.app.data.Logs.log(
+                                "Probe",
+                                "yt-dlp resolved host=$host in ${System.currentTimeMillis() - t0}ms",
+                            )
+                            resolved = Resolved(yt, null)
                         }
-                        resolved = Resolved(best.url, mime, best.headers)
-                        com.hikari.app.data.Logs.log(
-                            "Probe",
-                            "page resolved host=$host -> ${best.name}",
-                        )
                     }
+                    currentCoroutineContext().ensureActive()
+                    // Nothing from the direct walk: this may be an ordinary page
+                    // whose player builds the URL in JS. Mine it (and, if needed,
+                    // let it run headless once — unless it already proved dead/403).
+                    if (resolved == null && !aborted &&
+                        !knownDeadPage(url) && !knownBad(url) && !knownChallenge(url) &&
+                        !isDeadHostCooling(url) &&
+                        !com.hikari.app.data.ContentRepository.playbackYieldingNow() &&
+                        com.hikari.app.cs3.UniversalExtractor.isPage(url)
+                    ) {
+                        val srcs = try {
+                            withTimeoutOrNull(10_000L) {
+                                com.hikari.app.cs3.UniversalExtractor.resolve(url, headers["Referer"])
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val best = srcs?.firstOrNull()
+                        if (best != null) {
+                            val mime = when {
+                                best.isM3u8 -> MimeTypes.APPLICATION_M3U8
+                                best.isMpd -> MimeTypes.APPLICATION_MPD
+                                else -> null
+                            }
+                            resolved = Resolved(best.url, mime, best.headers)
+                            com.hikari.app.data.Logs.log(
+                                "Probe",
+                                "page resolved host=$host -> ${best.name}",
+                            )
+                        }
+                    }
+                    if (resolved == null && !aborted && !timedOutFollow) {
+                        noteDeadHostStrike(url)
+                    }
+                    if (resolved != null) {
+                        cache[url] = resolved
+                        cacheAt[url] = System.currentTimeMillis()
+                        persist()
+                    }
+                    runCatching { mine.complete(resolved) }
+                    com.hikari.app.data.Logs.log(
+                        "Probe",
+                        "resolve end host=$host in ${System.currentTimeMillis() - t0}ms " +
+                            "hit=${resolved != null} mime=${resolved?.mime ?: "-"}",
+                    )
+                    resolved
                 }
-                if (resolved == null && !aborted) {
-                    noteDeadHostStrike(url)
-                }
-                if (resolved != null) {
-                    cache[url] = resolved
-                    cacheAt[url] = System.currentTimeMillis()
-                    persist()
-                }
-                runCatching { mine.complete(resolved) }
-                com.hikari.app.data.Logs.log(
-                    "Probe",
-                    "resolve end host=$host in ${System.currentTimeMillis() - t0}ms " +
-                        "hit=${resolved != null} mime=${resolved?.mime ?: "-"}",
-                )
-                resolved
             } finally {
                 inflight.remove(url, mine)
                 runCatching { mine.complete(null) }
@@ -461,14 +493,20 @@ object StreamProbe {
      *  search, the detail screen, the player) can start resolving the servers
      *  they just discovered without waiting on the network. */
     fun warmAsync(sources: List<StreamSource>) {
-        if (sources.isEmpty() || !com.hikari.app.data.SearchScope.serverPageOpen) return
+        if (sources.isEmpty() ||
+            !com.hikari.app.data.SearchScope.serverPageOpen ||
+            com.hikari.app.data.ContentRepository.playbackYieldingNow()
+        ) return
         // Fix 3+6: coalesce overlapping warms — if one is already running,
         // skip instead of piling a second 100-URL storm on top of it.
         if (!warmMutex.tryLock()) return
         val startGen = cancelGen.get()
         bgScope.launch {
             try {
-                if (startGen == cancelGen.get() && com.hikari.app.data.SearchScope.serverPageOpen) {
+                if (startGen == cancelGen.get() &&
+                    com.hikari.app.data.SearchScope.serverPageOpen &&
+                    !com.hikari.app.data.ContentRepository.playbackYieldingNow()
+                ) {
                     runCatching { warm(sources, startGen) }
                 }
             } finally {
@@ -578,9 +616,18 @@ object StreamProbe {
     /** Warms the cache for every source that needs resolution, a few at a time,
      *  so a server pick (or an auto-failover) is usually already cached. */
     suspend fun warm(sources: List<StreamSource>, startGen: Int = cancelGen.get()) {
-        if (startGen != cancelGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) return
+        if (startGen != cancelGen.get() ||
+            !com.hikari.app.data.SearchScope.serverPageOpen ||
+            com.hikari.app.data.ContentRepository.playbackYieldingNow()
+        ) return
         val targets = sources
-            .filter { it.url.isNotBlank() && needsResolve(it.url, it.isTorrent, it.isM3u8, it.isMpd) }
+            .filter {
+                it.url.isNotBlank() &&
+                    !knownBad(it.url) &&
+                    !knownDeadPage(it.url) &&
+                    !isDeadHostCooling(it.url) &&
+                    needsResolve(it.url, it.isTorrent, it.isM3u8, it.isMpd)
+            }
         if (targets.isEmpty()) return
         ensureLoaded()
         // Fix 2: verify only the head of the list (origin-first); the tail
@@ -593,7 +640,11 @@ object StreamProbe {
                 async(Dispatchers.IO) {
                     sem.withPermit {
                         ensureActive()
-                        if (startGen != cancelGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) {
+                        if (startGen != cancelGen.get() ||
+                            !com.hikari.app.data.SearchScope.serverPageOpen ||
+                            com.hikari.app.data.ContentRepository.playbackYieldingNow() ||
+                            isDeadHostCooling(s.url)
+                        ) {
                             return@withPermit null
                         }
                         runCatching { resolve(s.url, s.headers) }.getOrNull()
@@ -623,6 +674,7 @@ object StreamProbe {
         // hop instead of relying on cancellation.
         if (System.currentTimeMillis() > deadline) return null
         val response = get(url, headers) ?: run {
+            if (depth == 0) badUrls.add(url)
             noteDeadHostStrike(url)
             com.hikari.app.data.Logs.log("Probe", "net-err host=${hostOf(url) ?: "-"}")
             return null

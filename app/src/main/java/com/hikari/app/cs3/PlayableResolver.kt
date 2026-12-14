@@ -331,7 +331,10 @@ object PlayableResolver {
         val startGen = resolveGen.get()
         for (s in ordered) {
             currentCoroutineContext().ensureActive()
-            if (startGen != resolveGen.get() || !com.hikari.app.data.SearchScope.serverPageOpen) {
+            if (startGen != resolveGen.get() ||
+                !com.hikari.app.data.SearchScope.serverPageOpen ||
+                com.hikari.app.data.ContentRepository.playbackYieldingNow()
+            ) {
                 Logs.log("PlayableResolver", "Cancelled/closed — stopping resolve loop early")
                 break
             }
@@ -379,7 +382,10 @@ object PlayableResolver {
         // Unmarked rows are only walked when the URL really looks like a player
         // page; a bare CDN/file endpoint is left to the player's own probe.
         if (!s.externalUrl && !looksEmbedish(s.url)) return emptyList()
-        if (StreamProbe.knownBad(s.url) || StreamProbe.knownDeadPage(s.url)) return emptyList()
+        if (StreamProbe.knownBad(s.url) ||
+            StreamProbe.knownDeadPage(s.url) ||
+            UniversalExtractor.isKnownEmptyOrCooling(s.url)
+        ) return emptyList()
         resolvedCache[s.url]?.let { return it }
         if (!looksLikeHtmlPage(s.url, s.headers)) return emptyList()
         currentCoroutineContext().ensureActive()

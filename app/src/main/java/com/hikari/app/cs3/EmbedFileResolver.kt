@@ -34,6 +34,42 @@ object EmbedFileResolver {
      *  the same id mints another signed URL for the same file, so it must
      *  not run again (this was the unending refresh loop). */
     private val refreshedIds = ConcurrentHashMap.newKeySet<String>()
+    private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val hostStrikes = ConcurrentHashMap<String, Int>()
+    private const val HOST_COOLDOWN_MS = 2 * 60_000L
+
+    fun isHostCooling(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        val until = hostCooldownUntil[h] ?: return false
+        if (System.currentTimeMillis() > until) {
+            hostCooldownUntil.remove(h)
+            hostStrikes.remove(h)
+            return false
+        }
+        return true
+    }
+
+    private fun noteHostFailure(url: String) {
+        val h = hostOf(url) ?: return
+        val n = (hostStrikes[h] ?: 0) + 1
+        hostStrikes[h] = n
+        if (n >= 2) {
+            hostCooldownUntil[h] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+            if (hostCooldownUntil.size > 300) runCatching { hostCooldownUntil.clear() }
+        }
+    }
+
+    private fun noteHostSuccess(url: String) {
+        val h = hostOf(url) ?: return
+        hostStrikes.remove(h)
+        hostCooldownUntil.remove(h)
+    }
+
+    fun clearCooldowns() {
+        refreshedIds.clear()
+        hostCooldownUntil.clear()
+        hostStrikes.clear()
+    }
 
     private val DESKTOP_UA = Http.UA
 
@@ -117,6 +153,7 @@ object EmbedFileResolver {
      */
     suspend fun resolve(url: String, referer: String?): List<StreamSource> {
         if (!url.startsWith("http", true)) return emptyList()
+        if (isHostCooling(url)) return emptyList()
         return when {
             isMixDropLink(url) -> resolveMixDrop(url, referer)
             isHubCloudLink(url) -> resolveHubCloud(url, referer)
@@ -138,9 +175,11 @@ object EmbedFileResolver {
 
         val html = runCatching { Http.getStringQuiet(url, pageHeaders) }.getOrNull()
         if (html.isNullOrBlank()) {
+            noteHostFailure(url)
             Logs.log("Embed", "mixdrop: page fetch failed ${hostOf(url) ?: "?"}")
             return emptyList()
         }
+        noteHostSuccess(url)
 
         val unpacked = runCatching {
             PrismMediaExtractor.normalizeEscapedText(PrismMediaExtractor.unpackAllPacked(html))
@@ -191,9 +230,11 @@ object EmbedFileResolver {
 
         val first = runCatching { Http.getStringQuiet(url, pageHeaders) }.getOrNull()
         if (first.isNullOrBlank()) {
+            noteHostFailure(url)
             Logs.log("Embed", "hubcloud: page fetch failed ${hostOf(url) ?: "?"}")
             return emptyList()
         }
+        noteHostSuccess(url)
 
         // The page either IS the link list, or carries the "download" hop.
         val hops = LinkedHashSet<String>()

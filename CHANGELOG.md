@@ -1,3 +1,10 @@
+## 0.12.224
+- Probe stops hammering dead hosts: per-host mutexes, dead-host cooldowns, 2-strike rule, empty/cooling memory shared with the extractors, yt-dlp only as a bounded fallback, and everything stands down the moment playback starts yielding.
+- Player + resolvers bail out fast when playback yields (no more background sweeps fighting the decoder); origin gets longer budgets.
+- Posters back off failing hosts for 60s (success clears it) and skip retries while backed off; Home/Artwork prefetch less.
+- TMDB/Nuvio log spam deduped; Nuvio tracks host failures with cooldowns.
+- Carried over: WebView sniff toggles, MPV instrumentation, AtomicBoolean + suspend fixes.
+
 ## 0.12.223
 - Headless capture goes cancellable: generation-tracked WebView jobs with global cancelAll, per-host cooldowns (3min) + failure counts, no headless on JSON dead-ends/challenges/closed sheets, render-process-gone recovery, deferred-cookie capture.
 - Resolver hygiene: cancellation-cooperative fallbacks, StreamProbe pre-checks (bad/dead/challenge) before network, host-cooldown gates, resolve-generation guards.

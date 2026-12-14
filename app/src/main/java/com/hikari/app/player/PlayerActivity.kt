@@ -17607,6 +17607,7 @@ class PlayerActivity : ComponentActivity() {
         // window parked for as long as a video is likely to run.
         runCatching { ContentRepository.cancelAllSweeps() }
         runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
+        runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
         runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         runCatching { ContentRepository.quietFor(30 * 60_000L) }
         if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
@@ -21342,6 +21343,7 @@ class PlayerActivity : ComponentActivity() {
         ContentRepository.setPlaybackYielding(true)
         runCatching { ContentRepository.cancelAllSweeps() }
         runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
+        runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
         runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         runCatching { ContentRepository.quietFor(30 * 60_000L) }
         if (noSubsRetry) {

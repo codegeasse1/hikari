@@ -1198,6 +1198,9 @@ class HikariApp : Application() {
                             }.getOrNull()?.let { builder.header("Cookie", it) }
                         }
                         val response = runCatching { chain.proceed(builder.build()) }.getOrElse { e ->
+                            if (e is java.io.IOException && host.isNotBlank()) {
+                                com.hikari.app.ui.PosterLoader.noteHostFailure(host)
+                            }
                             com.hikari.app.data.Logs.trace(
                                 "Image",
                                 "request threw host=$host kind=" +
@@ -1207,7 +1210,10 @@ class HikariApp : Application() {
                             )
                             throw e
                         }
-                        if (isUsableImage(response)) return@addInterceptor response
+                        if (isUsableImage(response)) {
+                            if (host.isNotBlank()) com.hikari.app.ui.PosterLoader.noteHostSuccess(host)
+                            return@addInterceptor response
+                        }
                         lastCode = response.code
                         lastType = response.body?.contentType()?.toString() ?: "<no-type>"
                         last = response

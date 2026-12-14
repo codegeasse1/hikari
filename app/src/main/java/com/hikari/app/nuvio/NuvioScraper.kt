@@ -446,7 +446,8 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
             }
             val distinct = out.distinctBy { it.url }
             if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true &&
-                com.hikari.app.data.SearchScope.serverPageOpen
+                com.hikari.app.data.SearchScope.serverPageOpen &&
+                !com.hikari.app.data.ContentRepository.playbackYieldingNow()
             ) {
                 com.hikari.app.net.StreamProbe.warmAsync(distinct)
             }

@@ -3157,7 +3157,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     emptyList()
                 }
                 val originRepo = origin
-                val soleTargetDead = originRepo != null && !scopeAll &&
+                val soleTargetDead = !originOnly && originRepo != null && !scopeAll &&
                     oneShotNarrow == null &&
                     SearchScope.family(originRepo.config.type) &&
                     crossTargets.isEmpty() && passFound.isEmpty() &&
@@ -3291,7 +3291,9 @@ class ContentRepository(private val manager: ProviderManager) {
                 .distinctBy { mergeKey(it) }
             // Remember disabled per user: every lookup is a fresh live search.
             // No kept-list merge, no save — fresh result stands on its own.
-            if (!originOnly && SearchScope.serverPageOpen && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            if (!originOnly && SearchScope.serverPageOpen && !playbackYieldingNow() &&
+                kotlinx.coroutines.currentCoroutineContext().isActive
+            ) {
                 val resolvedResult = com.hikari.app.cs3.PlayableResolver.resolve(finalResult)
                 if (resolvedResult !== finalResult) {
                     finalResult = resolvedResult

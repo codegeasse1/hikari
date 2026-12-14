@@ -451,7 +451,7 @@ fun PosterImage(
                     "model=${describePosterModel(model)} " +
                     "err=${err?.javaClass?.simpleName}: ${err?.message?.take(160)}"
             }
-            if (attempt < POSTER_RETRIES) {
+            if (attempt < POSTER_RETRIES && !PosterLoader.isHostBackedOff(model)) {
                 scope.launch {
                     delay(700L * (attempt + 1))
                     attempt++

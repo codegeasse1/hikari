@@ -38,6 +38,50 @@ object UniversalExtractor {
 
     /** File URLs already mined from a page: never treated as pages again. */
     private val resolvedFiles = ConcurrentHashMap.newKeySet<String>()
+    private val emptyUrls = ConcurrentHashMap<String, Long>()
+    private val failedHostStrikes = ConcurrentHashMap<String, Int>()
+    private val failedHostUntil = ConcurrentHashMap<String, Long>()
+    private const val EMPTY_TTL_MS = 2 * 60_000L
+    private const val HOST_COOLDOWN_MS = 3 * 60_000L
+
+    fun isKnownEmptyOrCooling(url: String): Boolean {
+        val now = System.currentTimeMillis()
+        val emptyUntil = emptyUrls[url]
+        if (emptyUntil != null) {
+            if (now < emptyUntil) return true
+            emptyUrls.remove(url)
+        }
+        val host = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return false
+        val hostUntil = failedHostUntil[host] ?: return false
+        if (now < hostUntil) return true
+        failedHostUntil.remove(host)
+        failedHostStrikes.remove(host)
+        return false
+    }
+
+    fun clearCache() {
+        emptyUrls.clear()
+        failedHostStrikes.clear()
+        failedHostUntil.clear()
+    }
+
+    private fun noteEmpty(url: String, host: String) {
+        val now = System.currentTimeMillis()
+        if (emptyUrls.size > 400) emptyUrls.clear()
+        emptyUrls[url] = now + EMPTY_TTL_MS
+        val strikes = (failedHostStrikes[host] ?: 0) + 1
+        failedHostStrikes[host] = strikes
+        if (strikes >= 2) {
+            if (failedHostUntil.size > 300) failedHostUntil.clear()
+            failedHostUntil[host] = now + HOST_COOLDOWN_MS
+        }
+    }
+
+    private fun noteFound(url: String, host: String) {
+        emptyUrls.remove(url)
+        failedHostStrikes.remove(host)
+        failedHostUntil.remove(host)
+    }
 
     /** Marks [url] as a known playable file (skips future page walks). */
     fun markFile(url: String) {
@@ -116,6 +160,7 @@ object UniversalExtractor {
         currentCoroutineContext().ensureActive()
         if (isResolvedFile(pageUrl)) return emptyList()
         if (!isPage(pageUrl)) return emptyList()
+        if (isKnownEmptyOrCooling(pageUrl)) return emptyList()
         if (com.hikari.app.net.StreamProbe.knownDeadPage(pageUrl) ||
             com.hikari.app.net.StreamProbe.knownBad(pageUrl)
         ) return emptyList()
@@ -137,6 +182,7 @@ object UniversalExtractor {
         val mined = if (html.isNullOrBlank()) emptyList() else mine(html, pageUrl)
         val verified = probeAll(mined, pageUrl, ref)
         if (verified.isNotEmpty()) {
+            noteFound(pageUrl, host)
             Logs.log("Extract", "universal: ${verified.size} verified from $host (html)")
             return verified
         }
@@ -158,6 +204,7 @@ object UniversalExtractor {
             val u = captured?.url?.takeIf { it.startsWith("http", true) }
             if (u != null) {
                 markFile(u)
+                noteFound(pageUrl, host)
                 Logs.log("Extract", "universal: headless capture $host -> ${runCatching { URI(u).host }.getOrDefault("?")}")
                 val hdrs = LinkedHashMap<String, String>()
                 captured.headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) hdrs[k] = v }
@@ -174,6 +221,7 @@ object UniversalExtractor {
                 )
             }
         }
+        noteEmpty(pageUrl, host)
         Logs.log("Extract", "universal: nothing playable on $host")
         return emptyList()
     }

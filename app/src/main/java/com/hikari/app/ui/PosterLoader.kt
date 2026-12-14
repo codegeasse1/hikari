@@ -74,6 +74,46 @@ object PosterLoader {
     private val lastAttempt = ConcurrentHashMap<String, Long>()
     private const val RETRY_COOLDOWN_MS = 5_000L
     private const val LAST_ATTEMPT_MAX = 2048
+    private val hostBackoffUntil = ConcurrentHashMap<String, Long>()
+    private val hostFailureCount = ConcurrentHashMap<String, Int>()
+    private const val HOST_BACKOFF_MS = 60_000L
+
+    fun noteHostFailure(host: String?) {
+        val h = host?.lowercase()?.trim().orEmpty()
+        if (h.isBlank()) return
+        val count = (hostFailureCount[h] ?: 0) + 1
+        hostFailureCount[h] = count
+        if (count >= 3) {
+            if (hostBackoffUntil.size > 300) hostBackoffUntil.clear()
+            hostBackoffUntil[h] = System.currentTimeMillis() + HOST_BACKOFF_MS
+        }
+    }
+
+    fun noteHostSuccess(host: String?) {
+        val h = host?.lowercase()?.trim().orEmpty()
+        if (h.isBlank()) return
+        hostFailureCount.remove(h)
+        hostBackoffUntil.remove(h)
+    }
+
+    fun isHostBackedOff(model: Any?): Boolean {
+        val u = when (model) {
+            is String -> model
+            is ImageRequest -> model.data as? String
+            else -> null
+        } ?: return false
+        if (!u.startsWith("http", ignoreCase = true)) return false
+        val afterScheme = u.substringAfter("://", "")
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
+        if (host.isBlank()) return false
+        val until = hostBackoffUntil[host] ?: return false
+        if (System.currentTimeMillis() > until) {
+            hostBackoffUntil.remove(host)
+            hostFailureCount.remove(host)
+            return false
+        }
+        return true
+    }
 
     private val writesSincePrune = AtomicLong(0L)
 
@@ -99,12 +139,6 @@ object PosterLoader {
         // Clone-site host moves (see CloneHosts): stale cached art keeps loading.
         val u = com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw
         if (!u.startsWith(DATA_IMAGE) && !u.startsWith(CACHE_TOKEN)) {
-            // Plain remote poster: the fetch census. If these lines exist but
-            // no Image/refused lines follow, Coil either never fired or got a
-            // 200 with undecodable bytes (see the coil-error lines).
-            com.hikari.app.data.Logs.traceSampledEvery(
-                "Poster", "http-poster", 200L,
-            ) { "fetch host=${com.hikari.app.data.Logs.safeHost(u)}" }
             return u
         }
 
