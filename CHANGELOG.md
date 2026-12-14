@@ -1,3 +1,12 @@
+## 0.12.226
+- Detail opens paint instantly from nav-arg/stashed poster + RAM meta; TMDB/translation names resolve off the critical path (3s immediate remap, deferred background fill).
+- Navigation poster stash: data-URL posters tokenized + stashed so detail never loses its thumbnail across the 600-char route cap.
+- Music layer is fully opaque on phones too (no video-home bleed in Glass) with a glass glow wash; video pages leave composition while music is up.
+- Headless capture: headless-aware DOM scan, lazy/data-url iframes, inline-script + player-object stream sniffing, enter/age-gate clicks, stream-vs-iframe settle priority.
+- Web fallback: JSON-embedded page URLs, JSON-LD/id-provider skips, WebView capture for JS-driven embeds, per-provider fallback logging.
+- Origin pass resolves series episodes up front (4s) and settles immediately on tagged extract.
+- Fix on top: removed now-unused pageBackground import + duplicate Brush import in MusicMode (would trip -Werror).
+
 ## 0.12.225
 - Probe embed-resolve moved under the per-host lock (no concurrent races on dead hosts) and bails the moment playback yields; MixDrop/HubCloud cooling checked before resolving.
 - Player cancels remaining searches once playback stabilizes (picked source) instead of delayed sweep release; foreground play holds provider priority.

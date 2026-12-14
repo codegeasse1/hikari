@@ -353,6 +353,11 @@ object Routes {
             "&title=${Uri.encode(title)}&providerName=${Uri.encode(providerName)}" +
             "&type=${Uri.encode(type.name)}&rawType=${Uri.encode(rawType)}"
 
+    private val detailPosterStash = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun peekStashedPoster(providerId: String, mediaId: String): String? =
+        detailPosterStash["$providerId|$mediaId"]
+
     fun detail(
         providerId: String,
         type: MediaType,
@@ -370,7 +375,16 @@ object Routes {
         val safeTitle = title.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
             .trim().take(500)
         var s = "detail?providerId=${Uri.encode(providerId)}&type=${Uri.encode(type.name)}&mediaId=${Uri.encode(mediaId)}&title=${Uri.encode(safeTitle)}"
-        val poster = posterUrl?.takeIf { it.isNotBlank() && !it.startsWith("data:") && it.length <= 600 }
+        val tokenized = posterUrl?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("data:image/", ignoreCase = true)) {
+                com.hikari.app.ui.PosterLoader.tokenize(raw)?.takeIf { it.isNotBlank() } ?: raw
+            } else raw
+        }
+        if (tokenized != null) {
+            if (detailPosterStash.size >= 128) detailPosterStash.clear()
+            detailPosterStash["$providerId|$mediaId"] = tokenized
+        }
+        val poster = tokenized?.takeIf { !it.startsWith("data:image/", ignoreCase = true) && it.length <= 1500 }
         if (poster != null) s += "&poster=${Uri.encode(poster)}"
         if (rawType.isNotBlank()) s += "&rawType=${Uri.encode(rawType)}"
         if (episodeId.isNotBlank()) s += "&episodeId=${Uri.encode(episodeId)}"
@@ -938,10 +952,13 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
     val fullscreenOffFlow = remember { app.store.fullscreenOffFlow() }
     val fullscreenOff by fullscreenOffFlow.collectAsState(initial = false)
     val isTv = TvMode.current()
-    // HIKari music on a television: a full-screen layer opened from the rail's "Music" tab.
-    // The persisted choice is read here, before the first frame, so the pages below never flash.
-    if (isTv) com.hikari.app.music.MusicMode.ensureLoaded(context)
-    val tvMusicOn = isTv && com.hikari.app.music.MusicMode.active
+    // Load MusicMode before composing the video scaffold on both TV and phones so
+    // switching into Hikari Music never flashes or bleeds the video Home screen
+    // (or its translucent Glass bottom bar) underneath.
+    com.hikari.app.music.MusicMode.ensureLoaded(context)
+    val musicOn = com.hikari.app.music.MusicMode.active
+    val tvMusicOn = isTv && musicOn
+    val phoneMusicOn = !isTv && musicOn
     val tvMusicPlayerOpen = tvMusicOn && com.hikari.app.music.TvMusicUi.playerOpen
     // Keeps Hikari's own pages' saved state (scroll positions, typed text) while the music layer
     // has taken their place - see the Scaffold below.
@@ -1153,10 +1170,9 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         // drawn over the theme backdrop, under the transparent Scaffold. Draws
         // nothing until a picture is chosen.
         com.hikari.app.ui.CustomBackgroundLayer()
-        // While the music layer is up on a television Hikari's pages are taken out of composition
-        // (not merely covered): a page that is only hidden still takes D-pad focus, so the remote
-        // would wander off onto cards nobody can see. Their saved state is kept by [hikariPages].
-        if (!tvMusicOn) hikariPages.SaveableStateProvider("hikari-pages") {
+        // While the music layer is active (phone or TV), pause composition of Hikari's video
+        // pages so Home art never bleeds through in Dark Glass mode and D-pad focus stays put.
+        if (!musicOn) hikariPages.SaveableStateProvider("hikari-pages") {
         Scaffold(
             // Transparent: the backdrop above is the page, so the cards' glass
             // has something to sit on (see the comment on the backdrop).
@@ -1483,6 +1499,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                 val mediaId = Uri.decode(entry.arguments?.getString("mediaId").orEmpty())
                 val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
                 val poster = Uri.decode(entry.arguments?.getString("poster").orEmpty()).ifBlank { null }
+                    ?: Routes.peekStashedPoster(providerId, mediaId)
                 val rawType = Uri.decode(entry.arguments?.getString("rawType").orEmpty())
                 val episodeId = Uri.decode(entry.arguments?.getString("episodeId").orEmpty())
                 val startPos = entry.arguments?.getString("startPos")?.toLongOrNull() ?: 0L
@@ -1499,7 +1516,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         if (tvMusicOn) {
             com.hikari.app.music.TvMusicRoot(startPad = TvUi.railWidth() + 24.dp)
         }
-        if (showBar && !isTv) {
+        if (showBar && !isTv && !phoneMusicOn) {
             if (premiumUi) {
                 // Fade the page out under the floating bar, so posters and text
                 // never collide with it at the bottom of any screen.
@@ -1568,8 +1585,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         // underneath), plus the "Select Provider" drawer. Phones / tablets only (a television
         // uses [TvMusicRoot] above, opened from the rail).
         if (!isTv) {
-            com.hikari.app.music.MusicMode.ensureLoaded(context)
-            if (com.hikari.app.music.MusicMode.active) com.hikari.app.music.MusicRoot()
+            if (phoneMusicOn) com.hikari.app.music.MusicRoot()
             com.hikari.app.music.ProviderDrawer()
         }
         TvMouseCursorOverlay()

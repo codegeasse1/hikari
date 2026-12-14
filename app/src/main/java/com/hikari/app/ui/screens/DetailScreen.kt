@@ -920,18 +920,23 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 "anilist", "simkl", "mal", "kitsu", "shikimori", "trakt"
             )
             val isIptv = com.hikari.app.data.IptvMark.isIptvProvider(providerId)
-            val tmdbNames = if (isTmdbRow) {
-                withTimeoutOrNull(6_000) {
+            val resolvedPoster = posterUrl?.takeIf { it.isNotBlank() }
+                ?: com.hikari.app.ui.navigation.Routes.peekStashedPoster(providerId, mediaId)
+            val needsMissingRemap = manager.byId(providerId) == null && !isTrackerRow
+            val tmdbNamesImmediate = if (isTmdbRow && needsMissingRemap) {
+                withTimeoutOrNull(3_000) {
                     runCatching { TmdbMeta.titlesForId(mediaId, type) }.getOrNull()
                 }
             } else null
-            val originalName = tmdbNames?.second?.takeIf { it.isNotBlank() }
-                ?: if (isIptv) null else englishSearchName(title, isTmdbRow)
-            val lookupNames = listOfNotNull(title.takeIf { it.isNotBlank() }, originalName)
-                .distinctBy { it.lowercase() }
-            val activeProvider = if (manager.byId(providerId) != null || isTrackerRow) {
+            val originalNameImmediate = if (needsMissingRemap) {
+                tmdbNamesImmediate?.second?.takeIf { it.isNotBlank() }
+                    ?: if (isIptv) null else withTimeoutOrNull(2_500L) { englishSearchName(title, isTmdbRow) }
+            } else null
+            val activeProvider = if (!needsMissingRemap) {
                 providerId
             } else {
+                val lookupNames = listOfNotNull(title.takeIf { it.isNotBlank() }, originalNameImmediate)
+                    .distinctBy { it.lowercase() }
                 remapMissingProvider(providerId, lookupNames) ?: providerId
             }
             _activeProviderId.value = activeProvider
@@ -947,11 +952,9 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             }
             val base = MediaItem(
                 activeProvider, mediaId, title, type,
-                posterUrl = posterUrl,
+                posterUrl = resolvedPoster,
                 rawType = rawType,
-                // Carried so the source search asks the extensions for the name
-                // THEY know the title by (see the lookupNames block above).
-                originalTitle = originalName.orEmpty(),
+                originalTitle = originalNameImmediate.orEmpty(),
             )
             val memMeta = runCatching { repo.metaMemoryOrNull(base) }.getOrNull()
             _meta.value = (memMeta ?: base).let { initial ->
@@ -961,16 +964,23 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     posterUrl = initial.posterUrl?.takeIf { p -> p.isNotBlank() } ?: base.posterUrl,
                 )
             }
-            // First paint happens right below (_loading = false): the base is
-            // already on screen from the nav args, so everything after this
-            // point must not cost frame one. The heap nudge and the snapshot
-            // read both ride the IO pool (the snapshot only fills sections
-            // the live passes have not painted yet — stale never overwrites
-            // fresh). Key is type-agnostic on purpose: a row that arrives as
-            // MOVIE but resolves to SERIES (the Bleach case) must hit the
-            // same entry on reopen.
+            // First paint happens right below (_loading = false): nav-arg/stashed
+            // poster & title are already on screen, so online translation/TMDB
+            // name resolution never blocks MRDS or non-English detail opens.
             _loading.value = false
             val snapGen = shelvesGeneration
+            val originalNameDeferred = if (originalNameImmediate != null || isIptv) {
+                null
+            } else {
+                async(Dispatchers.IO) {
+                    val tmdbSecond = if (isTmdbRow) {
+                        withTimeoutOrNull(4_000L) {
+                            runCatching { TmdbMeta.titlesForId(mediaId, type) }.getOrNull()?.second
+                        }?.takeIf { it.isNotBlank() }
+                    } else null
+                    tmdbSecond ?: withTimeoutOrNull(2_500L) { englishSearchName(title, isTmdbRow) }
+                }
+            }
             launch(Dispatchers.IO) {
                 // A detail open is the heaviest transient in the app (origin
                 // /meta + TMDB + shelves + episode art). When the heap is
@@ -1012,7 +1022,18 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             // full repaint); that is what made the page visibly assemble in
             // stages.
             val fullShelvesJob: Job? = if (!com.hikari.app.data.IptvMark.of(base)) {
-                launch { loadShelves(base, newShelvesGeneration()) }
+                launch {
+                    val resolvedOrig = runCatching { originalNameDeferred?.await() }.getOrNull()
+                    val shelfItem = if (!resolvedOrig.isNullOrBlank()) {
+                        if (snapGen == shelvesGeneration) {
+                            _meta.value = _meta.value?.let { cur ->
+                                if (cur.originalTitle.isBlank()) cur.copy(originalTitle = resolvedOrig) else cur
+                            }
+                        }
+                        base.copy(originalTitle = resolvedOrig)
+                    } else base
+                    loadShelves(shelfItem, newShelvesGeneration())
+                }
             } else {
                 // IPTV channels get no shelves passes at all: settle now so
                 // no skeleton ever waits on a pass that will never run.
@@ -1042,7 +1063,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     if (cur == null || cur == base || (cur.overview.isNullOrBlank() && !diskMeta.overview.isNullOrBlank())) {
                         _meta.value = diskMeta.copy(
                             title = base.title.ifBlank { diskMeta.title },
-                            originalTitle = base.originalTitle.ifBlank { diskMeta.originalTitle },
+                            originalTitle = base.originalTitle.ifBlank { cur?.originalTitle.orEmpty() }.ifBlank { diskMeta.originalTitle },
                         )
                     }
                 }
@@ -1081,7 +1102,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     val cur = _meta.value
                     _meta.value = full.copy(
                         title = base.title.ifBlank { full.title },
-                        originalTitle = base.originalTitle.ifBlank { full.originalTitle },
+                        originalTitle = base.originalTitle.ifBlank { cur?.originalTitle.orEmpty() }.ifBlank { full.originalTitle },
                         // Two or more episodes already proved this is a series
                         // (see below): a late meta must not uncorrect that.
                         type = if (cur?.type == MediaType.SERIES) MediaType.SERIES else full.type,
@@ -1134,7 +1155,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 // (see [MediaItem.searchTitle]).
                 _meta.value = meta.copy(
                     title = base.title.ifBlank { meta.title },
-                    originalTitle = base.originalTitle.ifBlank { meta.originalTitle },
+                    originalTitle = base.originalTitle.ifBlank { _meta.value?.originalTitle.orEmpty() }.ifBlank { meta.originalTitle },
                 )
                 if (meta.type == MediaType.MOVIE) {
                     // A movie has no episode endpoint. Never enter the episode

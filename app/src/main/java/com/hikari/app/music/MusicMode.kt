@@ -42,8 +42,9 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import com.hikari.app.ui.theme.pageBackground
+import com.hikari.app.ui.theme.HikariThemeMode
+import com.hikari.app.ui.theme.LocalThemeMode
+import com.hikari.app.ui.theme.opaquePageBackground
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
@@ -325,13 +327,26 @@ fun MusicRoot() {
     val openMenu: () -> Unit = { MusicMode.drawerOpen = true }
     val goBack: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
 
-    // Opaque backing: in the Glass theme cs.background is transparent, which let
-    // stacked catalogue art show through the music tab. pageBackground() falls
-    // back to solid HikariBg while glass cards keep their translucency.
+    // Opaque backing: in the Glass theme pageBackground() is transparent, which let
+    // stacked video catalogue art bleed through the music layer. opaquePageBackground()
+    // keeps a solid midnight Glass canvas while Glass cards keep their translucency.
+    val isGlassTheme = LocalThemeMode.current == HikariThemeMode.GLASS
+    val glassGlow = cs.primary
     Box(
         Modifier
             .fillMaxSize()
-            .background(pageBackground())
+            .background(opaquePageBackground())
+            .then(
+                if (isGlassTheme) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0f to glassGlow.copy(alpha = 0.16f),
+                            0.38f to cs.secondary.copy(alpha = 0.08f),
+                            1f to Color.Transparent,
+                        ),
+                    )
+                } else Modifier,
+            )
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {

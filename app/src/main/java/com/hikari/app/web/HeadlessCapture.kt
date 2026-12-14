@@ -106,10 +106,11 @@ object HeadlessCapture {
     }
 
     private const val NUDGE_JS = """(function(){
+  window.__hikariHeadless=true;
   function scanIframes(){
     try{
       document.querySelectorAll('iframe').forEach(function(f){
-        var u=f.getAttribute('src')||f.getAttribute('data-src')||f.getAttribute('data-lazy-src')||'';
+        var u=f.getAttribute('src')||f.getAttribute('data-src')||f.getAttribute('data-lazy-src')||f.getAttribute('data-url')||'';
         if(u&&window.HikariBridge&&window.HikariBridge.onPrismIframe){
           try{u=new URL(u,location.href).href;}catch(e){}
           if(u.indexOf('http')===0)window.HikariBridge.onPrismIframe(u);
@@ -130,11 +131,20 @@ object HeadlessCapture {
   }
   function go(){
     if(checkGate())return;
+    if(window.__hikariPrismScan)window.__hikariPrismScan();
     scanIframes();
     try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});});}catch(e){}
     try{
-      var sel=['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label="Play"]','.fp-ui','.playbtn','.play-btn','.watch-btn'];
+      var sel=['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label="Play"]','.fp-ui','.playbtn','.play-btn','.watch-btn','.art-state','.dplayer-play-icon','.age-gate-submit','[data-age-verify]','button.enter','a.enter-btn'];
       sel.forEach(function(s){var b=document.querySelector(s);if(b)b.click();});
+      if(!document.querySelector('video[src],iframe[src]')){
+        document.querySelectorAll('button,a[role="button"],a.btn').forEach(function(el){
+          var txt=(el.textContent||'').trim().toLowerCase();
+          if(txt==='enter'||txt==='continue'||txt==='agree'||txt==='play'||txt==='watch'||txt==='watch now'||txt==='i am 18+'||txt==="i'm 18 or older"){
+            el.click();
+          }
+        });
+      }
     }catch(e){}
   }
   go();setTimeout(go,900);setTimeout(go,2200);setTimeout(go,4500);
@@ -357,9 +367,16 @@ object HeadlessCapture {
         val needsVerify = java.util.concurrent.atomic.AtomicBoolean(false)
         var web: WebView? = null
         var settleTask: Runnable? = null
+        var settleIsStream = false
 
-        fun scheduleSettle(delayMs: Long = MULTI_SETTLE_MS) {
-            if (settleTask != null || done.isCompleted) return
+        fun scheduleSettle(delayMs: Long = MULTI_SETTLE_MS, fromStream: Boolean = true) {
+            if (done.isCompleted) return
+            if (settleTask != null) {
+                if (!fromStream || settleIsStream) return
+                settleTask?.let { main.removeCallbacks(it) }
+                settleTask = null
+            }
+            settleIsStream = fromStream
             val r = Runnable {
                 settleTask = null
                 if (!done.isCompleted) done.complete(Unit)
@@ -438,7 +455,7 @@ object HeadlessCapture {
                 }
                 val h = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
                 if (h.isBlank() || PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) return
-                if (iframes.add(u)) scheduleSettle(MULTI_SETTLE_MS)
+                if (iframes.add(u)) scheduleSettle(4_800L, fromStream = false)
             }
 
             wv.addJavascriptInterface(
@@ -553,11 +570,16 @@ object HeadlessCapture {
                 }
             }
         }
-        PageCapture(
+        val res = PageCapture(
             streams = synchronized(streams) { streams.values.toList() },
             iframes = synchronized(iframes) { iframes.toList() },
             subtitles = synchronized(subtitles) { subtitles.values.toList() },
             needsVerification = needsVerify.get(),
         )
+        Logs.log(
+            "HeadlessCapture",
+            "page host=${WebPageShield.hostOf(pageUrl) ?: "-"} streams=${res.streams.size} iframes=${res.iframes.size} verify=${res.needsVerification}",
+        )
+        res
     }
 }

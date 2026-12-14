@@ -1293,7 +1293,7 @@ object PrismMediaExtractor {
             }
           }catch(e){}
           function scanDom(){
-            if(document.hidden)return;
+            if(document.hidden&&!window.__hikariHeadless)return;
             try{
               var vids=document.querySelectorAll('video,audio');
               for(var i=0;i<vids.length;i++){
@@ -1328,10 +1328,24 @@ object PrismMediaExtractor {
                 var c=metas[i].getAttribute('content')||'';
                 if(c&&/\.(m3u8|mpd|mp4|webm)/i.test(c))sendMedia(c,'',0,{Referer:location.href});
               }
-              var iframes=document.querySelectorAll('iframe[src],iframe[data-src]');
+              var iframes=document.querySelectorAll('iframe[src],iframe[data-src],iframe[data-lazy-src],iframe[data-url]');
               for(var i=0;i<iframes.length;i++){
-                var fu=iframes[i].src||iframes[i].getAttribute('data-src')||'';
+                var fu=iframes[i].src||iframes[i].getAttribute('data-src')||iframes[i].getAttribute('data-lazy-src')||iframes[i].getAttribute('data-url')||'';
+                try{if(fu)fu=new URL(fu,location.href).href;}catch(e){}
                 if(fu&&fu.indexOf('http')===0)sendIframe(fu);
+              }
+              var scripts=document.querySelectorAll('script');
+              for(var i=0;i<scripts.length;i++){
+                var txt=scripts[i].textContent||'';
+                if(!txt||txt.length>150000)continue;
+                if(txt.indexOf('.m3u8')>=0||txt.indexOf('.mp4')>=0||txt.indexOf('.mpd')>=0){
+                  var matches=txt.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mpd|mp4|webm)(?:\?[^"'\s<>\\]*)?/gi);
+                  if(matches){
+                    for(var m=0;m<Math.min(matches.length,8);m++){
+                      sendMedia(matches[m],'',0,{Referer:location.href});
+                    }
+                  }
+                }
               }
               if(typeof window.jwplayer==='function'){
                 try{
@@ -1360,10 +1374,16 @@ object PrismMediaExtractor {
                   });
                 }catch(e){}
               }
+              try{
+                if(window.art&&window.art.url)sendMedia(window.art.url,'',0,{Referer:location.href});
+                if(window.plyr&&window.plyr.source)sendMedia(window.plyr.source,'',0,{Referer:location.href});
+              }catch(e){}
             }catch(e){}
           }
           window.__hikariPrismScan=scanDom;
-          setInterval(scanDom,4000);
+          setTimeout(scanDom,800);
+          setTimeout(scanDom,2200);
+          setInterval(scanDom,2500);
           if(document.readyState==='loading'){
             document.addEventListener('DOMContentLoaded',scanDom);
           }else{

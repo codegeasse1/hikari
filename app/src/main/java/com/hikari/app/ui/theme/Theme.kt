@@ -154,6 +154,21 @@ fun pageBackground(): Color {
     }
 }
 
+/** Opaque canvas for full-screen layers sitting over another Scaffold (such as
+ *  Hikari Music in Glass theme) so underlying pages never bleed through. */
+@Composable
+fun opaquePageBackground(): Color {
+    val bg = MaterialTheme.colorScheme.background
+    val mode = LocalThemeMode.current
+    return when {
+        bg.alpha >= 0.99f -> bg
+        mode == HikariThemeMode.AMOLED -> AmoledBg
+        mode == HikariThemeMode.GLASS -> Color(0xFF0B0E18)
+        bg.luminance() > 0.5f -> HikariLightBg
+        else -> HikariBg
+    }
+}
+
 @Composable
 fun HikariTheme(
     mode: HikariThemeMode = HikariThemeMode.DEFAULT,

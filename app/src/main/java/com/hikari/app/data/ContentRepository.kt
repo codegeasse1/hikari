@@ -2800,11 +2800,19 @@ class ContentRepository(private val manager: ProviderManager) {
                 val started = System.currentTimeMillis()
                 val alwaysSniffJob = if (sniffAlwaysNow && origin != null) {
                     scope.async {
-                        val epResolved = resolveOwnEpisode(origin, item, episode, isOrigin = true)
+                        val epResolved = if (episode == null && item.type == MediaType.SERIES) {
+                            withTimeoutOrNull(4_000L) {
+                                resolveOwnEpisode(origin, item, null, isOrigin = true)
+                            }
+                        } else episode
                         val extracted = cancellableCatching {
                             webViewFallbackExtract(origin, item, epResolved)
                         }.getOrDefault(emptyList())
-                        if (extracted.isEmpty()) emptyList() else tagGroup(extracted, origin)
+                        if (extracted.isEmpty()) emptyList() else {
+                            val tagged = tagGroup(extracted, origin)
+                            onOriginSettled?.invoke()
+                            tagged
+                        }
                     }
                 } else null
                 val originJob = targets.indexOfFirst { it.config.id == item.providerId }
@@ -5926,7 +5934,8 @@ class ContentRepository(private val manager: ProviderManager) {
                 if (!file.exists()) null
                 else {
                     val apis = com.hikari.app.cs3.Cs3PluginManager.apisFor(HikariApp.instance, file)
-                    apis.getOrNull(p.config.id.substringAfterLast("|").toIntOrNull() ?: 0)?.mainUrl
+                    val idx = p.config.id.substringAfterLast("|").toIntOrNull() ?: 0
+                    (apis.getOrNull(idx) ?: apis.firstOrNull())?.mainUrl
                 }
             }
             else -> null
@@ -5949,10 +5958,25 @@ class ContentRepository(private val manager: ProviderManager) {
             if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) {
                 return com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw
             }
-            if (raw.startsWith("{") || raw.startsWith("[") || raw.startsWith("tmdb:", true)) continue
-            if (!raw.startsWith("/") && !raw.contains("/")) continue
+            val extracted = if (raw.startsWith("{")) {
+                runCatching {
+                    val obj = org.json.JSONObject(raw)
+                    listOf("url", "link", "href", "pageUrl", "embedUrl", "src", "slug", "path", "id")
+                        .firstNotNullOfOrNull { k -> obj.optString(k).trim().takeIf { it.isNotBlank() } }
+                }.getOrNull()
+            } else raw
+            val cand = extracted ?: continue
+            if (cand.startsWith("http://", true) || cand.startsWith("https://", true)) {
+                return com.hikari.app.data.CloneHosts.rewriteGlobal(cand) ?: cand
+            }
+            if (cand.startsWith("{") || cand.startsWith("[")) continue
+            val lower = cand.lowercase()
+            if (lower.startsWith("tmdb:") || lower.startsWith("imdb:") || lower.startsWith("anilist:") ||
+                lower.startsWith("mal:") || lower.startsWith("kitsu:") ||
+                cand.matches(Regex("^(?:tt)?\\d+$"))
+            ) continue
             val root = baseUrl ?: providerSiteUrl(p).also { baseUrl = it } ?: continue
-            val resolved = runCatching { java.net.URI(root).resolve(raw).toString() }.getOrNull()
+            val resolved = runCatching { java.net.URI(root).resolve(cand).toString() }.getOrNull()
             if (resolved != null && (resolved.startsWith("http://", true) || resolved.startsWith("https://", true))) {
                 return com.hikari.app.data.CloneHosts.rewriteGlobal(resolved) ?: resolved
             }
@@ -5971,7 +5995,14 @@ class ContentRepository(private val manager: ProviderManager) {
         episode: Episode?,
         timeoutMs: Long = 10_500L,
     ): List<StreamSource> {
-        val pageUrl = fallbackWebUrlOf(p, item, episode) ?: return emptyList()
+        val pageUrl = fallbackWebUrlOf(p, item, episode)
+        if (pageUrl == null) {
+            Logs.log(
+                "Search",
+                "${p.config.name} web fallback skipped — no pageUrl (itemId=${item.id.take(60)}, epId=${episode?.id?.take(60) ?: "-"})",
+            )
+            return emptyList()
+        }
         return webFallbackGate.withPermit {
             val captured = withTimeoutOrNull(timeoutMs + 1_500L) {
                 com.hikari.app.web.HeadlessCapture.capturePageStreams(
@@ -6013,11 +6044,41 @@ class ContentRepository(private val manager: ProviderManager) {
                 val iframeResults = coroutineScope {
                     captured.iframes.take(3).map { iframeUrl ->
                         async {
-                            withTimeoutOrNull(7_500L) {
+                            val staticRes = withTimeoutOrNull(7_500L) {
                                 cancellableCatching {
                                     com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
                                 }.getOrDefault(emptyList())
                             }.orEmpty()
+                            if (staticRes.isNotEmpty()) {
+                                staticRes
+                            } else {
+                                // Modern JS-driven embed players need real WebView capture when static HTTP extraction fails.
+                                val cap = withTimeoutOrNull(9_000L) {
+                                    cancellableCatching {
+                                        com.hikari.app.web.HeadlessCapture.capture(
+                                            HikariApp.instance,
+                                            iframeUrl,
+                                            referer = pageUrl,
+                                            timeoutMs = 8_500L,
+                                        )
+                                    }.getOrNull()
+                                }
+                                if (cap != null && !isGarbageUrl(cap.url)) {
+                                    listOf(
+                                        StreamSource(
+                                            name = "Web Embed" + (cap.quality?.let { " $it" }.orEmpty()),
+                                            url = cap.url,
+                                            headers = cap.headers,
+                                            isM3u8 = cap.isM3u8,
+                                            isMpd = cap.isMpd,
+                                            provider = engineLabel,
+                                            providerId = p.config.id,
+                                            providerName = p.config.name,
+                                            pageUrl = pageUrl,
+                                        ),
+                                    )
+                                } else emptyList()
+                            }
                         }
                     }.awaitAll().flatten()
                 }
@@ -6033,7 +6094,12 @@ class ContentRepository(private val manager: ProviderManager) {
                     )
                 }
             }
-            out.distinctBy { mergeKey(it) }
+            val finalOut = out.distinctBy { mergeKey(it) }
+            Logs.log(
+                "Search",
+                "${p.config.name} web fallback url=${pageUrl.take(80)} streams=${captured.streams.size} iframes=${captured.iframes.size} extracted=${finalOut.size}",
+            )
+            finalOut
         }
     }
 }
