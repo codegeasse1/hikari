@@ -279,7 +279,7 @@ object HeadlessCapture {
         val streams = java.util.Collections.synchronizedMap(LinkedHashMap<String, CapturedResult>())
         val iframes = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         val subtitles = java.util.Collections.synchronizedMap(LinkedHashMap<String, Pair<String, String>>())
-        @Volatile var needsVerify = false
+        val needsVerify = java.util.concurrent.atomic.AtomicBoolean(false)
         var web: WebView? = null
         var settleTask: Runnable? = null
 
@@ -357,7 +357,7 @@ object HeadlessCapture {
                 val u = com.hikari.app.data.CloneHosts.rewriteGlobal(rawIframe.trim()) ?: rawIframe.trim()
                 if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) return
                 if (u.contains("challenges.cloudflare.com", true) || u.contains("recaptcha", true) || u.contains("hcaptcha", true)) {
-                    needsVerify = true
+                    needsVerify.set(true)
                     if (!done.isCompleted) done.complete(Unit)
                     return
                 }
@@ -396,7 +396,7 @@ object HeadlessCapture {
 
                     @JavascriptInterface
                     fun onVerifyGate() {
-                        needsVerify = true
+                        needsVerify.set(true)
                         main.post { if (!done.isCompleted) done.complete(Unit) }
                     }
                 },
@@ -478,7 +478,7 @@ object HeadlessCapture {
             streams = synchronized(streams) { streams.values.toList() },
             iframes = synchronized(iframes) { iframes.toList() },
             subtitles = synchronized(subtitles) { subtitles.values.toList() },
-            needsVerification = needsVerify,
+            needsVerification = needsVerify.get(),
         )
     }
 }
