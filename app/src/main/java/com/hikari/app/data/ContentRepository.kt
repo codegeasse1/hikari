@@ -4563,7 +4563,7 @@ class ContentRepository(private val manager: ProviderManager) {
     suspend fun metaFor(item: MediaItem): MediaItem =
         com.hikari.app.providers.ProviderGate.interactive { metaForInner(item) }
 
-    private fun metaKeyFor(item: MediaItem): String {
+    private suspend fun metaKeyFor(item: MediaItem): String {
         val keyFamily = manager.byId(item.providerId)?.config?.type
         val addonsKey = manager.providers.value
             .filterIsInstance<com.hikari.app.providers.StremioAddon>()
