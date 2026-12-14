@@ -1789,14 +1789,12 @@ class PlayerActivity : ComponentActivity() {
      *  and thermal load across phones and TVs. Still releases immediately when
      *  opening the server chooser or on server failure. */
     private fun releaseSweepThrottled() {
-        val id = liveSessionId ?: return
-        val delayMs = if (com.hikari.app.data.PerfMode.tvDevice) 20_000L else 10_000L
         sweepReleaseTask?.let { bufferingWatchdog.removeCallbacks(it) }
-        sweepReleaseTask = Runnable {
-            ContentRepository.setPlaybackYielding(false)
-            StreamsLive.releaseSweep(liveSessionId)
-        }
-        bufferingWatchdog.postDelayed(sweepReleaseTask!!, delayMs)
+        sweepReleaseTask = null
+        // Playback has already stabilized/rendered frames: kill remaining
+        // foreground search passes & sweeps so playback keeps 100% priority.
+        runCatching { ContentRepository.cancelAllSearches() }
+        runCatching { ContentRepository.cancelAllSweeps() }
     }
 
     /** True while the activity is in picture-in-picture mode — every overlay
@@ -17606,6 +17604,7 @@ class PlayerActivity : ComponentActivity() {
         // searching behind it" report) — cancel them outright and keep the
         // window parked for as long as a video is likely to run.
         runCatching { ContentRepository.cancelAllSweeps() }
+        if (pickedByUser) runCatching { ContentRepository.cancelAllSearches() }
         runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
         runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
         runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
@@ -21342,6 +21341,7 @@ class PlayerActivity : ComponentActivity() {
         readyFiredMpv = false
         ContentRepository.setPlaybackYielding(true)
         runCatching { ContentRepository.cancelAllSweeps() }
+        if (pickedByUser) runCatching { ContentRepository.cancelAllSearches() }
         runCatching { com.hikari.app.cs3.PlayableResolver.cancelAll() }
         runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
         runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }

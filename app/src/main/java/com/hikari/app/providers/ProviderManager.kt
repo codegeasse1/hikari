@@ -384,7 +384,10 @@ object ProviderGate {
                 throw ProviderStalledException(id, elapsed)
             }
             val pageWantsThis = waiters.get() > 0 && elapsed < BACKGROUND_MAX_HOLD_MS
-            val somePageLoading = waiters.get() == 0 && interactiveWindows.get() > 0 &&
+            val foregroundPlayActive = com.hikari.app.data.SearchScope.serverPageOpen &&
+                !com.hikari.app.data.ContentRepository.playbackYieldingNow()
+            val somePageLoading = !foregroundPlayActive &&
+                waiters.get() == 0 && interactiveWindows.get() > 0 &&
                 elapsed < BACKGROUND_COURTESY_MS
             if (!pageWantsThis && !somePageLoading) {
                 if (mutex.tryLock()) {

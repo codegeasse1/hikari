@@ -953,7 +953,14 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 // THEY know the title by (see the lookupNames block above).
                 originalTitle = originalName.orEmpty(),
             )
-            _meta.value = base
+            val memMeta = runCatching { repo.metaMemoryOrNull(base) }.getOrNull()
+            _meta.value = (memMeta ?: base).let { initial ->
+                initial.copy(
+                    title = base.title.ifBlank { initial.title },
+                    originalTitle = base.originalTitle.ifBlank { initial.originalTitle },
+                    posterUrl = initial.posterUrl?.takeIf { p -> p.isNotBlank() } ?: base.posterUrl,
+                )
+            }
             // First paint happens right below (_loading = false): the base is
             // already on screen from the nav args, so everything after this
             // point must not cost frame one. The heap nudge and the snapshot
@@ -2651,6 +2658,7 @@ fun DetailScreen(
                     StreamsLive.refreshFlow(sid).collect { n ->
                         if (n == lastRefresh) return@collect
                         lastRefresh = n
+                        ContentRepository.setPlaybackYielding(false)
                         StreamsLive.setStatus(sid, "Re-extracting expired links…")
                         val mm = m
                         if (mm != null) {
@@ -7670,6 +7678,9 @@ private fun rememberHeaderTmdbArts(item: MediaItem?): List<String> {
         urls = emptyList()
         val it = item ?: return@LaunchedEffect
         if (it.type != MediaType.SERIES && it.type != MediaType.MOVIE) return@LaunchedEffect
+        if (!com.hikari.app.nuvio.TmdbResolver.isLikelyResolvable(it) ||
+            com.hikari.app.nuvio.TmdbResolver.isKnownMiss(it)
+        ) return@LaunchedEffect
         urls = runCatching { TmdbScreenshots.backdropsFor(it) }.getOrDefault(emptyList())
     }
     return urls
@@ -7710,12 +7721,12 @@ private fun Hero(
     }
     val tmdbHeader = tmdbHeaders.getOrNull(tmdbHeaderIndex)
     val image = if (!tmdbHeaderDead && !tmdbHeader.isNullOrBlank()) {
-        PosterLoader.model(tmdbHeader) to true
+        PosterLoader.heroModel(tmdbHeader, allowCellPlaceholder = false) to true
     } else {
         meta?.let { Artwork.heroModel(it, skipExtensionBackdrop = heroBackdropDead) }
-            ?: (PosterLoader.model(fallbackPoster) to false)
+            ?: (PosterLoader.heroModel(fallbackPoster) to false)
     }
-    val posterModel = PosterLoader.model(fallbackPoster)
+    val posterModel = PosterLoader.heroModel(fallbackPoster)
     // Shared-element key for the poster-travel animation (see heroPoster):
     // phone only — the TV hero never takes part, so TV focus stays untouched.
     // Blank disables the modifier on styles with no portrait art.
@@ -7752,7 +7763,7 @@ private fun Hero(
                 .aspectRatio(3f / 4f)
                 .flightTarget(heroKey)
         ) {
-            androidx.compose.animation.Crossfade(targetState = image.first, label = "heroTall") { img ->
+            androidx.compose.animation.Crossfade(targetState = image.first ?: posterModel, label = "heroTall") { img ->
                 PosterArt(
                     model = img,
                     contentDescription = meta?.title,
@@ -7864,7 +7875,7 @@ private fun Hero(
                 .fillMaxWidth()
                 .height(214.dp),
         ) {
-            androidx.compose.animation.Crossfade(targetState = image.first, label = "heroSide") { img ->
+            androidx.compose.animation.Crossfade(targetState = image.first ?: posterModel, label = "heroSide") { img ->
                 PosterArt(
                     model = img,
                     contentDescription = meta?.title,

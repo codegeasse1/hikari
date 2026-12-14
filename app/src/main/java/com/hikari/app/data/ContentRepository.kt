@@ -939,6 +939,9 @@ class ContentRepository(private val manager: ProviderManager) {
                 Result.failure(t)
             }
 
+        private val inflightCatalog =
+            ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<MediaItem>>>()
+
         suspend fun loadCatalogPage(
             p: ContentProvider?,
             ref: CatalogRef,
@@ -952,30 +955,49 @@ class ContentRepository(private val manager: ProviderManager) {
             if (onCached != null) {
                 MetaCache.cachedCatalog(diskKey)?.let(onCached)
             }
-            var firstHung = false
-            var items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
-                catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
-            } ?: run { firstHung = true; emptyList() }
-            if (firstHung) {
-                com.hikari.app.data.Logs.log(
-                    "Catalog",
-                    "${p.config.name}: page $page gave up after ${CATALOG_PAGE_TIMEOUT_MS / 1000}s — showing last answer",
-                )
+            inflightCatalog[key]?.let { existing ->
+                return runCatching { existing.await() }.getOrDefault(emptyList())
             }
-            if (items.isEmpty() && retryEmpty && !firstHung) {
-                delay(CATALOG_RETRY_MS)
-                items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
+            val mine = kotlinx.coroutines.CompletableDeferred<List<MediaItem>>()
+            val raced = inflightCatalog.putIfAbsent(key, mine)
+            if (raced != null) {
+                return runCatching { raced.await() }.getOrDefault(emptyList())
+            }
+            return try {
+                var firstHung = false
+                var items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
                     catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
-                } ?: emptyList()
+                } ?: run { firstHung = true; emptyList() }
+                if (firstHung) {
+                    com.hikari.app.data.Logs.log(
+                        "Catalog",
+                        "${p.config.name}: page $page gave up after ${CATALOG_PAGE_TIMEOUT_MS / 1000}s — showing last answer",
+                    )
+                }
+                if (items.isEmpty() && retryEmpty && !firstHung) {
+                    delay(CATALOG_RETRY_MS)
+                    items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
+                        catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
+                    } ?: emptyList()
+                }
+                val resolved = if (items.isNotEmpty()) {
+                    synchronized(lastGoodCatalogPage) { lastGoodCatalogPage[key] = items }
+                    MetaCache.putCatalog(diskKey, items)
+                    items
+                } else if (page != 1) {
+                    emptyList()
+                } else {
+                    val last = synchronized(lastGoodCatalogPage) { lastGoodCatalogPage[key] }.orEmpty()
+                    last.ifEmpty { MetaCache.cachedCatalog(diskKey, Long.MAX_VALUE).orEmpty() }
+                }
+                mine.complete(resolved)
+                resolved
+            } catch (t: Throwable) {
+                mine.complete(emptyList())
+                throw t
+            } finally {
+                inflightCatalog.remove(key, mine)
             }
-            if (items.isNotEmpty()) {
-                synchronized(lastGoodCatalogPage) { lastGoodCatalogPage[key] = items }
-                MetaCache.putCatalog(diskKey, items)
-                return items
-            }
-            if (page != 1) return emptyList()
-            val last = synchronized(lastGoodCatalogPage) { lastGoodCatalogPage[key] }.orEmpty()
-            return last.ifEmpty { MetaCache.cachedCatalog(diskKey, Long.MAX_VALUE).orEmpty() }
         }
 
     }
@@ -3070,6 +3092,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     // Server page open: no ceiling — wait until everything answers.
                     // Absolute 5-min cap only guards a truly wedged provider; the
                     // unfinished hand-off below keeps painting via the sweep.
+                    if (playbackYieldingNow()) break
                     if (SearchScope.serverPageOpen) {
                         if (now > started + 300_000L) break
                     } else if (overCeiling && !(nuvioStillRunning && now <= deadline + NUVIO_TAIL_MS)) {
@@ -4571,8 +4594,14 @@ class ContentRepository(private val manager: ProviderManager) {
             .filterIsInstance<com.hikari.app.providers.StremioAddon>()
             .joinToString("|") { it.config.id + ":" + it.config.enabled }
         return MetaCache.metaKey(item.uniqueId) +
-            if (TrackerAnimeResolver.isTrackerAnime(item)) "|trk2" else "" +
+            (if (TrackerAnimeResolver.isTrackerAnime(item)) "|trk2" else "") +
             runCatching { MetaSources.fingerprint(item, keyFamily, addonsKey) }.getOrDefault("")
+    }
+
+    /** Instant RAM-only read for frame-1 detail paint. Never hits disk/network. */
+    suspend fun metaMemoryOrNull(item: MediaItem): MediaItem? {
+        val metaKey = metaKeyFor(item)
+        return synchronized(metaCache) { metaCache[metaKey] }
     }
 
     /** Instant RAM/disk read for stale-while-revalidate detail paint (even when

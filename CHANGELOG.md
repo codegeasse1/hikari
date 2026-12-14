@@ -1,3 +1,12 @@
+## 0.12.225
+- Probe embed-resolve moved under the per-host lock (no concurrent races on dead hosts) and bails the moment playback yields; MixDrop/HubCloud cooling checked before resolving.
+- Player cancels remaining searches once playback stabilizes (picked source) instead of delayed sweep release; foreground play holds provider priority.
+- TMDB resolver: manga/IPTV/torrent fast-path skip, 6h negative-result memory, disk cache loads once into RAM, single-flight network resolves, known-miss check for artwork.
+- Artwork skips lookups that cannot pay off (manga/IPTV with art, TMDB known-miss); detail hero reuses the decoded cell bitmap as an instant placeholder (no blank frame).
+- Catalog pages single-flight per key; search loop yields to playback; detail paints frame-1 from RAM meta snapshot.
+- Tracker resolve dedupes concurrent matches per key.
+- Fix on top: metaKeyFor stays suspend (MetaSources.fingerprint is suspend), metaMemoryOrNull is suspend.
+
 ## 0.12.224
 - Probe stops hammering dead hosts: per-host mutexes, dead-host cooldowns, 2-strike rule, empty/cooling memory shared with the extractors, yt-dlp only as a bounded fallback, and everything stands down the moment playback starts yielding.
 - Player + resolvers bail out fast when playback yields (no more background sweeps fighting the decoder); origin gets longer budgets.

@@ -345,36 +345,6 @@ object StreamProbe {
             // already detects a real challenge for itself and records it, so
             // nothing is lost by trying.
             cached(url)?.let { return@withContext it }
-            // MixDrop-class embeds and HubCloud pages are not videos: their
-            // playable URL only exists after the page's own script/hop chain
-            // runs. Resolve them here, once, with the right Referer.
-            if (com.hikari.app.cs3.EmbedFileResolver.isSupportedPage(url)) {
-                val srcs = runCatching {
-                    com.hikari.app.cs3.EmbedFileResolver.resolve(url, headers["Referer"])
-                }.getOrDefault(emptyList())
-                val best = srcs.firstOrNull()
-                if (best != null) {
-                    val mime = when {
-                        best.isM3u8 -> MimeTypes.APPLICATION_M3U8
-                        best.isMpd -> MimeTypes.APPLICATION_MPD
-                        else -> null
-                    }
-                    val res = Resolved(best.url, mime, best.headers)
-                    cache[url] = res
-                    cacheAt[url] = System.currentTimeMillis()
-                    persist()
-                    com.hikari.app.data.Logs.log(
-                        "Probe",
-                        "embed resolved host=$host -> ${best.name}",
-                    )
-                    return@withContext res
-                }
-                if (com.hikari.app.cs3.EmbedFileResolver.isHostCooling(url)) {
-                    badUrls.add(url)
-                    noteDeadHostStrike(url)
-                    return@withContext null
-                }
-            }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
@@ -384,10 +354,50 @@ object StreamProbe {
                 hostLockFor(host).withLock {
                     currentCoroutineContext().ensureActive()
                     if (startGen != cancelGen.get() ||
-                        knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url)
+                        knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url) ||
+                        com.hikari.app.data.ContentRepository.playbackYieldingNow()
                     ) {
                         runCatching { mine.complete(null) }
                         return@withContext null
+                    }
+                    // MixDrop-class embeds and HubCloud pages are not videos: their
+                    // playable URL only exists after the page's own script/hop chain
+                    // runs. Resolve them under the per-host lock so concurrent links
+                    // to the same dead host cannot race past cooldown together.
+                    if (com.hikari.app.cs3.EmbedFileResolver.isSupportedPage(url)) {
+                        if (com.hikari.app.cs3.EmbedFileResolver.isHostCooling(url)) {
+                            badUrls.add(url)
+                            noteDeadHostStrike(url)
+                            runCatching { mine.complete(null) }
+                            return@withContext null
+                        }
+                        val srcs = runCatching {
+                            com.hikari.app.cs3.EmbedFileResolver.resolve(url, headers["Referer"])
+                        }.getOrDefault(emptyList())
+                        val best = srcs.firstOrNull()
+                        if (best != null) {
+                            val mime = when {
+                                best.isM3u8 -> MimeTypes.APPLICATION_M3U8
+                                best.isMpd -> MimeTypes.APPLICATION_MPD
+                                else -> null
+                            }
+                            val res = Resolved(best.url, mime, best.headers)
+                            cache[url] = res
+                            cacheAt[url] = System.currentTimeMillis()
+                            persist()
+                            runCatching { mine.complete(res) }
+                            com.hikari.app.data.Logs.log(
+                                "Probe",
+                                "embed resolved host=$host -> ${best.name}",
+                            )
+                            return@withContext res
+                        }
+                        if (com.hikari.app.cs3.EmbedFileResolver.isHostCooling(url)) {
+                            badUrls.add(url)
+                            noteDeadHostStrike(url)
+                            runCatching { mine.complete(null) }
+                            return@withContext null
+                        }
                     }
                     val deadline = System.currentTimeMillis() + RESOLVE_TIMEOUT_MS
                     // Fix 5: follow() does blocking socket reads that

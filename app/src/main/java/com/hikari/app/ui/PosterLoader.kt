@@ -49,6 +49,7 @@ object PosterLoader {
 
     // Keep Coil request identity stable for persisted poster models across recompositions.
     private val fileRequests = ConcurrentHashMap<String, ImageRequest>()
+    private val heroRequests = ConcurrentHashMap<String, ImageRequest>()
     private const val FILE_REQUESTS_MAX = 1024
 
     private val pending = ConcurrentHashMap<String, MutableState<Long>>()
@@ -190,6 +191,7 @@ object PosterLoader {
     fun clearTransient() {
         clearMemory()
         fileRequests.clear()
+        heroRequests.clear()
         giantPool.clear()
         lastAttempt.clear()
     }
@@ -305,6 +307,34 @@ object PosterLoader {
      * (data-URIs, cache tokens, Files, existing requests) keeps the normal
      * [model] path — sizing those buys nothing.
      */
+    /**
+     * Detail-hero model: if the card thumbnail was already decoded into Coil's
+     * memory cache under a sized cell key (`hikari-cell:360x540:...` or `640x360`),
+     * attach it as `placeholderMemoryCacheKey` so Frame 1 paints instantly with
+     * zero blank gap while full-res or TMDB art decodes behind it.
+     */
+    fun heroModel(url: String?, allowCellPlaceholder: Boolean = true): Any? {
+        val raw = normalize(url) ?: return null
+        val u = com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw
+        if (u.startsWith(DATA_IMAGE) || u.startsWith(CACHE_TOKEN)) return model(u)
+        if (!allowCellPlaceholder || !u.startsWith("http", ignoreCase = true)) return u
+        val memCache = runCatching { coil.Coil.imageLoader(HikariApp.instance).memoryCache }.getOrNull()
+        if (memCache != null && memCache[coil.memory.MemoryCache.Key(u)] != null) return u
+        val h = fnv1a(u)
+        val cellKey = listOf("hikari-cell:360x540:$h", "hikari-cell:640x360:$h").firstOrNull { k ->
+            memCache?.get(coil.memory.MemoryCache.Key(k)) != null
+        } ?: return u
+        heroRequests[u]?.let { return it }
+        if (heroRequests.size >= 128) heroRequests.clear()
+        val req = ImageRequest.Builder(HikariApp.instance)
+            .data(u)
+            .placeholderMemoryCacheKey(cellKey)
+            .crossfade(false)
+            .build()
+        heroRequests[u] = req
+        return req
+    }
+
     fun cellModel(url: String?, widthPx: Int, heightPx: Int): Any? {
         val u = normalize(url) ?: return null
         if (!u.startsWith("http://") && !u.startsWith("https://")) return model(u)

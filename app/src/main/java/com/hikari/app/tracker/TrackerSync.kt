@@ -190,6 +190,8 @@ object TrackerSync {
         return renewed
     }
 
+    private val inflightResolve = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<TrackerMatch?>>()
+
     /** Searches one service and remembers the answer, or null when unsure. */
     private suspend fun resolve(
         store: AppStore,
@@ -202,35 +204,50 @@ object TrackerSync {
             if (System.currentTimeMillis() - at < NO_MATCH_TTL_MS) return null
             sessionNoMatchAt.remove(missKey)
         }
-        val candidates = TrackerApi.search(client, account.token, media).getOrNull().orEmpty()
-        Logs.log(
-            "Tracker",
-            "${client.kind.label} decide [title=\"${media.title}\" season=${media.season} ep=${media.episode} " +
-                "year=${media.year} movie=${media.movie} manga=${media.manga}] candidates=${candidates.size}" +
-                if (candidates.isEmpty()) "" else " " + candidates.take(12).joinToString(" ;; ") {
-                    "id=${it.id} score=${"%.3f".format(it.score)} cat=${it.category} year=${it.year} total=${it.total} title=\"${it.title}\""
-                },
-        )
-        val direct = bestMatch(media, candidates, client.kind)
-        if (direct != null) {
-            Logs.log("Tracker", "${client.kind.label} decide [\"${media.title}\"] DIRECT id=${direct.id} title=\"${direct.title}\" score=${"%.3f".format(direct.score)}")
-            runCatching { store.putTrackerMatch(TrackerStore.matchKey(client.kind, media.title), direct) }
-            return direct
+        val mine = kotlinx.coroutines.CompletableDeferred<TrackerMatch?>()
+        val existing = inflightResolve.putIfAbsent(missKey, mine)
+        if (existing != null) {
+            return existing.await()
         }
-        val alias = aliasBestMatch(media, candidates, client.kind)
-        if (alias != null) {
-            Logs.log("Tracker", "${client.kind.label} decide [\"${media.title}\"] ALIAS id=${alias.id} title=\"${alias.title}\" score=${"%.3f".format(alias.score)}")
-            runCatching { store.putTrackerMatch(TrackerStore.matchKey(client.kind, media.title), alias) }
-            return alias
+        try {
+            val candidates = TrackerApi.search(client, account.token, media).getOrNull().orEmpty()
+            Logs.log(
+                "Tracker",
+                "${client.kind.label} decide [title=\"${media.title}\" season=${media.season} ep=${media.episode} " +
+                    "year=${media.year} movie=${media.movie} manga=${media.manga}] candidates=${candidates.size}" +
+                    if (candidates.isEmpty()) "" else " " + candidates.take(12).joinToString(" ;; ") {
+                        "id=${it.id} score=${"%.3f".format(it.score)} cat=${it.category} year=${it.year} total=${it.total} title=\"${it.title}\""
+                    },
+            )
+            val direct = bestMatch(media, candidates, client.kind)
+            if (direct != null) {
+                Logs.log("Tracker", "${client.kind.label} decide [\"${media.title}\"] DIRECT id=${direct.id} title=\"${direct.title}\" score=${"%.3f".format(direct.score)}")
+                runCatching { store.putTrackerMatch(TrackerStore.matchKey(client.kind, media.title), direct) }
+                mine.complete(direct)
+                return direct
+            }
+            val alias = aliasBestMatch(media, candidates, client.kind)
+            if (alias != null) {
+                Logs.log("Tracker", "${client.kind.label} decide [\"${media.title}\"] ALIAS id=${alias.id} title=\"${alias.title}\" score=${"%.3f".format(alias.score)}")
+                runCatching { store.putTrackerMatch(TrackerStore.matchKey(client.kind, media.title), alias) }
+                mine.complete(alias)
+                return alias
+            }
+            sessionNoMatchAt[missKey] = System.currentTimeMillis()
+            if (sessionNoMatchAt.size > 500) runCatching { sessionNoMatchAt.clear() }
+            Logs.log(
+                "Tracker",
+                "${client.kind.label} decide [\"${media.title}\"] NO-MATCH " +
+                    "(threshold=$TRACKER_AUTO_THRESHOLD; pool empty, top below threshold, or a full tie — see candidates above)",
+            )
+            mine.complete(null)
+            return null
+        } catch (t: Throwable) {
+            mine.complete(null)
+            throw t
+        } finally {
+            inflightResolve.remove(missKey, mine)
         }
-        sessionNoMatchAt[missKey] = System.currentTimeMillis()
-        if (sessionNoMatchAt.size > 500) runCatching { sessionNoMatchAt.clear() }
-        Logs.log(
-            "Tracker",
-            "${client.kind.label} decide [\"${media.title}\"] NO-MATCH " +
-                "(threshold=$TRACKER_AUTO_THRESHOLD; pool empty, top below threshold, or a full tie — see candidates above)",
-        )
-        return null
     }
 
     private suspend fun aliasBestMatch(

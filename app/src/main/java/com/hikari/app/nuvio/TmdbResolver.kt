@@ -40,20 +40,60 @@ object TmdbResolver {
     private val cacheFile get() = File(HikariApp.instance.filesDir, "nuvio/tmdb-cache-v4.json")
 
     private val memory = ConcurrentHashMap<String, Resolved>()
+    private val negativeCache = ConcurrentHashMap<String, Long>()
     private val loggedResolveKeys = ConcurrentHashMap.newKeySet<String>()
+    private const val NEGATIVE_TTL_MS = 6L * 60L * 60L * 1000L
+
+    @Volatile
+    private var cacheLoaded = false
+    private val cacheLock = Any()
 
     private val inflight = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Resolved?>>()
     private val networkGate = kotlinx.coroutines.sync.Semaphore(6)
 
+    private fun isNonTmdbItem(item: MediaItem): Boolean {
+        if (com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(item.providerId)) return true
+        if (com.hikari.app.data.IptvMark.of(item) && item.rawType != "torrent") return true
+        return false
+    }
+
     /** Cheap pre-filter: can we plausibly resolve this item to a TMDB id? */
     fun isLikelyResolvable(item: MediaItem): Boolean {
+        if (isNonTmdbItem(item)) return false
         val id = item.id.trim()
         if (id.isNotEmpty() && id.all { it.isDigit() }) return true
         if (id.lowercase().startsWith("tt") && id.length >= 8) return true
         return item.title.isNotBlank()
     }
 
-    suspend fun resolve(item: MediaItem, allowAio: Boolean = true): Resolved? {
+    /** Fast non-blocking check: true if this item is non-TMDB or already known to have no TMDB match. */
+    fun isKnownMiss(item: MediaItem): Boolean {
+        if (isNonTmdbItem(item)) return true
+        val key = cacheKey(item)
+        if (memory.containsKey(key)) return false
+        return isNegativeHit(key)
+    }
+
+    private fun isNegativeHit(key: String): Boolean {
+        val at = negativeCache[key] ?: return false
+        if (System.currentTimeMillis() - at < NEGATIVE_TTL_MS) return true
+        negativeCache.remove(key)
+        return false
+    }
+
+    private fun noteNegative(key: String) {
+        val now = System.currentTimeMillis()
+        if (negativeCache.size > 2500) runCatching { negativeCache.clear() }
+        negativeCache[key] = now
+        if (key.endsWith("|unknown")) {
+            val stem = key.removeSuffix("|unknown")
+            negativeCache["$stem|movie"] = now
+            negativeCache["$stem|tv"] = now
+        }
+    }
+
+    suspend fun resolve(item: MediaItem, allowAio: Boolean = true): Resolved? = withContext(Dispatchers.IO) {
+        if (isNonTmdbItem(item)) return@withContext null
         // AioMetadata first (all engines): a configured Aio backend that already
         // knows this title's TMDB row wins over a fuzzy name search — this is
         // what stops wrong-show / wrong-episode TMDB hits. Miss -> TMDB below.
@@ -65,7 +105,7 @@ object TmdbResolver {
                     "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.id} via aio",
                 )
             }
-            return Resolved(it.id, it.mediaType)
+            return@withContext Resolved(it.id, it.mediaType)
         }
         val start = System.currentTimeMillis()
         val key = cacheKey(item)
@@ -77,33 +117,35 @@ object TmdbResolver {
                     "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (mem)",
                 )
             }
-            return it
+            return@withContext it
         }
         val trackerRow = isTrackerAnime(item)
         if (!trackerRow) {
-            loadCache()[key]?.let {
-                memory[key] = it
+            ensureCacheLoaded()
+            memory[key]?.let {
                 if (loggedResolveKeys.add("disk|$key")) {
                     com.hikari.app.data.Logs.log(
                         "Meta",
                         "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} (disk)",
                     )
                 }
-                return it
+                return@withContext it
             }
         }
+        if (isNegativeHit(key)) return@withContext null
         // Single-flight: a fan-out source search resolves the same title from
         // every Nuvio provider at once — only the first caller pays for the
         // TMDB round-trip; the others await the same result.
         val deferred = kotlinx.coroutines.CompletableDeferred<Resolved?>()
         val prev = inflight.putIfAbsent(key, deferred)
-        if (prev != null) return prev.await()
+        if (prev != null) return@withContext prev.await()
         try {
             val r = networkGate.withPermit {
-                withContext(Dispatchers.IO) { resolveNetwork(item) }
+                resolveNetwork(item)
             }
             if (r != null) {
                 memory[key] = r
+                negativeCache.remove(key)
                 loggedResolveKeys.add("mem|$key")
                 if (!isTrackerAnime(item)) saveCache(key, r)
                 com.hikari.app.data.Logs.log(
@@ -111,18 +153,19 @@ object TmdbResolver {
                     "resolve \"${item.title.take(50)}\" -> ${r.mediaType}/${r.tmdbId} (network, ${System.currentTimeMillis() - start}ms)",
                 )
             } else {
+                noteNegative(key)
                 com.hikari.app.data.Logs.log(
                     "Meta",
                     "resolve \"${item.title.take(50)}\": no match (${System.currentTimeMillis() - start}ms)",
                 )
             }
             deferred.complete(r)
-            return r
+            r
         } catch (t: Throwable) {
             deferred.complete(null)
             throw t
         } finally {
-            inflight.remove(key)
+            inflight.remove(key, deferred)
         }
     }
 
@@ -471,35 +514,44 @@ object TmdbResolver {
 
     // ---- tiny disk cache (survives restarts; bounded) ----
 
-    private fun loadCache(): Map<String, Resolved> = runCatching {
-        val f = cacheFile
-        if (!f.exists()) return@runCatching emptyMap()
-        val arr = JSONArray(f.readText())
-        val out = HashMap<String, Resolved>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val k = o.optString("k")
-            val id = o.optString("id")
-            val t = o.optString("t")
-            if (k.isNotBlank() && id.isNotBlank() && t.isNotBlank()) out[k] = Resolved(id, t)
+    private fun ensureCacheLoaded() {
+        if (cacheLoaded) return
+        synchronized(cacheLock) {
+            if (cacheLoaded) return
+            cacheLoaded = true
+            runCatching {
+                val f = cacheFile
+                if (!f.exists()) return
+                val arr = JSONArray(f.readText())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val k = o.optString("k")
+                    val id = o.optString("id")
+                    val t = o.optString("t")
+                    if (k.isNotBlank() && id.isNotBlank() && t.isNotBlank()) {
+                        memory.putIfAbsent(k, Resolved(id, t))
+                    }
+                }
+            }
         }
-        out
-    }.getOrDefault(emptyMap())
+    }
 
     private fun saveCache(key: String, r: Resolved) {
-        runCatching {
-            val cur = loadCache().toMutableMap()
-            cur[key] = r
-            val arr = JSONArray()
-            var kept = 0
-            for ((k, v) in cur) {
-                if (kept >= 300) break
-                arr.put(JSONObject().put("k", k).put("id", v.tmdbId).put("t", v.mediaType))
-                kept++
+        synchronized(cacheLock) {
+            runCatching {
+                ensureCacheLoaded()
+                memory[key] = r
+                val arr = JSONArray()
+                var kept = 0
+                for ((k, v) in memory) {
+                    if (kept >= 300) break
+                    arr.put(JSONObject().put("k", k).put("id", v.tmdbId).put("t", v.mediaType))
+                    kept++
+                }
+                val f = cacheFile
+                f.parentFile?.mkdirs()
+                f.writeText(arr.toString())
             }
-            val f = cacheFile
-            f.parentFile?.mkdirs()
-            f.writeText(arr.toString())
         }
     }
 }

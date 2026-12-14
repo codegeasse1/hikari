@@ -74,7 +74,7 @@ object Artwork {
 
     /** Grid/row cell model: the item's own art, else the art we looked up. */
     fun model(item: MediaItem): Any? {
-        if ((item.posterUrl.isNullOrBlank() || item.backdropUrl.isNullOrBlank()) &&
+        if (item.posterUrl.isNullOrBlank() &&
             !com.hikari.app.data.ContentRepository.playbackYieldingNow()
         ) {
             prefetch(item)
@@ -92,6 +92,11 @@ object Artwork {
     }
 
     fun backdropModel(item: MediaItem): Any? {
+        if (item.backdropUrl.isNullOrBlank() &&
+            !com.hikari.app.data.ContentRepository.playbackYieldingNow()
+        ) {
+            prefetch(item)
+        }
         item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
         backdrop(item)?.let { return PosterLoader.model(it) }
         item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
@@ -100,20 +105,20 @@ object Artwork {
 
     fun heroModel(item: MediaItem, skipExtensionBackdrop: Boolean = false): Pair<Any?, Boolean> {
         if (IptvMark.of(item) && item.rawType == "channel") {
-            item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) to false }
+            item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.heroModel(it) to false }
         }
         // Never flag a portrait as wide: if the "backdrop" is just the poster
         // URL again (extension rows often store the poster in backdropUrl, and
         // a lookup can bank the poster under both keys), fall through to the
         // poster path so heroes never hard-crop text art (the "DYSSEY" band).
         val posterUrl = poster(item) ?: item.posterUrl?.takeIf { it.isNotBlank() }
-        backdrop(item)?.takeIf { it != posterUrl }?.let { return PosterLoader.model(it) to true }
+        backdrop(item)?.takeIf { it != posterUrl }?.let { return PosterLoader.heroModel(it, allowCellPlaceholder = false) to true }
         if (!skipExtensionBackdrop) {
-            item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }?.let { return PosterLoader.model(it) to true }
+            item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }?.let { return PosterLoader.heroModel(it) to true }
         }
-        poster(item)?.let { return PosterLoader.model(it) to false }
-        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) to false }
-        return PosterLoader.model(poster(item)) to false
+        poster(item)?.let { return PosterLoader.heroModel(it) to false }
+        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.heroModel(it) to false }
+        return PosterLoader.heroModel(poster(item)) to false
     }
 
     /** Looked-up poster for [item] (null while the lookup is still running). */
@@ -122,7 +127,16 @@ object Artwork {
     /** Looked-up wide art for [item] (null while the lookup is still running). */
     fun backdrop(item: MediaItem): String? = lookup(item) { it.backdrop }
 
+    private fun shouldSkipLookup(item: MediaItem): Boolean {
+        val hasArt = !item.posterUrl.isNullOrBlank() || !item.backdropUrl.isNullOrBlank()
+        if (com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(item.providerId) && hasArt) return true
+        if (IptvMark.of(item) && item.rawType != "torrent" && hasArt) return true
+        if (com.hikari.app.nuvio.TmdbResolver.isKnownMiss(item) && hasArt) return true
+        return false
+    }
+
     fun prefetch(item: MediaItem) {
+        if (shouldSkipLookup(item)) return
         val key = keyOf(item) ?: return
         loadOnce()
         val e = memory[key]
@@ -140,7 +154,7 @@ object Artwork {
         runCatching {
             items
                 .asSequence()
-                .filter { it.posterUrl.isNullOrBlank() || it.backdropUrl.isNullOrBlank() }
+                .filter { it.posterUrl.isNullOrBlank() && !shouldSkipLookup(it) }
                 .take(10)
                 .forEach { prefetch(it) }
         }
@@ -297,6 +311,7 @@ object Artwork {
     /** Resolve [item]'s art on the hero lane. Safe to call on every detail
      *  open: memory hits return immediately, misses single-flight. */
     fun prefetchHero(item: MediaItem) {
+        if (shouldSkipLookup(item)) return
         val key = runCatching { keyOf(item) }.getOrNull() ?: return
         loadOnce()
         if (runCatching { keysFor(item) }.getOrNull().orEmpty().any { k ->
