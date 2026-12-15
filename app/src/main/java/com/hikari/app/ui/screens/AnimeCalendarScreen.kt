@@ -3,6 +3,15 @@ package com.hikari.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,8 +77,12 @@ import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.ui.premium.rememberPremiumPalette
 import com.hikari.app.ui.theme.pageBackground
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.max
 import kotlinx.coroutines.launch
 
@@ -195,20 +208,43 @@ private fun AnimePage(nav: NavHostController) {
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var selectedDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val selectedDate = remember(selectedDateIso) {
+        selectedDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    }
+    var dateReleases by remember { mutableStateOf<List<AnimeReleaseCalendarRepository.Release>>(emptyList()) }
+    var dateLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh) {
         loading = true
         releases = AnimeReleaseCalendarRepository.load()
         loading = false
     }
+    LaunchedEffect(selectedDate, refresh) {
+        val d = selectedDate
+        if (d == null) {
+            dateReleases = emptyList()
+            dateLoading = false
+        } else {
+            dateLoading = true
+            dateReleases = AnimeReleaseCalendarRepository.loadForDate(d)
+            dateLoading = false
+        }
+    }
 
     val now = System.currentTimeMillis()
     val q = query.trim().lowercase()
     val upcoming = releases.filter { it.airAt >= now }.filter { q.isBlank() || it.title.lowercase().contains(q) }.take(80)
     val recent = releases.filter { it.airAt < now }.filter { q.isBlank() || it.title.lowercase().contains(q) }.sortedByDescending { it.airAt }.take(40)
+    val daySelectedFiltered = remember(dateReleases, q) {
+        dateReleases.filter { q.isBlank() || it.title.lowercase().contains(q) }
+    }
     val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM · hh:mm a").withZone(ZoneId.systemDefault())
+    val selectedDateFmt = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
 
     val premAnime = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val palAnime = if (premAnime) rememberPremiumPalette() else null
     // Date groups: hoisted out of the LazyListScope below, which is not a
     // @Composable context (remember() cannot run inside it).
     // Date groups: a flat 80-item "Upcoming" list gave no sense of
@@ -221,6 +257,10 @@ private fun AnimePage(nav: NavHostController) {
     val today = remember(now) {
         java.time.Instant.ofEpochMilli(now)
             .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    }
+    val markedDays = remember(releases) {
+        val z = ZoneId.systemDefault()
+        releases.mapTo(HashSet()) { Instant.ofEpochMilli(it.airAt).atZone(z).toLocalDate() }
     }
     val groupedUpcoming = remember(upcoming, today) {
         upcoming.groupBy { r ->
@@ -280,9 +320,62 @@ private fun AnimePage(nav: NavHostController) {
             }
         }
 
-        if (loading) {
+        if ((selectedDate != null && dateLoading) || (selectedDate == null && loading)) {
             item { Text("Loading release schedule…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else if (selectedDate != null) {
+            item {
+                CalendarHeaderWithPicker(
+                    title = selectedDateFmt.format(selectedDate),
+                    count = daySelectedFiltered.size,
+                    selectedDate = selectedDate,
+                    prem = premAnime,
+                    onPickDate = { showDatePicker = true },
+                    onClearDate = { selectedDateIso = null },
+                )
+            }
+            if (daySelectedFiltered.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (premAnime && palAnime != null) palAnime.cardBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(8.dp))
+                            Text("No anime scheduled for ${selectedDateFmt.format(selectedDate)}", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(onClick = { selectedDateIso = null }) {
+                                Text("Back to all upcoming")
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(
+                    daySelectedFiltered,
+                    key = { "picked:" + it.simklId + ":" + (it.anilistId ?: "") + ":" + it.airAt + ":" + it.episode },
+                ) { release ->
+                    ReleaseCard(release, formatter) {
+                        val prov = if (release.simklId > 0) "simkl" else "anilist"
+                        val rid = if (release.simklId > 0) release.simklId.toString() else (release.anilistId ?: "")
+                        if (rid.isNotBlank()) {
+                            nav.navigate(Routes.detail(prov, MediaType.SERIES, rid, release.title, release.poster, "anime"))
+                        }
+                    }
+                }
+            }
         } else if (releases.isEmpty()) {
+            item {
+                CalendarHeaderWithPicker(
+                    title = "Upcoming",
+                    count = null,
+                    selectedDate = null,
+                    prem = premAnime,
+                    onPickDate = { showDatePicker = true },
+                    onClearDate = null,
+                )
+            }
             item {
                 if (premAnime) {
                     PremiumBentoCard(modifier = Modifier.fillMaxWidth()) {
@@ -291,7 +384,7 @@ private fun AnimePage(nav: NavHostController) {
                             Spacer(Modifier.height(10.dp))
                             Text("No release schedule available", fontWeight = FontWeight.Bold)
                             Text(
-                                "Connect a Simkl app in Trackers to load the current public anime calendar.",
+                                "Connect a Simkl app in Trackers to load the current public anime calendar, or tap the calendar icon to browse any date.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -303,7 +396,7 @@ private fun AnimePage(nav: NavHostController) {
                             Spacer(Modifier.height(10.dp))
                             Text("No release schedule available", fontWeight = FontWeight.Bold)
                             Text(
-                                "Connect a Simkl app in Trackers to load the current public anime calendar.",
+                                "Connect a Simkl app in Trackers to load the current public anime calendar, or tap the calendar icon to browse any date.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -312,8 +405,14 @@ private fun AnimePage(nav: NavHostController) {
             }
         } else {
             item {
-                if (premAnime) PremiumSectionHeader("Upcoming")
-                else Text("Upcoming", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                CalendarHeaderWithPicker(
+                    title = "Upcoming",
+                    count = null,
+                    selectedDate = null,
+                    prem = premAnime,
+                    onPickDate = { showDatePicker = true },
+                    onClearDate = null,
+                )
             }
             groupedUpcoming.forEach { (day, releasesOnDay) ->
                 item(key = "day:" + day) {
@@ -342,10 +441,14 @@ private fun AnimePage(nav: NavHostController) {
                 }
                 items(
                     releasesOnDay,
-                    key = { it.simklId.toString() + ":" + it.airAt + ":" + it.episode },
+                    key = { it.simklId.toString() + ":" + (it.anilistId ?: "") + ":" + it.airAt + ":" + it.episode },
                 ) { release ->
                     ReleaseCard(release, formatter) {
-                        nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
+                        val prov = if (release.simklId > 0) "simkl" else "anilist"
+                        val rid = if (release.simklId > 0) release.simklId.toString() else (release.anilistId ?: "")
+                        if (rid.isNotBlank()) {
+                            nav.navigate(Routes.detail(prov, MediaType.SERIES, rid, release.title, release.poster, "anime"))
+                        }
                     }
                 }
             }
@@ -355,10 +458,29 @@ private fun AnimePage(nav: NavHostController) {
             }
             items(recent, key = { "recent:" + it.simklId + ":" + it.airAt + ":" + it.episode }) { release ->
                 ReleaseCard(release, formatter) {
-                    nav.navigate(Routes.detail("simkl", MediaType.SERIES, release.simklId.toString(), release.title, release.poster, "anime"))
+                    val prov = if (release.simklId > 0) "simkl" else "anilist"
+                    val rid = if (release.simklId > 0) release.simklId.toString() else (release.anilistId ?: "")
+                    if (rid.isNotBlank()) {
+                        nav.navigate(Routes.detail(prov, MediaType.SERIES, rid, release.title, release.poster, "anime"))
+                    }
                 }
             }
         }
+    }
+    if (showDatePicker) {
+        FullCalendarPickerDialog(
+            initialDate = selectedDate ?: today,
+            markedDays = markedDays,
+            onSelectDate = { d ->
+                selectedDateIso = d.toString()
+                showDatePicker = false
+            },
+            onClear = {
+                selectedDateIso = null
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+        )
     }
 }
 
@@ -373,10 +495,17 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
+    var selectedDateIso by rememberSaveable(defaultKind.key) { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val selectedDate = remember(selectedDateIso) {
+        selectedDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    }
 
-    LaunchedEffect(kindKey, region, refresh) {
+    LaunchedEffect(kindKey, region, refresh, selectedDate) {
         loading = true
-        groups = ReleaseCalendarRepository.load(kind, region)
+        val d = selectedDate
+        groups = if (d != null) ReleaseCalendarRepository.loadForDate(kind, region, d)
+        else ReleaseCalendarRepository.load(kind, region)
         loading = false
     }
 
@@ -431,8 +560,44 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { refresh++ }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    PremiumIconPill(
+                        icon = Icons.Filled.CalendarMonth,
+                        contentDescription = "Pick date",
+                        highlighted = selectedDate != null,
+                        onClick = { showDatePicker = true },
+                        size = 38.dp,
+                    )
+                    if (selectedDate != null) {
+                        PremiumIconPill(
+                            icon = Icons.Filled.Close,
+                            contentDescription = "Clear date",
+                            onClick = { selectedDateIso = null },
+                            size = 38.dp,
+                        )
+                    }
+                    PremiumIconPill(
+                        icon = Icons.Filled.Refresh,
+                        contentDescription = "Refresh",
+                        onClick = { refresh++ },
+                        size = 38.dp,
+                    )
+                } else {
+                    IconButton(onClick = { showDatePicker = true }) {
+                        Icon(
+                            Icons.Filled.CalendarMonth,
+                            contentDescription = "Pick date",
+                            tint = if (selectedDate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (selectedDate != null) {
+                        IconButton(onClick = { selectedDateIso = null }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear date")
+                        }
+                    }
+                    IconButton(onClick = { refresh++ }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
                 }
             }
         }
@@ -511,6 +676,322 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
             }
         }
     }
+    if (showDatePicker) {
+        FullCalendarPickerDialog(
+            initialDate = selectedDate ?: LocalDate.now(ZoneId.systemDefault()),
+            markedDays = emptySet(),
+            onSelectDate = { d ->
+                selectedDateIso = d.toString()
+                showDatePicker = false
+            },
+            onClear = {
+                selectedDateIso = null
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+        )
+    }
+}
+
+@Composable
+private fun CalendarHeaderWithPicker(
+    title: String,
+    count: Int?,
+    selectedDate: LocalDate?,
+    prem: Boolean,
+    onPickDate: () -> Unit,
+    onClearDate: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (prem) {
+                PremiumSectionHeader(title = title, count = count)
+            } else {
+                Text(
+                    if (count != null) "$title  $count" else title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectedDate != null && onClearDate != null) {
+                if (prem) {
+                    PremiumIconPill(
+                        icon = Icons.Filled.Close,
+                        contentDescription = "Back to upcoming",
+                        onClick = onClearDate,
+                        size = 38.dp,
+                    )
+                } else {
+                    IconButton(onClick = onClearDate) {
+                        Icon(Icons.Filled.Close, contentDescription = "Back to upcoming")
+                    }
+                }
+            }
+            if (prem) {
+                PremiumIconPill(
+                    icon = Icons.Filled.CalendarMonth,
+                    contentDescription = "Select date",
+                    highlighted = selectedDate != null,
+                    onClick = onPickDate,
+                    size = 40.dp,
+                )
+            } else {
+                IconButton(onClick = onPickDate) {
+                    Icon(
+                        Icons.Filled.CalendarMonth,
+                        contentDescription = "Select date",
+                        tint = if (selectedDate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullCalendarPickerDialog(
+    initialDate: LocalDate,
+    markedDays: Set<LocalDate>,
+    onSelectDate: (LocalDate) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
+    var visibleMonth by remember { mutableStateOf(YearMonth.from(initialDate)) }
+    // Mode: 0 = Day grid, 1 = Month grid, 2 = Year grid
+    var pickerMode by remember { mutableStateOf(0) }
+    val minYear = 1980
+    val maxYear = today.year + 5
+    val years = remember { (minYear..maxYear).toList() }
+    val yearGridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = (visibleMonth.year - minYear - 4).coerceAtLeast(0),
+    )
+    val pal = if (isPremiumUi()) rememberPremiumPalette() else null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (pickerMode == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { pickerMode = if (pickerMode == 1) 0 else 1 },
+                    ) {
+                        Text(
+                            visibleMonth.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                            fontWeight = FontWeight.Bold,
+                            color = if (pickerMode == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (pickerMode == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { pickerMode = if (pickerMode == 2) 0 else 2 },
+                    ) {
+                        Text(
+                            visibleMonth.year.toString(),
+                            fontWeight = FontWeight.Bold,
+                            color = if (pickerMode == 2) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                if (pickerMode == 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { visibleMonth = visibleMonth.minusMonths(1) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous month")
+                        }
+                        IconButton(
+                            onClick = { visibleMonth = visibleMonth.plusMonths(1) },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
+                        }
+                    }
+                }
+            }
+        },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                when (pickerMode) {
+                    1 -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxWidth().height(230.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(java.time.Month.values().toList()) { m ->
+                                val isCur = m == visibleMonth.month
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isCur) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            visibleMonth = visibleMonth.withMonth(m.value)
+                                            pickerMode = 0
+                                        },
+                                ) {
+                                    Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            m.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCur) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            state = yearGridState,
+                            modifier = Modifier.fillMaxWidth().height(250.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(years) { y ->
+                                val isCur = y == visibleMonth.year
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isCur) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            visibleMonth = visibleMonth.withYear(y)
+                                            pickerMode = 0
+                                        },
+                                ) {
+                                    Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            y.toString(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCur) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        val firstDay = visibleMonth.atDay(1)
+                        // Sunday=0 .. Saturday=6 header alignment
+                        val leadingEmpty = firstDay.dayOfWeek.value % 7
+                        val daysInMonth = visibleMonth.lengthOfMonth()
+                        val weekNames = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            weekNames.forEach { w ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        w,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val totalCells = leadingEmpty + daysInMonth
+                        val rows = (totalCells + 6) / 7
+                        for (r in 0 until rows) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                for (c in 0 until 7) {
+                                    val cellIdx = r * 7 + c
+                                    val dayNum = cellIdx - leadingEmpty + 1
+                                    if (dayNum < 1 || dayNum > daysInMonth) {
+                                        Spacer(Modifier.weight(1f).height(38.dp))
+                                    } else {
+                                        val date = visibleMonth.atDay(dayNum)
+                                        val isSel = date == initialDate
+                                        val isToday = date == today
+                                        val hasItems = date in markedDays
+                                        val accentColor = pal?.accentStart ?: MaterialTheme.colorScheme.primary
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(38.dp)
+                                                .clip(CircleShape)
+                                                .then(
+                                                    when {
+                                                        isSel -> Modifier.background(accentColor)
+                                                        isToday -> Modifier.border(1.dp, accentColor, CircleShape)
+                                                        else -> Modifier
+                                                    },
+                                                )
+                                                .clickable { onSelectDate(date) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    dayNum.toString(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = if (isSel || isToday) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSel) MaterialTheme.colorScheme.onPrimary
+                                                    else MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                if (hasItems) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(4.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (isSel) MaterialTheme.colorScheme.onPrimary
+                                                                else accentColor,
+                                                            ),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(onClick = { onSelectDate(today.minusDays(1)) }) { Text("Yesterday") }
+                    TextButton(onClick = { onSelectDate(today) }) { Text("Today") }
+                    TextButton(onClick = onClear) { Text("All Upcoming") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @Composable

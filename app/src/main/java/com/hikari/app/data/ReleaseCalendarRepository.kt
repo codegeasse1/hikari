@@ -55,6 +55,72 @@ object ReleaseCalendarRepository {
     private data class Cache(val at: Long, val groups: List<DayGroup>)
     private val caches = java.util.concurrent.ConcurrentHashMap<String, Cache>()
 
+    suspend fun loadForDate(kind: Kind, region: String, date: LocalDate): List<DayGroup> = withContext(Dispatchers.IO) {
+        val dateStr = date.toString()
+        val key = kind.key + "|" + region.uppercase() + "|" + dateStr
+        val now = System.currentTimeMillis()
+        caches[key]?.takeIf { now - it.at < 3 * 60 * 60 * 1000L }?.let { return@withContext it.groups }
+
+        val reg = region.uppercase()
+        val entries = ArrayList<Entry>()
+        when (kind) {
+            Kind.MOVIE -> {
+                for (field in listOf("release_date", "primary_release_date")) {
+                    for (page in 1..2) {
+                        val q = linkedMapOf(
+                            "region" to reg,
+                            "$field.gte" to dateStr,
+                            "$field.lte" to dateStr,
+                            "sort_by" to "popularity.desc",
+                            "page" to page.toString(),
+                        )
+                        val data = TmdbResolver.apiGet("/discover/movie", q) ?: break
+                        val results = data.optJSONArray("results") ?: break
+                        if (results.length() == 0) break
+                        for (i in 0 until results.length()) {
+                            parseMovie(results.optJSONObject(i) ?: continue)?.let { entries += it }
+                        }
+                        if (page >= data.optInt("total_pages", 1)) break
+                    }
+                    if (entries.isNotEmpty()) break
+                }
+            }
+            Kind.TV, Kind.EPISODE -> {
+                val targetMillis = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val label = dayLabel(targetMillis)
+                for (field in listOf("air_date", "first_air_date")) {
+                    for (page in 1..2) {
+                        val q = linkedMapOf(
+                            "$field.gte" to dateStr,
+                            "$field.lte" to dateStr,
+                            "sort_by" to "popularity.desc",
+                            "page" to page.toString(),
+                        )
+                        val data = TmdbResolver.apiGet("/discover/tv", q) ?: break
+                        val results = data.optJSONArray("results") ?: break
+                        if (results.length() == 0) break
+                        for (i in 0 until results.length()) {
+                            val o = results.optJSONObject(i) ?: continue
+                            val parsed = parseTv(o, kind, reg) ?: continue
+                            entries += parsed.copy(dateMillis = targetMillis, dateLabel = label)
+                        }
+                        if (page >= data.optInt("total_pages", 1)) break
+                    }
+                    if (entries.isNotEmpty()) break
+                }
+            }
+        }
+        val distinct = entries.distinctBy { it.tmdbId }.take(60)
+        val millis = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val groups = if (distinct.isEmpty()) emptyList()
+        else listOf(DayGroup(dayLabel(millis), millis, distinct.sortedBy { it.title }))
+        if (groups.isNotEmpty()) {
+            if (caches.size > 60) caches.clear()
+            caches[key] = Cache(now, groups)
+        }
+        groups
+    }
+
     suspend fun load(kind: Kind, region: String): List<DayGroup> = withContext(Dispatchers.IO) {
         val key = kind.key + "|" + region.uppercase()
         val now = System.currentTimeMillis()

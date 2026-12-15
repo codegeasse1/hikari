@@ -31,7 +31,9 @@ object VxJioSaavnApi {
                 ?: return null
             val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
             val arr = root.optJSONArray("results") ?: return null
-            var best: String? = null
+            var bestEnc: String? = null
+            var bestHas320 = false
+            var bestDur = 0
             var bestScore = -1
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -39,19 +41,35 @@ object VxJioSaavnApi {
                 val pa = o.optString("primary_artists").replace("&amp;", "&")
                 val enc = o.optString("encrypted_media_url")
                 if (enc.isBlank()) continue
-                val score = score(title, artist, durationSec, song, pa, o.optString("duration").toIntOrNull(), slackSec)
-                if (score != null && score > bestScore) { bestScore = score; best = enc }
+                val cdur = o.optString("duration").toIntOrNull() ?: 0
+                val score = score(title, artist, durationSec, song, pa, cdur.takeIf { it > 0 }, slackSec)
+                if (score != null && score > bestScore) {
+                    bestScore = score
+                    bestEnc = enc
+                    bestHas320 = o.optString("320kbps").equals("true", true) || o.optBoolean("320kbps", false)
+                    bestDur = cdur
+                }
             }
-            if (best == null) {
+            val encPicked = bestEnc ?: run {
                 Logs.log(TAG, "jio: no exact match for \"" + q + "\"")
                 return null
             }
-            val dec = decrypt(best) ?: return null
-            val finalUrl = dec.replace(Regex("""_96(?:_p)?\.mp4"""), "_320.mp4")
-                .replace(Regex("""_48(?:_p)?\.mp4"""), "_320.mp4")
-                .replace(Regex("""_160(?:_p)?\.mp4"""), "_320.mp4")
-                .replace("http://", "https://")
-            JioStream(finalUrl, 320)
+            val dec = decrypt(encPicked) ?: return null
+            val httpsDec = dec.replace("http://", "https://")
+            val expectedDur = (durationSec ?: bestDur).takeIf { it > 0 } ?: 0
+            val candidates = LinkedHashMap<String, Int>()
+            val u320 = httpsDec.replace(Regex("""_(?:48|96|160)(?:_p)?\.mp4"""), "_320.mp4")
+            val u160 = httpsDec.replace(Regex("""_(?:48|96|320)(?:_p)?\.mp4"""), "_160.mp4")
+            if (bestHas320 || !u320.contains("_p.mp4", true)) candidates[u320] = 320
+            if (!u160.contains("_p.mp4", true)) candidates.putIfAbsent(u160, 160)
+            if (!httpsDec.contains("_p.mp4", true)) candidates.putIfAbsent(httpsDec, if ("_320" in httpsDec) 320 else 160)
+            for ((candUrl, kbps) in candidates) {
+                if (verifyFullJioStream(candUrl, expectedDur)) {
+                    return JioStream(candUrl, kbps)
+                }
+            }
+            Logs.log(TAG, "jio: rejected preview/unreachable stream for \"$q\"")
+            null
         } catch (e: Exception) {
             Logs.log(TAG, "jio failed: " + e.message)
             null
@@ -101,6 +119,40 @@ object VxJioSaavnApi {
         }
 
         return 1500 + shared.size * 100
+    }
+
+    private fun verifyFullJioStream(url: String, expectedDurSec: Int): Boolean {
+        if (url.contains("_p.mp4", true) || url.contains("/preview", true)) return false
+        return try {
+            Http.request(
+                "GET",
+                url,
+                null,
+                mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120", "Range" to "bytes=0-1"),
+            ).use { r ->
+                val ct = r.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                if (!r.isSuccessful || ct.startsWith("text/") || ct.contains("html") || ct.contains("json")) {
+                    return false
+                }
+                val totalBytes = r.header("Content-Range")
+                    ?.substringAfterLast('/')
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?: (if (r.code == 200) r.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 0L } else null)
+                    ?: -1L
+                if (totalBytes > 0L && expectedDurSec >= 75) {
+                    val minBytes = (expectedDurSec * 11_000L).coerceAtMost(2_400_000L).coerceAtLeast(1_100_000L)
+                    if (totalBytes < minBytes) {
+                        Logs.log(TAG, "jio: rejected short clip ($totalBytes < $minBytes bytes, dur=${expectedDurSec}s)")
+                        return false
+                    }
+                }
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun decrypt(enc: String): String? {

@@ -411,10 +411,15 @@ object AdBlocker {
 
     private val KNOWN_MEDIA_CDNS = listOf(
         "freefile", "mxcontent", "filemoon", "streamwish", "mixdrop", "mxdrop",
-        "vidhide", "streamtape", "dood", "filelions", "vidsrc", "supervideo",
-        "mp4upload", "upstream", "cloudflarestorage", "pixeldrain", "hubcloud",
-        "storage.googleapis", "googlevideo", "scdn.st", "cdn.cr", "kwik",
-        "b-cdn", "bunny", "videodexvino", "homechefrecipes", "bright67",
+        "miixdrop", "vidhide", "streamtape", "dood", "dsvplay", "playmogo",
+        "abstream", "dsplayer", "ds2play", "doood", "d000", "doods",
+        "myvidplay", "vide0", "filelions", "vidsrc", "supervideo", "mp4upload",
+        "upstream", "cloudflarestorage", "pixeldrain", "hubcloud", "uqload",
+        "voe", "earnvids", "lulustream", "lulu", "fastream", "flixcloud",
+        "megacloud", "vidcloud", "rabbitstream", "dokicloud", "streamhub",
+        "rufus", "dailymotion", "storage.googleapis", "googlevideo", "scdn.st",
+        "cdn.cr", "kwik", "b-cdn", "bunny", "videodexvino", "homechefrecipes",
+        "bright67",
     )
 
     fun isKnownMediaCdn(host: String): Boolean {
@@ -584,9 +589,11 @@ object AdBlocker {
             }
 
             // 4. $important rules.
+            val isProtectedEmbed = (type == "sub_frame" || type == "xmlhttprequest" || type == "script") &&
+                !isPopup && !isMainFrame && isKnownMediaCdn(reqHost)
             for (rule in importantBlockedRules) {
                 if (ruleMatches(rule, url, reqHost, pageHost, type)) {
-                    if (!isMedia || rule.isPopup || !isKnownMediaCdn(reqHost)) {
+                    if (!(isMedia || isProtectedEmbed) || rule.isPopup || !isKnownMediaCdn(reqHost)) {
                         return Decision(Action.BLOCK, "important-rule", rule.raw)
                     }
                 }
@@ -601,10 +608,10 @@ object AdBlocker {
                 }
             }
 
-            // Protect genuine video CDNs and first-party media streams, while
-            // still allowing ad-network hosts to be blocked when they serve
-            // 300x250 video ads (e.g. xcisisoq.in).
-            if (isMedia && !isPopup && !isMainFrame && (sameSite || isKnownMediaCdn(reqHost))) {
+            // Protect genuine video CDNs, first-party media streams, AND known embed
+            // host iframes/scripts (e.g. mxdrop.click, playmogo.com, flixcloud.cc) so
+            // third-party filter lists never drop valid player embeds with HTTP 204.
+            if ((isMedia || isProtectedEmbed) && !isPopup && !isMainFrame && (sameSite || isKnownMediaCdn(reqHost))) {
                 return Decision(Action.ALLOW, "media-cdn-protected")
             }
 

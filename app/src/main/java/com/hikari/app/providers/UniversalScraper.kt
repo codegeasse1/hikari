@@ -649,12 +649,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         url: String,
         forceWebView: Boolean = false,
         allowWebView: Boolean = true,
+        cacheIf: ((String) -> Boolean)? = null,
     ): String? {
         if (url.isBlank()) return null
         val now = System.currentTimeMillis()
         autoHtmlCache[url]?.let { entry ->
             if (now - entry.ts < 90_000L && (!forceWebView || entry.rendered)) {
-                return entry.html
+                if (cacheIf == null || cacheIf(entry.html)) {
+                    return entry.html
+                } else {
+                    // Never stay stuck on a previously empty/skeleton cached capture when retrying.
+                    autoHtmlCache.remove(url, entry)
+                }
             }
         }
         val flightKey = "$forceWebView|$url"
@@ -700,7 +706,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                     )
                 }
             }
-            if (!fetched.isNullOrBlank()) {
+            if (!fetched.isNullOrBlank() && (cacheIf == null || cacheIf(fetched))) {
                 if (autoHtmlCache.size > 40) autoHtmlCache.clear()
                 val prev = autoHtmlCache[url]
                 if (prev == null || !prev.rendered || wasRendered) {
@@ -722,11 +728,25 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     private fun extractImgUrl(scope: Element, pageUrl: String): String? {
+        fun cleanCandidate(raw: String?): String? {
+            val v = raw?.trim().orEmpty()
+            if (v.isBlank() || v.startsWith("data:", true)) return null
+            val abs = resolveLinkUrl(v, pageUrl) ?: return null
+            val low = abs.lowercase()
+            if (low.endsWith(".svg") || low.endsWith(".gif") ||
+                low.contains("blank.gif") || low.contains("placeholder") ||
+                low.contains("avatar") || low.contains("/logo") ||
+                low.contains("favicon") || low.contains("mediabook") ||
+                low.contains("videopreview") || low.contains("thumb_video") ||
+                low.contains("rta.") || low.endsWith("/rta.png")
+            ) return null
+            return abs
+        }
         val imgs = scope.select("img")
         for (img in imgs) {
             val attrs = listOf(
                 "data-thumb_url", "data-src", "data-original", "data-lazy-src",
-                "data-poster", "data-image", "data-thumb", "data-url",
+                "data-poster", "data-image", "data-thumb", "data-bg", "data-url",
                 "data-srcset", "srcset", "src",
             )
             for (a in attrs) {
@@ -735,26 +755,25 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 if (a.endsWith("srcset")) {
                     v = v.split(",").firstOrNull()?.trim()?.split(" ")?.firstOrNull().orEmpty()
                 }
-                if (v.isBlank() || v.startsWith("data:")) continue
-                val abs = resolveLinkUrl(v, pageUrl) ?: continue
-                val low = abs.lowercase()
-                if (low.endsWith(".svg") || low.endsWith(".gif") ||
-                    low.contains("blank.gif") || low.contains("placeholder") ||
-                    low.contains("avatar") || low.contains("/logo") ||
-                    low.contains("favicon") || low.contains("mediabook") ||
-                    low.contains("videopreview") || low.contains("thumb_video")
-                ) continue
-                return abs
+                cleanCandidate(v)?.let { return it }
             }
         }
-        val bgEl = scope.select("[style*=background-image]").firstOrNull()
-        if (bgEl != null) {
-            val m = Regex("""background-image:\s*url\(['"]?([^'")]+)['"]?\)""", RegexOption.IGNORE_CASE)
-                .find(bgEl.attr("style"))
-            val rawBg = m?.groupValues?.get(1)?.trim()
-            if (!rawBg.isNullOrBlank() && !rawBg.startsWith("data:")) {
-                resolveLinkUrl(rawBg, pageUrl)?.let { return it }
+        for (vid in scope.select("video[poster], [data-poster], [data-bg], [data-background], [data-background-image]")) {
+            val v = vid.attr("poster").ifBlank {
+                vid.attr("data-poster")
+            }.ifBlank {
+                vid.attr("data-bg")
+            }.ifBlank {
+                vid.attr("data-background")
+            }.ifBlank {
+                vid.attr("data-background-image")
             }
+            cleanCandidate(v)?.let { return it }
+        }
+        for (bgEl in scope.select("[style*=background]")) {
+            val m = Regex("""(?:background-image|background)\s*:[^;]*url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+                .find(bgEl.attr("style"))
+            cleanCandidate(m?.groupValues?.get(1))?.let { return it }
         }
         return null
     }
@@ -796,24 +815,28 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         discoverHomepageMeta(doc, pageUrl)
 
         val out = LinkedHashMap<String, MediaItem>()
-        fun tryAdd(hrefRaw: String?, container: Element, linkEl: Element?) {
-            val href = resolveLinkUrl(hrefRaw.orEmpty(), pageUrl) ?: return
-            if (isBadCardHref(href, baseHost)) return
-            if (out.containsKey(href)) return
-            val poster = extractImgUrl(container, pageUrl) ?: return
+        fun tryAdd(hrefRaw: String?, container: Element, linkEl: Element?): Boolean {
+            val href = resolveLinkUrl(hrefRaw.orEmpty(), pageUrl) ?: return false
+            if (isBadCardHref(href, baseHost)) return false
+            if (out.containsKey(href)) return false
+            val poster = extractImgUrl(container, pageUrl) ?: return false
             recordPosterReferer(poster)
+            val ariaTitle = linkEl?.attr("aria-label")?.trim()?.removePrefix("Watch ")?.trim()
+                ?.takeIf { it.isNotBlank() }
             val title = (
                 container.select("h1, h2, h3, h4, h5, .title, .name, .video-title, [class*=title]")
                     .firstOrNull()?.text()
-                    ?: linkEl?.attr("title")
-                    ?: linkEl?.attr("aria-label")
-                    ?: container.selectFirst("img")?.attr("alt")
+                    ?: ariaTitle
+                    ?: linkEl?.attr("title")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: container.selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: linkEl?.text()?.trim()?.takeIf { it.length >= 2 }
+                    ?: container.selectFirst("p")?.text()?.trim()?.takeIf { it.length >= 2 }
                     ?: container.text()
                 )
                 .replace(Regex("""\b\d{1,3}:\d{2}(?::\d{2})?\b"""), " ")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
-            if (title.length < 2) return
+            if (title.length < 2) return false
             val dur = Regex("""\b(\d{1,3}:\d{2}(?::\d{2})?)\b""").find(container.text())?.groupValues?.get(1)
             out[href] = MediaItem(
                 providerId = config.id,
@@ -823,6 +846,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 posterUrl = poster,
                 overview = dur?.let { "⏱ $it" },
             )
+            return true
         }
 
         // Prefer content outside global nav/header/footer first.
@@ -830,15 +854,26 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             select("header, nav, footer, .navbar, .menu, .site-header, .site-footer").remove()
         } ?: doc
         for (a in bodyScope.select("a[href]")) {
-            if (a.select("img, [style*=background-image]").isEmpty()) continue
+            if (a.select("img, video[poster], [style*=background], [data-bg], [data-background], [data-background-image]").isEmpty()) continue
             tryAdd(a.attr("href"), a, a)
             if (out.size >= 32) break
         }
         if (out.size < 4) {
-            val cardSel = "article, .item, .card, .video, .video-item, .movie, .post, .thumb, [class*=card], [class*=video], [class*=item], li"
+            val mediaHrefRe = Regex("""(?:/u/watch|/watch|/video|/v/|/anime|/movie|/series|/show|/episode|/play|viewkey=)""", RegexOption.IGNORE_CASE)
+            val nonMediaHrefRe = Regex("""(?:/profile/|/user/|/model/|/platform/|/category/|/tag/|/genre/)""", RegexOption.IGNORE_CASE)
+            val cardSel = ".community-video-card, article, .item, .card, .video, .video-item, .movie, .post, .thumb, [class*=card], [class*=video], [class*=item], li"
             for (card in bodyScope.select(cardSel)) {
-                val link = card.select("a[href]").firstOrNull() ?: continue
-                tryAdd(link.attr("href"), card, link)
+                val links = card.select("a[href]").sortedBy { a ->
+                    val h = a.attr("href")
+                    when {
+                        mediaHrefRe.containsMatchIn(h) -> 0
+                        nonMediaHrefRe.containsMatchIn(h) -> 2
+                        else -> 1
+                    }
+                }
+                for (link in links) {
+                    if (tryAdd(link.attr("href"), card, link)) break
+                }
                 if (out.size >= 32) break
             }
         }
@@ -871,11 +906,15 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private suspend fun getAutoCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
         val root = (base.ifBlank { config.url }).trimEnd('/') + "/"
         val url = normalizePageUrl(root, page)
-        val html = fetchAutoHtml(url, forceWebView = autoRenderHome) ?: return emptyList()
+        val hasCards: (String) -> Boolean = { h -> extractAutoCards(h, url).isNotEmpty() }
+        val html = fetchAutoHtml(url, forceWebView = autoRenderHome, cacheIf = hasCards) ?: return emptyList()
         var cards = extractAutoCards(html, url)
         if (cards.size < 3 && !autoRenderHome) {
-            val rendered = fetchAutoHtml(url, forceWebView = true)
-            if (!rendered.isNullOrBlank()) cards = extractAutoCards(rendered, url)
+            val rendered = fetchAutoHtml(url, forceWebView = true, cacheIf = hasCards)
+            if (!rendered.isNullOrBlank()) {
+                val renderedCards = extractAutoCards(rendered, url)
+                if (renderedCards.size > cards.size) cards = renderedCards
+            }
         }
         return cards
     }
@@ -899,8 +938,16 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }.distinct()
         for (tplUrl in candidates) {
             val target = if (page > 1) normalizePageUrl(tplUrl, page) else tplUrl
-            val html = fetchAutoHtml(target, forceWebView = autoRenderHome) ?: continue
-            val cards = extractAutoCards(html, target)
+            val hasCards: (String) -> Boolean = { h -> extractAutoCards(h, target).isNotEmpty() }
+            val html = fetchAutoHtml(target, forceWebView = autoRenderHome, cacheIf = hasCards) ?: continue
+            var cards = extractAutoCards(html, target)
+            if (cards.size < 2 && !autoRenderHome) {
+                val rendered = fetchAutoHtml(target, forceWebView = true, cacheIf = hasCards)
+                if (!rendered.isNullOrBlank()) {
+                    val renderedCards = extractAutoCards(rendered, target)
+                    if (renderedCards.size > cards.size) cards = renderedCards
+                }
+            }
             if (cards.isNotEmpty()) return cards
         }
         return emptyList()
@@ -919,6 +966,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             l.contains("id=\"app\"") || l.contains("id='app'") ||
             l.contains("__next_data__") || l.contains("type=\"module\"") ||
             l.contains("/_next/") || l.contains("/assets/index-") ||
+            l.contains("wire:id") || l.contains("livewire") || l.contains("__nuxt") ||
             l.length < 6_000
     }
 

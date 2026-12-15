@@ -24,6 +24,8 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
     private class RangeIgnored(message: String = "range parameter ignored") : IOException(message)
 
     private var direct = false
+    private var directUri: Uri? = null
+    private var directReconnects = 0
     private var opened = false
     private var songId = ""
     private var spec: DataSpec? = null
@@ -70,6 +72,11 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
         // Qobuz / JioSaavn files, and YouTube addresses from the phone method, are read in one plain request.
         if (plain || !(host.endsWith("googlevideo.com") || host.endsWith("youtube.com"))) {
             direct = true
+            directUri = uri
+            directReconnects = 0
+            headers = hdr
+            position = dataSpec.position
+            endExclusive = if (dataSpec.length != UNSET) dataSpec.position + dataSpec.length else UNSET
             val n = upstream.open(dataSpec.buildUpon().setUri(uri).setHttpRequestHeaders(hdr).build())
             opened = true
             return n
@@ -92,7 +99,35 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (direct) return upstream.read(buffer, offset, length)
+        if (direct) {
+            while (true) {
+                try {
+                    val n = upstream.read(buffer, offset, length)
+                    if (n > 0) position += n
+                    return n
+                } catch (e: IOException) {
+                    if (e is InterruptedIOException) throw e
+                    val original = spec
+                    val uri = directUri
+                    if (position > 0L && original != null && uri != null && directReconnects < 2) {
+                        directReconnects++
+                        Logs.log(TAG, "reconnecting plain audio stream at byte $position (try $directReconnects)")
+                        runCatching { upstream.close() }
+                        val rem = if (endExclusive != UNSET) (endExclusive - position).coerceAtLeast(1L) else UNSET
+                        upstream.open(
+                            original.buildUpon()
+                                .setUri(uri)
+                                .setPosition(position)
+                                .setLength(rem)
+                                .setHttpRequestHeaders(headers)
+                                .build(),
+                        )
+                        continue
+                    }
+                    throw e
+                }
+            }
+        }
         if (length == 0) return 0
         while (true) {
             if (eof) return C.RESULT_END_OF_INPUT
@@ -411,6 +446,8 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
 
     private fun reset() {
         direct = false
+        directUri = null
+        directReconnects = 0
         opened = false
         spec = null
         baseUri = null

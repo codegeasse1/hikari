@@ -783,34 +783,45 @@ object MusicApi {
             Logs.log(TAG, "quick $tag: no adaptive formats for $id")
             return null
         }
-        // Prefer AAC (audio/mp4) first, then Opus (audio/webm) which Media3 ExoPlayer decodes natively on all Android devices.
-        var bestAac: String? = null
-        var bestAacRate = -1
-        var bestOpus: String? = null
-        var bestOpusRate = -1
+        // Score real perceptual audio quality cleanly:
+        // 256kbps+ AAC (itag 141/774) > 160kbps Opus (itag 251) > 128kbps AAC (140) > lower.
+        var bestUrl: String? = null
+        var bestCodec = "AAC"
+        var bestKbps = 0
+        var bestScore = Int.MIN_VALUE
         for (f in formats.objs()) {
-            val mime = f.optString("mimeType")
+            val mime = f.optString("mimeType").lowercase()
             val u = f.optString("url")
-            if (u.isBlank()) continue
-            val rate = f.optInt("bitrate")
-            if (mime.startsWith("audio/mp4") && rate > bestAacRate) {
-                bestAacRate = rate
-                bestAac = u
-            } else if (mime.startsWith("audio/webm") && rate > bestOpusRate) {
-                bestOpusRate = rate
-                bestOpus = u
+            if (u.isBlank() || !mime.startsWith("audio/")) continue
+            val rate = f.optInt("bitrate", 0)
+            val kbps = if (rate > 0) (rate + 500) / 1000 else 0
+            val isOpus = mime.contains("opus") || mime.startsWith("audio/webm")
+            val isAac = mime.startsWith("audio/mp4")
+            if (!isOpus && !isAac) continue
+            val score = when {
+                isAac && kbps >= 220 -> kbps + 80
+                isOpus -> kbps + 50
+                else -> kbps
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestUrl = u
+                bestCodec = if (isOpus) "Opus" else "AAC"
+                bestKbps = kbps
             }
         }
-        val found = bestAac ?: bestOpus
+        val found = bestUrl
         if (found == null) {
             Logs.log(TAG, "quick $tag: no direct audio address for $id")
             return null
         }
-        return if (pot != null && !found.contains("pot=")) {
+        val finalUrl = if (pot != null && !found.contains("pot=")) {
             found + "&pot=" + Uri.encode(pot.pot)
         } else {
             found
         }
+        recordDescriptor(finalUrl, "YouTube", bestCodec, bestKbps)
+        return finalUrl
     }
 
     private fun potPair(): com.hikari.app.music.potoken.HikariPoTokenProvider.StreamingPot? {
@@ -976,7 +987,6 @@ object MusicApi {
     }
 
     private fun webOnlyHeaders(url: String): Map<String, String> {
-        if (!com.hikari.app.tv.TvMode.isTv) return emptyMap()
         if (url.contains("c=MWEB")) {
             return mapOf(
                 "Origin" to "https://m.youtube.com",
@@ -1031,10 +1041,42 @@ object MusicApi {
         }
     }
 
+    data class StreamDescriptor(
+        val url: String,
+        val provider: String,
+        val codec: String,
+        val bitrateKbps: Int = 0,
+    ) {
+        fun formatted(): String = buildString {
+            append(provider)
+            val detail = buildString {
+                if (codec.isNotBlank()) append(codec)
+                if (bitrateKbps > 0) {
+                    if (isNotEmpty()) append(' ')
+                    append(bitrateKbps).append("kbps")
+                }
+            }
+            if (detail.isNotBlank()) append(" • ").append(detail)
+        }
+    }
+
+    private val urlDescriptors = ConcurrentHashMap<String, StreamDescriptor>()
+
+    private fun recordDescriptor(url: String, provider: String, codec: String, bitrateKbps: Int) {
+        if (url.isBlank()) return
+        if (urlDescriptors.size > 400) urlDescriptors.clear()
+        urlDescriptors[url] = StreamDescriptor(url, provider, codec, bitrateKbps)
+    }
+
+    fun descriptorForUrl(url: String?): StreamDescriptor? =
+        if (url.isNullOrBlank()) null else urlDescriptors[url]
+
     @Volatile
     var lastVx: VxLosslessApi.VxStream? = null
     @Volatile
     var lastSource: String = "YouTube"
+    @Volatile
+    var lastStreamUrl: String? = null
 
     fun clearStreamCache() {
         streamCache.clear()
@@ -1052,6 +1094,8 @@ object MusicApi {
         attempts.clear()
         badClient.clear()
         uaByUrl.clear()
+        urlDescriptors.clear()
+        lastStreamUrl = null
         lastVx = null
         lastSource = "YouTube"
     }
@@ -1060,20 +1104,33 @@ object MusicApi {
 
     fun resolveStreamBlocking(id: String, song: MSong?): String {
         val now = System.currentTimeMillis()
-        streamCache[id]?.let { if (it.expires > now) return it.url }
+        streamCache[id]?.let { cached ->
+            if (cached.expires > now) {
+                lastStreamUrl = cached.url
+                urlDescriptors[cached.url]?.let { lastSource = it.formatted() }
+                return cached.url
+            }
+        }
+        val app = com.hikari.app.HikariApp.instance.applicationContext
+        val preferredQ = runCatching { VxQuality.streamQuality(app) }.getOrDefault(VxQuality.MAX_HI_RES)
         val hasMeta = song != null && song.title.isNotBlank() && song.artist.isNotBlank()
-        var stage = startStage[id] ?: STAGE_PREMIUM
+        var stage = startStage[id] ?: if (preferredQ == VxQuality.YOUTUBE) STAGE_YOUTUBE else STAGE_PREMIUM
         var tried = 0
         while (tried < STAGE_COUNT) {
             val url: String? = when (stage) {
                 STAGE_PREMIUM ->
-                    if (hasMeta && song != null) resolvePremium(id, song, now, true, true) else null
-                STAGE_YOUTUBE -> youtubeOrNull(id)
+                    if (hasMeta && song != null) {
+                        val tryVx = preferredQ != VxQuality.YOUTUBE
+                        val tryJio = preferredQ != VxQuality.YOUTUBE || attempts.containsKey(id)
+                        resolvePremium(id, song, now, tryVx, tryJio)
+                    } else null
+                STAGE_YOUTUBE -> youtubeOrNull(id, song)
                 STAGE_MIRROR -> mirrorOrNull(id, now)
                 else -> null
             }
             if (url != null) {
                 servedStage[id] = stage
+                lastStreamUrl = url
                 return url
             }
             stage = (stage + 1) % STAGE_COUNT
@@ -1082,7 +1139,21 @@ object MusicApi {
         throw IOException("No audio stream for this song")
     }
 
-    private fun youtubeOrNull(id: String): String? {
+    private fun youtubeOrNull(id: String, song: MSong? = null): String? {
+        val now = System.currentTimeMillis()
+        val attempt = attempts[id] ?: 0
+        val hit = runCatching { raceYoutube(id, attempt) }.getOrNull()
+        if (hit != null && hit.url != null) {
+            if (uaByUrl.size > 300) uaByUrl.clear()
+            uaByUrl[hit.url] = hit.ua
+            lastVx = null
+            val desc = urlDescriptors[hit.url]
+            lastSource = desc?.formatted() ?: "YouTube"
+            sourceOf[id] = SRC_YT
+            val keepMs = if (hit.whole) 5L * 60 * 60 * 1000 else 60_000L
+            streamCache[id] = Resolved(hit.url, now + keepMs)
+            return hit.url
+        }
         var url: String? = null
         try {
             url = resolveLegacyBlocking(id)
@@ -1093,7 +1164,7 @@ object MusicApi {
         }
         if (url != null) {
             lastVx = null
-            lastSource = "YouTube"
+            lastSource = urlDescriptors[url]?.formatted() ?: "YouTube"
         }
         return url
     }
@@ -1109,7 +1180,8 @@ object MusicApi {
         }
         if (url == null) return null
         lastVx = null
-        lastSource = "YouTube (open mirror)"
+        lastSource = "YouTube Mirror • Audio"
+        recordDescriptor(url, "YouTube Mirror", "Audio", 0)
         streamCache[id] = Resolved(url, now + 60L * 60 * 1000)
         return url
     }
@@ -1130,11 +1202,21 @@ object MusicApi {
                     if (vx != null) {
                         val flac = vx.mimeType.contains("flac", ignoreCase = true)
                         lastVx = if (flac) vx else null
+                        val label = if (flac) {
+                            "Qobuz • FLAC ${vx.bitDepth}-bit/${vx.samplingRate}kHz"
+                        } else {
+                            "Qobuz • MP3 320kbps"
+                        }
+                        recordDescriptor(
+                            vx.url,
+                            "Qobuz",
+                            if (flac) "FLAC ${vx.bitDepth}-bit/${vx.samplingRate}kHz" else "MP3",
+                            if (flac) 0 else 320,
+                        )
                         streamCache[id] = Resolved(vx.url, now + 5L * 60 * 60 * 1000)
                         sourceOf[id] = SRC_VX
-                        lastSource = if (flac) "FLAC " + vx.bitDepth + "-bit/" + vx.samplingRate + "kHz"
-                            else "Qobuz MP3 320k"
-                        Logs.log(TAG, "vx lossless ready for " + id + " (" + vx.bitDepth + "/" + vx.samplingRate + " FLAC q=" + vx.formatId + ")")
+                        lastSource = label
+                        Logs.log(TAG, "vx lossless ready for " + id + " (" + label + " q=" + vx.formatId + ")")
                         return vx.url
                     }
                 }
@@ -1154,8 +1236,9 @@ object MusicApi {
         lastVx = null
         streamCache[id] = Resolved(jio.url, now + 5L * 60 * 60 * 1000)
         sourceOf[id] = SRC_JIO
-        lastSource = "JioSaavn 320k"
-        Logs.log(TAG, "jio 320k ready for " + id)
+        lastSource = "JioSaavn • AAC ${jio.bitrateKbps}kbps"
+        recordDescriptor(jio.url, "JioSaavn", "AAC", jio.bitrateKbps)
+        Logs.log(TAG, "jio ${jio.bitrateKbps}k ready for " + id)
         return jio.url
     }
 
@@ -1333,26 +1416,35 @@ object MusicApi {
         if (!ensureNewPipe()) return null
         val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo("https://www.youtube.com/watch?v=$id")
         var best: String? = null
-        var bestRate = -1
-        var m4a: String? = null
-        var m4aRate = -1
+        var bestScore = Int.MIN_VALUE
+        var bestCodec = "Audio"
+        var bestKbps = 0
         var any: String? = null
         for (a in info.audioStreams.orEmpty()) {
             val u = a.url ?: a.content
             if (u.isNullOrBlank()) continue
             if (any == null) any = u
             if (a.deliveryMethod != org.schabi.newpipe.extractor.stream.DeliveryMethod.PROGRESSIVE_HTTP) continue
-            val rate = a.averageBitrate
-            if (rate > bestRate) {
-                bestRate = rate
-                best = u
+            val kbps = a.averageBitrate.coerceAtLeast(0)
+            val isOpus = u.contains("mime=audio%2Fwebm", true) || u.contains("itag=251") ||
+                u.contains("itag=250") || u.contains("itag=249")
+            val isAac = u.contains("mime=audio%2Fmp4", true) || u.contains("itag=140") ||
+                u.contains("itag=141") || u.contains("itag=774") || u.contains("itag=139")
+            val score = when {
+                isAac && kbps >= 220 -> kbps + 80
+                isOpus -> kbps + 50
+                else -> kbps
             }
-            if (u.contains("mime=audio%2Fmp4") && rate > m4aRate) {
-                m4aRate = rate
-                m4a = u
+            if (score > bestScore) {
+                bestScore = score
+                best = u
+                bestCodec = if (isOpus) "Opus" else "AAC"
+                bestKbps = kbps
             }
         }
-        return m4a ?: best ?: any
+        val picked = best ?: any ?: return null
+        recordDescriptor(picked, "YouTube", bestCodec, bestKbps)
+        return picked
     }
 
     // ------------------------------------------------------------------ phone (NewPipe)
@@ -1363,22 +1455,36 @@ object MusicApi {
         if (!ensureNewPipe()) throw IOException("YouTube extractor is not available")
         val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo("https://www.youtube.com/watch?v=$id")
         var best: String? = null
-        var bestRate = -1
+        var bestScore = Int.MIN_VALUE
+        var bestCodec = "Audio"
+        var bestRate = 0
         var any: String? = null
         for (a in info.audioStreams.orEmpty()) {
             val u = a.url ?: a.content
             if (u.isNullOrBlank()) continue
             if (any == null) any = u
             if (a.deliveryMethod != org.schabi.newpipe.extractor.stream.DeliveryMethod.PROGRESSIVE_HTTP) continue
-            val rate = a.averageBitrate
-            if (rate > bestRate) {
-                bestRate = rate
+            val kbps = a.averageBitrate.coerceAtLeast(0)
+            val isOpus = u.contains("mime=audio%2Fwebm", true) || u.contains("itag=251") ||
+                u.contains("itag=250") || u.contains("itag=249")
+            val isAac = u.contains("mime=audio%2Fmp4", true) || u.contains("itag=140") ||
+                u.contains("itag=141") || u.contains("itag=774") || u.contains("itag=139")
+            val score = when {
+                isAac && kbps >= 220 -> kbps + 80
+                isOpus -> kbps + 50
+                else -> kbps
+            }
+            if (score > bestScore) {
+                bestScore = score
                 best = u
+                bestCodec = if (isOpus) "Opus" else "AAC"
+                bestRate = kbps
             }
         }
         val url = best ?: any ?: throw IOException("No audio stream for this song")
+        recordDescriptor(url, "YouTube", bestCodec, bestRate)
         streamCache[id] = Resolved(url, now + 5L * 60 * 60 * 1000)
-        Logs.log(TAG, "stream ready for $id (${bestRate}kbps)")
+        Logs.log(TAG, "stream ready for $id (${bestCodec} ${bestRate}kbps)")
         return url
     }
 }

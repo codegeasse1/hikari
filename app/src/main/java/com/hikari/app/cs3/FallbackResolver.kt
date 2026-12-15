@@ -372,6 +372,13 @@ object FallbackResolver {
             }
         }
 
+        // Watch-page /download redirect chain (e.g. archivebate /u/watch/<id>/download):
+        // when the watch page didn't expose embeds directly, follow /download
+        // links to discover mirror hosts (mixdrop/mxdrop/dood/direct MP4).
+        if (raws.isEmpty() && depth == 0) {
+            runCatching { followDownloadLinks(html, embedUrl, raws) }
+        }
+
         // Follow nested player iframes (up to two levels) if nothing landed.
         if (raws.isEmpty() && depth < 2 && bundle.iframes.isNotEmpty()) {
             for (nested in bundle.iframes.take(3)) {
@@ -924,14 +931,21 @@ object FallbackResolver {
         } else {
             host + "/" + md5 + random10() + "?token=" + token
         }
-        // Confirm it really serves HLS before emitting (dood can answer with
-        // junk/redirect pages when the CDN is unhappy).
+        // Confirm it delivers real media (HLS manifest OR MP4/WebM/FLV bytes)
+        // rather than a redirect/HTML challenge page before emitting.
         val bytes = runCatching {
             Http.getBytes(finalUrl, mapOf("Referer" to "$host/", "User-Agent" to Http.UA))
         }.getOrNull()
         if (bytes != null && bytes.isNotEmpty()) {
             val head = String(bytes, 0, min(bytes.size, 64), Charsets.ISO_8859_1)
-            if (head.startsWith("#EXTM3U")) {
+            val trimHead = head.trimStart().lowercase()
+            val isHtml = trimHead.startsWith("<!doctype") || trimHead.startsWith("<html") || trimHead.startsWith("<head")
+            val isMp4 = bytes.size >= 8 && bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() &&
+                bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
+            val isEbml = bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
+                bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
+            val isFlv = head.startsWith("FLV")
+            if (head.startsWith("#EXTM3U") || isMp4 || isEbml || isFlv || (!isHtml && bytes.size >= 16)) {
                 addRaw(finalUrl, "$host/", "Dood", raws)
             }
         }
@@ -954,6 +968,70 @@ object FallbackResolver {
                 addRaw(m.groupValues[1], "https://rumble.com/", "Rumble", raws)
             }
             if (raws.isEmpty()) scanForUrls(text, "https://rumble.com/", raws)
+        }
+    }
+
+    private suspend fun followDownloadLinks(
+        html: String,
+        pageUrl: String,
+        raws: MutableMap<String, RawStream>,
+    ) {
+        val baseUrl = baseOf(pageUrl).ifBlank { return }
+        val candidates = Regex("""href=["']([^"']*?/download[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(html)
+            .mapNotNull { m ->
+                val raw = m.groupValues[1].trim().replace("&amp;", "&")
+                when {
+                    raw.isBlank() || raw.startsWith("#") || raw.startsWith("javascript:", true) -> null
+                    raw.startsWith("http", true) -> raw
+                    raw.startsWith("//") -> "https:$raw"
+                    raw.startsWith("/") -> baseUrl + raw
+                    else -> null
+                }
+            }
+            .distinct()
+            .take(2)
+            .toList()
+        for (dlUrl in candidates) {
+            val finalLanding = runCatching {
+                Http.getQuietTimed(
+                    dlUrl,
+                    mapOf("Referer" to pageUrl, "User-Agent" to Http.UA, "Range" to "bytes=0-0"),
+                    timeoutSec = 6,
+                ).use { resp -> resp.request.url.toString() }
+            }.getOrNull()
+            if (finalLanding != null && finalLanding != dlUrl && finalLanding.startsWith("http", true)) {
+                val kind = PrismMediaExtractor.classifyMedia(finalLanding, null, null)
+                if (kind == PrismMediaExtractor.MediaKind.VIDEO ||
+                    kind == PrismMediaExtractor.MediaKind.HLS ||
+                    kind == PrismMediaExtractor.MediaKind.DASH
+                ) {
+                    addRaw(finalLanding, pageUrl, streamNameFor(finalLanding), raws)
+                } else {
+                    val hostLower = baseOf(finalLanding).lowercase()
+                    if (com.hikari.app.net.AdBlocker.isKnownMediaCdn(hostLower) ||
+                        com.hikari.app.cs3.EmbedFileResolver.isSupportedPage(finalLanding)
+                    ) {
+                        val sub = runCatching {
+                            withTimeoutOrNull(7_000L) { resolveEmbedUrl(finalLanding, pageUrl) }
+                        }.getOrDefault(emptyList())
+                        sub.forEach { s ->
+                            raws.putIfAbsent(
+                                s.url,
+                                RawStream(
+                                    url = s.url,
+                                    referer = s.headers["Referer"] ?: finalLanding,
+                                    name = s.name,
+                                    quality = Qualities.Unknown.value,
+                                    isM3u8 = s.isM3u8,
+                                    headers = s.headers,
+                                    isMpd = s.isMpd,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

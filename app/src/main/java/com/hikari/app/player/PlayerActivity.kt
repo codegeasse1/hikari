@@ -234,10 +234,10 @@ class PlayerActivity : ComponentActivity() {
         val extractionId: String = "",
         /** SmoothStreaming (.ism/.isml) manifest source. */
         val isSs: Boolean = false,
+        val pageUrl: String = "",
         /** Other signed tokens of the same file, tried in order when the
          *  current one is refused (see [tryNextAlt]). */
         val alts: List<String> = emptyList(),
-        val pageUrl: String = "",
     ) {
         /** Identity across every merge/dedup in the player (see
          *  [StreamSource.identityKey]): hash + file index for torrents, and
@@ -1644,8 +1644,8 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
-        pageUrl = pageUrl,
         isSs = isSs,
+        pageUrl = pageUrl,
         alts = alts,
     )
 
@@ -1676,8 +1676,8 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
-        pageUrl = pageUrl,
         isSs = isSs,
+        pageUrl = pageUrl,
         alts = alts,
     )
 
@@ -4080,8 +4080,8 @@ class PlayerActivity : ComponentActivity() {
                     episode = o.optInt("episode", 0),
                     episodeId = o.optString("episodeId"),
                     extractionId = o.optString("extractionId"),
-                    pageUrl = o.optString("pageUrl"),
                     isSs = o.optBoolean("isSs"),
+                    pageUrl = o.optString("pageUrl"),
                     alts = o.optJSONArray("alts")?.let { arr ->
                         (0 until arr.length()).mapNotNull { j ->
                             arr.optString(j).takeIf { it.startsWith("http", true) }
@@ -5784,7 +5784,13 @@ class PlayerActivity : ComponentActivity() {
             // so one stray Back press while browsing the controls does not end
             // the film.
             android.view.KeyEvent.KEYCODE_BACK -> {
-                if (controllerVisible) {
+                if (embedCustomContainer != null) {
+                    runCatching { embedCustomCallback?.onCustomViewHidden() }
+                    embedCustomContainer?.let { runCatching { (it.parent as? ViewGroup)?.removeView(it) } }
+                    embedCustomContainer = null
+                    embedCustomCallback = null
+                    true
+                } else if (controllerVisible) {
                     playerView?.hideController()
                     true
                 } else {
@@ -16183,6 +16189,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun playSource(index: Int, userPicked: Boolean = false) {
+        stopInlineEmbedPlayer()
         if (index < 0 || index >= sources.size) {
             showError(I18n.t("No more servers to try."), false)
             return
@@ -21642,25 +21649,42 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
         }
-        showGlassMenu(
-            I18n.t("MPV couldn't play this video"),
-            listOf(
+        val hasEmbed = embedFallbackUrlOf(sources.getOrNull(currentIndex)) != null
+        val menuOptions = buildList {
+            add(
                 GlassOption(
                     I18n.t("Always use ExoPlayer"),
                     I18n.t("Never try MPV again"),
                     iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
                 ),
+            )
+            add(
                 GlassOption(
                     I18n.t("Try MPV first, then ExoPlayer"),
                     I18n.t("One MPV retry, then Exo automatically"),
                     iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
                 ),
+            )
+            add(
                 GlassOption(
                     I18n.t("ExoPlayer just this once"),
                     I18n.t("Stay on MPV next time"),
                     iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
                 ),
-            ),
+            )
+            if (hasEmbed) {
+                add(
+                    GlassOption(
+                        I18n.t("Play in Web Player"),
+                        I18n.t("Use in-app browser player for encrypted/JS embeds"),
+                        iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
+                    ),
+                )
+            }
+        }
+        showGlassMenu(
+            I18n.t("MPV couldn't play this video"),
+            menuOptions,
             message = I18n.t("MPV reported: %s").replace("%s", cleanReason.take(220)),
             iconRes = R.drawable.ic_settings,
             cancelable = false,
@@ -21679,6 +21703,16 @@ class PlayerActivity : ComponentActivity() {
                         seekPending = true
                     }
                     playDirectInner(currentIndex)
+                }
+                3 -> {
+                    val cur = sources.getOrNull(currentIndex)
+                    val embed = embedFallbackUrlOf(cur)
+                    if (cur != null && embed != null) {
+                        startInlineEmbedPlayer(embed, cur)
+                    } else {
+                        engineOverrideOnce = "exo"
+                        rebuildExo()
+                    }
                 }
                 else -> {
                     engineOverrideOnce = "exo"
@@ -21903,8 +21937,12 @@ class PlayerActivity : ComponentActivity() {
                                         .replace(Regex("[\\r\\n\\t]+"), " ")
                                         .map { if (it.code in 32..126) it else '.' }
                                         .joinToString("")
+                                    val ct = resp.header("Content-Type")
+                                    if (!failedLoopback && resp.code in 200..299 && looksEncryptedCiphertext(headBytes, ct)) {
+                                        encryptedManifestUrls.add(failedUrl)
+                                    }
                                     resp.code.toString() + " " +
-                                        (resp.header("Content-Type") ?: "-") + " | hex=" + hex + " | txt=" + ascii
+                                        (ct ?: "-") + " | hex=" + hex + " | txt=" + ascii
                                 }
                             }
                         }.getOrNull() ?: "no answer"
@@ -22061,6 +22099,14 @@ class PlayerActivity : ComponentActivity() {
                     failedCur.url.contains(".m3u8", true) ||
                     failedCur.url.contains(".mpd", true) ||
                     failedHttpUri?.contains(".m3u8", true) == true)
+            val isEncryptedManifest = failedCur?.url?.let { it in encryptedManifestUrls } == true
+            if (isEncryptedManifest) {
+                // Ciphertext manifest (JS/WASM decrypted MSE embed like FlixCloud): header
+                // retries cannot parse encrypted bytes, so fail over / enter Web Player fast.
+                com.hikari.app.data.Logs.log("Player", "encrypted manifest detected on ${failedCur?.name ?: "?"} — skipping header ladder")
+                failoverFromCurrent(details, code, headerIssue)
+                return
+            }
             if (!isCs3Failed &&
                 (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue || malformedManifestUrl) &&
                 !terminalHostFailure
@@ -22105,6 +22151,14 @@ class PlayerActivity : ComponentActivity() {
             // exclusions as the header walk (CS3 verbatim parity), plus
             // loopback (the proxy owns that leg) and non-HTTP rows.
             val failedSrc = sources.getOrNull(currentIndex)
+            val isEncryptedManifest = failedCur?.url?.let { it in encryptedManifestUrls } == true
+            if (isEncryptedManifest) {
+                // Ciphertext manifest (JS/WASM decrypted MSE embed like FlixCloud): header
+                // retries cannot parse encrypted bytes, so fail over / enter Web Player fast.
+                com.hikari.app.data.Logs.log("Player", "encrypted manifest detected on ${failedCur?.name ?: "?"} — skipping header ladder")
+                failoverFromCurrent(details, code, headerIssue)
+                return
+            }
             if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && (!noLadderStatus || web403Ladder) && failedSrc != null &&
                 !failedSrc.torrentStream && !failedSrc.local && !isLoopbackHost(failedSrc.url) &&
                 (failedSrc.url.startsWith("http://", ignoreCase = true) ||
@@ -22455,6 +22509,17 @@ class PlayerActivity : ComponentActivity() {
         // are exactly the ones that may actually play a title this repo can't.
         // So whenever the detail screen is still attached, ask it for fresh
         // sources before declaring failure.
+        val failedCur = sources.getOrNull(currentIndex)
+        val encryptedManifest = failedCur?.url?.let { it in encryptedManifestUrls } == true
+        val malformedOrUnsupported = encryptedManifest ||
+            code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+            code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+        if (malformedOrUnsupported && failedCur != null) {
+            val embedUrl = embedFallbackUrlOf(failedCur)
+            if (embedUrl != null && triedEmbedFallbackUrls.add(embedUrl)) {
+                if (startInlineEmbedPlayer(embedUrl, failedCur)) return
+            }
+        }
         val ioLike = isIoFailure(code, headerIssue)
         val canRefresh = ioLike || liveSessionId != null
         if (!(canRefresh && refreshSources(currentIndex, details))) {
@@ -23716,6 +23781,255 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private var embedOverlay: FrameLayout? = null
+    private var embedWebView: android.webkit.WebView? = null
+    private var embedCustomContainer: FrameLayout? = null
+    private var embedCustomCallback: android.webkit.WebChromeClient.CustomViewCallback? = null
+    private val encryptedManifestUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val triedEmbedFallbackUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun looksEncryptedCiphertext(bytes: ByteArray, contentType: String?): Boolean {
+        if (bytes.size < 16) return false
+        val head = String(bytes, 0, minOf(bytes.size, 64), Charsets.ISO_8859_1)
+        val trim = head.trimStart()
+        val low = trim.lowercase()
+        if (trim.startsWith("#EXTM3U", true)) return false
+        if (low.startsWith("<!doctype") || low.startsWith("<html") || low.startsWith("<head") ||
+            low.startsWith("<script") || low.startsWith("just a moment") ||
+            low.contains("403 forbidden") || low.contains("404 not found") ||
+            low.contains("cloudflare") || low.contains("<mpd")
+        ) return false
+        // Reject real container files (MP4 ftyp / WebM EBML / FLV).
+        if (bytes.size >= 8 && bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() &&
+            bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
+        ) return false
+        if (bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
+            bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
+        ) return false
+        if (head.startsWith("FLV")) return false
+        val ctLow = contentType?.lowercase().orEmpty()
+        return ctLow.contains("mpegurl") || ctLow.contains("text/") ||
+            ctLow.contains("octet-stream") || trim.length >= 16
+    }
+
+    private fun embedFallbackUrlOf(src: PlayerSource?): String? {
+        if (src == null) return null
+        val ref = src.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value?.trim()
+            ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        val refIsEmbedPage = ref != null && runCatching {
+            val u = java.net.URI(ref)
+            val p = u.path.orEmpty()
+            (p.isNotBlank() && p != "/") || !u.query.isNullOrBlank()
+        }.getOrDefault(false)
+        if (refIsEmbedPage) return ref
+        return src.pageUrl.trim().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            ?: ref
+    }
+
+    private fun stopInlineEmbedPlayer() {
+        runCatching { embedCustomCallback?.onCustomViewHidden() }
+        embedCustomCallback = null
+        embedCustomContainer?.let { c -> runCatching { (c.parent as? ViewGroup)?.removeView(c) } }
+        embedCustomContainer = null
+        embedWebView?.let { w ->
+            runCatching {
+                w.evaluateJavascript(
+                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){v.pause();v.removeAttribute('src');v.load();});}catch(e){}})()",
+                    null,
+                )
+            }
+            runCatching {
+                w.stopLoading()
+                w.onPause()
+                w.loadUrl("about:blank")
+                w.removeAllViews()
+                w.destroy()
+            }
+        }
+        embedWebView = null
+        embedOverlay?.let { ov -> runCatching { (ov.parent as? ViewGroup)?.removeView(ov) } }
+        embedOverlay = null
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun startInlineEmbedPlayer(embedUrl: String, src: PlayerSource): Boolean {
+        val parent = (playerView?.parent as? ViewGroup) ?: return false
+        stopInlineEmbedPlayer()
+        runCatching {
+            player?.stop()
+            player?.clearMediaItems()
+        }
+        runCatching { mpv?.stop() }
+        watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        hideLoadingBanner(immediate = true)
+        errorPanel?.visibility = View.GONE
+        ContentRepository.setPlaybackYielding(true)
+
+        val wv = runCatching { android.webkit.WebView(this) }.getOrNull() ?: return false
+        embedWebView = wv
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            userAgentString = runCatching { (applicationContext as HikariApp).effectiveWebViewUa() }.getOrElse { Http.UA }
+        }
+        android.webkit.CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(wv, true)
+        }
+        val engine = com.hikari.app.net.AdBlocker.currentEngineOrNull() ?: com.hikari.app.net.AdBlocker.fastEngine()
+        val pageHost = runCatching { java.net.URI(embedUrl).host?.lowercase() }.getOrNull()
+        wv.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest?,
+            ): Boolean {
+                val u = request?.url?.toString().orEmpty()
+                val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                if (scheme != "http" && scheme != "https") return true
+                val h = request?.url?.host?.lowercase().orEmpty()
+                if (request?.isForMainFrame == true && h.isNotBlank() && pageHost != null &&
+                    h != pageHost && !com.hikari.app.net.AdBlocker.isKnownMediaCdn(h)
+                ) {
+                    val dec = engine.evaluate(u, h, pageHost, "document", isMainFrame = true, isPopup = true)
+                    if (dec.action == com.hikari.app.net.AdBlocker.Action.BLOCK) return true
+                }
+                return false
+            }
+
+            override fun shouldInterceptRequest(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest,
+            ): android.webkit.WebResourceResponse? {
+                val u = request.url.toString()
+                val scheme = request.url.scheme?.lowercase() ?: return null
+                if (scheme != "http" && scheme != "https") return null
+                val h = request.url.host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+                if (h.isNotEmpty() && engine.enabled) {
+                    val isMed = com.hikari.app.web.PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) ||
+                        com.hikari.app.net.AdBlocker.isMediaLike(request)
+                    val dec = engine.evaluate(
+                        u, h, pageHost,
+                        com.hikari.app.net.AdBlocker.requestType(request),
+                        request.isForMainFrame, false, isMed,
+                    )
+                    if (dec.action == com.hikari.app.net.AdBlocker.Action.BLOCK) {
+                        return android.webkit.WebResourceResponse(
+                            "text/plain", "utf-8", 204, "Blocked", emptyMap(),
+                            java.io.ByteArrayInputStream(ByteArray(0)),
+                        )
+                    }
+                }
+                return null
+            }
+
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                val nudge = """(function(){
+                  function go(){
+                    try{
+                      document.querySelectorAll('video').forEach(function(v){
+                        v.muted=false;v.volume=1.0;
+                        if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){v.muted=true;v.play();});}
+                      });
+                      ['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label="Play"]'].forEach(function(s){
+                        var b=document.querySelector(s);if(b)try{b.click();}catch(e){}
+                      });
+                    }catch(e){}
+                  }
+                  go();setTimeout(go,800);setTimeout(go,2000);
+                })();"""
+                runCatching { view?.evaluateJavascript(nudge, null) }
+            }
+        }
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            keepScreenOn = true
+        }
+        embedOverlay = overlay
+        wv.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) { callback?.onCustomViewHidden(); return }
+                embedCustomContainer?.let { runCatching { overlay.removeView(it) } }
+                val c = FrameLayout(this@PlayerActivity).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+                embedCustomContainer = c
+                embedCustomCallback = callback
+                overlay.addView(c, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+
+            override fun onHideCustomView() {
+                embedCustomContainer?.let { runCatching { overlay.removeView(it) } }
+                embedCustomContainer = null
+                embedCustomCallback = null
+            }
+        }
+        overlay.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val dp = resources.displayMetrics.density
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+        }
+        fun pill(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(0x99121622.toInt())
+                cornerRadius = 20f * dp
+                setStroke((1 * dp).toInt(), 0x44FFFFFF)
+            }
+            setOnClickListener { onClick() }
+        }
+        bar.addView(
+            pill(I18n.t("Servers")) {
+                stopInlineEmbedPlayer()
+                showServerChooser()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = (8 * dp).toInt()
+            },
+        )
+        bar.addView(pill(I18n.t("Back")) { finish() })
+        overlay.addView(
+            bar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                topMargin = (14 * dp).toInt()
+                marginEnd = (16 * dp).toInt()
+            },
+        )
+        val insertIdx = parent.indexOfChild(playerView).let { if (it >= 0) it + 1 else 0 }
+        parent.addView(
+            overlay,
+            insertIdx,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        val refHdr = src.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+            ?.takeIf { it.startsWith("http", true) }
+        val loadHdrs = if (refHdr != null && refHdr != embedUrl) mapOf("Referer" to refHdr) else emptyMap()
+        wv.loadUrl(embedUrl, loadHdrs)
+        com.hikari.app.data.Logs.log("Player", "inline embed fallback: loading $embedUrl for \"${src.name}\"")
+        runCatching {
+            Toast.makeText(this, I18n.t("Encrypted stream — playing in Web Player"), Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
     private fun showError(message: String, hasNext: Boolean) {
         hideLoadingBanner(immediate = true)
         var text = message
@@ -24413,6 +24727,7 @@ class PlayerActivity : ComponentActivity() {
         // The booster's gain stage dies with the player's audio sink — nothing
         // platform-side to release by hand. Drop the reference with the player.
         volumeBoostProcessor = null
+        runCatching { stopInlineEmbedPlayer() }
         super.onDestroy()
     }
 

@@ -7,6 +7,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 
 object AnimeReleaseCalendarRepository {
     data class Release(
@@ -27,6 +30,83 @@ object AnimeReleaseCalendarRepository {
 
     private data class Cache(val at: Long, val items: List<Release>)
     @Volatile private var cache: Cache? = null
+    private val dateCache = ConcurrentHashMap<LocalDate, Cache>()
+
+    suspend fun loadForDate(date: LocalDate): List<Release> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        dateCache[date]?.takeIf { now - it.at < 3 * 60 * 60 * 1000L }?.let { return@withContext it.items }
+
+        val zone = ZoneId.systemDefault()
+        val startSec = date.atStartOfDay(zone).toEpochSecond()
+        val endSec = date.plusDays(1).atStartOfDay(zone).toEpochSecond()
+        val out = ArrayList<Release>()
+
+        // 1. Include any cached/loaded Simkl rolling entries that fall on this date.
+        val simklAll = cache?.items ?: load()
+        for (r in simklAll) {
+            val d = Instant.ofEpochMilli(r.airAt).atZone(zone).toLocalDate()
+            if (d == date) out += r
+        }
+
+        // 2. Query AniList's complete historical + future airingSchedules for exact date coverage
+        // (supports any past week/month/year as well as future months).
+        val seenKeys = HashSet<String>(out.size * 2)
+        out.forEach { seenKeys.add(it.title.lowercase() + ":" + (it.episode ?: 0)) }
+        val gql = "query(\$start:Int,\$end:Int,\$page:Int){Page(page:\$page,perPage:50){pageInfo{hasNextPage}" +
+            "airingSchedules(airingAt_greater:\$start,airingAt_lesser:\$end,sort:[TIME]){episode airingAt " +
+            "media{id idMal isAdult title{userPreferred english romaji} coverImage{large} episodes status siteUrl}}}}"
+        for (page in 1..3) {
+            val payload = JSONObject()
+                .put("query", gql)
+                .put("variables", JSONObject().put("start", startSec).put("end", endSec).put("page", page))
+                .toString()
+            val raw = Http.postStringQuiet("https://graphql.anilist.co", payload) ?: break
+            val pageObj = runCatching { JSONObject(raw) }.getOrNull()
+                ?.optJSONObject("data")?.optJSONObject("Page") ?: break
+            val list = pageObj.optJSONArray("airingSchedules") ?: break
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val m = item.optJSONObject("media") ?: continue
+                if (m.optBoolean("isAdult", false)) continue
+                val aniId = m.optInt("id", 0)
+                if (aniId <= 0) continue
+                val titles = m.optJSONObject("title")
+                val title = titles?.optString("english")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: titles?.optString("userPreferred")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: titles?.optString("romaji")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: continue
+                val romaji = titles?.optString("romaji")?.trim()?.takeIf { it.isNotBlank() }
+                val ep = item.optInt("episode", 0).takeIf { it > 0 }
+                val key = title.lowercase() + ":" + (ep ?: 0)
+                if (!seenKeys.add(key)) continue
+                val airSec = item.optLong("airingAt", 0L)
+                if (airSec <= 0L) continue
+                out += Release(
+                    simklId = 0,
+                    title = title,
+                    titleRomaji = romaji,
+                    poster = m.optJSONObject("coverImage")?.optString("large")?.trim()?.takeIf { it.isNotBlank() },
+                    airAt = airSec * 1000L,
+                    episode = ep,
+                    episodeTitle = null,
+                    finaleType = null,
+                    totalEpisodes = m.optInt("episodes", 0).takeIf { it > 0 },
+                    status = m.optString("status")?.takeIf { it.isNotBlank() },
+                    tmdbId = null,
+                    anilistId = aniId.toString(),
+                    url = m.optString("siteUrl")?.trim()?.takeIf { it.isNotBlank() },
+                )
+            }
+            val hasNext = pageObj.optJSONObject("pageInfo")?.optBoolean("hasNextPage", false) == true
+            if (!hasNext) break
+        }
+        val sorted = out.sortedBy { it.airAt }
+        if (sorted.isNotEmpty()) {
+            if (dateCache.size > 60) dateCache.clear()
+            dateCache[date] = Cache(now, sorted)
+        }
+        sorted
+    }
 
     suspend fun load(): List<Release> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()

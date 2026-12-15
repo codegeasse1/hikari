@@ -9,13 +9,16 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.hikari.app.data.Logs
@@ -38,6 +41,7 @@ object MusicPlayer {
         val shuffle: Boolean = false,
         val repeat: Int = Player.REPEAT_MODE_OFF,
         val error: String? = null,
+        val sourceLabel: String = "YouTube",
     ) {
         val song: MSong? get() = queue.getOrNull(index)
     }
@@ -62,7 +66,19 @@ object MusicPlayer {
     private var xfadeJob: Job? = null
     private const val TAG = "HikariMusic"
 
-    private const val STALL_MS = 35_000L
+    private const val STALL_MS = 9_000L
+    private const val MAX_PICKED_RETRIES = 6
+
+    private val okHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .dns(com.hikari.app.net.DohDns)
+            .build()
+    }
 
     /** A song the user did not pick (it came up by itself) is skipped after this many failed tries. */
     private const val SKIP_AFTER = 4
@@ -82,6 +98,7 @@ object MusicPlayer {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publish()
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = publish()
         override fun onRepeatModeChanged(repeatMode: Int) = publish()
+        override fun onTracksChanged(tracks: Tracks) = publish()
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
@@ -112,27 +129,17 @@ object MusicPlayer {
         val app = ctx.applicationContext
         appContext = app
         MusicStore.ensure(app)
-        val http = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-        val sources: DataSource.Factory =
-            ResolvingDataSource.Factory(DefaultDataSource.Factory(app, http), ResolvingDataSource.Resolver { spec ->
-                if (spec.uri.scheme != "hikarimusic") {
-                    spec
-                } else {
-                    val id = spec.uri.lastPathSegment.orEmpty()
-                    val meta = _state.value.queue.firstOrNull { it.id == id }
-                    val url = MusicApi.resolveStreamBlocking(id, meta)
-                    spec.buildUpon()
-                        .setUri(Uri.parse(url))
-                        .setHttpRequestHeaders(mapOf("User-Agent" to MusicApi.userAgentFor(url)))
-                        .build()
-                }
-            })
+        val baseHttp = OkHttpDataSource.Factory(okHttp)
+        val baseFactory = DefaultDataSource.Factory(app, baseHttp)
+        val sources = DataSource.Factory { MusicDataSource(baseFactory.createDataSource()) }
         val mediaFactory = DefaultMediaSourceFactory(sources)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 60_000, 800, 1_500)
+            .setBackBuffer(15_000, true)
+            .build()
         val builder = ExoPlayer.Builder(app)
             .setMediaSourceFactory(mediaFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -215,18 +222,82 @@ object MusicPlayer {
             .build()
     }
 
+    private fun buildLiveSourceLabel(p: ExoPlayer): String {
+        val desc = MusicApi.descriptorForUrl(MusicApi.lastStreamUrl)
+        val af = p.audioFormat
+        val provider = desc?.provider ?: when {
+            MusicApi.lastSource.contains("Qobuz", true) || MusicApi.lastSource.contains("FLAC", true) -> "Qobuz"
+            MusicApi.lastSource.contains("JioSaavn", true) -> "JioSaavn"
+            MusicApi.lastSource.contains("Mirror", true) -> "YouTube Mirror"
+            else -> "YouTube"
+        }
+        val mime = af?.sampleMimeType?.lowercase().orEmpty()
+        val codecFromPlayer = when {
+            mime.contains("flac") -> "FLAC"
+            mime.contains("opus") -> "Opus"
+            mime.contains("mp4a") || mime.contains("aac") -> "AAC"
+            mime.contains("mpeg") -> "MP3"
+            mime.contains("vorbis") -> "Vorbis"
+            else -> desc?.codec?.takeIf { it.isNotBlank() }.orEmpty()
+        }
+        val playerBitrate = af?.let { f ->
+            val raw = if (f.averageBitrate > 0) f.averageBitrate else f.bitrate
+            if (raw > 0) (raw + 500) / 1000 else 0
+        } ?: 0
+        val kbps = if (desc != null && desc.bitrateKbps > 0) desc.bitrateKbps else playerBitrate
+        if (codecFromPlayer.contains("FLAC", true)) {
+            val srKhz = if (af != null && af.sampleRate > 0) String.format(java.util.Locale.US, "%.1f", af.sampleRate / 1000.0) else null
+            val flacDetail = desc?.codec?.takeIf { it.contains("FLAC", true) }
+                ?: if (srKhz != null) "FLAC ${srKhz}kHz" else "FLAC"
+            return "$provider • $flacDetail"
+        }
+        if (codecFromPlayer.isNotBlank()) {
+            val kbpsTag = if (kbps > 0) " ${kbps}kbps" else ""
+            return "$provider • $codecFromPlayer$kbpsTag"
+        }
+        return MusicApi.lastSource
+    }
+
     private fun publish() {
         val p = exo ?: return
         val st = _state.value
         val idx = if (st.queue.isEmpty()) -1 else p.currentMediaItemIndex.coerceIn(0, st.queue.lastIndex)
         val ps = p.playbackState
+        val label = if (ps == Player.STATE_READY || p.audioFormat != null) {
+            buildLiveSourceLabel(p)
+        } else {
+            MusicApi.lastSource
+        }
         _state.value = st.copy(
             index = idx,
             playing = p.playWhenReady && ps != Player.STATE_ENDED && ps != Player.STATE_IDLE,
             buffering = ps == Player.STATE_BUFFERING,
             shuffle = p.shuffleModeEnabled,
             repeat = p.repeatMode,
+            sourceLabel = label,
         )
+    }
+
+    /** Immediately switches the active track to the newly chosen streaming quality at the current position. */
+    fun reloadCurrentForQualityChange() {
+        scope.launch {
+            val p = exo ?: return@launch
+            val st = _state.value
+            val song = st.song ?: return@launch
+            val idx = p.currentMediaItemIndex.takeIf { it in st.queue.indices } ?: return@launch
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val resumePlay = p.playWhenReady || st.playing
+            retryJob?.cancel()
+            stallJob?.cancel()
+            retryCount.remove(song.id)
+            MusicApi.resetAttempts(song.id)
+            MusicApi.clearStreamCache()
+            _state.value = _state.value.copy(error = null, buffering = true, sourceLabel = "Switching quality…")
+            p.stop()
+            p.seekTo(idx, pos)
+            p.prepare()
+            if (resumePlay) p.play()
+        }
     }
 
     private fun armStall() {
@@ -254,9 +325,9 @@ object MusicPlayer {
 
     private fun retryDelay(n: Int): Long = when {
         n <= 1 -> 0L
-        n == 2 -> 1_000L
-        n == 3 -> 2_000L
-        else -> 4_000L
+        n == 2 -> 400L
+        n == 3 -> 1_000L
+        else -> 2_000L
     }
 
     private fun handleError() {
@@ -266,8 +337,8 @@ object MusicPlayer {
         val n = (retryCount[id] ?: 0) + 1
         retryCount[id] = n
         val next = p.nextMediaItemIndex
-        // The song the user picked is retried until it plays. A song that only came up by itself
-        // (queue / radio) is skipped after a few tries so the music carries on.
+        // Auto-queued tracks skip after SKIP_AFTER; user-picked tracks try every stage
+        // cleanly (up to MAX_PICKED_RETRIES) instead of hanging forever at "Loading...".
         if (id != userPickedId && next != C.INDEX_UNSET && n > SKIP_AFTER) {
             retryCount.remove(id)
             val title = _state.value.song?.title.orEmpty()
@@ -278,6 +349,18 @@ object MusicPlayer {
             p.seekToNextMediaItem()
             p.prepare()
             p.play()
+            return
+        }
+        if (n > MAX_PICKED_RETRIES) {
+            retryCount.remove(id)
+            val title = _state.value.song?.title.orEmpty()
+            _state.value = _state.value.copy(
+                buffering = false,
+                playing = false,
+                error = if (title.isBlank()) "No working audio source right now — tap to retry"
+                else "Couldn't load $title from available servers",
+            )
+            runCatching { p.stop() }
             return
         }
         Logs.log(TAG, "retry " + n + " for " + id)

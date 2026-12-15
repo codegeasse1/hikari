@@ -2827,7 +2827,7 @@ class ContentRepository(private val manager: ProviderManager) {
                             }
                         } else episode
                         val extracted = cancellableCatching {
-                            webViewFallbackExtract(origin, item, epResolved, timeoutMs = 13_500L)
+                            webViewFallbackExtract(origin, item, epResolved, timeoutMs = 18_000L)
                         }.getOrDefault(emptyList())
                         if (!sniffAlwaysNow && originJob != null && originJob.isCompleted) {
                             val originGot = runCatching { originJob.getCompleted() }.getOrDefault(emptyList())
@@ -6170,33 +6170,29 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                     out += checked
                 }
-                val hasAdaptive = out.any {
-                    (it.isM3u8 || it.isMpd ||
-                        it.url.contains(".m3u8", true) || it.url.contains(".mpd", true)) &&
-                        !isAudioOnlyHlsUrl(it.url)
-                }
-                // Resolve player iframes only when no adaptive HLS/DASH stream was already found
-                // (avoids burning 6-8s chasing unrelated iframes on working captures).
-                if (!hasAdaptive && captured.iframes.isNotEmpty()) {
+                // Resolve all captured embed iframes even when another stream already landed
+                // ("never stop loading remaining servers just because one loaded").
+                if (captured.iframes.isNotEmpty()) {
+                    val headlessPermits = java.util.concurrent.atomic.AtomicInteger(0)
                     val iframeResults = coroutineScope {
-                        captured.iframes.take(2).map { iframeUrl ->
+                        captured.iframes.take(5).map { iframeUrl ->
                             async {
-                                val staticRes = withTimeoutOrNull(5_500L) {
+                                val staticRes = withTimeoutOrNull(6_000L) {
                                     cancellableCatching {
                                         com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
                                     }.getOrDefault(emptyList())
                                 }.orEmpty()
                                 if (staticRes.isNotEmpty()) {
                                     staticRes
-                                } else if (out.isEmpty()) {
-                                    // JS-driven embed players need WebView capture only when no video is ready yet.
-                                    val cap = withTimeoutOrNull(8_500L) {
+                                } else if (headlessPermits.incrementAndGet() <= 3) {
+                                    // JS-driven embed players need bounded WebView capture per mirror.
+                                    val cap = withTimeoutOrNull(9_500L) {
                                         cancellableCatching {
                                             com.hikari.app.web.HeadlessCapture.capture(
                                                 HikariApp.instance,
                                                 iframeUrl,
                                                 referer = pageUrl,
-                                                timeoutMs = 7_500L,
+                                                timeoutMs = 8_500L,
                                             )
                                         }.getOrNull()
                                     }

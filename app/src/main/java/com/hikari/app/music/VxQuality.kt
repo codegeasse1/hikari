@@ -46,19 +46,23 @@ object VxQuality {
     fun preferLossless(ctx: Context): Boolean =
         runCatching { prefs(ctx).getBoolean(K_PREFER, true) }.getOrDefault(true)
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun setPreferLossless(ctx: Context, v: Boolean) {
         runCatching { prefs(ctx).edit().putBoolean(K_PREFER, v).apply() }
         runCatching { com.hikari.app.music.MusicApi.clearStreamCache() }
+        runCatching { com.hikari.app.music.MusicPlayer.reloadCurrentForQualityChange() }
     }
 
     fun streamQuality(ctx: Context): Int =
         runCatching { prefs(ctx).getInt(K_STREAM, MAX_HI_RES) }.getOrDefault(MAX_HI_RES)
             .let { if (it in STREAM_OPTIONS) it else MAX_HI_RES }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun setStreamQuality(ctx: Context, q: Int) {
         val v = if (q in STREAM_OPTIONS) q else MAX_HI_RES
         runCatching { prefs(ctx).edit().putInt(K_STREAM, v).apply() }
         runCatching { com.hikari.app.music.MusicApi.clearStreamCache() }
+        runCatching { com.hikari.app.music.MusicPlayer.reloadCurrentForQualityChange() }
     }
 
     fun downloadQuality(ctx: Context): Int =

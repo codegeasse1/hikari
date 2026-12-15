@@ -161,6 +161,16 @@ object VxLosslessApi {
         val url = d.optString("url")
         if (url.isBlank()) return null
         val mime = d.optString("mime_type", "audio/flac").ifBlank { "audio/flac" }
+        val lowerUrl = url.lowercase(Locale.ROOT)
+        if (d.optBoolean("sample", false) ||
+            lowerUrl.contains("/samples/") ||
+            lowerUrl.contains("/preview/") ||
+            lowerUrl.contains("sample=1") ||
+            lowerUrl.contains("preview=1")
+        ) {
+            Logs.log(TAG, "vx: skipped sample/preview flag or URL for \"$title\"")
+            return null
+        }
         // The public backend reports success for lossless tiers while serving
         // its MP3 copy (fmt=5). Never accept a non-FLAC file for a lossless
         // request — it would badge as FLAC yet sound byte-identical anyway.
@@ -168,7 +178,30 @@ object VxLosslessApi {
         val formatId = d.optInt("format_id", 6)
         val bitDepth = d.optInt("bit_depth", 16).takeIf { it > 0 } ?: 16
         val sampleRate = d.optDouble("sampling_rate", 44.1).takeIf { it > 0 } ?: 44.1
-        val dur = d.optInt("duration", 0).takeIf { it > 0 } ?: c.duration
+        val reportedDur = d.optInt("duration", 0)
+        if (durationSec != null && durationSec >= 65 && reportedDur in 1..45) {
+            Logs.log(TAG, "vx: skipped preview duration=${reportedDur}s vs full=${durationSec}s for \"$title\"")
+            return null
+        }
+        val dur = reportedDur.takeIf { it > 0 } ?: c.duration
+        val isFlac = mime.contains("flac", ignoreCase = true)
+        val (probeOk, totalBytes) = probeFullAudioBytes(url)
+        if (!probeOk) {
+            Logs.log(TAG, "vx: stream URL failed probe for \"$title\"")
+            return null
+        }
+        if (totalBytes > 0L) {
+            val minAbsolute = if (isFlac) 2_600_000L else 1_750_000L
+            val targetDur = (durationSec ?: dur).takeIf { it > 0 } ?: 0
+            val minByDuration = if (targetDur >= 75) {
+                (targetDur * (if (isFlac) 36_000L else 20_000L)).coerceAtLeast(minAbsolute)
+            } else 0L
+            val minRequired = if (targetDur in 1..55) 0L else maxOf(minAbsolute, minByDuration)
+            if (minRequired > 0L && totalBytes < minRequired) {
+                Logs.log(TAG, "vx: rejected likely 30s preview ($totalBytes < $minRequired bytes, dur=${targetDur}s) for \"$title\"")
+                return null
+            }
+        }
         val bitrate = when (formatId) {
             VxQuality.MAX_HI_RES -> ((bitDepth * sampleRate * 2).toInt())
             VxQuality.HI_RES_96 -> ((bitDepth * sampleRate * 2).toInt())
@@ -186,6 +219,31 @@ object VxLosslessApi {
             trackId = c.id,
             durationSeconds = dur,
         )
+    }
+
+    private fun probeFullAudioBytes(url: String): Pair<Boolean, Long> = try {
+        Http.request(
+            "GET",
+            url,
+            null,
+            mapOf("User-Agent" to Http.UA, "Range" to "bytes=0-1"),
+        ).use { r ->
+            val ct = r.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+            if (!r.isSuccessful || ct.startsWith("text/") || ct.contains("html") || ct.contains("json")) {
+                return false to -1L
+            }
+            val crTotal = r.header("Content-Range")
+                ?.substringAfterLast('/')
+                ?.trim()
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            val cl = if (r.code == 200) {
+                r.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+            } else null
+            true to (crTotal ?: cl ?: -1L)
+        }
+    } catch (_: Exception) {
+        false to -1L
     }
 
     // ------------------------------------------------------------ matching (ported from VxMusic)

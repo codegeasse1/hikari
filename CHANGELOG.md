@@ -1,3 +1,8 @@
+## 0.12.231
+- Improve web extraction, Auto Site cards, and inline embed playback fallback.
+- Improve music stream selection, reconnect handling, and playback quality labels.
+- Add date navigation and a calendar picker for releases.
+
 ## 0.12.230
 - Tune cross-extension and Nuvio server search concurrency and timeouts.
 - Improve Auto Site HTML fallback, episode detection, and WebView settling for detail pages.

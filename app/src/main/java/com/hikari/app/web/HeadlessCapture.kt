@@ -57,8 +57,8 @@ object HeadlessCapture {
 
     private val main = Handler(Looper.getMainLooper())
     private const val PROGRESSIVE_GRACE_MS = 1_500L
-    private const val MULTI_SETTLE_MS = 1_150L
-    private const val PROGRESSIVE_SETTLE_MS = 2_600L
+    private const val MULTI_SETTLE_MS = 2_400L
+    private const val PROGRESSIVE_SETTLE_MS = 3_600L
     private const val HOST_COOLDOWN_MS = 3 * 60_000L
 
     /** Serialize off-screen WebView lifecycles so parallel calls never stack
@@ -188,13 +188,43 @@ object HeadlessCapture {
   window.__hikariHeadless=true;
   function scanIframes(){
     try{
+      if(!window.HikariBridge||!window.HikariBridge.onPrismIframe)return;
+      function emitIf(u){
+        if(!u)return;
+        try{u=new URL(String(u).trim(),location.href).href;}catch(e){return;}
+        if(u.indexOf('http')===0)window.HikariBridge.onPrismIframe(u);
+      }
       document.querySelectorAll('iframe').forEach(function(f){
-        var u=f.getAttribute('src')||f.getAttribute('data-src')||f.getAttribute('data-lazy-src')||f.getAttribute('data-url')||'';
-        if(u&&window.HikariBridge&&window.HikariBridge.onPrismIframe){
-          try{u=new URL(u,location.href).href;}catch(e){}
-          if(u.indexOf('http')===0)window.HikariBridge.onPrismIframe(u);
+        emitIf(f.getAttribute('src')||f.getAttribute('data-src')||f.getAttribute('data-lazy-src')||f.getAttribute('data-url')||'');
+      });
+      var hostRe=/(?:mxdrop|mixdrop|miixdrop|playmogo|dsvplay|ds2play|doodstream|doods|doood|d000|myvidplay|vide0|abstream|dsplayer|uqload|voe\.sx|earnvids|lulustream|fastream|flixcloud|megacloud|vidcloud|rabbitstream|streamtape|filemoon|streamwish|vidhide|filelions|mp4upload|hubcloud|dailymotion\.com\/embed|\/e\/[a-z0-9_-]{6,})/i;
+      document.querySelectorAll('a[href],[data-src],[data-url],[data-embed],[data-video],[data-link],option[value]').forEach(function(el){
+        var cand=[el.getAttribute('href'),el.getAttribute('data-src'),el.getAttribute('data-url'),el.getAttribute('data-embed'),el.getAttribute('data-video'),el.getAttribute('data-link'),el.getAttribute('value')];
+        for(var i=0;i<cand.length;i++){
+          var v=cand[i];
+          if(v&&hostRe.test(v))emitIf(v);
         }
       });
+    }catch(e){}
+  }
+  function clickNextServerTab(){
+    try{
+      if(!window.__hikariSrvClicked)window.__hikariSrvClicked=[];
+      var btns=document.querySelectorAll('[data-server],[data-embed],[data-video],[data-src],[data-link],.server-item,.server-btn,.servers button,.servers a,.server-list button,.server-list a,[class*="server" i] button,[class*="player-tab" i],[class*="mirror" i] button');
+      for(var i=0;i<btns.length && i<12;i++){
+        var b=btns[i];
+        if(window.__hikariSrvClicked.indexOf(b)>=0)continue;
+        if(b.closest('[class*="ad-"],[class*="_ad"],.ads,.ad,header,nav,footer'))continue;
+        var h=(b.getAttribute('href')||'').trim().toLowerCase();
+        if(h&&h.indexOf('http')===0&&h.indexOf(location.host)<0&&!/mixdrop|mxdrop|dood|playmogo|flixcloud|stream/i.test(h))continue;
+        var t=(b.textContent||'').trim().toLowerCase();
+        if(/download|login|register|share|report|comment/.test(t))continue;
+        window.__hikariSrvClicked.push(b);
+        if(window.__hikariSrvClicked.length>6)return;
+        try{b.click();}catch(e){}
+        setTimeout(function(){if(window.__hikariPrismScan)window.__hikariPrismScan();scanIframes();},550);
+        return;
+      }
     }catch(e){}
   }
   function checkGate(){
@@ -245,6 +275,7 @@ object HeadlessCapture {
     clickTargetEpisode();
     if(window.__hikariPrismScan)window.__hikariPrismScan();
     scanIframes();
+    clickNextServerTab();
     try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});});}catch(e){}
     try{
       var sel=['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label="Play"]','.fp-ui','.playbtn','.play-btn','.watch-btn','.art-state','.dplayer-play-icon','.age-gate-submit','[data-age-verify]','button.enter','a.enter-btn'];
@@ -517,14 +548,14 @@ object HeadlessCapture {
             var settleTask: Runnable? = null
             var settleIsStream = false
 
-            fun scheduleSettle(delayMs: Long = MULTI_SETTLE_MS, fromStream: Boolean = true) {
+            fun scheduleSettle(delayMs: Long = MULTI_SETTLE_MS, fromStream: Boolean = true, forceDebounce: Boolean = false) {
                 if (done.isCompleted) return
                 if (settleTask != null) {
-                    if (!fromStream || settleIsStream) return
+                    if (!forceDebounce && (!fromStream || settleIsStream)) return
                     settleTask?.let { main.removeCallbacks(it) }
                     settleTask = null
                 }
-                settleIsStream = fromStream
+                settleIsStream = settleIsStream || fromStream
                 val r = Runnable {
                     settleTask = null
                     if (!done.isCompleted) done.complete(Unit)
@@ -604,23 +635,27 @@ object HeadlessCapture {
                         if (fallbackLow.size < 4) fallbackLow.putIfAbsent(u, item)
                         return
                     }
+                    var isNewStream = false
                     synchronized(streams) {
                         val prev = streams[u]
                         if (prev == null) {
-                            if (streams.size < 12) streams[u] = item
+                            if (streams.size < 20) {
+                                streams[u] = item
+                                isNewStream = true
+                            }
                         } else if (headerRichnessScore(item.headers) > headerRichnessScore(prev.headers)) {
                             streams[u] = prev.copy(headers = item.headers)
                         }
                     }
                     if (isAdaptive) {
-                        scheduleSettle(MULTI_SETTLE_MS, fromStream = true)
+                        scheduleSettle(MULTI_SETTLE_MS, fromStream = true, forceDebounce = isNewStream)
                     } else {
-                        scheduleSettle(PROGRESSIVE_SETTLE_MS, fromStream = false)
+                        scheduleSettle(PROGRESSIVE_SETTLE_MS, fromStream = false, forceDebounce = isNewStream)
                     }
                 }
 
                 fun recordIframe(rawIframe: String) {
-                    if (done.isCompleted || iframes.size >= 8) return
+                    if (done.isCompleted || iframes.size >= 12) return
                     val u = com.hikari.app.data.CloneHosts.rewriteGlobal(rawIframe.trim()) ?: rawIframe.trim()
                     if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) return
                     if (u.contains("challenges.cloudflare.com", true) || u.contains("recaptcha", true) || u.contains("hcaptcha", true)) {
@@ -630,7 +665,10 @@ object HeadlessCapture {
                     }
                     val h = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
                     if (h.isBlank() || PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) return
-                    if (iframes.add(u)) scheduleSettle(PROGRESSIVE_SETTLE_MS, fromStream = false)
+                    if (iframes.add(u)) {
+                        // Extend wait slightly only if no stream is confirmed yet; still lets server tabs reveal mirrors.
+                        scheduleSettle(PROGRESSIVE_SETTLE_MS, fromStream = false, forceDebounce = streams.isEmpty())
+                    }
                 }
 
                 wv.addJavascriptInterface(
@@ -908,8 +946,12 @@ object HeadlessCapture {
                                     var eps=document.querySelectorAll('[data-ep],[data-episode],[data-number],a[href*="ep="],a[href*="episode"]').length;
                                     var epMatches=(txt.match(/\b(?:EP|Episode)\s*0*\d+/gi)||[]).length;
                                     var imgs=document.querySelectorAll('a[href] img').length;
-                                    if(eps>=1||epMatches>=1||imgs>=6)return '1';
-                                    if(txt.length>=400 && document.querySelectorAll('[class*="skeleton"],[class*="spinner"],.loading').length===0)return '2';
+                                    var bgCards=document.querySelectorAll('a[href] [style*="background-image"],[class*="card"] a[href],[class*="video"] a[href],[class*="item"] a[href],a[href*="/watch/"],a[href*="/u/watch/"],a[href*="/video/"],a[href*="/anime/"],a[href*="/movie/"]').length;
+                                    var domLen=(b.innerHTML||'').length;
+                                    var stable=(window.__hikariLastLen===domLen && domLen>1200);
+                                    window.__hikariLastLen=domLen;
+                                    if(eps>=1||epMatches>=1||imgs>=6||bgCards>=5)return '1';
+                                    if(txt.length>=400 && (bgCards>=2||imgs>=2||stable) && document.querySelectorAll('[class*="skeleton"],[class*="spinner"],.loading').length===0)return '2';
                                     return '0';
                                   }catch(e){return '1';}
                                 })()"""
@@ -926,11 +968,11 @@ object HeadlessCapture {
                                 fun pollReady() {
                                     if (done.isCompleted) return
                                     val elapsed = System.currentTimeMillis() - finishedAt
-                                    if (elapsed >= 4_500L) {
+                                    if (elapsed >= 6_500L) {
                                         snapshotNow()
                                         return
                                     }
-                                    val textSettleMs = if (detailLikePage) 3_200L else 1_050L
+                                    val textSettleMs = if (detailLikePage) 3_400L else 3_600L
                                     view?.evaluateJavascript(readyJs) { res ->
                                         if (done.isCompleted) return@evaluateJavascript
                                         val code = res?.trim('"')
