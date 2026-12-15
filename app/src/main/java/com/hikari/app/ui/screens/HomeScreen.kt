@@ -635,6 +635,7 @@ fun HomeScreen(nav: NavHostController) {
     var providerFilter by remember { mutableStateOf<com.hikari.app.data.ProviderType?>(null) }
     // Cloned-only view for the Select Provider sheet (see the "Cloned" chip).
     var providerClonesOnly by remember { mutableStateOf(false) }
+    var providerAutoOnly by remember { mutableStateOf(false) }
     var showCrash by remember {
         mutableStateOf(HikariApp.lastCrash != null && !HikariApp.crashNoticeShown)
     }
@@ -1662,6 +1663,8 @@ fun HomeScreen(nav: NavHostController) {
             onFilter = { providerFilter = it },
             clonesOnly = providerClonesOnly,
             onClonesOnly = { providerClonesOnly = it },
+            autoOnly = providerAutoOnly,
+            onAutoOnly = { providerAutoOnly = it },
             onManageCollections = {
                 showPicker = false
                 Routes.safeNavigate(nav, Routes.COLLECTIONS)
@@ -2165,6 +2168,8 @@ internal fun ProviderPickerSheet(
      *  copies, whatever engine they were cloned from. */
     clonesOnly: Boolean = false,
     onClonesOnly: (Boolean) -> Unit = {},
+    autoOnly: Boolean = false,
+    onAutoOnly: (Boolean) -> Unit = {},
     onManageCollections: () -> Unit,
     /** A plain tap in single-select mode: this is now the only source. */
     onPick: (String?) -> Unit,
@@ -2207,19 +2212,27 @@ internal fun ProviderPickerSheet(
         working.filter { !it.startsWith(COLLECTION_PREFIX) }
     }
     val kinds = remember(providers) {
-        providers.map { it.config.type }.distinct().sortedBy { it.groupLabel }
+        providers
+            .filter { !com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
+            .map { it.config.type }
+            .distinct()
+            .sortedBy { it.groupLabel }
     }
     // "Cloned" pseudo-kind: every clone-site copy, whatever its engine.
     val clonesExist = remember(providers) {
         providers.any { com.hikari.app.data.CloneHosts.isClone(it.config) }
     }
+    val autoSitesExist = remember(providers) {
+        providers.any { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
+    }
     // Chip order: the user's saved order first, anything new appended.
     val savedChipOrder by remember { app.store.providerKindOrderFlow() }
         .collectAsState(initial = emptyList())
-    val defaultChipKeys = remember(kinds, clonesExist, sites) {
+    val defaultChipKeys = remember(kinds, clonesExist, autoSitesExist, sites) {
         buildList {
             add("ALL")
             kinds.forEach { add(it.name) }
+            if (autoSitesExist) add("AUTO_SITE")
             if (clonesExist) add("CLONED")
             if (sites.isNotEmpty()) add("WEBSITES")
         }
@@ -2251,12 +2264,13 @@ internal fun ProviderPickerSheet(
     // row per source is what made one installed extension look like nine
     // installs. [ProviderPacks] folds them into the extension's own row; its
     // sources are a caret away and can still be picked one by one.
-    val packs = remember(providers, query, filter, clonesOnly, pinOrder) {
+    val packs = remember(providers, query, filter, clonesOnly, autoOnly, pinOrder) {
         val narrowed = providers.filter {
             when {
                 clonesOnly -> com.hikari.app.data.CloneHosts.isClone(it.config)
+                autoOnly -> com.hikari.app.providers.UniversalScraper.isAutoSite(it.config)
                 filter == null -> true
-                else -> it.config.type == filter
+                else -> it.config.type == filter && !com.hikari.app.providers.UniversalScraper.isAutoSite(it.config)
             }
         }
         val matches = if (query.isBlank()) narrowed
@@ -2476,7 +2490,7 @@ internal fun ProviderPickerSheet(
                             it.url.contains(query, ignoreCase = true)
                     }
                 }
-                if (kinds.isNotEmpty() || sites.isNotEmpty()) {
+                if (kinds.isNotEmpty() || autoSitesExist || sites.isNotEmpty()) {
                     // Engine chips: press-hold 0.5s, then drag left/right and
                     // drop anywhere — the order saves and stays until moved
                     // again. Same order in Home + Search (one shared key).
@@ -2491,15 +2505,17 @@ internal fun ProviderPickerSheet(
                             var chipOx by remember(key) { mutableStateOf(0f) }
                             val label = when (key) {
                                 "ALL" -> tr("All")
+                                "AUTO_SITE" -> tr("Auto Extension")
                                 "CLONED" -> tr("Cloned")
                                 "WEBSITES" -> tr("Websites")
                                 else -> runCatching { ProviderType.valueOf(key).groupLabel }.getOrNull() ?: key
                             }
                             val selected = when (key) {
-                                "ALL" -> filter == null && !clonesOnly
+                                "ALL" -> filter == null && !clonesOnly && !autoOnly
+                                "AUTO_SITE" -> autoOnly
                                 "CLONED" -> clonesOnly
                                 "WEBSITES" -> sitesOpen
-                                else -> runCatching { filter == ProviderType.valueOf(key) }.getOrDefault(false) && !clonesOnly
+                                else -> runCatching { filter == ProviderType.valueOf(key) }.getOrDefault(false) && !clonesOnly && !autoOnly
                             }
                             Box(
                                 Modifier
@@ -2545,11 +2561,13 @@ internal fun ProviderPickerSheet(
                                     selected = selected,
                                     onClick = {
                                         when (key) {
-                                            "ALL" -> { onFilter(null); onClonesOnly(false) }
-                                            "CLONED" -> { onClonesOnly(true); onFilter(null) }
+                                            "ALL" -> { onFilter(null); onClonesOnly(false); onAutoOnly(false) }
+                                            "AUTO_SITE" -> { onAutoOnly(!autoOnly); onClonesOnly(false); onFilter(null) }
+                                            "CLONED" -> { onClonesOnly(!clonesOnly); onAutoOnly(false); onFilter(null) }
                                             "WEBSITES" -> { sitesOpen = !sitesOpen }
                                             else -> runCatching { ProviderType.valueOf(key) }.getOrNull()?.let { t ->
                                                 onClonesOnly(false)
+                                                onAutoOnly(false)
                                                 onFilter(if (filter == t) null else t)
                                             }
                                         }

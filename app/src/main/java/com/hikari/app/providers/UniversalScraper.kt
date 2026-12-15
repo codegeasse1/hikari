@@ -64,6 +64,22 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
          *  sources" panel, including the app-wide extraction passes). */
         val streamErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+        fun isAutoSite(config: ProviderConfig): Boolean {
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: return false
+            return runCatching { JSONObject(raw).optBoolean("autoSite", false) }.getOrDefault(false)
+        }
+
+        fun autoSiteUrl(config: ProviderConfig): String {
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config)
+            val fromExtra = runCatching { JSONObject(raw ?: "{}").optString("baseUrl") }.getOrNull().orEmpty()
+            return fromExtra.ifBlank { config.url }.trim()
+        }
+
+        fun autoSiteRenderHome(config: ProviderConfig): Boolean {
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: return false
+            return runCatching { JSONObject(raw).optBoolean("renderHome", false) }.getOrDefault(false)
+        }
+
         fun imageSelectorFor(extra: String?): String? {
             val s = runCatching { JSONObject(extra ?: "{}") }.getOrDefault(JSONObject())
                 .optJSONObject("streams") ?: return null
@@ -76,9 +92,16 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     // Clone-site: read the original's config (see CloneHosts).
     private val conf = runCatching { JSONObject(com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: "{}") }.getOrDefault(JSONObject())
+    private val isAuto = conf.optBoolean("autoSite", false)
+    private val autoRenderHome = conf.optBoolean("renderHome", false)
     private val api = conf.optJSONObject("api")
-    private val base: String get() = conf.optString("baseUrl").trimEnd('/')
+    private val base: String get() = (conf.optString("baseUrl").ifBlank { config.url }).trimEnd('/')
     private var homeJson: JSONObject? = null
+    private val autoHtmlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    @Volatile
+    private var discoveredNextUrls: Map<Int, String> = emptyMap()
+    @Volatile
+    private var discoveredSearchTpl: String? = null
 
     private fun typeOf(t: String): MediaType = when (t.lowercase()) {
         "movie" -> MediaType.MOVIE
@@ -425,6 +448,10 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
 
     override suspend fun catalogs(): List<CatalogRef> {
+        if (isAuto) {
+            return if (base.isBlank()) emptyList()
+            else listOf(CatalogRef(config.id, MediaType.UNKNOWN, "auto:home", "Home"))
+        }
         if (api != null) {
             val arr = api.optJSONArray("catalogs") ?: return emptyList()
             return (0 until arr.length()).mapNotNull { i ->
@@ -453,6 +480,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
+        if (isAuto) return getAutoCatalog(ref, page)
         if (api != null) return getApiCatalog(ref)
         val rules = conf.optJSONObject("search") ?: return emptyList()
         val tpl = conf.optString("catalogUrl").ifBlank { rules.optString("url") }
@@ -462,6 +490,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun search(query: String, page: Int): List<MediaItem> {
+        if (isAuto) return getAutoSearch(query, page)
         if (api != null) return getApiSearch(query, page)
         val rules = conf.optJSONObject("search") ?: return emptyList()
         val tpl = rules.optString("url")
@@ -475,6 +504,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getMeta(item: MediaItem): MediaItem {
+        if (isAuto) return getAutoMeta(item)
         if (api != null) return getApiMeta(item)
         val d = conf.optJSONObject("detail") ?: return item
         if (item.id == item.title && !item.id.startsWith("http")) return item
@@ -497,6 +527,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? {
         if (item.type == MediaType.MOVIE) return null
+        if (isAuto) return getAutoEpisodes(item)
         if (api != null) return getApiEpisodes(item)
         val e = conf.optJSONObject("episodes") ?: return null
         val tpl = e.optString("url")
@@ -527,6 +558,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
+        if (isAuto) return getAutoStreams(item, episode)
         if (api != null) return getApiStreams(item, episode)
         val s = conf.optJSONObject("streams") ?: return emptyList()
         val pageUrl = episode?.id ?: item.id
@@ -590,5 +622,274 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             if (src.isBlank()) continue
             findStreams(absUrl(src), s, out, depth + 1)
         }
+    }
+
+    // ---- Auto-Site Engine (URL-only extensions) -------------------------
+
+    private suspend fun fetchAutoHtml(url: String, forceWebView: Boolean = false): String? {
+        if (url.isBlank()) return null
+        val now = System.currentTimeMillis()
+        val key = "$url|${if (forceWebView) 1 else 0}"
+        autoHtmlCache[key]?.let { (ts, body) ->
+            if (now - ts < 90_000L) return body
+        }
+        val headers = mapOf(
+            "Referer" to (base.ifBlank { url } + "/"),
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+        )
+        val html = if (forceWebView) {
+            com.hikari.app.web.HeadlessCapture.captureRenderedHtml(com.hikari.app.HikariApp.instance, url)
+        } else {
+            Http.getStringQuiet(url, headers)?.takeIf { body ->
+                val l = body.lowercase()
+                body.length > 500 &&
+                    !l.contains("just a moment...") &&
+                    !l.contains("cf-turnstile")
+            } ?: com.hikari.app.web.HeadlessCapture.captureRenderedHtml(com.hikari.app.HikariApp.instance, url)
+        }
+        if (!html.isNullOrBlank()) {
+            if (autoHtmlCache.size > 40) autoHtmlCache.clear()
+            autoHtmlCache[key] = now to html
+        }
+        return html
+    }
+
+    private fun normalizePageUrl(raw: String, page: Int): String {
+        if (page <= 1) return raw
+        discoveredNextUrls[page]?.let { return it }
+        val clean = raw.trimEnd('/')
+        return if ("?" in clean) "$clean&page=$page" else "$clean/?page=$page"
+    }
+
+    private fun extractImgUrl(scope: Element, pageUrl: String): String? {
+        val imgs = scope.select("img")
+        for (img in imgs) {
+            val attrs = listOf("data-src", "data-original", "data-lazy-src", "data-thumb", "data-url", "data-srcset", "srcset", "src")
+            for (a in attrs) {
+                var v = img.attr(a).trim()
+                if (v.isBlank() || v.startsWith("data:")) continue
+                if (a.endsWith("srcset")) {
+                    v = v.split(",").firstOrNull()?.trim()?.split(" ")?.firstOrNull().orEmpty()
+                }
+                if (v.isBlank() || v.startsWith("data:")) continue
+                val abs = resolveLinkUrl(v, pageUrl) ?: continue
+                val low = abs.lowercase()
+                if (low.endsWith(".svg") || low.contains("blank.gif") || low.contains("placeholder") ||
+                    low.contains("avatar") || low.contains("/logo") || low.contains("favicon")
+                ) continue
+                return abs
+            }
+        }
+        val bgEl = scope.select("[style*=background-image]").firstOrNull()
+        if (bgEl != null) {
+            val m = Regex("""background-image:\s*url\(['"]?([^'")]+)['"]?\)""", RegexOption.IGNORE_CASE)
+                .find(bgEl.attr("style"))
+            val rawBg = m?.groupValues?.get(1)?.trim()
+            if (!rawBg.isNullOrBlank() && !rawBg.startsWith("data:")) {
+                resolveLinkUrl(rawBg, pageUrl)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun resolveLinkUrl(raw: String, pageUrl: String): String? {
+        val r = raw.trim()
+        if (r.isBlank() || r.startsWith("#") || r.startsWith("javascript:", true) || r.startsWith("mailto:", true)) {
+            return null
+        }
+        if (r.startsWith("http://", true) || r.startsWith("https://", true)) return r
+        if (r.startsWith("//")) return "https:$r"
+        val resolved = runCatching {
+            val joinBase = if (r.startsWith("?") || pageUrl.endsWith("/")) pageUrl else "$pageUrl/"
+            java.net.URI(joinBase).resolve(r).toString()
+        }.getOrNull()
+        return resolved?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+    }
+
+    private fun isBadCardHref(href: String, baseHost: String): Boolean {
+        val l = href.lowercase()
+        val u = runCatching { java.net.URI(href) }.getOrNull() ?: return true
+        val host = u.host?.lowercase()?.removePrefix("www.").orEmpty()
+        if (baseHost.isNotBlank() && host.isNotBlank() && host != baseHost && !host.endsWith(".$baseHost") && !baseHost.endsWith(".$host")) {
+            return true
+        }
+        val path = (u.path ?: "/").lowercase()
+        if (path == "/" || path.isBlank()) return true
+        val skip = listOf(
+            "/login", "/signin", "/signup", "/register", "/auth", "/account", "/profile",
+            "/privacy", "/terms", "/dmca", "/contact", "/about", "/faq", "/help",
+            "/rss", "/feed", "/sitemap", "/wp-login", "/wp-admin", "/cdn-cgi/",
+        )
+        return skip.any { path.startsWith(it) || l.contains(it) }
+    }
+
+    private fun extractAutoCards(html: String, pageUrl: String): List<MediaItem> {
+        val doc = runCatching { Jsoup.parse(html, pageUrl) }.getOrNull() ?: return emptyList()
+        val baseHost = runCatching { java.net.URI(base).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
+        discoverHomepageMeta(doc, pageUrl)
+
+        val out = LinkedHashMap<String, MediaItem>()
+        fun tryAdd(hrefRaw: String?, container: Element, linkEl: Element?) {
+            val href = resolveLinkUrl(hrefRaw.orEmpty(), pageUrl) ?: return
+            if (isBadCardHref(href, baseHost)) return
+            if (out.containsKey(href)) return
+            val poster = extractImgUrl(container, pageUrl) ?: return
+            recordPosterReferer(poster)
+            val title = (
+                container.select("h1, h2, h3, h4, h5, .title, .name, .video-title, [class*=title]")
+                    .firstOrNull()?.text()
+                    ?: linkEl?.attr("title")
+                    ?: linkEl?.attr("aria-label")
+                    ?: container.selectFirst("img")?.attr("alt")
+                    ?: container.text()
+                )
+                .replace(Regex("""\b\d{1,3}:\d{2}(?::\d{2})?\b"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (title.length < 2) return
+            val dur = Regex("""\b(\d{1,3}:\d{2}(?::\d{2})?)\b""").find(container.text())?.groupValues?.get(1)
+            out[href] = MediaItem(
+                providerId = config.id,
+                id = href,
+                title = title.take(140),
+                type = MediaType.UNKNOWN,
+                posterUrl = poster,
+                overview = dur?.let { "⏱ $it" },
+            )
+        }
+
+        // Prefer content outside global nav/header/footer first.
+        val bodyScope = doc.body()?.clone()?.apply {
+            select("header, nav, footer, .navbar, .menu, .site-header, .site-footer").remove()
+        } ?: doc
+        for (a in bodyScope.select("a[href]")) {
+            if (a.select("img, [style*=background-image]").isEmpty()) continue
+            tryAdd(a.attr("href"), a, a)
+            if (out.size >= 80) break
+        }
+        if (out.size < 4) {
+            val cardSel = "article, .item, .card, .video, .video-item, .movie, .post, .thumb, [class*=card], [class*=video], [class*=item], li"
+            for (card in bodyScope.select(cardSel)) {
+                val link = card.select("a[href]").firstOrNull() ?: continue
+                tryAdd(link.attr("href"), card, link)
+                if (out.size >= 80) break
+            }
+        }
+        return out.values.toList()
+    }
+
+    private fun discoverHomepageMeta(doc: Document, pageUrl: String) {
+        if (discoveredSearchTpl == null) {
+            for (form in doc.select("form")) {
+                val input = form.select("input[type=search], input[type=text], input[name=s], input[name=q], input[name=query], input[name=keyword]")
+                    .firstOrNull() ?: continue
+                val param = input.attr("name").trim().ifBlank { continue }
+                val action = resolveLinkUrl(form.attr("action").ifBlank { pageUrl }, pageUrl) ?: pageUrl
+                val sep = if ("?" in action) "&" else "?"
+                discoveredSearchTpl = "$action$sep$param={query}"
+                break
+            }
+        }
+        val pageMap = HashMap<Int, String>(discoveredNextUrls)
+        for (a in doc.select("a[href]")) {
+            val text = a.text().trim()
+            val num = text.toIntOrNull()
+            if (num != null && num in 2..20) {
+                resolveLinkUrl(a.attr("href"), pageUrl)?.let { pageMap[num] = it }
+            }
+        }
+        if (pageMap.isNotEmpty()) discoveredNextUrls = pageMap
+    }
+
+    private suspend fun getAutoCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
+        val root = (base.ifBlank { config.url }).trimEnd('/') + "/"
+        val url = normalizePageUrl(root, page)
+        val html = fetchAutoHtml(url, forceWebView = autoRenderHome) ?: return emptyList()
+        var cards = extractAutoCards(html, url)
+        if (cards.size < 3 && !autoRenderHome) {
+            val rendered = fetchAutoHtml(url, forceWebView = true)
+            if (!rendered.isNullOrBlank()) cards = extractAutoCards(rendered, url)
+        }
+        return cards
+    }
+
+    private suspend fun getAutoSearch(query: String, page: Int): List<MediaItem> {
+        val qRaw = query.trim()
+        if (qRaw.isBlank()) return emptyList()
+        val q = enc(qRaw)
+        val root = (base.ifBlank { config.url }).trimEnd('/')
+        if (discoveredSearchTpl == null) {
+            fetchAutoHtml("$root/", forceWebView = autoRenderHome)?.let { html ->
+                runCatching { Jsoup.parse(html, "$root/") }.getOrNull()?.let { discoverHomepageMeta(it, "$root/") }
+            }
+        }
+        val candidates = buildList {
+            discoveredSearchTpl?.let { add(it.replace("{query}", q)) }
+            add("$root/?s=$q")
+            add("$root/search?q=$q")
+            add("$root/search/$q")
+            add("$root/search?keyword=$q")
+        }.distinct()
+        for (tplUrl in candidates) {
+            val target = if (page > 1) normalizePageUrl(tplUrl, page) else tplUrl
+            val html = fetchAutoHtml(target, forceWebView = autoRenderHome) ?: continue
+            val cards = extractAutoCards(html, target)
+            if (cards.isNotEmpty()) return cards
+        }
+        return emptyList()
+    }
+
+    private suspend fun getAutoMeta(item: MediaItem): MediaItem {
+        val pageUrl = if (item.id.startsWith("http", true)) item.id else absUrl(item.id)
+        val html = fetchAutoHtml(pageUrl, forceWebView = false) ?: return item.copy(type = MediaType.MOVIE)
+        val doc = runCatching { Jsoup.parse(html, pageUrl) }.getOrNull() ?: return item
+        val ogTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+        val h1 = doc.selectFirst("h1")?.text()?.trim()
+        val title = h1?.takeIf { it.length in 2..140 }
+            ?: ogTitle?.takeIf { it.length in 2..140 }
+            ?: item.title
+        val ogImg = doc.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
+            ?.let { resolveLinkUrl(it, pageUrl) }
+            ?.also { recordPosterReferer(it) }
+        val desc = doc.selectFirst("meta[property=og:description], meta[name=description]")?.attr("content")?.trim()
+        val eps = parseAutoEpisodes(doc, pageUrl)
+        return item.copy(
+            title = title,
+            type = if (eps.size >= 2) MediaType.SERIES else MediaType.MOVIE,
+            posterUrl = ogImg?.takeIf { it.isNotBlank() } ?: item.posterUrl,
+            overview = desc?.takeIf { it.isNotBlank() } ?: item.overview,
+        )
+    }
+
+    private fun parseAutoEpisodes(doc: Document, pageUrl: String): List<Episode> {
+        val epLinks = LinkedHashMap<String, Episode>()
+        val scope = doc.selectFirst(".episodes, .episode-list, #episodes, [class*=episode]") ?: return emptyList()
+        for (a in scope.select("a[href]")) {
+            val href = resolveLinkUrl(a.attr("href"), pageUrl) ?: continue
+            if (epLinks.containsKey(href)) continue
+            val txt = a.text().trim()
+            val num = Regex("""\d+""").find(txt)?.value?.toIntOrNull() ?: (epLinks.size + 1)
+            epLinks[href] = Episode(num, href, txt.ifBlank { "Episode $num" }, null, 1)
+        }
+        return epLinks.values.sortedBy { it.number }
+    }
+
+    private suspend fun getAutoEpisodes(item: MediaItem): List<Episode>? {
+        val pageUrl = if (item.id.startsWith("http", true)) item.id else absUrl(item.id)
+        val html = fetchAutoHtml(pageUrl, forceWebView = false) ?: return null
+        val doc = runCatching { Jsoup.parse(html, pageUrl) }.getOrNull() ?: return null
+        val eps = parseAutoEpisodes(doc, pageUrl)
+        return if (eps.size >= 2) eps else null
+    }
+
+    private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
+        val pageUrl = (episode?.id ?: item.id).let {
+            if (it.startsWith("http", true)) it else absUrl(it)
+        }
+        // Try fast static FallbackResolver first; if empty, ContentRepository runs HeadlessCapture sniffing.
+        return runCatching {
+            com.hikari.app.cs3.FallbackResolver.resolve(pageUrl, config.name)
+        }.getOrDefault(emptyList()).filter { !it.externalUrl && it.url.isNotBlank() }
     }
 }

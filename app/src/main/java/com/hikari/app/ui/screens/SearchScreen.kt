@@ -643,6 +643,7 @@ fun SearchScreen(
     var providerKind by remember { mutableStateOf<ProviderType?>(null) }
     // Cloned-only view for the Select Provider sheet (see the "Cloned" chip).
     var providerClonesOnly by remember { mutableStateOf(false) }
+    var providerAutoOnly by remember { mutableStateOf(false) }
         GlassSearchField(
             value = query,
             onValueChange = { vm.setQuery(it); translatedFrom = null; suggestOpen = true },
@@ -805,6 +806,8 @@ fun SearchScreen(
                         onFilter = { providerKind = it },
                         clonesOnly = providerClonesOnly,
                         onClonesOnly = { providerClonesOnly = it },
+                        autoOnly = providerAutoOnly,
+                        onAutoOnly = { providerAutoOnly = it },
                         onManageCollections = {
                             showProviders = false
                             Routes.safeNavigate(nav, Routes.COLLECTIONS)

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Cloud
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
@@ -937,6 +939,54 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val id = "uni|" + (base.hashCode().toLong().let { if (it < 0) -it else it })
         store.addProvider(ProviderConfig(id, name, ProviderType.UNIVERSAL, base, extra = json))
+        manager.refresh()
+        Result.success(name)
+    }
+
+    suspend fun addOrUpdateAutoSite(
+        rawUrl: String,
+        customName: String,
+        renderWebView: Boolean,
+        editingId: String? = null,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(Exception("Website URL cannot be blank"))
+        }
+        val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val uri = runCatching { java.net.URI(normalized) }.getOrNull()
+        val host = uri?.host?.trim()?.lowercase()?.removePrefix("www.").orEmpty()
+        if (host.isBlank() || !host.contains('.')) {
+            return@withContext Result.failure(Exception("Enter a valid website URL (e.g. https://example.com)"))
+        }
+        val cleanBase = normalized.trimEnd('/')
+        val name = customName.trim().ifBlank { host }
+        val json = org.json.JSONObject().apply {
+            put("autoSite", true)
+            put("name", name)
+            put("baseUrl", cleanBase)
+            put("renderHome", renderWebView)
+        }.toString()
+        val hash = cleanBase.hashCode().toLong().let { if (it < 0) -it else it }
+        val newId = "uni|auto|$hash"
+        val existing = editingId?.let { id -> store.providers().firstOrNull { it.id == id } }
+        if (editingId != null && editingId != newId) {
+            store.removeProvider(editingId)
+        }
+        store.addProvider(
+            ProviderConfig(
+                id = newId,
+                name = name,
+                type = ProviderType.UNIVERSAL,
+                url = cleanBase,
+                enabled = existing?.enabled ?: true,
+                extra = json,
+            )
+        )
         manager.refresh()
         Result.success(name)
     }
@@ -3718,6 +3768,11 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     var iptvLocalPath by remember { mutableStateOf("") }
     var iptvInfoId by remember { mutableStateOf<String?>(null) }
     var showScraper by remember { mutableStateOf(false) }
+    var showAutoSite by remember { mutableStateOf(false) }
+    var autoSiteEditId by remember { mutableStateOf<String?>(null) }
+    var autoSiteUrl by remember { mutableStateOf("") }
+    var autoSiteName by remember { mutableStateOf("") }
+    var autoSiteRender by remember { mutableStateOf(false) }
     var showCs3Url by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var repoDialogKind by remember { mutableStateOf(RepoKind.CS3) }
@@ -4147,6 +4202,22 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             },
             onAddStremio = { vm.clearStatus(); showStremio = true },
             onAddIptv = { vm.clearStatus(); showIptv = true },
+            onAddAutoSite = {
+                vm.clearStatus()
+                autoSiteEditId = null
+                autoSiteUrl = ""
+                autoSiteName = ""
+                autoSiteRender = false
+                showAutoSite = true
+            },
+            onEditAutoSite = { p ->
+                vm.clearStatus()
+                autoSiteEditId = p.config.id
+                autoSiteUrl = com.hikari.app.providers.UniversalScraper.autoSiteUrl(p.config)
+                autoSiteName = p.config.name
+                autoSiteRender = com.hikari.app.providers.UniversalScraper.autoSiteRenderHome(p.config)
+                showAutoSite = true
+            },
             onWarmIptv = { vm.warmIptv() },
             onToggleProvider = { id, enabled -> scope.launch { vm.toggle(id, enabled) } },
             onDeleteProvider = { id -> scope.launch { vm.remove(id) } },
@@ -5085,6 +5156,90 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             dismissButton = {
                 TextButton(onClick = { showScraper = false }) { Text(tr("Cancel")) }
             }
+        )
+    }
+
+    if (showAutoSite) {
+        AlertDialog(
+            onDismissRequest = { showAutoSite = false },
+            title = { Text(tr(if (autoSiteEditId == null) "Add Auto Extension URL" else "Edit Auto Extension")) },
+            text = {
+                Column {
+                    Text(
+                        tr("Paste any video/streaming website URL. Hikari builds its catalogue and uses WebView sniffing automatically on play."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = autoSiteUrl,
+                        onValueChange = { autoSiteUrl = it },
+                        label = { Text(tr("Website URL")) },
+                        placeholder = { Text(tr("https://example.com")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().tvTextFieldKeys(autoSiteUrl),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = autoSiteName,
+                        onValueChange = { autoSiteName = it },
+                        label = { Text(tr("Name (optional)")) },
+                        placeholder = { Text(tr("Auto-detected from URL")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().tvTextFieldKeys(autoSiteName),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Render homepage in WebView"), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                tr("Enable for JavaScript/SPA or Cloudflare sites."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = autoSiteRender, onCheckedChange = { autoSiteRender = it })
+                    }
+                    errorMsg?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = autoSiteUrl.isNotBlank(),
+                    onClick = {
+                        val editId = autoSiteEditId
+                        val u = autoSiteUrl
+                        val n = autoSiteName
+                        val r = autoSiteRender
+                        vm.runTask(
+                            if (editId == null) "Adding Auto Extension…" else "Saving Auto Extension…",
+                            { vm.addOrUpdateAutoSite(u, n, r, editId) },
+                            onSuccess = {
+                                showAutoSite = false
+                                autoSiteEditId = null
+                                autoSiteUrl = ""
+                                autoSiteName = ""
+                                autoSiteRender = false
+                            },
+                            successMsg = I18n.t(if (editId == null) "Added Auto Extension" else "Updated Auto Extension"),
+                        )
+                    },
+                ) { Text(tr(if (autoSiteEditId == null) "Add" else "Save")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoSite = false }) { Text(tr("Cancel")) }
+            },
         )
     }
 
@@ -6098,6 +6253,9 @@ private fun RepoBrowserView(
             }
             item { SectionHeader(tr("Live TV, Scrapers & Web")) }
             item(key = "prem-ext-tools-card") {
+                val autoSiteCount = providers.count {
+                    com.hikari.app.providers.UniversalScraper.isAutoSite(it.config)
+                }
                 val iptvCount = providers.count { it.config.type == ProviderType.IPTV }
                 val pal = rememberPremiumPalette()
                 PremiumBentoCard(
@@ -6105,6 +6263,13 @@ private fun RepoBrowserView(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 ) {
+                    SourceActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = tr("Auto extensions"),
+                        subtitle = "$autoSiteCount · " + tr("Add any site URL · auto sniffing"),
+                        onClick = { onOpenFolder(SourceFolder.AUTO_SITE) },
+                    )
+                    HorizontalDivider(color = pal.divider, modifier = Modifier.padding(start = 62.dp, end = 14.dp))
                     SourceActionRow(
                         icon = Icons.Filled.LiveTv,
                         title = tr("IPTV playlists"),
@@ -6258,6 +6423,7 @@ private fun RepoBrowserView(
                         srcCard(StremioDiamond, tr("Stremio addons"), tr("manifest.json · Stremio addons"), { onOpenFolder(SourceFolder.STREMIO) })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        srcCard(Icons.Filled.AutoAwesome, tr("Auto extensions"), tr("Add any site URL · auto sniffing"), { onOpenFolder(SourceFolder.AUTO_SITE) })
                         srcCard(Icons.Filled.LiveTv, tr("IPTV playlists"), tr("M3U / M3U8 links and files · live channels"), { onOpenFolder(SourceFolder.IPTV) })
                         srcCard(Icons.Filled.Language, sourceLangTitle, sourceLangSubtitle, { showSourceLang = true })
                     }
@@ -6369,6 +6535,13 @@ private fun RepoBrowserView(
                         title = tr("Stremio addons"),
                         subtitle = tr("manifest.json · Stremio addons"),
                         onClick = { onOpenFolder(SourceFolder.STREMIO) }
+                    )
+                    SourceDivider()
+                    SourceActionRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        title = tr("Auto extensions"),
+                        subtitle = tr("Add any site URL · auto catalogue & sniffing"),
+                        onClick = { onOpenFolder(SourceFolder.AUTO_SITE) }
                     )
                     SourceDivider()
                     SourceActionRow(
@@ -9150,7 +9323,7 @@ private fun isMangayomiRepo(repo: Cs3Repo): Boolean {
         (n.contains("mangayomi") && !n.contains("anymex") && !n.contains("kegareta"))
 }
 
-enum class SourceFolder { CLOUDSTREAM, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, ZANGETSU, LNREADER, SORA, ANYMEX, MANGAYOMI, ANYMEX_HOME, STREMIO, IPTV, KOTATSU }
+enum class SourceFolder { CLOUDSTREAM, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, ZANGETSU, LNREADER, SORA, ANYMEX, MANGAYOMI, ANYMEX_HOME, STREMIO, IPTV, KOTATSU, AUTO_SITE }
 
 @Composable
 private fun SourceFolderView(
@@ -9174,6 +9347,8 @@ private fun SourceFolderView(
     onAddRepo: () -> Unit,
     onAddStremio: () -> Unit,
     onAddIptv: () -> Unit,
+    onAddAutoSite: () -> Unit = {},
+    onEditAutoSite: (ContentProvider) -> Unit = {},
     onWarmIptv: () -> Unit = {},
     onToggleProvider: (String, Boolean) -> Unit,
     onDeleteProvider: (String) -> Unit,
@@ -9205,7 +9380,7 @@ private fun SourceFolderView(
         SourceFolder.SORA -> RepoKind.SORA
         SourceFolder.ANYMEX, SourceFolder.MANGAYOMI -> RepoKind.ANYMEX
         SourceFolder.KOTATSU -> RepoKind.KOTATSU
-        SourceFolder.STREMIO, SourceFolder.IPTV, SourceFolder.ANYMEX_HOME -> null
+        SourceFolder.STREMIO, SourceFolder.IPTV, SourceFolder.ANYMEX_HOME, SourceFolder.AUTO_SITE -> null
     }
     val (title, subtitle) = when (folder) {
         SourceFolder.CLOUDSTREAM -> "CloudStream repos" to "repo.json · CloudStream extensions"
@@ -9223,6 +9398,7 @@ private fun SourceFolderView(
         SourceFolder.STREMIO -> "Stremio addons" to "manifest.json · Stremio addons"
         SourceFolder.IPTV -> "IPTV playlists" to "M3U / M3U8 links and files · your channels"
         SourceFolder.KOTATSU -> "Kotatsu repos" to "kotatsu-parsers · Kotatsu manga sources"
+        SourceFolder.AUTO_SITE -> "Auto extensions" to "Any website URL · auto catalogue & WebView sniffing"
     }
     val kindLabel = when (folder) {
         SourceFolder.CLOUDSTREAM -> "CloudStream"
@@ -9240,6 +9416,7 @@ private fun SourceFolderView(
         SourceFolder.STREMIO -> "Stremio"
         SourceFolder.IPTV -> "IPTV"
         SourceFolder.KOTATSU -> "Kotatsu"
+        SourceFolder.AUTO_SITE -> "Auto Extension"
     }
     val folderRepos = when (folder) {
         SourceFolder.MANGAYOMI, SourceFolder.ANYMEX -> repos.filter {
@@ -9254,6 +9431,9 @@ private fun SourceFolderView(
     // its "add" action takes a link or a file rather than a repo URL.
     val iptvProviders = if (folder == SourceFolder.IPTV)
         providers.filter { it.config.type == ProviderType.IPTV }
+    else emptyList()
+    val autoSiteProviders = if (folder == SourceFolder.AUTO_SITE)
+        providers.filter { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
     else emptyList()
 
     // Opening the IPTV folder reads each playlist once, so the rows can say how
@@ -9271,6 +9451,9 @@ private fun SourceFolderView(
             SourceFolder.IPTV ->
                 I18n.t(if (iptvProviders.size == 1) "%s playlist" else "%s playlists")
                     .replace("%s", iptvProviders.size.toString())
+            SourceFolder.AUTO_SITE ->
+                I18n.t(if (autoSiteProviders.size == 1) "%s site" else "%s sites")
+                    .replace("%s", autoSiteProviders.size.toString())
             SourceFolder.ANYMEX_HOME -> {
                 val n = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
                 I18n.t(if (n == 1) "%s repo" else "%s repos").replace("%s", n.toString())
@@ -9345,6 +9528,9 @@ private fun SourceFolderView(
                     SourceFolder.IPTV ->
                         I18n.t(if (iptvProviders.size == 1) "%s playlist" else "%s playlists")
                             .replace("%s", iptvProviders.size.toString())
+                    SourceFolder.AUTO_SITE ->
+                        I18n.t(if (autoSiteProviders.size == 1) "%s site" else "%s sites")
+                            .replace("%s", autoSiteProviders.size.toString())
                     SourceFolder.ANYMEX_HOME -> {
                         val n = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
                         I18n.t(if (n == 1) "%s repo" else "%s repos").replace("%s", n.toString())
@@ -9559,6 +9745,30 @@ private fun SourceFolderView(
                     onRefreshRepo = onRefreshRepo,
                     onRemoveRepo = onRemoveRepo,
                 )
+            } else if (folder == SourceFolder.AUTO_SITE) {
+                if (autoSiteProviders.isEmpty()) {
+                    item {
+                        EmptyState(
+                            title = tr("No Auto Extensions yet"),
+                            subtitle = tr(
+                                "Tap \"Add URL\" below and paste any streaming website URL. " +
+                                    "Select it on Home under the Auto Extension pill to load its catalogue and sniff streams automatically."
+                            ),
+                            actionLabel = null,
+                            action = null,
+                        )
+                    }
+                }
+                items(autoSiteProviders.distinctBy { it.config.id }, key = { "autosite-" + it.config.id }) { p ->
+                    com.hikari.app.ui.premium.PremiumItem {
+                        AutoSiteCard(
+                            p = p,
+                            onToggle = { enabled -> onToggleProvider(p.config.id, enabled) },
+                            onEdit = { onEditAutoSite(p) },
+                            onDelete = { onDeleteProvider(p.config.id) },
+                        )
+                    }
+                }
             } else if (folder == SourceFolder.IPTV) {
                 if (iptvProviders.isEmpty()) {
                     item {
@@ -9618,6 +9828,7 @@ private fun SourceFolderView(
             label = when (folder) {
                 SourceFolder.STREMIO -> "Add Stremio addon"
                 SourceFolder.IPTV -> "Add IPTV playlist"
+                SourceFolder.AUTO_SITE -> "Add URL"
                 SourceFolder.SORA -> "Add Sora repo"
                 SourceFolder.LNREADER -> "Add LNReader repo"
                 SourceFolder.KOTATSU -> "Add Kotatsu repo"
@@ -9629,11 +9840,167 @@ private fun SourceFolderView(
             onClick = when (folder) {
                 SourceFolder.STREMIO -> onAddStremio
                 SourceFolder.IPTV -> onAddIptv
+                SourceFolder.AUTO_SITE -> onAddAutoSite
                 SourceFolder.SORA -> onAddRepo
                 SourceFolder.ANYMEX, SourceFolder.MANGAYOMI, SourceFolder.ANYMEX_HOME -> onAddRepo
                 else -> onAddRepo
             }
         )
+    }
+}
+
+@Composable
+private fun AutoSiteCard(
+    p: ContentProvider,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val siteUrl = com.hikari.app.providers.UniversalScraper.autoSiteUrl(p.config)
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        p.config.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Text(
+                            tr("Auto"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            siteUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = p.config.enabled,
+                    onCheckedChange = onToggle,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PremiumActionPill(
+                        label = tr("Edit"),
+                        onClick = onEdit,
+                        primary = true,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    PremiumIconPill(
+                        icon = Icons.Filled.ContentCopy,
+                        contentDescription = tr("Copy URL"),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(siteUrl))
+                            Toast.makeText(context, I18n.t("Site URL copied"), Toast.LENGTH_SHORT).show()
+                        },
+                        size = 36.dp,
+                    )
+                    PremiumIconPill(
+                        icon = Icons.Filled.Edit,
+                        contentDescription = tr("Edit URL"),
+                        onClick = onEdit,
+                        size = 36.dp,
+                    )
+                    PremiumIconPill(
+                        icon = Icons.Filled.Delete,
+                        contentDescription = tr("Delete"),
+                        onClick = onDelete,
+                        tint = MaterialTheme.colorScheme.error,
+                        size = 36.dp,
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onEdit,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("Edit"))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(siteUrl))
+                            Toast.makeText(context, I18n.t("Site URL copied"), Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = tr("Copy URL"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = tr("Delete"),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 @Composable

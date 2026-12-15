@@ -1,3 +1,7 @@
+## 0.12.228
+- Add and edit Auto Site extensions from a website URL, with opt-in rendered catalog capture and dedicated filters on Home and Search.
+- Resolve player iframes even when the page exposes a progressive stream; filter tiny progressive ad clips and prioritize adaptive streams.
+
 ## 0.12.227
 - Headless capture reports DNS/refused/SSL main-frame failures immediately (host cooldown + fast settle) and flags hard errors so the web fallback skips instead of retrying dead pages.
 - Web fallback is single-flight per page URL (concurrent searches share one capture, relabeled per provider) with a warm retry for cold JS pages and a longer 13.5s budget; failed origins only force fallback-skips in always-sniff mode.

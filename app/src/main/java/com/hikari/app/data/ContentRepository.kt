@@ -5728,7 +5728,10 @@ class ContentRepository(private val manager: ProviderManager) {
                 names.english[key] != null -> names.english[key]
                 raw.isNullOrBlank() -> names.generic[key]
                 EpisodeTitles.looksMechanical(raw, showName) -> names.generic[key]
-                else -> null
+                // FORK_VIDEO / VEGA / UNIVERSAL share canonical site resolution with HomeScreen.
+            ProviderType.FORK_VIDEO, ProviderType.VEGA, ProviderType.UNIVERSAL ->
+                com.hikari.app.ui.screens.webUrlFor(p)
+            else -> null
             }
             if (replacement != null && replacement != raw) {
                 changed = true
@@ -5956,6 +5959,9 @@ class ContentRepository(private val manager: ProviderManager) {
                     (apis.getOrNull(idx) ?: apis.firstOrNull())?.mainUrl
                 }
             }
+            // FORK_VIDEO / VEGA / UNIVERSAL share canonical site resolution with HomeScreen.
+            ProviderType.FORK_VIDEO, ProviderType.VEGA, ProviderType.UNIVERSAL ->
+                com.hikari.app.ui.screens.webUrlFor(p)
             else -> null
         }
     }.getOrNull()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
@@ -6097,12 +6103,12 @@ class ContentRepository(private val manager: ProviderManager) {
                 val subs = captured.subtitles.map { (u, lang) ->
                     SubtitleSource(lang = lang, url = u, name = lang)
                 }
-                val out = ArrayList<StreamSource>()
+                val rawOut = ArrayList<StreamSource>()
                 for ((idx, s) in captured.streams.withIndex()) {
                     if (isGarbageUrl(s.url)) continue
                     val qTag = s.quality?.let { " $it" }.orEmpty()
                     val nTag = if (captured.streams.size > 1) " #${idx + 1}" else ""
-                    out += StreamSource(
+                    rawOut += StreamSource(
                         name = "$label · Web Extract$nTag$qTag",
                         url = s.url,
                         headers = s.headers,
@@ -6115,7 +6121,31 @@ class ContentRepository(private val manager: ProviderManager) {
                         pageUrl = pageUrl,
                     )
                 }
-                if (out.isEmpty() && captured.iframes.isNotEmpty()) {
+                // Filter out tiny (< 1.5 MB) progressive MP4 banner/ad clips (e.g. 300x250 MP4s).
+                val out = ArrayList<StreamSource>()
+                if (rawOut.isNotEmpty()) {
+                    val checked = coroutineScope {
+                        rawOut.map { src ->
+                            async {
+                                val tiny = if (!src.isM3u8 && !src.isMpd &&
+                                    !src.url.contains(".m3u8", true) && !src.url.contains(".mpd", true)
+                                ) {
+                                    withTimeoutOrNull(2_200L) {
+                                        isTinyProgressiveBanner(src.url, src.headers)
+                                    } ?: false
+                                } else false
+                                if (tiny) {
+                                    Logs.log("Search", "${p.config.name} dropped tiny ad banner stream: ${src.url.take(80)}")
+                                    null
+                                } else src
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                    out += checked
+                }
+                // Always resolve discovered player iframes too (MixDrop, Dood, FileMoon, etc.),
+                // never letting a page-level ad MP4 block embed extraction.
+                if (captured.iframes.isNotEmpty()) {
                     val iframeResults = coroutineScope {
                         captured.iframes.take(3).map { iframeUrl ->
                             async {
@@ -6169,7 +6199,16 @@ class ContentRepository(private val manager: ProviderManager) {
                         )
                     }
                 }
-                val finalOut = out.distinctBy { mergeKey(it) }
+                // Rank real embeds & adaptive HLS/DASH manifests ahead of direct progressive MP4s.
+                val finalOut = out
+                    .distinctBy { mergeKey(it) }
+                    .sortedBy { s ->
+                        when {
+                            s.isM3u8 || s.isMpd -> 0
+                            !s.name.contains("Web Extract", true) -> 1
+                            else -> 2
+                        }
+                    }
                 Logs.log(
                     "Search",
                     "${p.config.name} web fallback url=${pageUrl.take(80)} streams=${captured.streams.size} iframes=${captured.iframes.size} extracted=${finalOut.size}",
@@ -6183,6 +6222,25 @@ class ContentRepository(private val manager: ProviderManager) {
             if (!mine.isCompleted) mine.complete(mineResult)
         }
     }
+
+    private fun isTinyProgressiveBanner(url: String, headers: Map<String, String>): Boolean = runCatching {
+        val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            connectTimeout = 2_000
+            readTimeout = 2_000
+            instanceFollowRedirects = true
+            headers["Referer"]?.let { setRequestProperty("Referer", it) }
+            setRequestProperty("User-Agent", headers["User-Agent"] ?: com.hikari.app.net.Http.UA)
+        }
+        try {
+            val code = conn.responseCode
+            val len = conn.contentLengthLong
+            if (code in 200..399 && len in 1L until 1_500_000L) return@runCatching true
+            false
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }.getOrDefault(false)
 }
 
 object SearchResultsCache {
