@@ -118,6 +118,7 @@ object StreamProbe {
         runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
         runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
         runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+        runCatching { HlsPlaylistCleaner.clearCapturedManifests() }
         cache.clear()
         cacheAt.clear()
         badUrls.clear()
@@ -336,20 +337,13 @@ object StreamProbe {
             val startGen = cancelGen.get()
             val t0 = System.currentTimeMillis()
             val host = hostOf(url) ?: "-"
-            com.hikari.app.data.Logs.log("Probe", "resolve start host=$host urlLen=${url.length}")
-            // A "needs a browser check" record is deliberately NOT used to
-            // refuse a probe any more. It is a guess made from an earlier
-            // response, and refusing on it meant a server that had already
-            // played could stop resolving minutes later for no visible reason
-            // (the caller just gets null → "Playback failed"). The walk below
-            // already detects a real challenge for itself and records it, so
-            // nothing is lost by trying.
             cached(url)?.let { return@withContext it }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
                 return@withContext withTimeoutOrNull(SHARED_WAIT_MS) { existing.await() }
             }
+            com.hikari.app.data.Logs.log("Probe", "resolve start host=$host urlLen=${url.length}")
             try {
                 hostLockFor(host).withLock {
                     currentCoroutineContext().ensureActive()

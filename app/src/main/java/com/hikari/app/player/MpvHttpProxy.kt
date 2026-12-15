@@ -279,6 +279,21 @@ object MpvHttpProxy {
                     val contentLength = resp.header("Content-Length")?.toLongOrNull()
 
                     if (!resp.isSuccessful && code != 206) {
+                        val cachedM3u8 = if (kind == Kind.PLAYLIST || (kind == Kind.ENTRY && session.isM3u8)) {
+                            HlsPlaylistCleaner.getCapturedManifest(upstreamUrl)
+                                ?: HlsPlaylistCleaner.getCapturedManifest(resp.request.url.toString())
+                        } else null
+                        if (cachedM3u8 != null) {
+                            val finalUrl = resp.request.url.toString().ifBlank { upstreamUrl }
+                            val cleaned = runCatching { HlsPlaylistCleaner.clean(cachedM3u8, finalUrl).text }.getOrDefault(cachedM3u8)
+                            session.lastManifestUrl = finalUrl
+                            val rewritten = rewriteM3u8(cleaned, finalUrl, session.id)
+                            val outBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
+                            writeHeaders(output, 200, "OK", "application/vnd.apple.mpegurl", outBytes.size.toLong(), null, null)
+                            if (method != "HEAD") output.write(outBytes)
+                            output.flush()
+                            return
+                        }
                         session.lastHttpError.set(code)
                         val errBody = runCatching {
                             resp.body?.byteStream()?.use { readAtMost(it, 2048) }
@@ -323,6 +338,7 @@ object MpvHttpProxy {
                                 ctLower.contains("m3u8") ||
                                 finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
                                 finalUrl.contains("/hls/", ignoreCase = true) ||
+                                (ctLower.startsWith("image/") && finalUrl.contains(".m3u8", ignoreCase = true)) ||
                                 ctLower.contains("octet-stream") ||
                                 ctLower.startsWith("text/") || ctLower.isEmpty())) ||
                             (kind == Kind.SEGMENT && (ctLower.contains("mpegurl") || ctLower.contains("m3u8")))
@@ -406,7 +422,7 @@ object MpvHttpProxy {
                         // Binary stream (segment or progressive). Check for disguised
                         // image-wrapped TS / fMP4 segments before writing headers.
                         val (skip, sniffedMime) = if (kind == Kind.SEGMENT || ctLower.startsWith("image/")) {
-                            unwrapDisguisedMedia(head, ctLower)
+                            HlsPlaylistCleaner.unwrapDisguisedMedia(head, ctLower)
                         } else {
                             0 to null
                         }
@@ -588,23 +604,8 @@ object MpvHttpProxy {
 
     private fun looksLikeM3u8(head: ByteArray): Boolean {
         if (head.isEmpty()) return false
-        var idx = 0
-        if (head.size >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()) {
-            idx = 3
-        }
-        while (idx < head.size && (head[idx] == ' '.code.toByte() || head[idx] == '\t'.code.toByte() ||
-                head[idx] == '\r'.code.toByte() || head[idx] == '\n'.code.toByte())
-        ) {
-            idx++
-        }
-        if (idx + 7 > head.size) return false
-        return head[idx] == '#'.code.toByte() &&
-            head[idx + 1] == 'E'.code.toByte() &&
-            head[idx + 2] == 'X'.code.toByte() &&
-            head[idx + 3] == 'T'.code.toByte() &&
-            head[idx + 4] == 'M'.code.toByte() &&
-            head[idx + 5] == '3'.code.toByte() &&
-            head[idx + 6] == 'U'.code.toByte()
+        val probe = String(head, 0, minOf(head.size, 4096), StandardCharsets.ISO_8859_1)
+        return HlsPlaylistCleaner.unwrapManifestText(probe) != null
     }
 
     private fun looksLikeXml(head: ByteArray): Boolean {
@@ -616,83 +617,6 @@ object MpvHttpProxy {
             idx++
         }
         return idx < head.size && head[idx] == '<'.code.toByte()
-    }
-
-    /**
-     * Detects and strips fake image headers prepended to disguised HLS media
-     * segments, and returns a normalized media MIME type when the server
-     * labeled video bytes as `image/...`.
-     */
-    private fun unwrapDisguisedMedia(head: ByteArray, ctLower: String): Pair<Int, String?> {
-        if (head.isEmpty()) return 0 to null
-        // Already starts with MPEG-TS sync byte (0x47 every 188 bytes)
-        if (head[0] == 0x47.toByte() && (head.size < 189 || head[188] == 0x47.toByte())) {
-            return 0 to if (ctLower.startsWith("image/") || ctLower.startsWith("text/")) "video/mp2t" else null
-        }
-        // ID3 timed metadata prefix commonly starting HLS AAC/TS segments
-        if (head.size >= 3 && head[0] == 0x49.toByte() && head[1] == 0x44.toByte() && head[2] == 0x33.toByte()) {
-            return 0 to if (ctLower.startsWith("image/") || ctLower.startsWith("text/")) "video/mp2t" else null
-        }
-        // fMP4 box at offset 0 (ftyp / styp / moof / sidx)
-        if (isMp4BoxAt(head, 0)) {
-            return 0 to if (ctLower.startsWith("image/") || ctLower.startsWith("text/")) "video/mp4" else null
-        }
-        // EBML (MKV / WebM)
-        if (head.size >= 4 && head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() &&
-            head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte()
-        ) {
-            return 0 to if (ctLower.startsWith("image/") || ctLower.startsWith("text/")) "video/webm" else null
-        }
-        // Fake image signature (PNG / GIF / JPEG / BMP / RIFF-WEBP): scan first 4KB
-        // for real MPEG-TS sync packets or an fMP4 box header.
-        val isFakeImg = startsWithFakeImage(head) || ctLower.startsWith("image/")
-        if (!isFakeImg) return 0 to null
-
-        val tsLimit = head.size - 189
-        for (i in 1..tsLimit) {
-            if (head[i] == 0x47.toByte() && head[i + 188] == 0x47.toByte()) {
-                if (i + 376 >= head.size || head[i + 376] == 0x47.toByte()) {
-                    return i to "video/mp2t"
-                }
-            }
-        }
-        val mp4Limit = head.size - 8
-        for (i in 1..mp4Limit) {
-            if (isMp4BoxAt(head, i)) {
-                return i to "video/mp4"
-            }
-        }
-        return 0 to null
-    }
-
-    private fun startsWithFakeImage(b: ByteArray): Boolean {
-        if (b.size < 4) return false
-        // PNG: 89 50 4E 47
-        if (b[0] == 0x89.toByte() && b[1] == 0x50.toByte() && b[2] == 0x4E.toByte() && b[3] == 0x47.toByte()) return true
-        // GIF: 47 49 46 38
-        if (b[0] == 0x47.toByte() && b[1] == 0x49.toByte() && b[2] == 0x46.toByte() && b[3] == 0x38.toByte()) return true
-        // JPEG: FF D8 FF
-        if (b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte()) return true
-        // BMP: 42 4D
-        if (b[0] == 0x42.toByte() && b[1] == 0x4D.toByte()) return true
-        // RIFF/WEBP: 52 49 46 46
-        if (b[0] == 0x52.toByte() && b[1] == 0x49.toByte() && b[2] == 0x46.toByte() && b[3] == 0x46.toByte()) return true
-        return false
-    }
-
-    private fun isMp4BoxAt(b: ByteArray, offset: Int): Boolean {
-        if (offset < 0 || offset + 8 > b.size) return false
-        val size = ((b[offset].toInt() and 0xFF) shl 24) or
-            ((b[offset + 1].toInt() and 0xFF) shl 16) or
-            ((b[offset + 2].toInt() and 0xFF) shl 8) or
-            (b[offset + 3].toInt() and 0xFF)
-        if (size < 8 || size > 64 * 1024 * 1024) return false
-        val t0 = b[offset + 4].toInt().toChar()
-        val t1 = b[offset + 5].toInt().toChar()
-        val t2 = b[offset + 6].toInt().toChar()
-        val t3 = b[offset + 7].toInt().toChar()
-        val tag = "$t0$t1$t2$t3"
-        return tag == "ftyp" || tag == "styp" || tag == "moof" || tag == "sidx"
     }
 
     private fun readAsciiLine(input: InputStream): String? {

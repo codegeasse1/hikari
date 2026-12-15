@@ -11,6 +11,7 @@ import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -269,26 +270,29 @@ object UniversalExtractor {
         if (urls.isEmpty()) return emptyList()
         val out = ArrayList<StreamSource>()
         val origin = "${originOf(pageUrl) ?: ""}/"
-        for (u in urls.take(12)) {
-            val host = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
-            if (host.isBlank() || host == "localhost") continue
-            if (!looksPlayableHost(u)) continue
-            val headers = LinkedHashMap<String, String>()
-            headers["User-Agent"] = Http.UA
-            headers["Referer"] = if (host == runCatching { URI(pageUrl).host }.getOrNull()) origin else referer
-            val probed = runCatching {
-                PrismMediaExtractor.probeStreamSafe(u, headers)
-            }.getOrNull() ?: continue
-            if (probed.kind == PrismMediaExtractor.MediaKind.SEGMENT) continue
-            out += StreamSource(
-                name = nameOf(probed.url),
-                url = probed.url,
-                headers = headers,
-                isM3u8 = probed.kind == PrismMediaExtractor.MediaKind.HLS,
-                isMpd = probed.kind == PrismMediaExtractor.MediaKind.DASH,
-            )
-            markFile(probed.url)
-            if (out.size >= 4) break
+        withTimeoutOrNull(4_500L) {
+            for (u in urls.take(6)) {
+                currentCoroutineContext().ensureActive()
+                val host = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+                if (host.isBlank() || host == "localhost") continue
+                if (!looksPlayableHost(u)) continue
+                val headers = LinkedHashMap<String, String>()
+                headers["User-Agent"] = Http.UA
+                headers["Referer"] = if (host == runCatching { URI(pageUrl).host }.getOrNull()) origin else referer
+                val probed = withTimeoutOrNull(1_800L) {
+                    runCatching { PrismMediaExtractor.probeStreamSafe(u, headers) }.getOrNull()
+                } ?: continue
+                if (probed.kind == PrismMediaExtractor.MediaKind.SEGMENT) continue
+                out += StreamSource(
+                    name = nameOf(probed.url),
+                    url = probed.url,
+                    headers = headers,
+                    isM3u8 = probed.kind == PrismMediaExtractor.MediaKind.HLS,
+                    isMpd = probed.kind == PrismMediaExtractor.MediaKind.DASH,
+                )
+                markFile(probed.url)
+                if (out.size >= 4) break
+            }
         }
         return out
     }

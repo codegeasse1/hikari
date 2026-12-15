@@ -51,9 +51,35 @@ object TmdbResolver {
     private val inflight = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Resolved?>>()
     private val networkGate = kotlinx.coroutines.sync.Semaphore(6)
 
+    private val DURATION_TITLE_RE = Regex("""^\d{1,3}:\d{2}(?::\d{2})?$""")
+    private val NON_TMDB_PROVIDER_HINTS = listOf(
+        "archivebate", "123av", "pornhub", "xvideos", "xnxx", "spankbang",
+        "missav", "jable", "stripchat", "chaturbate", "xhamster", "youporn",
+        "redtube", "eporner", "hqporner",
+    )
+
     private fun isNonTmdbItem(item: MediaItem): Boolean {
         if (com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(item.providerId)) return true
         if (com.hikari.app.data.IptvMark.of(item) && item.rawType != "torrent") return true
+        val id = item.id.trim().lowercase()
+        val hasExplicitMetaId = (id.startsWith("tt") && id.length >= 8) || id.startsWith("tmdb:") ||
+            (id.isNotEmpty() && id.all { it.isDigit() })
+        if (!hasExplicitMetaId) {
+            val t = item.title.trim()
+            if (DURATION_TITLE_RE.matches(t)) return true
+            if (item.overview?.startsWith("⏱") == true) return true
+            if (NsfwGate.isAdultText(t, item.genres)) return true
+            if (id.contains("view_video.php") || id.contains("viewkey=")) return true
+            val pidLow = item.providerId.lowercase()
+            if (NON_TMDB_PROVIDER_HINTS.any { pidLow.contains(it) }) return true
+            val cfg = runCatching { HikariApp.instance.providers.byId(item.providerId)?.config }.getOrNull()
+            if (cfg != null) {
+                if (com.hikari.app.data.ExtensionNsfw.isNsfw(HikariApp.instance, cfg)) return true
+                val nameLow = cfg.name.lowercase()
+                val urlLow = cfg.url.lowercase()
+                if (NON_TMDB_PROVIDER_HINTS.any { nameLow.contains(it) || urlLow.contains(it) }) return true
+            }
+        }
         return false
     }
 

@@ -16825,7 +16825,8 @@ class PlayerActivity : ComponentActivity() {
             // resolved: route them through the probe (embed scrape + yt-dlp
             // fallback in StreamProbe) instead of handing ExoPlayer a URL
             // that 404s. Direct media files keep the instant path.
-            val embedLikeWeb = src.providerId.isBlank() &&
+            val isWebSrc = isWebExtracted(src)
+            val embedLikeWeb = isWebSrc &&
                 runCatching { java.net.URI(src.url).path.orEmpty() }.getOrDefault("").contains("/e/")
             val needsProbe = !src.torrentStream && !isLoopbackHost(src.url) &&
                 (embedLikeWeb || StreamProbe.needsResolve(src.url, src.isTorrent, src.isM3u8, src.isMpd))
@@ -17113,17 +17114,21 @@ class PlayerActivity : ComponentActivity() {
         val mxId = runCatching { com.hikari.app.cs3.EmbedFileResolver.fileIdOf(src.url) }.getOrNull()
         val mxFirst = if (mxId != null) mxRefreshedIds.add(mxId) else true
         if (mxFirst && mxEmbedTried.add(src.url) && src.url.contains("mxcontent", true)) {
+            val gen = playEpoch
+            val slotIdx = currentIndex
             lifecycleScope.launch {
-                val fresh = withTimeoutOrNull(8_000L) {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            com.hikari.app.cs3.EmbedFileResolver.resolveMixDropFile(
-                                src.url,
-                                src.headers["Referer"],
-                            )
-                        }.getOrDefault(emptyList())
-                    }
-                } ?: emptyList()
+                val done = kotlinx.coroutines.CompletableDeferred<List<com.hikari.app.data.StreamSource>>()
+                launch(Dispatchers.IO) {
+                    val res = runCatching {
+                        com.hikari.app.cs3.EmbedFileResolver.resolveMixDropFile(
+                            src.url,
+                            src.headers["Referer"],
+                        )
+                    }.getOrDefault(emptyList())
+                    done.complete(res)
+                }
+                val fresh = withTimeoutOrNull(6_500L) { done.await() } ?: emptyList()
+                if (currentIndex != slotIdx || gen != playEpoch) return@launch
                 val best = fresh.firstOrNull()
                 if (best != null) {
                     sources = sources.toMutableList().also { list ->
@@ -17153,17 +17158,23 @@ class PlayerActivity : ComponentActivity() {
             !com.hikari.app.net.StreamProbe.isConfidentFile(src.url) &&
             com.hikari.app.cs3.UniversalExtractor.isPage(src.url)
         ) {
+            val gen = playEpoch
+            val slotIdx = currentIndex
             lifecycleScope.launch {
-                val found = withTimeoutOrNull(8_000L) {
-                    withContext(Dispatchers.IO) {
+                val done = kotlinx.coroutines.CompletableDeferred<List<com.hikari.app.data.StreamSource>>()
+                launch(Dispatchers.IO) {
+                    val res = runCatching {
                         val a = runCatching {
                             com.hikari.app.cs3.EmbedFileResolver.resolve(src.url, src.headers["Referer"])
                         }.getOrDefault(emptyList())
                         if (a.isNotEmpty()) a else runCatching {
                             com.hikari.app.cs3.UniversalExtractor.resolve(src.url, src.headers["Referer"])
                         }.getOrDefault(emptyList())
-                    }
-                } ?: emptyList()
+                    }.getOrDefault(emptyList())
+                    done.complete(res)
+                }
+                val found = withTimeoutOrNull(6_500L) { done.await() } ?: emptyList()
+                if (currentIndex != slotIdx || gen != playEpoch) return@launch
                 val best = found.firstOrNull()
                 if (best != null) runCatching { com.hikari.app.cs3.UniversalExtractor.markFile(best.url) }
                 if (best != null) {
@@ -17179,6 +17190,24 @@ class PlayerActivity : ComponentActivity() {
                         "Player",
                         "page resolved \"${src.name}\" -> ${best.name}",
                     )
+                    playDirect(currentIndex)
+                    return@launch
+                }
+                val obviousHtmlPage = com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(src.url) ||
+                    com.hikari.app.net.StreamProbe.knownDeadPage(src.url) ||
+                    (src.pageUrl.isNotBlank() && src.url == src.pageUrl)
+                if (obviousHtmlPage) {
+                    triedUrls.add(src.url)
+                    val next = nextUntriedIndex()
+                    if (next >= 0) {
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "unresolved HTML page \"${src.name}\" — skipping to server ${next + 1}/${sources.size}",
+                        )
+                        noSubsRetry = false
+                        playSource(next)
+                        return@launch
+                    }
                 }
                 playDirect(currentIndex)
             }
@@ -17302,6 +17331,7 @@ class PlayerActivity : ComponentActivity() {
         // fine. Sanitizing here means a sloppy extension can never crash the
         // player, now or in the future.
         val isCs3Source = src.providerId.startsWith("cs3|")
+        val isWebSource = isWebExtracted(src)
         val cleanHeaders = if (isCs3Source) sanitizeHeaders(src.headers)
             else withKnownHotlinkReferer(src.url, sanitizeHeaders(src.headers))
         // An extension's proxy declares its upstream headers in its own URL
@@ -17315,7 +17345,7 @@ class PlayerActivity : ComponentActivity() {
         // sniffer often cannot see that cookie in requestHeaders, so attach
         // the jar's cookie for THIS url right before playback (exactly what
         // a real browser sends, and what the reference client does).
-        if (!isCs3Source && src.providerId.isBlank() &&
+        if (!isCs3Source && isWebSource &&
             baseHeaders.keys.none { it.equals("Cookie", true) }
         ) {
             val jarCookie = runCatching {
@@ -17328,7 +17358,7 @@ class PlayerActivity : ComponentActivity() {
         // UA, and a mixed set answers 403 for every header variant. The
         // reference client forwards only UA / Referer / Origin / Cookie /
         // Authorization / x-* — do the same.
-        if (!isCs3Source && src.providerId.isBlank()) {
+        if (!isCs3Source && isWebSource) {
             baseHeaders = CapturedHeaders.forPlayback(baseHeaders)
         }
         val mandatoryRef2 = runCatching {
@@ -17367,7 +17397,7 @@ class PlayerActivity : ComponentActivity() {
         } else {
             engineMode = "exo"
         }
-        if (src.providerId.isBlank()) {
+        if (isWebSource) {
             // WebView-sourced media: log what will actually be sent, so a
             // signed-CDN 403 is diagnosable from the exported log.
             com.hikari.app.data.Logs.log(
@@ -19446,10 +19476,9 @@ class PlayerActivity : ComponentActivity() {
             // 14s before the same check — the "same episode skipped the first
             // time, played the second" report.
             heavy -> 24_000L
-            // 18s, not 7s: a slow-but-alive CDN edge routinely needs more
-            // than 7s to send its first byte, and skipping it there was
-            // "the server had the video but it skipped".
-            else -> 18_000L
+            // 14s with zero progress = slow/dead CDN (fast auto-advance when
+            // fallback servers exist; heavy 4K/HDR gets 24s).
+            else -> 14_000L
         }
         val gen = playEpoch
         val idx = currentIndex
@@ -19637,8 +19666,10 @@ class PlayerActivity : ComponentActivity() {
             retryLiveStart(liveStartBudgetMs)
             return
         }
-        if (currentIndex + 1 >= sources.size) {
-            // Nothing left to walk to — YET. A player that has just opened is            // routinely holding one server while the search is still working
+        val nextUntried = nextUntriedIndex()
+        if (nextUntried < 0) {
+            // Nothing left to walk to — YET. A player that has just opened is
+            // routinely holding one server while the search is still working
             // (the detail screen opens it on the first hit and the cross pass +
             // sweep keep finding more for minutes), so declaring playback dead
             // here stops the user on a server that is merely early, and the
@@ -19679,20 +19710,20 @@ class PlayerActivity : ComponentActivity() {
         val stallSrc = sources.getOrNull(currentIndex)
         val cs3Stall = stallSrc?.providerId?.startsWith("cs3|") == true
         if (!torrent && !cs3Stall && !isLiveSource(stallSrc) && stallSrc?.local != true &&
-            !renderedFirstFrame && !currentHasVideoTrack() && attemptDeadStatus == null && stallHeaderWalks < 2 && headerVariant < HEADER_VARIANT_MAX
+            !renderedFirstFrame && !currentHasVideoTrack() && attemptDeadStatus == null && stallHeaderWalks < 1 && headerVariant < HEADER_VARIANT_MAX
         ) {
             val nextVariant = if (headerVariant < 3) 3 else headerVariant + 1
             if (nextVariant in 3..HEADER_VARIANT_MAX) {
                 stallHeaderWalks++
                 headerVariant = nextVariant
                 // The re-try itself is bounded shorter than a first attempt.
-                nextWatchdogBudgetMs = 12_000L
+                nextWatchdogBudgetMs = 8_000L
                 noSubsRetry = false
                 com.hikari.app.data.Logs.log(
                     "Player",
                     "stalled \"${stallSrc?.name ?: "?"}\" — trying Referer variant " +
                         "$nextVariant/$HEADER_VARIANT_MAX before skipping " +
-                        "(walk $stallHeaderWalks/2)",
+                        "(walk $stallHeaderWalks/1)",
                 )
                 playSource(currentIndex)
                 return
@@ -19760,7 +19791,8 @@ class PlayerActivity : ComponentActivity() {
             noSubsRetry = false
             if (which == 0) {
                 Toast.makeText(this@PlayerActivity, I18n.t("Switching server"), Toast.LENGTH_SHORT).show()
-                playSource(currentIndex + 1)
+                val nxt = nextUntriedIndex()
+                playSource(if (nxt >= 0) nxt else currentIndex + 1)
             } else {
                 // Stay on this server; the same prompt reappears after 30s if
                 // it still hasn't started playing.
@@ -19781,7 +19813,8 @@ class PlayerActivity : ComponentActivity() {
                         I18n.t("Server too slow — switching to next"),
                         Toast.LENGTH_SHORT
                     ).show()
-                    playSource(currentIndex + 1)
+                    val nxt = nextUntriedIndex()
+                    playSource(if (nxt >= 0) nxt else currentIndex + 1)
                     return
                 }
                 countdown?.text = I18n.t("Switching to the next server in %ss…")
@@ -19916,6 +19949,7 @@ class PlayerActivity : ComponentActivity() {
         // Ask the detail screen for a fresh extraction straight away as well: the
         // providers hand out different (live) links on a second ask, so this is a
         // second source of replacements besides the search that is still running.
+        com.hikari.app.data.ContentRepository.setPlaybackYielding(false)
         liveSessionId?.let { StreamsLive.requestRefresh(it) }
         val gen = playEpoch
         lifecycleScope.launch {
@@ -21160,6 +21194,13 @@ class PlayerActivity : ComponentActivity() {
     // every control above works untouched. mpv renders into the PlayerView's
     // own surface — no second view, no z-order tricks.
 
+    private fun isWebExtracted(src: PlayerSource?): Boolean = src != null &&
+        !src.providerId.startsWith("cs3|") &&
+        (src.providerId.isBlank() ||
+            src.providerId.startsWith("uni|auto|") ||
+            src.name.contains("Web Extract", true) ||
+            src.name.contains("Web Embed", true))
+
     private fun buildPlaybackClientFor(src: PlayerSource, isCs3Source: Boolean): OkHttpClient {
         val isLoopbackUrl = isLoopbackHost(src.url)
         var playbackClient = when {
@@ -21177,7 +21218,7 @@ class PlayerActivity : ComponentActivity() {
         playbackClient = playbackClient.newBuilder()
             .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
             .build()
-        if (!isCs3Source && src.providerId.isBlank()) {
+        if (!isCs3Source && isWebExtracted(src)) {
             playbackClient = playbackClient.newBuilder()
                 .addInterceptor(sessionCookies)
                 .build()
@@ -21820,43 +21861,53 @@ class PlayerActivity : ComponentActivity() {
             if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED || diagLoopback400) {
                 val failedUrl = sources.getOrNull(currentIndex)?.url.orEmpty()
                 val failedLoopback = isLoopbackHost(failedUrl)
-                if (failedLoopback && failedUrl.isNotBlank()) {
+                if (failedUrl.isNotBlank() && (failedUrl.startsWith("http://", true) || failedUrl.startsWith("https://", true))) {
                     lifecycleScope.launch(Dispatchers.IO) {
                         val diag = runCatching {
-                            withTimeoutOrNull(10_000L) {
+                            withTimeoutOrNull(if (failedLoopback) 10_000L else 3_000L) {
                                 // With the SAME headers playback used: the proxy
                                 // forwards whatever the player sent upstream, so
                                 // a header-less refetch diagnoses a different
                                 // request than the one that failed.
-                                val diagHeaders = loopbackQueryHeaders(failedUrl)
+                                val diagHeaders = if (failedLoopback) {
+                                    loopbackQueryHeaders(failedUrl)
+                                } else {
+                                    sources.getOrNull(currentIndex)?.headers.orEmpty()
+                                }
                                 val diagReqB = okhttp3.Request.Builder().url(failedUrl).get()
                                 for ((k, v) in diagHeaders) {
-                                    runCatching { diagReqB.header(k, v) }
+                                    if (k.isNotBlank() && v.isNotBlank() && k.all { it.code in 32..126 } && v.all { it.code in 32..126 }) {
+                                        runCatching { diagReqB.header(k, v) }
+                                    }
                                 }
                                 runCatching {
                                     diagReqB.header(
                                         "User-Agent",
-                                        diagHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: Http.UA,
+                                        diagHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.takeIf { it.isNotBlank() } ?: Http.UA,
                                     )
                                 }
                                 val req = diagReqB.build()
-                                PlayerHttp.plainClient.newCall(req).execute().use { resp ->
-                                    // Raw BYTES as hex, never readUtf8: the proxy's
-                                    // answer starts 1F 8B (gzip), and a UTF-8 read
-                                    // corrupts 8B into EF BF BD — the old line made
-                                    // the corruption look like the proxy's doing.
-                                    val head = resp.body?.source()?.let { bufSrc ->
-                                        bufSrc.request(32)
-                                        val raw = bufSrc.buffer.clone()
-                                            .readByteArray(32L.coerceAtMost(bufSrc.buffer.size))
-                                        raw.joinToString("") { "%02x".format(it) }
-                                    }.orEmpty()
+                                val diagClient = if (failedLoopback) PlayerHttp.plainClient else client
+                                diagClient.newCall(req).execute().use { resp ->
+                                    val headBytes = resp.body?.source()?.let { bufSrc ->
+                                        bufSrc.request(48)
+                                        bufSrc.buffer.clone()
+                                            .readByteArray(48L.coerceAtMost(bufSrc.buffer.size))
+                                    } ?: ByteArray(0)
+                                    val hex = headBytes.joinToString("") { "%02x".format(it) }
+                                    val ascii = String(headBytes, Charsets.ISO_8859_1)
+                                        .replace(Regex("[\\r\\n\\t]+"), " ")
+                                        .map { if (it.code in 32..126) it else '.' }
+                                        .joinToString("")
                                     resp.code.toString() + " " +
-                                        (resp.header("Content-Type") ?: "-") + " | " + head
+                                        (resp.header("Content-Type") ?: "-") + " | hex=" + hex + " | txt=" + ascii
                                 }
                             }
                         }.getOrNull() ?: "no answer"
-                        com.hikari.app.data.Logs.log("Player", "loopback diag: $diag".take(400))
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            (if (failedLoopback) "loopback diag: " else "remote manifest diag: ") + diag,
+                        )
                     }
                 }
             }
@@ -21990,39 +22041,54 @@ class PlayerActivity : ComponentActivity() {
             // parity): CS3IPlayer makes exactly ONE attempt with the
             // extractor's verbatim headers — stripping them only manufactures
             // 403s on hotlink-guarded hosts (Fastream class).
-            val isCs3Failed = sources.getOrNull(currentIndex)?.providerId?.startsWith("cs3|") == true
+            val failedCur = sources.getOrNull(currentIndex)
+            val isCs3Failed = failedCur?.providerId?.startsWith("cs3|") == true
+            val isWebFailed = isWebExtracted(failedCur)
             val headerIssue = details.contains("Unexpected char", true) ||
                 (details.contains("IllegalArgumentException", true) &&
                     (details.contains("User-Agent", true) || details.contains("Header", true)))
-            // WebView-sourced media (blank providerId) keeps the ladder even
-            // on 403: their headers are reconstructed at sniff time, so a
-            // 403 is as likely a Referer/Cookie mismatch as a dead link —
-            // walking the header set down is exactly what fixes those.
-            val web403Ladder = httpStatus == 403 &&
-                sources.getOrNull(currentIndex)?.providerId?.isBlank() == true
-            if (!isCs3Failed && (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue) &&
+            // WebView-sourced media keeps the ladder even on 403 or HTML-masked
+            // malformed manifests: their headers are reconstructed at sniff time,
+            // so a 403 or non-#EXTM3U body is often a Referer/Origin/UA mismatch.
+            val web403Ladder = httpStatus == 403 && isWebFailed
+            val malformedManifestUrl = code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
+                !subtitleIssue && failedCur != null &&
+                (failedCur.isM3u8 || failedCur.isMpd ||
+                    failedCur.url.contains(".m3u8", true) ||
+                    failedCur.url.contains(".mpd", true) ||
+                    failedHttpUri?.contains(".m3u8", true) == true)
+            if (!isCs3Failed &&
+                (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || headerIssue || malformedManifestUrl) &&
                 !terminalHostFailure
             ) {
-                // A 403 on a PROVIDER source normally skips the
-                // drop-Referer steps (they only produce more 403s) — but it
-                // is exactly the case an ALTERNATE Referer fixes, so jump
-                // straight to step 3 instead of giving the server up.
+                // A 403 or header-gated manifest (returning HTML/block instead of #EXTM3U)
+                // normally needs an alternate Referer/Origin/UA step right away: jump
+                // straight to step 3 (`SELF_REFERER`) and walk 3 -> 4 -> 5 -> 6.
                 if (httpStatus == 403 && !web403Ladder && !headerIssue && headerVariant < 3) {
                     headerVariant = 3
                     noSubsRetry = false
                     playSource(currentIndex)
                     return
                 }
-                // 403/404-class statuses suppress the drop-Referer steps, not
-                // the alternate-Referer ones (already inside that walk).
+                if (malformedManifestUrl && !headerIssue) {
+                    val nextVar = when (headerVariant) {
+                        0 -> if (failedCur?.headers?.keys?.any { it.equals("Referer", true) } == true) 1 else 3
+                        1, 2 -> 3
+                        in 3 until HEADER_VARIANT_MAX -> headerVariant + 1
+                        else -> -1
+                    }
+                    if (nextVar > headerVariant) {
+                        headerVariant = nextVar
+                        noSubsRetry = false
+                        playSource(currentIndex)
+                        return
+                    }
+                }
                 val refererStep = headerVariant >= 3
                 if (headerVariant < HEADER_VARIANT_MAX &&
                     (!noLadderStatus || web403Ladder || refererStep)
                 ) {
                     headerVariant++
-                    // Silent retry — same server, next header set. The only
-                    // message the user sees is "Server failed — trying next"
-                    // once this server is finally abandoned.
                     noSubsRetry = false
                     playSource(currentIndex)
                     return
@@ -22212,7 +22278,8 @@ class PlayerActivity : ComponentActivity() {
                     I18n.t("Refreshing link…"),
                     Toast.LENGTH_SHORT
                 ).show()
-                liveSessionId?.let { StreamsLive.requestRefresh(it) }
+                com.hikari.app.data.ContentRepository.setPlaybackYielding(false)
+        liveSessionId?.let { StreamsLive.requestRefresh(it) }
                 lifecycleScope.launch {
                     val deadline = System.currentTimeMillis() + RELINK_WAIT_MS
                     while (System.currentTimeMillis() < deadline) {
@@ -23238,6 +23305,7 @@ class PlayerActivity : ComponentActivity() {
         Toast.makeText(this, I18n.t("Refreshing link…"), Toast.LENGTH_SHORT).show()
         // A refresh is a fresh search by definition (the user is asking for new
         // servers), so a held sweep must not be kept back by it.
+        com.hikari.app.data.ContentRepository.setPlaybackYielding(false)
         StreamsLive.releaseSweep(session)
         StreamsLive.requestRefresh(session)
         val askedAt = System.currentTimeMillis()

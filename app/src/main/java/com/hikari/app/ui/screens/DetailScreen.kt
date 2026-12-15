@@ -508,6 +508,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
      *  starting it mid-load is itself what made the episode list wait. */
     private fun startPrefetch(base: MediaItem) {
         if (base.type == MediaType.SERIES && _episodesLoading.value) return
+        if (liveSearchJob?.isActive == true) return
         prefetchJob?.cancel()
         prefetchJob = viewModelScope.launch { prefetchFirstStreams(base) }
     }
@@ -1216,6 +1217,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun runMovieProbeIfSingle(gen: Int) {
+        if (liveSearchJob?.isActive == true) return
         val settled = _meta.value
         if (settled == null ||
             settled.type == MediaType.MOVIE ||
@@ -1225,7 +1227,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         ) return
         val probe = runCatching {
             withTimeoutOrNull(MOVIE_PROBE_MS) {
-                resolveStreams(settled.copy(type = MediaType.MOVIE), null)
+                resolveStreams(settled.copy(type = MediaType.MOVIE), null, originOnly = true)
             }?.servers
         }.getOrNull().orEmpty()
         if (probe.isNotEmpty() &&
@@ -2679,11 +2681,12 @@ fun DetailScreen(
                     StreamsLive.refreshFlow(sid).collect { n ->
                         if (n == lastRefresh) return@collect
                         lastRefresh = n
-                        ContentRepository.setPlaybackYielding(false)
+                        if (!StreamsLive.isActive(sid) || ContentRepository.playbackYieldingNow()) return@collect
                         StreamsLive.setStatus(sid, "Re-extracting expired links…")
                         val mm = m
                         if (mm != null) {
                             val originFirst = vm.originStreamsFast(mm, epForSearch)
+                            if (!StreamsLive.isActive(sid) || ContentRepository.playbackYieldingNow()) return@collect
                             if (originFirst.isNotEmpty()) {
                                 found = originFirst
                                 onUi { streams = originFirst }
@@ -2697,7 +2700,9 @@ fun DetailScreen(
                                 StreamsLive.append(sid, originPlayable)
                             }
                         }
+                        if (!StreamsLive.isActive(sid) || ContentRepository.playbackYieldingNow()) return@collect
                         val fresh = vm.getStreams(epForSearch, force = true)
+                        if (!StreamsLive.isActive(sid)) return@collect
                         if (fresh.isNotEmpty()) {
                             found = fresh
                             onUi { streams = fresh }
@@ -2993,7 +2998,8 @@ fun DetailScreen(
                 if (sweepBusy) {
                     app.appScope.launch {
                         val watchDeadline = System.currentTimeMillis() + SWEEP_WATCH_CAP_MS
-                        while (System.currentTimeMillis() < watchDeadline &&
+                        while (StreamsLive.isActive(sid) &&
+                            System.currentTimeMillis() < watchDeadline &&
                             vm.backgroundSweepBusy(searchedEpisode)
                         ) {
                             delay(1_000)
@@ -3015,7 +3021,7 @@ fun DetailScreen(
                         var lastSeen = StreamsLive.flow(sid).value.size
                         var quietSince = System.currentTimeMillis()
                         val watchDeadline = System.currentTimeMillis() + SWEEP_WATCH_CAP_MS
-                        while (System.currentTimeMillis() < watchDeadline) {
+                        while (StreamsLive.isActive(sid) && System.currentTimeMillis() < watchDeadline) {
                             delay(1_500)
                             val nowCount = StreamsLive.flow(sid).value.size
                             if (nowCount != lastSeen) {
@@ -3051,7 +3057,7 @@ fun DetailScreen(
                     StreamsLive.markDone(sid)
                 }
             }
-        }
+        }.also { StreamsLive.registerSearchJob(sid, it) }
     }
 
     val savedProgressFor: (Episode?) -> Pair<Long, Long>? = { ep ->

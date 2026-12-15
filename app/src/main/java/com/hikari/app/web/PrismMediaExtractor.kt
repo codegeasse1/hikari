@@ -129,12 +129,35 @@ object PrismMediaExtractor {
 
     private val AD_MEDIA_HINTS = listOf(
         "doubleclick.net", "googlesyndication.com", "imasdk.googleapis.com",
-        "/vast.xml", "/vast/", "/vmap", "/preroll", "/midroll", "/video-ads/",
+        "/vast.xml", "/vast/", "/vmap", "/preroll", "/midroll", "/postroll",
+        "/video-ads/", "/video_ads/", "/advideo/", "/ad-video/", "/ad_video/",
         "/jwplayer-ads", "popads.net", "adsterra.com", "exoclick.com",
         "tsyndicate.com", "realsrv.com", "trafficjunky.net", "juicyads.com",
+        "trafficfactory.", "ero-advertising.", "exdynsrv.", "magsrv.com",
         "/300x250", "_300x250", "/728x90", "_728x90", "/160x600", "/320x50",
-        "/adserver", "/adclick", "/banners/",
+        "/427x240", "/320x180", "/adserver", "/adclick", "/banners/",
+        "/mediabook/", "_preview.", "/preview/", "-preview.", "videopreview",
+        "thumb_video", "/teaser.",
     )
+
+    private val HTML_PAGE_EXT_RE = Regex("""\.(php|html?|aspx?|jsp)$""", RegexOption.IGNORE_CASE)
+    private val STATIC_ASSET_EXTS = setOf("JS", "CSS", "PNG", "JPG", "JPEG", "GIF", "WEBP", "SVG", "WOFF", "WOFF2", "TTF", "ICO")
+
+    fun isHtmlPageUrl(url: String, contentType: String? = null): Boolean {
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (mime.startsWith("text/html") || mime.startsWith("application/xhtml")) return true
+        val lower = url.trim().lowercase(Locale.ROOT)
+        if (lower.contains(".m3u8") || lower.contains(".mpd") ||
+            lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mkv") ||
+            lower.contains("m3u8-proxy") || lower.contains("hls-proxy")
+        ) return false
+        val path = (runCatching { URI(url).path }.getOrNull() ?: lower.substringBefore('?').substringBefore('#'))
+            .lowercase(Locale.ROOT)
+        if (HTML_PAGE_EXT_RE.containsMatchIn(path)) {
+            return mime.isEmpty() || mime.startsWith("text/")
+        }
+        return false
+    }
 
     fun isIgnoredMediaUrl(url: String): Boolean {
         val u = url.trim()
@@ -201,7 +224,7 @@ object PrismMediaExtractor {
         if (lowerUrl.startsWith("rtsp://") || lowerUrl.startsWith("rtsps://")) {
             return MediaKind.VIDEO
         }
-        if (isIgnoredMediaUrl(url)) return null
+        if (isIgnoredMediaUrl(url) || isHtmlPageUrl(url, contentType)) return null
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val ext = fileExtension(url)
         val pathLower = (runCatching { URI(url).path }.getOrNull() ?: url.substringBefore('?'))
@@ -210,7 +233,16 @@ object PrismMediaExtractor {
         if (mime in SUBTITLE_MIMES || ext in SUBTITLE_EXTS) {
             return MediaKind.SUBTITLE
         }
+        if (ext in STATIC_ASSET_EXTS || mime.contains("javascript") || mime.contains("css") || mime.startsWith("image/")) {
+            return null
+        }
+        val decodedLower = runCatching { URLDecoder.decode(url, "UTF-8") }.getOrDefault(url).lowercase(Locale.ROOT)
+        val hasHlsQueryOrProxy = pathLower.contains("m3u8-proxy") ||
+            pathLower.contains("hls-proxy") ||
+            ((decodedLower.contains(".m3u8") || decodedLower.contains("master.txt")) &&
+                (mime in GENERIC_MIMES || mime.contains("mpegurl") || mime.contains("text/")))
         if (mime in HLS_MIMES ||
+            hasHlsQueryOrProxy ||
             ((ext == "M3U8" || pathLower.contains(".m3u8") || pathLower.endsWith("/master.txt") ||
                 pathLower.endsWith("/playlist.m3u8")) &&
                 (mime in GENERIC_MIMES || mime.contains("mpegurl") || mime.contains("text/")))
@@ -218,7 +250,7 @@ object PrismMediaExtractor {
             return MediaKind.HLS
         }
         if (mime in DASH_MIMES ||
-            ((ext == "MPD" || pathLower.contains(".mpd")) &&
+            ((ext == "MPD" || pathLower.contains(".mpd") || decodedLower.contains(".mpd")) &&
                 (mime in GENERIC_MIMES || mime.endsWith("xml")))
         ) {
             return MediaKind.DASH
@@ -600,7 +632,7 @@ object PrismMediaExtractor {
     /** Bounded safe probe: reads at most 4 KB via Range request (never calls `.bytes()`
      *  on an unbounded 200 OK video stream). */
     fun probeStreamSafe(url: String, headers: Map<String, String>): MediaItem? {
-        if (isIgnoredMediaUrl(url)) return null
+        if (isIgnoredMediaUrl(url) || isHtmlPageUrl(url, contentType)) return null
         val probeHeaders = LinkedHashMap<String, String>()
         headers.forEach { (k, v) -> if (v.isNotBlank()) probeHeaders[k] = v }
         if (!probeHeaders.keys.any { it.equals("User-Agent", true) }) {
@@ -1111,19 +1143,40 @@ object PrismMediaExtractor {
           function absUrl(u){
             try{return new URL(String(u).trim(),location.href).href;}catch(e){return '';}
           }
-          function sendMedia(url,mime,size,headers){
+          function isAdElement(el){
+            try{
+              if(!el||!el.closest)return false;
+              if(el.closest('[class*="ad-"],[class*="_ad"],[id*="ad-"],[id*="_ad"],.ads,.ad,.preroll,.vast,.adsby,.video-ad,.ad-container,.sponsor,.promo,a[target="_blank"]'))return true;
+            }catch(e){}
+            return false;
+          }
+          function isNonMediaPageUrl(u,mime){
+            var m=(mime||'').toLowerCase();
+            if(m.indexOf('text/html')===0||m.indexOf('application/xhtml')===0)return true;
+            if(/(?:m3u8-proxy|hls-proxy)/i.test(u))return false;
+            var low=(u||'').toLowerCase().split('?')[0].split('#')[0];
+            if(/\.(php|html?|aspx?|jsp)$/.test(low)&&!/\.(m3u8|mpd|mp4|m4v|webm|mkv|mov)/i.test(u)&&m.indexOf('video/')!==0&&m.indexOf('mpegurl')<0)return true;
+            return false;
+          }
+          function sendMedia(url,mime,size,headers,meta){
             try{
               var u=absUrl(url);
               if(!u||u.indexOf('http')!==0)return;
               if(u.indexOf('googlevideo.com')>=0)return;
+              if(isNonMediaPageUrl(u,mime))return;
               var key=u+'|'+(mime||'');
               if(seen[key])return;
               seen[key]=true;
               if(window.HikariBridge&&window.HikariBridge.onPrismMedia){
+                var m=meta||{};
                 window.HikariBridge.onPrismMedia(JSON.stringify({
                   url:u,
                   mime:mime||'',
                   size:size||0,
+                  vw:m.vw||0,
+                  vh:m.vh||0,
+                  dur:m.dur||0,
+                  adEl:!!m.adEl,
                   headers:headers||{},
                   frameUrl:location.href
                 }));
@@ -1148,24 +1201,80 @@ object PrismMediaExtractor {
               }
             }catch(e){}
           }
+          function sendManifest(url,txt){
+            try{
+              var u=absUrl(url);
+              if(!u||u.indexOf('http')!==0||!txt||txt.length>262144)return;
+              var low=txt.toLowerCase();
+              var hIdx=Math.min(
+                low.indexOf('<!doctype')>=0?low.indexOf('<!doctype'):999999,
+                low.indexOf('<html')>=0?low.indexOf('<html'):999999
+              );
+              var mIdx=txt.indexOf('#EXTM3U');
+              if(mIdx<0||mIdx>4096||(hIdx<mIdx))return;
+              if(window.HikariBridge&&window.HikariBridge.onPrismManifest){
+                window.HikariBridge.onPrismManifest(u,txt.slice(mIdx));
+              }
+            }catch(e){}
+          }
           function looksMediaText(url,ct,text){
             var u=(url||'').toLowerCase();
             var c=(ct||'').toLowerCase();
             if(c.indexOf('mpegurl')>=0||c.indexOf('dash+xml')>=0||c.indexOf('video/')===0||c.indexOf('audio/')===0)return true;
             if(/\.(m3u8|mpd|mp4|m4v|webm|mkv|mov)(\?|#|$)/i.test(u))return true;
+            if(/(?:m3u8-proxy|hls-proxy|[?&](?:url|src|file)=[^&#]+\.(?:m3u8|mpd|mp4))/i.test(u)&&!/\.(js|css|html?|png|jpe?g|webp|svg)(\?|#|$)/i.test(u))return true;
             if(text){
-              var t=text.trim().slice(0,256);
-              if(t.indexOf('#EXTM3U')===0||t.indexOf('<MPD')>=0||t.indexOf('<mpd')>=0)return true;
+              var t=text.trim().slice(0,512);
+              var tLow=t.toLowerCase();
+              if(tLow.indexOf('<html')<0&&tLow.indexOf('<!doctype')<0){
+                if(t.indexOf('#EXTM3U')>=0||t.indexOf('#EXT-X-STREAM-INF:')>=0||t.indexOf('#EXT-X-TARGETDURATION:')>=0||t.indexOf('<MPD')>=0||t.indexOf('<mpd')>=0)return true;
+              }
             }
             return false;
           }
+          function walkApiJson(node,baseUrl,depth){
+            if(!node||depth>5)return;
+            if(Array.isArray(node)){
+              for(var i=0;i<Math.min(node.length,40);i++)walkApiJson(node[i],baseUrl,depth+1);
+              return;
+            }
+            if(typeof node!=='object')return;
+            var u=node.url||node.file||node.src||node.hls||node.stream||'';
+            if(typeof u==='string'&&u.length>6){
+              var low=u.toLowerCase();
+              var k=(node.kind||node.type||'').toLowerCase();
+              if(k==='captions'||k==='subtitles'||/\.(vtt|srt|ass)(\?|$)/i.test(low)){
+                sendSub(u,node.label||node.lang||'Sub');
+              }else if(node.isM3U8===true||node.isM3u8===true||k==='hls'||
+                       /\.(m3u8|mpd|mp4|webm|mkv|mov)(\?|#|$)/i.test(low)||
+                       low.indexOf('m3u8-proxy')>=0||low.indexOf('hls-proxy')>=0){
+                var resolved=u;
+                try{resolved=new URL(u,baseUrl||location.href).href;}catch(e){}
+                var mimeHint=(node.isM3U8||k==='hls'||low.indexOf('.m3u8')>=0||low.indexOf('m3u8-proxy')>=0)?'application/vnd.apple.mpegurl':(node.type||'');
+                sendMedia(resolved,mimeHint,0,{Referer:baseUrl||location.href});
+              }
+            }
+            var keys=Object.keys(node);
+            for(var j=0;j<keys.length;j++){
+              var val=node[keys[j]];
+              if(val&&typeof val==='object')walkApiJson(val,baseUrl,depth+1);
+            }
+          }
           function scanTextForUrls(text,baseUrl){
-            if(!text||text.length>262144)return;
+            if(!text||text.length>350000)return;
             try{
-              var clean=text.replace(/\\\//g,'/');
+              var tTrim=text.trim();
+              if(tTrim&&(tTrim[0]==='{'||tTrim[0]==='[')){
+                try{walkApiJson(JSON.parse(tTrim),baseUrl,0);}catch(e){}
+              }
+              var clean=text.replace(/\\\//g,'/').replace(/\\u002F/gi,'/');
               var re=/https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mkv|mov)(?:[^\s"'<>\\]*)/gi;
               var m;
               while((m=re.exec(clean))!==null){sendMedia(m[0],'',0,{Referer:baseUrl||location.href});}
+              var pre=/(?:https?:\/\/[^\s"'<>\\]+|\/)[^\s"'<>\\]*?(?:m3u8-proxy|hls-proxy)[^\s"'<>\\]*/gi;
+              while((m=pre.exec(clean))!==null){
+                try{sendMedia(new URL(m[0],baseUrl||location.href).href,'application/vnd.apple.mpegurl',0,{Referer:baseUrl||location.href});}catch(e){}
+              }
               var sre=/https?:\/\/[^\s"'<>\\]+?\.(?:vtt|srt)(?:[^\s"'<>\\]*)/gi;
               while((m=sre.exec(clean))!==null){sendSub(m[0],'Sub');}
             }catch(e){}
@@ -1173,10 +1282,12 @@ object PrismMediaExtractor {
           function checkChunkBytes(u,ct,cl,bytes){
             if(!bytes||bytes.length<4)return;
             var s='';
-            var n=Math.min(bytes.length,256);
+            var n=Math.min(bytes.length,512);
             for(var i=0;i<n;i++)s+=String.fromCharCode(bytes[i]);
             var trim=s.trim();
-            if(trim.indexOf('#EXTM3U')===0||trim.indexOf('#EXT-X-')>=0){
+            var tLow=trim.toLowerCase();
+            if(tLow.indexOf('<html')<0&&tLow.indexOf('<!doctype')<0&&
+               (trim.indexOf('#EXTM3U')>=0||trim.indexOf('#EXT-X-')>=0)){
               sendMedia(u,ct||'application/vnd.apple.mpegurl',cl,{Referer:location.href,Origin:location.origin});
               return;
             }
@@ -1209,10 +1320,20 @@ object PrismMediaExtractor {
                     var cl=parseInt((res.headers&&res.headers.get('content-length'))||'0',10)||0;
                     if(looksMediaText(u,ct,'')){
                       sendMedia(u,ct,cl,{Referer:location.href,Origin:location.origin});
+                      if(ct.indexOf('mpegurl')>=0||ct.indexOf('text/')>=0||/\.m3u8|master\.txt/i.test(u)){
+                        res.clone().text().then(function(txt){sendManifest(u,txt);}).catch(function(){});
+                      }
                     }else if(ct.indexOf('json')>=0||ct.indexOf('text/plain')>=0||ct.indexOf('mpegurl')>=0){
                       res.clone().text().then(function(txt){
-                        if(looksMediaText(u,ct,txt))sendMedia(u,ct,cl,{Referer:location.href,Origin:location.origin});
-                        else if(txt.indexOf('.m3u8')>=0||txt.indexOf('.mpd')>=0||txt.indexOf('.mp4')>=0)scanTextForUrls(txt,u);
+                        if(looksMediaText(u,ct,txt)){
+                          sendMedia(u,ct,cl,{Referer:location.href,Origin:location.origin});
+                          sendManifest(u,txt);
+                        }
+                        else if(txt&&(txt.indexOf('.m3u8')>=0||txt.indexOf('.mpd')>=0||txt.indexOf('.mp4')>=0||
+                                txt.indexOf('m3u8-proxy')>=0||txt.indexOf('hls-proxy')>=0||
+                                txt.indexOf('"sources"')>=0||txt.indexOf('"streams"')>=0||txt.indexOf('"hls"')>=0)){
+                          scanTextForUrls(txt,u);
+                        }
                       }).catch(function(){});
                     }else if(res.body&&res.body.getReader&&ct.indexOf('html')<0&&ct.indexOf('image/')<0&&ct.indexOf('javascript')<0&&ct.indexOf('css')<0&&ct.indexOf('font')<0){
                       var cloned=res.clone();
@@ -1257,7 +1378,10 @@ object PrismMediaExtractor {
                     var txt=(!xhr.responseType||xhr.responseType==='text')?(xhr.responseText||''):'';
                     if(looksMediaText(u,ct,txt)){
                       sendMedia(u,ct,cl,xhr.__hkHdrs||{Referer:location.href});
-                    }else if(txt&&(txt.indexOf('.m3u8')>=0||txt.indexOf('.mpd')>=0||txt.indexOf('.mp4')>=0)){
+                      sendManifest(u,txt);
+                    }else if(txt&&(txt.indexOf('.m3u8')>=0||txt.indexOf('.mpd')>=0||txt.indexOf('.mp4')>=0||
+                             txt.indexOf('m3u8-proxy')>=0||txt.indexOf('hls-proxy')>=0||
+                             txt.indexOf('"sources"')>=0||txt.indexOf('"streams"')>=0||txt.indexOf('"hls"')>=0)){
                       scanTextForUrls(txt,u);
                     }
                   }
@@ -1275,7 +1399,12 @@ object PrismMediaExtractor {
                   configurable:true,
                   get:desc.get,
                   set:function(val){
-                    if(val&&String(val).indexOf('blob:')!==0)sendMedia(val,'',0,{Referer:location.href});
+                    if(val&&String(val).indexOf('blob:')!==0){
+                      sendMedia(val,'',0,{Referer:location.href},{
+                        vw:this.videoWidth||0,vh:this.videoHeight||0,
+                        dur:(isFinite(this.duration)?this.duration:0),adEl:isAdElement(this)
+                      });
+                    }
                     return desc.set.call(this,val);
                   }
                 });
@@ -1285,7 +1414,7 @@ object PrismMediaExtractor {
                 try{
                   if((this.tagName==='VIDEO'||this.tagName==='AUDIO'||this.tagName==='SOURCE')&&
                      (k==='src'||k==='data-src')&&v&&String(v).indexOf('blob:')!==0){
-                    sendMedia(v,this.getAttribute('type')||'',0,{Referer:location.href});
+                    sendMedia(v,this.getAttribute('type')||'',0,{Referer:location.href},{adEl:isAdElement(this)});
                   }
                 }catch(e){}
                 return origSetAttr.apply(this,arguments);
@@ -1298,14 +1427,16 @@ object PrismMediaExtractor {
               var vids=document.querySelectorAll('video,audio');
               for(var i=0;i<vids.length;i++){
                 var v=vids[i];
+                var adEl=isAdElement(v);
+                var vm={vw:v.videoWidth||0,vh:v.videoHeight||0,dur:(isFinite(v.duration)?v.duration:0),adEl:adEl};
                 var s=v.currentSrc||v.src||v.getAttribute('src')||v.getAttribute('data-src')||v.getAttribute('data-video')||'';
-                if(s&&s.indexOf('blob:')!==0)sendMedia(s,'',0,{Referer:location.href});
+                if(s&&s.indexOf('blob:')!==0)sendMedia(s,'',0,{Referer:location.href},vm);
                 var ds=v.getAttribute('data-sources');
                 if(ds){
                   try{
                     var arr=JSON.parse(ds);
                     if(Array.isArray(arr))arr.forEach(function(o){
-                      if(o&&(o.src||o.file))sendMedia(o.src||o.file,o.type||'',0,{Referer:location.href});
+                      if(o&&(o.src||o.file))sendMedia(o.src||o.file,o.type||'',0,{Referer:location.href},vm);
                     });
                   }catch(e){}
                 }
@@ -1314,7 +1445,7 @@ object PrismMediaExtractor {
               for(var i=0;i<srcs.length;i++){
                 var el=srcs[i];
                 var u=el.src||el.getAttribute('src')||el.getAttribute('data-src')||'';
-                if(u&&u.indexOf('blob:')!==0)sendMedia(u,el.type||'',0,{Referer:location.href});
+                if(u&&u.indexOf('blob:')!==0)sendMedia(u,el.type||'',0,{Referer:location.href},{adEl:isAdElement(el)});
               }
               var tracks=document.querySelectorAll('track[src]');
               for(var i=0;i<tracks.length;i++){
@@ -1336,12 +1467,13 @@ object PrismMediaExtractor {
               }
               var scripts=document.querySelectorAll('script');
               for(var i=0;i<scripts.length;i++){
-                var txt=scripts[i].textContent||'';
-                if(!txt||txt.length>150000)continue;
-                if(txt.indexOf('.m3u8')>=0||txt.indexOf('.mp4')>=0||txt.indexOf('.mpd')>=0){
-                  var matches=txt.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mpd|mp4|webm)(?:\?[^"'\s<>\\]*)?/gi);
+                var rawTxt=scripts[i].textContent||'';
+                if(!rawTxt||rawTxt.length>220000)continue;
+                if(rawTxt.indexOf('.m3u8')>=0||rawTxt.indexOf('.mp4')>=0||rawTxt.indexOf('.mpd')>=0){
+                  var cleanTxt=rawTxt.replace(/\\\//g,'/').replace(/\\u002F/gi,'/');
+                  var matches=cleanTxt.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mpd|mp4|webm|mov)(?:\?[^"'\s<>\\]*)?/gi);
                   if(matches){
-                    for(var m=0;m<Math.min(matches.length,8);m++){
+                    for(var m=0;m<Math.min(matches.length,16);m++){
                       sendMedia(matches[m],'',0,{Referer:location.href});
                     }
                   }

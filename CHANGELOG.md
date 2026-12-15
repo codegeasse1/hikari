@@ -1,3 +1,8 @@
+## 0.12.229
+- Serialize headless WebView work and share rendered Auto Site requests.
+- Improve web stream filtering, header selection, and HLS handling for playback.
+- Cancel live provider searches when their session closes and refine Auto Site and metadata handling.
+
 ## 0.12.228
 - Add and edit Auto Site extensions from a website URL, with opt-in rendered catalog capture and dedicated filters on Home and Search.
 - Resolve player iframes even when the page exposes a progressive stream; filter tiny progressive ad clips and prioritize adaptive streams.

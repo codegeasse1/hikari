@@ -6253,10 +6253,12 @@ private fun RepoBrowserView(
             }
             item { SectionHeader(tr("Live TV, Scrapers & Web")) }
             item(key = "prem-ext-tools-card") {
-                val autoSiteCount = providers.count {
-                    com.hikari.app.providers.UniversalScraper.isAutoSite(it.config)
+                val autoSiteCount = remember(providers) {
+                    providers.count { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
                 }
-                val iptvCount = providers.count { it.config.type == ProviderType.IPTV }
+                val iptvCount = remember(providers) {
+                    providers.count { it.config.type == ProviderType.IPTV }
+                }
                 val pal = rememberPremiumPalette()
                 PremiumBentoCard(
                     modifier = Modifier
@@ -9424,17 +9426,21 @@ private fun SourceFolderView(
         }
         else -> if (kind != null) repos.filter { it.kind == kind } else emptyList()
     }
-    val stremioProviders = if (folder == SourceFolder.STREMIO)
-        providers.filter { it.config.type == ProviderType.STREMIO }
-    else emptyList()
+    val stremioProviders = remember(folder, providers) {
+        if (folder == SourceFolder.STREMIO) providers.filter { it.config.type == ProviderType.STREMIO }
+        else emptyList()
+    }
     // IPTV playlists are not repos: each one IS a provider (the playlist), and
     // its "add" action takes a link or a file rather than a repo URL.
-    val iptvProviders = if (folder == SourceFolder.IPTV)
-        providers.filter { it.config.type == ProviderType.IPTV }
-    else emptyList()
-    val autoSiteProviders = if (folder == SourceFolder.AUTO_SITE)
-        providers.filter { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
-    else emptyList()
+    val iptvProviders = remember(folder, providers) {
+        if (folder == SourceFolder.IPTV) providers.filter { it.config.type == ProviderType.IPTV }
+        else emptyList()
+    }
+    val autoSiteProviders = remember(folder, providers) {
+        if (folder == SourceFolder.AUTO_SITE) {
+            providers.filter { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) }
+        } else emptyList()
+    }
 
     // Opening the IPTV folder reads each playlist once, so the rows can say how
     // many channels they hold instead of waiting for Home to do it.

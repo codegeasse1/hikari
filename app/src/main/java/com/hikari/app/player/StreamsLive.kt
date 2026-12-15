@@ -19,6 +19,16 @@ object StreamsLive {
     private val dones = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val refreshes = ConcurrentHashMap<String, MutableStateFlow<Int>>()
     private val refreshGenerations = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    private val searchJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    fun registerSearchJob(id: String, job: kotlinx.coroutines.Job) {
+        if (!isActive(id)) {
+            job.cancel()
+            return
+        }
+        val prev = searchJobs.put(id, job)
+        if (prev != null && prev != job) prev.cancel()
+    }
 
     /** The video's background-sweep hold key, per session (see
      *  [ContentRepository.holdSweepFor]). */
@@ -188,6 +198,7 @@ object StreamsLive {
         originSettled.remove(id)
         sweepKeys.remove(id)
         sweepOwners.remove(id)
+        searchJobs.remove(id)?.cancel()
         if (sessions.isEmpty()) com.hikari.app.data.SearchScope.serverPageOpen = false
     }
 
@@ -213,6 +224,7 @@ object StreamsLive {
         originSettled.remove(id)
         sweepKeys.remove(id)
         sweepOwners.remove(id)
+        searchJobs.remove(id)?.cancel()
         if (sessions.isEmpty()) {
             com.hikari.app.data.SearchScope.serverPageOpen = false
             // Nothing is waiting for a server page or a player now: stop every

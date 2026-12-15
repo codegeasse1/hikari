@@ -1167,7 +1167,7 @@ class ContentRepository(private val manager: ProviderManager) {
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
-    private val webFallbackGate = Semaphore(2)
+    private val webFallbackGate = Semaphore(1)
     private val inFlightWebFallback =
         java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<StreamSource>>>()
 
@@ -2862,10 +2862,28 @@ class ContentRepository(private val manager: ProviderManager) {
                 passDeadlineAt = deadline
                 val crossGrace = 0L
                 val merged = LinkedHashMap<String, StreamSource>()
+                fun hdrScore(h: Map<String, String>): Int {
+                    var sc = h.size
+                    if (h.keys.any { it.equals("Cookie", true) }) sc += 3
+                    if (h.keys.any { it.equals("Origin", true) }) sc += 2
+                    if (h.keys.any { it.equals("Referer", true) }) sc += 2
+                    return sc
+                }
                 fun merge(job: kotlinx.coroutines.Deferred<List<StreamSource>>) {
                     if (job.isCompleted) {
                         runCatching { job.getCompleted() }.getOrDefault(emptyList())
-                            .forEach { s -> merged.putIfAbsent(s.identityKey(), s) }
+                            .forEach { s ->
+                                val k = s.identityKey()
+                                val prev = merged[k]
+                                if (prev == null) {
+                                    merged[k] = s
+                                } else if (hdrScore(s.headers) > hdrScore(prev.headers)) {
+                                    merged[k] = prev.copy(
+                                        headers = s.headers,
+                                        subtitles = (prev.subtitles + s.subtitles).distinctBy { it.url },
+                                    )
+                                }
+                            }
                         passFound = merged.values.toList()
                     }
                 }
@@ -6011,11 +6029,17 @@ class ContentRepository(private val manager: ProviderManager) {
      * scraper returned 0 servers (e.g., player/embed host changed on the site).
      * Never attempts to auto-solve or bypass interactive Cloudflare/CAPTCHA checks.
      */
+    private fun isAudioOnlyHlsUrl(url: String): Boolean {
+        val path = runCatching { java.net.URI(url).path?.lowercase() }.getOrNull()
+            ?: url.substringBefore('?').substringBefore('#').lowercase()
+        return path.endsWith(".m3u8") && (path.contains("/audio/") || path.endsWith("/audio.m3u8") || path.endsWith("/audio-only.m3u8"))
+    }
+
     private suspend fun webViewFallbackExtract(
         p: ContentProvider,
         item: MediaItem,
         episode: Episode?,
-        timeoutMs: Long = 13_500L,
+        timeoutMs: Long = 10_500L,
     ): List<StreamSource> {
         val pageUrl = fallbackWebUrlOf(p, item, episode)
         if (pageUrl == null) {
@@ -6067,7 +6091,7 @@ class ContentRepository(private val manager: ProviderManager) {
         var mineResult: List<StreamSource> = emptyList()
         return try {
             val res = webFallbackGate.withPermit {
-                var captured = withTimeoutOrNull(timeoutMs + 1_500L) {
+                val captured = withTimeoutOrNull(timeoutMs + 1_500L) {
                     com.hikari.app.web.HeadlessCapture.capturePageStreams(
                         HikariApp.instance,
                         pageUrl,
@@ -6075,20 +6099,6 @@ class ContentRepository(private val manager: ProviderManager) {
                         timeoutMs = timeoutMs,
                     )
                 } ?: return@withPermit emptyList()
-                // One quick warm retry when a cold JS/Cloudflare page timed out before rendering
-                // any media or iframes (skipped immediately on verification gate or DNS error).
-                if (captured.streams.isEmpty() && captured.iframes.isEmpty() &&
-                    !captured.needsVerification && !captured.hardError
-                ) {
-                    captured = withTimeoutOrNull(10_500L) {
-                        com.hikari.app.web.HeadlessCapture.capturePageStreams(
-                            HikariApp.instance,
-                            pageUrl,
-                            referer = pageUrl,
-                            timeoutMs = 9_500L,
-                        )
-                    } ?: captured
-                }
                 if (captured.needsVerification) {
                     com.hikari.app.net.CloudflareVerifier.markBlocked(pageUrl)
                     Logs.log("Search", "web fallback paused — human verification needed on $pageUrl")
@@ -6101,8 +6111,12 @@ class ContentRepository(private val manager: ProviderManager) {
                     SubtitleSource(lang = lang, url = u, name = lang)
                 }
                 val rawOut = ArrayList<StreamSource>()
+                val nonAudioAdaptiveCount = captured.streams.count { s ->
+                    (s.isM3u8 || s.isMpd) && !isAudioOnlyHlsUrl(s.url)
+                }
                 for ((idx, s) in captured.streams.withIndex()) {
-                    if (isGarbageUrl(s.url)) continue
+                    if (isGarbageUrl(s.url) || com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(s.url)) continue
+                    if (nonAudioAdaptiveCount > 0 && isAudioOnlyHlsUrl(s.url)) continue
                     val qTag = s.quality?.let { " $it" }.orEmpty()
                     val nTag = if (captured.streams.size > 1) " #${idx + 1}" else ""
                     rawOut += StreamSource(
@@ -6118,21 +6132,21 @@ class ContentRepository(private val manager: ProviderManager) {
                         pageUrl = pageUrl,
                     )
                 }
-                // Filter out tiny (< 1.5 MB) progressive MP4 banner/ad clips (e.g. 300x250 MP4s).
+                // Filter out HTML redirects & tiny (< 2 MB) progressive banner/ad MP4 clips.
                 val out = ArrayList<StreamSource>()
                 if (rawOut.isNotEmpty()) {
                     val checked = coroutineScope {
                         rawOut.map { src ->
                             async {
-                                val tiny = if (!src.isM3u8 && !src.isMpd &&
+                                val bad = if (!src.isM3u8 && !src.isMpd &&
                                     !src.url.contains(".m3u8", true) && !src.url.contains(".mpd", true)
                                 ) {
-                                    withTimeoutOrNull(2_200L) {
-                                        isTinyProgressiveBanner(src.url, src.headers)
+                                    withTimeoutOrNull(1_800L) {
+                                        isTinyOrHtmlResponse(src.url, src.headers)
                                     } ?: false
                                 } else false
-                                if (tiny) {
-                                    Logs.log("Search", "${p.config.name} dropped tiny ad banner stream: ${src.url.take(80)}")
+                                if (bad) {
+                                    Logs.log("Search", "${p.config.name} dropped ad/html stream: ${src.url.take(80)}")
                                     null
                                 } else src
                             }
@@ -6140,32 +6154,39 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                     out += checked
                 }
-                // Always resolve discovered player iframes too (MixDrop, Dood, FileMoon, etc.),
-                // never letting a page-level ad MP4 block embed extraction.
-                if (captured.iframes.isNotEmpty()) {
+                val hasAdaptive = out.any {
+                    (it.isM3u8 || it.isMpd ||
+                        it.url.contains(".m3u8", true) || it.url.contains(".mpd", true)) &&
+                        !isAudioOnlyHlsUrl(it.url)
+                }
+                // Resolve player iframes only when no adaptive HLS/DASH stream was already found
+                // (avoids burning 6-8s chasing unrelated iframes on working captures).
+                if (!hasAdaptive && captured.iframes.isNotEmpty()) {
                     val iframeResults = coroutineScope {
-                        captured.iframes.take(3).map { iframeUrl ->
+                        captured.iframes.take(2).map { iframeUrl ->
                             async {
-                                val staticRes = withTimeoutOrNull(7_500L) {
+                                val staticRes = withTimeoutOrNull(5_500L) {
                                     cancellableCatching {
                                         com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(iframeUrl, pageUrl)
                                     }.getOrDefault(emptyList())
                                 }.orEmpty()
                                 if (staticRes.isNotEmpty()) {
                                     staticRes
-                                } else {
-                                    // Modern JS-driven embed players need real WebView capture when static HTTP extraction fails.
-                                    val cap = withTimeoutOrNull(9_500L) {
+                                } else if (out.isEmpty()) {
+                                    // JS-driven embed players need WebView capture only when no video is ready yet.
+                                    val cap = withTimeoutOrNull(8_500L) {
                                         cancellableCatching {
                                             com.hikari.app.web.HeadlessCapture.capture(
                                                 HikariApp.instance,
                                                 iframeUrl,
                                                 referer = pageUrl,
-                                                timeoutMs = 8_500L,
+                                                timeoutMs = 7_500L,
                                             )
                                         }.getOrNull()
                                     }
-                                    if (cap != null && !isGarbageUrl(cap.url)) {
+                                    if (cap != null && !isGarbageUrl(cap.url) &&
+                                        !com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(cap.url)
+                                    ) {
                                         listOf(
                                             StreamSource(
                                                 name = "Web Embed" + (cap.quality?.let { " $it" }.orEmpty()),
@@ -6180,12 +6201,14 @@ class ContentRepository(private val manager: ProviderManager) {
                                             ),
                                         )
                                     } else emptyList()
+                                } else {
+                                    emptyList()
                                 }
                             }
                         }.awaitAll().flatten()
                     }
                     for (s in iframeResults) {
-                        if (isGarbageUrl(s.url)) continue
+                        if (isGarbageUrl(s.url) || com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(s.url)) continue
                         out += s.copy(
                             name = "$label · ${s.name.ifBlank { "Web Embed" }}",
                             subtitles = (s.subtitles + subs).distinctBy { it.url },
@@ -6196,16 +6219,21 @@ class ContentRepository(private val manager: ProviderManager) {
                         )
                     }
                 }
-                // Rank real embeds & adaptive HLS/DASH manifests ahead of direct progressive MP4s.
+                // Rank real embeds & adaptive HLS/DASH manifests + higher qualities first.
                 val finalOut = out
                     .distinctBy { mergeKey(it) }
-                    .sortedBy { s ->
-                        when {
-                            s.isM3u8 || s.isMpd -> 0
-                            !s.name.contains("Web Extract", true) -> 1
-                            else -> 2
-                        }
-                    }
+                    .sortedWith(
+                        compareBy<StreamSource>(
+                            { s ->
+                                when {
+                                    s.isM3u8 || s.isMpd -> 0
+                                    !s.name.contains("Web Extract", true) -> 1
+                                    else -> 2
+                                }
+                            },
+                            { s -> -com.hikari.app.web.PrismMediaExtractor.qualityHeight(s.name) },
+                        ),
+                    )
                 Logs.log(
                     "Search",
                     "${p.config.name} web fallback url=${pageUrl.take(80)} streams=${captured.streams.size} iframes=${captured.iframes.size} extracted=${finalOut.size}",
@@ -6220,19 +6248,25 @@ class ContentRepository(private val manager: ProviderManager) {
         }
     }
 
-    private fun isTinyProgressiveBanner(url: String, headers: Map<String, String>): Boolean = runCatching {
+    private fun isTinyOrHtmlResponse(url: String, headers: Map<String, String>): Boolean = runCatching {
         val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "HEAD"
-            connectTimeout = 2_000
-            readTimeout = 2_000
+            connectTimeout = 1_600
+            readTimeout = 1_600
             instanceFollowRedirects = true
             headers["Referer"]?.let { setRequestProperty("Referer", it) }
             setRequestProperty("User-Agent", headers["User-Agent"] ?: com.hikari.app.net.Http.UA)
         }
         try {
             val code = conn.responseCode
+            val ct = conn.contentType?.lowercase().orEmpty()
             val len = conn.contentLengthLong
-            if (code in 200..399 && len in 1L until 1_500_000L) return@runCatching true
+            if (code in 200..399 && (ct.contains("text/html") || ct.contains("application/xhtml"))) {
+                return@runCatching true
+            }
+            if (code in 200..399 && len in 1L until com.hikari.app.web.PrismMediaExtractor.MIN_VIDEO_MEDIA_BYTES) {
+                return@runCatching true
+            }
             false
         } finally {
             runCatching { conn.disconnect() }
