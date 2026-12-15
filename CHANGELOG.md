@@ -1,3 +1,7 @@
+## 0.12.230
+- Tune cross-extension and Nuvio server search concurrency and timeouts.
+- Improve Auto Site HTML fallback, episode detection, and WebView settling for detail pages.
+
 ## 0.12.229
 - Serialize headless WebView work and share rendered Auto Site requests.
 - Improve web stream filtering, header selection, and HLS handling for playback.

@@ -36,21 +36,21 @@ import kotlin.coroutines.resume
 
 object NuvioRuntime {
 
-    private const val MAX_CONCURRENT = 14
-    /** [MAX_CONCURRENT] with the performance booster on (Settings →
-     *  Performance): keeps plenty of engines flying in parallel while still
-     *  capping peak QuickJS memory. */
-    private const val PERF_CONCURRENT = 8
-    private const val TV_CONCURRENT = 4
-    private const val FETCH_TIMEOUT_MS = 12_000L
-    private const val CALL_TIMEOUT_MS = 24_000L
+    private const val MAX_CONCURRENT = 28
+    /** [MAX_CONCURRENT] with the performance booster on: keeps plenty of
+     *  providers flying in parallel on 8GB/octa-core devices without throttling
+     *  to a crawl. */
+    private const val PERF_CONCURRENT = 24
+    private const val TV_CONCURRENT = 8
+    private const val FETCH_TIMEOUT_MS = 6_000L
+    private const val CALL_TIMEOUT_MS = 14_000L
     private const val VALIDATE_TIMEOUT_MS = 15_000L
 
     private const val ENGINE_MEMORY_LIMIT = 96L * 1024 * 1024
     private const val HOST_COOLDOWN_MS = 3 * 60 * 1000L
 
     /** Dedicated bounded IO pool so JS engines never queue behind stalled ones. */
-    private val engineDispatcher = Dispatchers.IO.limitedParallelism(14)
+    private val engineDispatcher = Dispatchers.IO.limitedParallelism(28)
 
     private val engineMemoryLimit: Long
         get() = com.hikari.app.data.PerfMode.tvEngineMemoryLimit ?: ENGINE_MEMORY_LIMIT
@@ -231,8 +231,8 @@ object NuvioRuntime {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
             // Every provider fetch in the whole app used to be submitted to a
             // fixed pool of FOUR threads and BLOCKED on, so only four nuvio
             // requests could ever be in flight —
@@ -246,10 +246,10 @@ object NuvioRuntime {
             // class (see [executeFetch]).
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 96
+                    maxRequests = 128
                     // The default of 5 per host throttles the many providers
                     // that hammer one API with a dozen parallel calls.
-                    maxRequestsPerHost = 16
+                    maxRequestsPerHost = 20
                 }
             )
             // Plain OkHttp, mirroring NuvioMobile's own httpRequestRaw: no
@@ -528,7 +528,7 @@ object NuvioRuntime {
         }
         val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
         if (fetched == null) {
-            noteHostFetchFailure(host, strikeLimit = 2)
+            noteHostFetchFailure(host, strikeLimit = 1)
             fetchLogLine(
                 host, m, "TIMEOUT", 0, System.currentTimeMillis() - started,
                 " fetch did not finish in " + (FETCH_TIMEOUT_MS / 1000) + "s",

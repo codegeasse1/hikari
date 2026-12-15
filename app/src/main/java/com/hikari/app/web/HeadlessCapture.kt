@@ -213,20 +213,29 @@ object HeadlessCapture {
       var ep=String(window.__hikariTargetEp||'').trim();
       if(!ep||window.__hikariEpClicked)return false;
       var exactRe=new RegExp('^(?:ep\\.?|episode)?\\s*0*'+ep.replace(/[.*+?^${'$'}{}()|[\]\\]/g,'\\$&')+'(?:\\b|\\s|$)','i');
-      var list=document.querySelectorAll('a,button,[role="button"],[data-ep],[data-episode],[data-number],[class*="ep" i],[class*="episode" i]');
+      var anyEpRe=/\b(?:ep\.?|episode)\s*0*\d+\b/gi;
+      var list=document.querySelectorAll('a,button,[role="button"],[data-ep],[data-episode],[data-number],[class*="ep" i],[class*="episode" i],span,div');
+      var bestEl=null;
       for(var i=0;i<list.length;i++){
         var el=list[i];
         var da=el.getAttribute('data-ep')||el.getAttribute('data-episode')||el.getAttribute('data-number')||'';
         var txt=(el.textContent||'').replace(/\s+/g,' ').trim();
         var matchAttr=(da===ep||da===String(parseInt(ep,10)));
+        var epBadges=txt.match(anyEpRe);
+        if(epBadges&&epBadges.length>1)continue;
         var matchTxt=(txt.length>0&&txt.length<120&&exactRe.test(txt));
-        if(matchAttr||matchTxt){
-          window.__hikariEpClicked=true;
-          try{el.scrollIntoView({block:'center'});}catch(e){}
-          el.click();
-          setTimeout(function(){if(window.__hikariPrismScan)window.__hikariPrismScan();scanIframes();},600);
-          return true;
+        if(matchAttr){bestEl=el;break;}
+        if(matchTxt){
+          if(!bestEl||txt.length<(bestEl.textContent||'').length)bestEl=el;
         }
+      }
+      if(bestEl){
+        window.__hikariEpClicked=true;
+        var clickable=bestEl.closest('a,button,[role="button"],[class*="cursor-pointer"]')||bestEl;
+        try{clickable.scrollIntoView({block:'center'});}catch(e){}
+        clickable.click();
+        setTimeout(function(){if(window.__hikariPrismScan)window.__hikariPrismScan();scanIframes();},600);
+        return true;
       }
     }catch(e){}
     return false;
@@ -884,15 +893,22 @@ object HeadlessCapture {
                                 if (done.isCompleted) return
                                 snapTask?.let { main.removeCallbacks(it) }
                                 val finishedAt = System.currentTimeMillis()
+                                val detailLikePage = effectivePageUrl.contains("/watch/", true) ||
+                                    effectivePageUrl.contains("/anime/", true) ||
+                                    effectivePageUrl.contains("/series/", true) ||
+                                    effectivePageUrl.contains("/show/", true) ||
+                                    effectivePageUrl.contains("/title/", true) ||
+                                    effectivePageUrl.contains("/drama/", true) ||
+                                    effectivePageUrl.contains("/episode/", true)
                                 val readyJs = """(function(){
                                   try{
                                     var b=document.body;
                                     if(!b)return '0';
                                     var txt=(b.innerText||'').trim();
                                     var eps=document.querySelectorAll('[data-ep],[data-episode],[data-number],a[href*="ep="],a[href*="episode"]').length;
-                                    var hasEpTxt=/\b(?:EP|Episode)\s*\d+/i.test(txt.slice(0,4000));
+                                    var epMatches=(txt.match(/\b(?:EP|Episode)\s*0*\d+/gi)||[]).length;
                                     var imgs=document.querySelectorAll('a[href] img').length;
-                                    if(eps>=2||hasEpTxt||imgs>=6)return '1';
+                                    if(eps>=1||epMatches>=1||imgs>=6)return '1';
                                     if(txt.length>=400 && document.querySelectorAll('[class*="skeleton"],[class*="spinner"],.loading').length===0)return '2';
                                     return '0';
                                   }catch(e){return '1';}
@@ -910,21 +926,22 @@ object HeadlessCapture {
                                 fun pollReady() {
                                     if (done.isCompleted) return
                                     val elapsed = System.currentTimeMillis() - finishedAt
-                                    if (elapsed >= 4_200L) {
+                                    if (elapsed >= 4_500L) {
                                         snapshotNow()
                                         return
                                     }
+                                    val textSettleMs = if (detailLikePage) 3_200L else 1_050L
                                     view?.evaluateJavascript(readyJs) { res ->
                                         if (done.isCompleted) return@evaluateJavascript
                                         val code = res?.trim('"')
-                                        if (code == "1" || (code == "2" && elapsed >= 1_050L)) {
+                                        if (code == "1" || (code == "2" && elapsed >= textSettleMs)) {
                                             val settle = Runnable { snapshotNow() }
                                             snapTask = settle
                                             main.postDelayed(settle, 250L)
                                         } else {
                                             val next = Runnable { pollReady() }
                                             snapTask = next
-                                            main.postDelayed(next, 350L)
+                                            main.postDelayed(next, 320L)
                                         }
                                     }
                                 }

@@ -281,7 +281,7 @@ class ContentRepository(private val manager: ProviderManager) {
             private val sem = Semaphore(limit)
             private val held = java.util.concurrent.atomic.AtomicInteger(0)
             private val softExtra = java.util.concurrent.atomic.AtomicInteger(0)
-            private val maxExtra = maxOf(limit * 2, 16)
+            private val maxExtra = maxOf(limit * 3, 96)
 
             suspend fun acquire() {
                 sem.acquire()
@@ -1014,11 +1014,21 @@ class ContentRepository(private val manager: ProviderManager) {
     // Cloudflare challenges. Ordered by NAME because nuvio config ids are
     // hash-based ("nuvio|<hash>"); unknown providers follow in install order.
     private val NUVIO_PRIORITY = listOf(
+        "torrentio",
+        "1shows",
+        "castle",
+        "moviebox",
         "4khdhub",
         "vidlink",
         "moviesdrive",
+        "fendrix",
+        "mavonyx",
+        "karnis",
         "vixsrc",
     )
+
+    private val providerFastMs = ConcurrentHashMap<String, Long>()
+    private val providerLastHits = ConcurrentHashMap<String, Int>()
 
     private val SEARCH_PAGE_TIMEOUT_MS get() = minOf(NetTuning.timeout(25_000L), 30_000L)
     private val SEARCH_PROVIDER_BUDGET_MS get() = minOf(NetTuning.timeout(90_000L), 90_000L)
@@ -1071,22 +1081,22 @@ class ContentRepository(private val manager: ProviderManager) {
      *  capping to 3 stops QuickJS/RAM spikes (`RUNNING_CRITICAL`) and heating. */
     private val SWEEP_WORKERS = 3
 
-    private val CROSS_EXT_WAVE_START = 18
+    private val CROSS_EXT_WAVE_START = 36
     /** Ceiling on one wave of repo searches — see [deviceFanOut]. A getter, not
      *  a value: the performance booster can be switched on while the app is
      *  running, and the NEXT lookup has to see it. */
     private val CROSS_EXT_WAVE_MAX: Int get() = deviceFanOut()
-    private val CROSS_EXT_WAVE_GAP_MS = 30L
-    private val CROSS_EXT_WAVE_SLOW_MS = 80L
+    private val CROSS_EXT_WAVE_GAP_MS = 15L
+    private val CROSS_EXT_WAVE_SLOW_MS = 40L
 
-    private val CROSS_EXT_STALL_MS = 8_000L
+    private val CROSS_EXT_STALL_MS = 6_000L
 
     private val NUVIO_TAIL_MS = 8_000L
 
-    private val CROSS_EXT_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(10_000L), 12_000L)
-    private val CROSS_EXT_EPISODES_TIMEOUT_MS get() = minOf(NetTuning.timeout(12_000L), 15_000L)
-    private val CROSS_EXT_META_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 10_000L)
-    private val CROSS_EXT_STREAMS_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 10_000L)
+    private val CROSS_EXT_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 9_000L)
+    private val CROSS_EXT_EPISODES_TIMEOUT_MS get() = minOf(NetTuning.timeout(12_000L), 14_000L)
+    private val CROSS_EXT_META_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 9_000L)
+    private val CROSS_EXT_STREAMS_TIMEOUT_MS get() = minOf(NetTuning.timeout(8_000L), 9_000L)
 
     private fun isAniyomi(p: ContentProvider) = p.config.type == ProviderType.ANIYOMI
     private val ANIYOMI_SEARCH_TIMEOUT_MS get() = minOf(NetTuning.timeout(20_000L), 25_000L)
@@ -1157,13 +1167,13 @@ class ContentRepository(private val manager: ProviderManager) {
         if (isAniyomi(p)) ANIYOMI_HOME_CATALOG_CEILING_MS else HOME_CATALOG_CEILING_MS
 
     private val PRIMARY_GATE = RefundableGate(
-        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 16
+        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 32
     )
     private val CROSS_EXT_SEARCH_CONCURRENCY: Int = deviceFanOut()
     private val CROSS_EXT_EXTRACT_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 16
+        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 28
     private val CROSS_EXT_DETAIL_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 20
+        if (com.hikari.app.data.PerfMode.tvDevice) 12 else 28
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
@@ -1171,25 +1181,21 @@ class ContentRepository(private val manager: ProviderManager) {
     private val inFlightWebFallback =
         java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<StreamSource>>>()
 
-    /**
-     * Diet order for a search pass: the origin first, then providers that
-     * answered last time; providers whose last recorded outcome was a
-     * no-answer (✗…) go last, so pool slots and wave starts go to live
-     * engines first and dead/slow ones are asked in the tail — still
-     * asked, in the same pass, just not ahead of working ones. Stable:
-     * existing family order (nuvio/stremio priority) is kept within groups.
-     */
     private fun dietOrder(originId: String): Comparator<ContentProvider> = compareBy(
         { p: ContentProvider -> if (p.config.id == originId) 0 else 1 },
+        { p: ContentProvider -> if ((providerLastHits[p.config.id] ?: 0) > 0) 0 else 1 },
         { p: ContentProvider -> if ((providerOutcome[p.config.id] ?: "").startsWith("✗")) 1 else 0 },
+        { p: ContentProvider -> providerFastMs[p.config.id] ?: 4_000L },
     )
 
     private fun nuvioOrder(originId: String): Comparator<ContentProvider> = compareBy(
         { p: ContentProvider -> if (p.config.id == originId) 0 else 1 },
+        { p: ContentProvider -> if ((providerLastHits[p.config.id] ?: 0) > 0) 0 else 1 },
         { p: ContentProvider ->
             val idx = NUVIO_PRIORITY.indexOf(p.config.name.lowercase())
             if (idx >= 0) idx else NUVIO_PRIORITY.size
         },
+        { p: ContentProvider -> providerFastMs[p.config.id] ?: 4_000L },
     )
 
     private fun stremioOrder(originId: String): Comparator<ContentProvider> =
@@ -1197,13 +1203,9 @@ class ContentRepository(private val manager: ProviderManager) {
 
     private fun deviceFanOut(): Int {
         val cores = Runtime.getRuntime().availableProcessors()
-        // Every Nuvio repo boots a QuickJS VM. The old 24–96 fan-out started
-        // 40+ VMs at once on an 8-core phone and was the final push that put
-        // the heap at 511/512 MB. All providers are still asked; only the
-        // number in flight at one instant is capped, and the list streams in.
-        if (com.hikari.app.data.PerfMode.tvDevice) return (cores).coerceIn(8, 16)
-        if (com.hikari.app.data.PerfMode.active) return (cores * 2).coerceIn(12, 20)
-        return (cores * 3).coerceIn(16, 28)
+        if (com.hikari.app.data.PerfMode.tvDevice) return cores.coerceIn(10, 16)
+        if (com.hikari.app.data.PerfMode.active) return (cores * 4).coerceIn(24, 36)
+        return (cores * 4).coerceIn(24, 36)
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024
@@ -2770,13 +2772,16 @@ class ContentRepository(private val manager: ProviderManager) {
                             gated(
                                 PRIMARY_GATE,
                                 p.config.id,
-                                hangAfterMs = if (isOriginTarget) 32_000L else 22_000L,
-                                softRefundMs = 4_000L,
+                                hangAfterMs = if (isOriginTarget) 28_000L else 18_000L,
+                                softRefundMs = 1_500L,
                             ) {
-                                val primaryBudget = if (isOriginTarget) 28_000L else 18_000L
+                                val primaryBudget = if (isOriginTarget) 24_000L else 14_000L
                                 val got = withTimeoutOrNull(primaryBudget) {
                                     fetchStreams(p, item, episode, passSeq, skipWebFallback = sniffEnabledNow && isOriginTarget)
                                 }.orEmpty()
+                                val elapsedJob = System.currentTimeMillis() - startedJob
+                                providerFastMs[p.config.id] = elapsedJob
+                                providerLastHits[p.config.id] = got.size
                                 tagGroup(got, p)
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2888,6 +2893,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     }
                 }
                 var lastEmitted = -1
+                var lastEmitAt = 0L
                 var lastProgressAt = started
                 var mergedCount = 0
                 // ---- PHASE 1: SEARCH every installed extension (nothing else) --
@@ -3068,9 +3074,15 @@ class ContentRepository(private val manager: ProviderManager) {
                         }
                     }
                     if (progress != null) {
-                        lastEmitted = merged.size
-                        passFound = merged.values.toList()
-                        onProgress?.invoke(progress)
+                        val emitNow = System.currentTimeMillis()
+                        val delta = merged.size - lastEmitted.coerceAtLeast(0)
+                        val immediate = lastEmitted <= 4 || delta >= 6 || (emitNow - lastEmitAt) >= 180L
+                        if (immediate) {
+                            lastEmitted = merged.size
+                            lastEmitAt = emitNow
+                            passFound = merged.values.toList()
+                            onProgress?.invoke(progress)
+                        }
                     }
                     val now = System.currentTimeMillis()
                     // New servers landing IS progress: a pass that is producing
@@ -3150,6 +3162,10 @@ class ContentRepository(private val manager: ProviderManager) {
                 extractJobs.forEach { it.cancel() }
                 passFound = merged.values.toList()
                 result = passFound
+                if (onProgress != null && merged.size != lastEmitted) {
+                    lastEmitted = merged.size
+                    onProgress.invoke(passFound)
+                }
                 val neverReached = crossTargets.count { !crossAsked.containsKey(it.config.id) }
                 crossTargets.forEach { p ->
                     val id = p.config.id
@@ -4182,7 +4198,7 @@ class ContentRepository(private val manager: ProviderManager) {
         val best = hit.candidate
         // The provider's own load() also rewrites the id to its canonical form,
         // which is what its loadLinks() expects.
-        val meta = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 4_000L) {
+        val meta = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 1_500L) {
             withTimeoutOrNull(metaTimeoutMs(p)) {
                 cancellableCatching { p.getMeta(best) }.getOrDefault(best)
             } ?: best
@@ -4191,7 +4207,7 @@ class ContentRepository(private val manager: ProviderManager) {
         if (episode != null) {
             var epFailure: String? = null
             var epTimedOut = false
-            val eps: List<Episode> = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 4_000L) {
+            val eps: List<Episode> = gated(CROSS_EXT_DETAIL_GATE, p.config.id, DETAIL_HANG_AFTER_MS, softRefundMs = 1_500L) {
                 withTimeoutOrNull(episodesTimeoutMs(p)) {
                     cancellableCatching { p.getEpisodes(best) }
                         .onFailure { e ->
@@ -4219,7 +4235,7 @@ class ContentRepository(private val manager: ProviderManager) {
         var gotFailure: String? = null
         var gotTimedOut = false
         val streamsBudget = streamsTimeoutFor(p)
-        var got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id, softRefundMs = 4_500L) {
+        var got: List<StreamSource> = gated(CROSS_EXT_EXTRACT_GATE, p.config.id, softRefundMs = 1_500L) {
             withTimeoutOrNull(streamsBudget) {
                 cancellableCatching { p.getStreams(meta, ep) }
                     .onFailure { e ->
@@ -4381,7 +4397,7 @@ class ContentRepository(private val manager: ProviderManager) {
         /** Ignore the session's "no such title" record for this query and ask
          *  the extension for real (see [cachedEmptyTargets]). */
         ignoreEmpty: Boolean = false,
-    ): SearchAttempt = gated(CROSS_EXT_SEARCH_GATE, p.config.id, SEARCH_HANG_AFTER_MS, softRefundMs = 3_500L) {
+    ): SearchAttempt = gated(CROSS_EXT_SEARCH_GATE, p.config.id, SEARCH_HANG_AFTER_MS, softRefundMs = 1_500L) {
         val cacheKey = crossEmptyKey(p.config.id, query)
         val cachedAt = if (ignoreEmpty) null else crossEmpty[cacheKey]
         if (cachedAt != null) {

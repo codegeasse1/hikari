@@ -111,6 +111,19 @@ object Http {
             null
         }
 
+    fun getStringQuietTimed(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutSec: Int = 8,
+    ): String? =
+        try {
+            getQuietTimed(url, headers, timeoutSec).use {
+                if (it.isSuccessful) mirroredText(url, it) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+
     fun get(url: String, headers: Map<String, String> = emptyMap()): Response {
         // Clone-site host moves (see CloneHosts): scrape the new host.
         val eff = com.hikari.app.data.CloneHosts.rewriteGlobal(url) ?: url

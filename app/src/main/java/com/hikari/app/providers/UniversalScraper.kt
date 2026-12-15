@@ -101,7 +101,8 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private val api = conf.optJSONObject("api")
     private val base: String get() = (conf.optString("baseUrl").ifBlank { config.url }).trimEnd('/')
     private var homeJson: JSONObject? = null
-    private val autoHtmlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private data class AutoHtmlEntry(val ts: Long, val rendered: Boolean, val html: String)
+    private val autoHtmlCache = java.util.concurrent.ConcurrentHashMap<String, AutoHtmlEntry>()
     private val autoHtmlInFlight =
         java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
     @Volatile
@@ -632,6 +633,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     // ---- Auto-Site Engine (URL-only extensions) -------------------------
 
+    private fun looksBlockedAutoHtml(body: String): Boolean {
+        if (body.length <= 500) return true
+        val l = body.take(16_000).lowercase()
+        return l.contains("just a moment") ||
+            l.contains("cf-turnstile") ||
+            l.contains("cf-chl") ||
+            l.contains("checking your browser") ||
+            l.contains("attention required") ||
+            l.contains("enable javascript") ||
+            l.contains("access denied")
+    }
+
     private suspend fun fetchAutoHtml(
         url: String,
         forceWebView: Boolean = false,
@@ -639,16 +652,19 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     ): String? {
         if (url.isBlank()) return null
         val now = System.currentTimeMillis()
-        autoHtmlCache[url]?.let { (ts, body) ->
-            if (now - ts < 90_000L) return body
+        autoHtmlCache[url]?.let { entry ->
+            if (now - entry.ts < 90_000L && (!forceWebView || entry.rendered)) {
+                return entry.html
+            }
         }
-        autoHtmlInFlight[url]?.let { existing ->
+        val flightKey = "$forceWebView|$url"
+        autoHtmlInFlight[flightKey]?.let { existing ->
             return kotlinx.coroutines.withTimeoutOrNull(14_000L) {
                 runCatching { existing.await() }.getOrNull()
             }
         }
         val mine = kotlinx.coroutines.CompletableDeferred<String?>()
-        val raced = autoHtmlInFlight.putIfAbsent(url, mine)
+        val raced = autoHtmlInFlight.putIfAbsent(flightKey, mine)
         if (raced != null) {
             return kotlinx.coroutines.withTimeoutOrNull(14_000L) {
                 runCatching { raced.await() }.getOrNull()
@@ -660,29 +676,40 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             "Accept-Language" to "en-US,en;q=0.9",
         )
         var fetched: String? = null
+        var wasRendered = forceWebView
         return try {
             fetched = if (forceWebView && allowWebView) {
-                com.hikari.app.web.HeadlessCapture.captureRenderedHtml(com.hikari.app.HikariApp.instance, url)
+                wasRendered = true
+                com.hikari.app.web.HeadlessCapture.captureRenderedHtml(
+                    com.hikari.app.HikariApp.instance,
+                    url,
+                    timeoutMs = 11_000L,
+                )
             } else {
-                val plain = Http.getStringQuiet(url, headers)?.takeIf { body ->
-                    val l = body.lowercase()
-                    body.length > 500 &&
-                        !l.contains("just a moment...") &&
-                        !l.contains("cf-turnstile")
+                val plain = Http.getStringQuietTimed(url, headers, timeoutSec = 5)?.takeIf { body ->
+                    !looksBlockedAutoHtml(body)
                 }
                 if (plain != null || !allowWebView) {
                     plain
                 } else {
-                    com.hikari.app.web.HeadlessCapture.captureRenderedHtml(com.hikari.app.HikariApp.instance, url)
+                    wasRendered = true
+                    com.hikari.app.web.HeadlessCapture.captureRenderedHtml(
+                        com.hikari.app.HikariApp.instance,
+                        url,
+                        timeoutMs = 11_000L,
+                    )
                 }
             }
             if (!fetched.isNullOrBlank()) {
                 if (autoHtmlCache.size > 40) autoHtmlCache.clear()
-                autoHtmlCache[url] = now to fetched
+                val prev = autoHtmlCache[url]
+                if (prev == null || !prev.rendered || wasRendered) {
+                    autoHtmlCache[url] = AutoHtmlEntry(now, wasRendered, fetched)
+                }
             }
             fetched
         } finally {
-            autoHtmlInFlight.remove(url, mine)
+            autoHtmlInFlight.remove(flightKey, mine)
             if (!mine.isCompleted) mine.complete(fetched)
         }
     }
@@ -891,6 +918,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             l.contains("id=\"root\"") || l.contains("id='root'") ||
             l.contains("id=\"app\"") || l.contains("id='app'") ||
             l.contains("__next_data__") || l.contains("type=\"module\"") ||
+            l.contains("/_next/") || l.contains("/assets/index-") ||
             l.length < 6_000
     }
 
@@ -899,7 +927,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         var html = fetchAutoHtml(pageUrl, forceWebView = false)
         var doc = html?.let { runCatching { Jsoup.parse(it, pageUrl) }.getOrNull() }
         var eps = doc?.let { parseAutoEpisodes(it, pageUrl) }.orEmpty()
-        if (eps.size < 2 && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html))) {
+        val seriesLikePath = pageUrl.contains("/watch/", true) ||
+            pageUrl.contains("/anime/", true) ||
+            pageUrl.contains("/series/", true) ||
+            pageUrl.contains("/show/", true) ||
+            pageUrl.contains("/drama/", true)
+        if (eps.isEmpty() && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html) || seriesLikePath)) {
             val rendered = fetchAutoHtml(pageUrl, forceWebView = true)
             if (!rendered.isNullOrBlank()) {
                 html = rendered
@@ -1019,7 +1052,33 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             val title = cleanEpTitle(heading.ifBlank { txt }, num)
             epMap.putIfAbsent(num, Episode(num, epId, title, null, 1))
         }
-        return if (epMap.size >= 2) epMap.values.sortedBy { it.number } else emptyList()
+        if (epMap.size >= 1) return epMap.values.sortedBy { it.number }
+
+        // Strategy 4: Class-agnostic React/Tailwind SPA episode badges (e.g. `EP 5` inside div cards).
+        val leafEpRe = Regex("""^\s*(?:ep\.?|episode)\s*#?0*(\d{1,4})\b.*$""", RegexOption.IGNORE_CASE)
+        for (leaf in scope.select("span, div, p, strong, b, button, a, li")) {
+            if (leaf.childrenSize() > 2) continue
+            val ownTxt = leaf.text().trim()
+            if (ownTxt.isEmpty() || ownTxt.length > 48) continue
+            val m = leafEpRe.find(ownTxt) ?: continue
+            val num = m.groupValues[1].toIntOrNull() ?: continue
+            if (num !in 1..3000) continue
+            var card: Element = leaf
+            for (step in 0 until 3) {
+                val p = card.parent() ?: break
+                if (p.tagName().equals("body", true) || p.text().length > 320) break
+                val matchesInParent = epBadgeRe.findAll(p.text()).take(2).count()
+                if (matchesInParent > 1) break
+                card = p
+            }
+            val innerHref = card.selectFirst("a[href]")?.attr("href")?.let { resolveLinkUrl(it, baseClean) }
+                ?.takeIf { !isBadCardHref(it, baseHost) }
+            val epId = innerHref ?: "$baseClean#hikari-ep=$num"
+            val heading = card.selectFirst("h1,h2,h3,h4,h5,.title,[class*=title],[class*=Title]")?.text()?.trim().orEmpty()
+            val title = cleanEpTitle(heading.ifBlank { card.text() }, num)
+            epMap.putIfAbsent(num, Episode(num, epId, title, null, 1))
+        }
+        return if (epMap.isNotEmpty()) epMap.values.sortedBy { it.number } else emptyList()
     }
 
     private suspend fun getAutoEpisodes(item: MediaItem): List<Episode>? {
@@ -1028,14 +1087,14 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         var html = fetchAutoHtml(pageUrl, forceWebView = false, allowWebView = true)
         var doc = html?.let { runCatching { Jsoup.parse(it, pageUrl) }.getOrNull() }
         var eps = doc?.let { parseAutoEpisodes(it, pageUrl) }.orEmpty()
-        if (eps.size < 2 && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html))) {
+        if (eps.isEmpty() && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html))) {
             val rendered = fetchAutoHtml(pageUrl, forceWebView = true, allowWebView = true)
             if (!rendered.isNullOrBlank()) {
                 doc = runCatching { Jsoup.parse(rendered, pageUrl) }.getOrNull()
                 if (doc != null) eps = parseAutoEpisodes(doc, pageUrl)
             }
         }
-        return if (eps.size >= 2) eps else null
+        return if (eps.isNotEmpty()) eps else null
     }
 
     private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
@@ -1047,7 +1106,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         if (pageUrl.contains("#hikari-ep=")) return emptyList()
         val pageHost = runCatching { java.net.URI(pageUrl).host?.lowercase() }.getOrNull()
         // 1. Reuse already-fetched HTML first so known direct/HLS URLs play without opening a WebView.
-        val cachedHtml = autoHtmlCache[pageUrl]?.second
+        val cachedHtml = autoHtmlCache[pageUrl]?.html
         if (!cachedHtml.isNullOrBlank()) {
             val extracted = runCatching {
                 com.hikari.app.web.PrismMediaExtractor.extractFromHtml(cachedHtml, pageUrl, pageUrl)
