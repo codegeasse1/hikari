@@ -5728,10 +5728,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 names.english[key] != null -> names.english[key]
                 raw.isNullOrBlank() -> names.generic[key]
                 EpisodeTitles.looksMechanical(raw, showName) -> names.generic[key]
-                // FORK_VIDEO / VEGA / UNIVERSAL share canonical site resolution with HomeScreen.
-            ProviderType.FORK_VIDEO, ProviderType.VEGA, ProviderType.UNIVERSAL ->
-                com.hikari.app.ui.screens.webUrlFor(p)
-            else -> null
+                else -> null
             }
             if (replacement != null && replacement != raw) {
                 changed = true

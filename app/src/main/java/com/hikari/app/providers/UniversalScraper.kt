@@ -889,7 +889,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }
         // Try fast static FallbackResolver first; if empty, ContentRepository runs HeadlessCapture sniffing.
         return runCatching {
-            com.hikari.app.cs3.FallbackResolver.resolve(pageUrl, config.name)
+            com.hikari.app.cs3.FallbackResolver.resolve(pageUrl)
         }.getOrDefault(emptyList()).filter { !it.externalUrl && it.url.isNotBlank() }
     }
 }
