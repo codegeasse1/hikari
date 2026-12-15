@@ -1014,7 +1014,7 @@ object FallbackResolver {
                     ) {
                         val sub = runCatching {
                             withTimeoutOrNull(7_000L) { resolveEmbedUrl(finalLanding, pageUrl) }
-                        }.getOrDefault(emptyList())
+                        }.getOrNull().orEmpty()
                         sub.forEach { s ->
                             raws.putIfAbsent(
                                 s.url,

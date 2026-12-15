@@ -22151,14 +22151,6 @@ class PlayerActivity : ComponentActivity() {
             // exclusions as the header walk (CS3 verbatim parity), plus
             // loopback (the proxy owns that leg) and non-HTTP rows.
             val failedSrc = sources.getOrNull(currentIndex)
-            val isEncryptedManifest = failedCur?.url?.let { it in encryptedManifestUrls } == true
-            if (isEncryptedManifest) {
-                // Ciphertext manifest (JS/WASM decrypted MSE embed like FlixCloud): header
-                // retries cannot parse encrypted bytes, so fail over / enter Web Player fast.
-                com.hikari.app.data.Logs.log("Player", "encrypted manifest detected on ${failedCur?.name ?: "?"} — skipping header ladder")
-                failoverFromCurrent(details, code, headerIssue)
-                return
-            }
             if (!isCs3Failed && uaVariant < 1 && !terminalHostFailure && (!noLadderStatus || web403Ladder) && failedSrc != null &&
                 !failedSrc.torrentStream && !failedSrc.local && !isLoopbackHost(failedSrc.url) &&
                 (failedSrc.url.startsWith("http://", ignoreCase = true) ||
@@ -23859,7 +23851,7 @@ class PlayerActivity : ComponentActivity() {
             player?.stop()
             player?.clearMediaItems()
         }
-        runCatching { mpv?.stop() }
+        runCatching { mpv?.pause() }
         watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
         firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
         hideLoadingBanner(immediate = true)
@@ -23897,7 +23889,7 @@ class PlayerActivity : ComponentActivity() {
                 if (request?.isForMainFrame == true && h.isNotBlank() && pageHost != null &&
                     h != pageHost && !com.hikari.app.net.AdBlocker.isKnownMediaCdn(h)
                 ) {
-                    val dec = engine.evaluate(u, h, pageHost, "document", isMainFrame = true, isPopup = true)
+                    val dec = engine.evaluate(u, h, pageHost, "document", isMainFrame = true, isPopup = true, isMedia = false)
                     if (dec.action == com.hikari.app.net.AdBlocker.Action.BLOCK) return true
                 }
                 return false

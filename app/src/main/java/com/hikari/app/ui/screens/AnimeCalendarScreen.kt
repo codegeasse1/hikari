@@ -337,7 +337,7 @@ private fun AnimePage(nav: NavHostController) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = if (premAnime && palAnime != null) palAnime.cardBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        color = if (premAnime && palAnime != null) palAnime.cardTop else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
