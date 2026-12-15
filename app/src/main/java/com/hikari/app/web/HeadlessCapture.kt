@@ -212,7 +212,7 @@ object HeadlessCapture {
     try{
       var ep=String(window.__hikariTargetEp||'').trim();
       if(!ep||window.__hikariEpClicked)return false;
-      var exactRe=new RegExp('^(?:ep\\.?|episode)?\\s*0*'+ep.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:\\b|\\s|$)','i');
+      var exactRe=new RegExp('^(?:ep\\.?|episode)?\\s*0*'+ep.replace(/[.*+?^${'$'}{}()|[\]\\]/g,'\\$&')+'(?:\\b|\\s|$)','i');
       var list=document.querySelectorAll('a,button,[role="button"],[data-ep],[data-episode],[data-number],[class*="ep" i],[class*="episode" i]');
       for(var i=0;i<list.length;i++){
         var el=list[i];

@@ -632,7 +632,7 @@ object PrismMediaExtractor {
     /** Bounded safe probe: reads at most 4 KB via Range request (never calls `.bytes()`
      *  on an unbounded 200 OK video stream). */
     fun probeStreamSafe(url: String, headers: Map<String, String>): MediaItem? {
-        if (isIgnoredMediaUrl(url) || isHtmlPageUrl(url, contentType)) return null
+        if (isIgnoredMediaUrl(url) || isHtmlPageUrl(url)) return null
         val probeHeaders = LinkedHashMap<String, String>()
         headers.forEach { (k, v) -> if (v.isNotBlank()) probeHeaders[k] = v }
         if (!probeHeaders.keys.any { it.equals("User-Agent", true) }) {
@@ -648,7 +648,7 @@ object PrismMediaExtractor {
             if (!r.isSuccessful) return@use null
             val finalUrl = r.request.url.toString()
             val ct = r.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
-            if (ct.startsWith("text/html") || ct.startsWith("image/") ||
+            if (isHtmlPageUrl(finalUrl, ct) || ct.startsWith("image/") ||
                 ct.contains("javascript") || ct.startsWith("text/css")
             ) {
                 return@use null

@@ -7630,6 +7630,7 @@ private fun playerPayload(streams: List<StreamSource>): String? = runCatching {
                     .put("episode", s.episode)
                     .put("episodeId", s.episodeId)
                     .put("extractionId", s.extractionId)
+                    .put("pageUrl", s.pageUrl)
                     .put("infoHash", s.infoHash ?: "")
                     .put("fileIdx", s.fileIdx ?: -1)
                     .put("torrentFileHint", s.torrentFileHint ?: "")

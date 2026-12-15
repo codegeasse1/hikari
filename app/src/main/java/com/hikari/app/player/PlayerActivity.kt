@@ -237,6 +237,7 @@ class PlayerActivity : ComponentActivity() {
         /** Other signed tokens of the same file, tried in order when the
          *  current one is refused (see [tryNextAlt]). */
         val alts: List<String> = emptyList(),
+        val pageUrl: String = "",
     ) {
         /** Identity across every merge/dedup in the player (see
          *  [StreamSource.identityKey]): hash + file index for torrents, and
@@ -1643,6 +1644,7 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
+        pageUrl = pageUrl,
         isSs = isSs,
         alts = alts,
     )
@@ -1674,6 +1676,7 @@ class PlayerActivity : ComponentActivity() {
         episode = episode,
         episodeId = episodeId,
         extractionId = extractionId,
+        pageUrl = pageUrl,
         isSs = isSs,
         alts = alts,
     )
@@ -4077,6 +4080,7 @@ class PlayerActivity : ComponentActivity() {
                     episode = o.optInt("episode", 0),
                     episodeId = o.optString("episodeId"),
                     extractionId = o.optString("extractionId"),
+                    pageUrl = o.optString("pageUrl"),
                     isSs = o.optBoolean("isSs"),
                     alts = o.optJSONArray("alts")?.let { arr ->
                         (0 until arr.length()).mapNotNull { j ->
