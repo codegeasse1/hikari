@@ -1,3 +1,6 @@
+## 0.12.233
+- Download-all for manga/novels now downloads chapters in parallel (up to 6 at a time, bounded by a semaphore) instead of one-by-one, so bulk offline downloads finish much faster; cancelling still stops the whole batch.
+
 ## 0.12.232
 - Sniffed servers are now counted as a running search, so no screen says "No streams found" while sniffing is still waiting or running; the origin settles only after the sniff finishes when it came up empty.
 - New PlaylistCheck inspects each candidate link: web pages are dropped, unreadable playlists are ranked last, and short finished playlists (likely ads/trailers) are deprioritised below real streams.
