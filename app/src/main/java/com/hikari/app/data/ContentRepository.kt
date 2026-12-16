@@ -2840,6 +2840,17 @@ class ContentRepository(private val manager: ProviderManager) {
                         }
                     }
                 } else null
+                // Count the sniff as a running search, so no screen says
+                // "No streams found" while it is still waiting or sniffing.
+                if (alwaysSniffJob != null && origin != null) {
+                    val sniffKey = "sniff|" + origin.config.id
+                    primaryRunning[sniffKey] = origin.config.name.ifBlank { origin.config.id }
+                    bumpCrossStatus()
+                    alwaysSniffJob.invokeOnCompletion {
+                        primaryRunning.remove(sniffKey)
+                        bumpCrossStatus()
+                    }
+                }
                 // Tell the player the moment that provider has ANSWERED — with
                 // servers or without. It holds its auto-start until then, so a
                 // title opened inside an extension plays that extension's link
@@ -2852,7 +2863,17 @@ class ContentRepository(private val manager: ProviderManager) {
                 // well, which is what keeps a pass that died from leaving the
                 // player holding a session nobody is working on.
                 if (originJob != null) {
-                    originJob.invokeOnCompletion { onOriginSettled?.invoke() }
+                    // An empty answer is not final while the sniff is still
+                    // running: settle only after the sniff has finished too.
+                    originJob.invokeOnCompletion { cause ->
+                        val found = cause == null &&
+                            runCatching { originJob.getCompleted().isNotEmpty() }.getOrDefault(false)
+                        if (found || alwaysSniffJob == null) {
+                            onOriginSettled?.invoke()
+                        } else {
+                            alwaysSniffJob.invokeOnCompletion { onOriginSettled?.invoke() }
+                        }
+                    }
                 } else {
                     // Nothing to wait for: the origin is not installed, not
                     // enabled, or this title did not come from one at all.
@@ -6231,16 +6252,35 @@ class ContentRepository(private val manager: ProviderManager) {
                         )
                     }
                 }
-                // Rank real embeds & adaptive HLS/DASH manifests + higher qualities first.
-                val finalOut = out
-                    .distinctBy { mergeKey(it) }
+                // Look inside each link: web pages are dropped, short and
+                // unreadable playlists are ranked last.
+                val judged = coroutineScope {
+                    out.distinctBy { mergeKey(it) }.map { s ->
+                        async(Dispatchers.IO) {
+                            if (s.isM3u8) {
+                                s to com.hikari.app.net.PlaylistCheck.inspect(s.url, s.headers)
+                            } else if (!s.isMpd && isTinyOrHtmlResponse(s.url, s.headers)) {
+                                Logs.log("Search", "${p.config.name} dropped ad/html stream: ${s.url.take(80)}")
+                                null
+                            } else {
+                                s to com.hikari.app.net.PlaylistCheck.Verdict.OK
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                val verdicts = judged.associate { it.first.url to it.second }
+                val finalOut = judged.map { it.first }
                     .sortedWith(
                         compareBy<StreamSource>(
                             { s ->
-                                when {
-                                    s.isM3u8 || s.isMpd -> 0
-                                    !s.name.contains("Web Extract", true) -> 1
-                                    else -> 2
+                                when (verdicts[s.url]) {
+                                    com.hikari.app.net.PlaylistCheck.Verdict.BROKEN -> 4
+                                    com.hikari.app.net.PlaylistCheck.Verdict.SHORT -> 3
+                                    else -> when {
+                                        s.isM3u8 || s.isMpd -> 0
+                                        s.name.contains("Web Extract", true) -> 1
+                                        else -> 2
+                                    }
                                 }
                             },
                             { s -> -com.hikari.app.web.PrismMediaExtractor.qualityHeight(s.name) },

@@ -1,3 +1,8 @@
+## 0.12.232
+- Sniffed servers are now counted as a running search, so no screen says "No streams found" while sniffing is still waiting or running; the origin settles only after the sniff finishes when it came up empty.
+- New PlaylistCheck inspects each candidate link: web pages are dropped, unreadable playlists are ranked last, and short finished playlists (likely ads/trailers) are deprioritised below real streams.
+- Player recovers from "Unable to bind a sample queue" by retrying with full HLS preparation, and when the last server is a sniffed link whose playlist still cannot be read it hands over to the site's own player in the WebView instead of failing.
+
 ## 0.12.231
 - **Auto extensions:** add any website URL and Hikari turns it into an extension automatically — no extension code needed. Auto Site cards also support opt-in rendered-catalog capture.
 - **WebView sniffing fallback:** even if an extension is dead or returns no servers, Hikari now opens the page in a background WebView and sniffs the real video streams from it. The new sniffing WebView captures streams from movie, episode and provider pages, so servers still show up when scraping fails.

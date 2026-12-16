@@ -1718,6 +1718,8 @@ class PlayerActivity : ComponentActivity() {
      *  (its HLS manifest carried a garbage subtitle track that made media3
      *  crash with "Expected WEBVTT. Got 1"). */
     private var noSubsRetry = false
+    /** Stream being retried with HLS chunkless preparation switched off. */
+    private var fullHlsPrepareUrl: String? = null
 
     private val bufferingWatchdog = Handler(Looper.getMainLooper())
     private var watchdogTask: Runnable? = null
@@ -17472,6 +17474,22 @@ class PlayerActivity : ComponentActivity() {
         boostProcessor.gain = if (volumeBoostOn) 2f else 1f
         volumeBoostProcessor = boostProcessor
         runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
+        // After a "bind a sample queue" failure, HLS reads real segments to
+        // learn the tracks instead of trusting the master playlist.
+        val sourceFactory: androidx.media3.exoplayer.source.MediaSource.Factory =
+            if (fullHlsPrepareUrl == src.url) {
+                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
+                    .setAllowChunklessPreparation(false)
+                    .setLoadErrorHandlingPolicy(RetryFriendlyLoadErrorPolicy())
+                    .also { hls ->
+                        if (drmManager != null) {
+                            val manager: DefaultDrmSessionManager = drmManager
+                            hls.setDrmSessionManagerProvider { manager }
+                        }
+                    }
+            } else {
+                mediaSourceFactory
+            }
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(
                 // nextlib's NextRenderersFactory is a drop-in for
@@ -17499,7 +17517,7 @@ class PlayerActivity : ComponentActivity() {
                         },
                     )
             )
-            .setMediaSourceFactory(mediaSourceFactory)
+            .setMediaSourceFactory(sourceFactory)
             // Deep-buffer, stall-resistant buffering policy — Telegram videos
             // get the MTProto-tuned variant (see buildLoadControl).
             .setLoadControl(buildLoadControl(src.url.startsWith("hikari-td:")))
@@ -21885,6 +21903,34 @@ class PlayerActivity : ComponentActivity() {
             // walk/skip whatever server is current then. Retries re-arm it.
             watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
             watchdogTask = null
+            val failed = sources.getOrNull(currentIndex)
+            if (failed != null && fullHlsPrepareUrl != failed.url &&
+                details.contains("Unable to bind a sample queue")
+            ) {
+                fullHlsPrepareUrl = failed.url
+                triedUrls.remove(failed.url)
+                playDirectInner(currentIndex)
+                return
+            }
+            // Last server is a sniffed link whose playlist the player cannot
+            // read: hand over to the site's own player in the WebView.
+            if (failed != null && currentIndex == sources.lastIndex && isWebExtracted(failed) &&
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
+                !details.contains("WEBVTT", true)
+            ) {
+                val page = failed.pageUrl.ifBlank { failed.headers["Referer"].orEmpty() }
+                if (page.startsWith("http", true)) {
+                    com.hikari.app.data.Logs.log("Player", "opening web player for ${page.take(80)}")
+                    startActivity(
+                        android.content.Intent(
+                            this@PlayerActivity,
+                            com.hikari.app.web.WebViewActivity::class.java,
+                        ).putExtra("url", page),
+                    )
+                    finish()
+                    return
+                }
+            }
             // A malformed manifest off an extension's own local server gets a
             // bounded diagnostic refetch: "not #EXTM3U" cannot tell a dead
             // link from a struggling server, so one plain GET (loopback
