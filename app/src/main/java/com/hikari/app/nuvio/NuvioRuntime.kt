@@ -128,7 +128,7 @@ object NuvioRuntime {
         "globalThis.__nuvioRegisterModule('cheerio', globalThis.__nuvioCheerio);" +
             "if (typeof globalThis.CryptoJS !== 'undefined') globalThis.__nuvioRegisterModule('crypto-js', globalThis.CryptoJS);" +
             "globalThis.__nuvioFetchImpl = function (url, method, headersJson, body, followRedirects) {" +
-            "  return globalThis.__hikariFetch(String(url), String(method || 'GET'), headersJson || '{}', body == null ? '' : String(body), followRedirects !== false);" +
+            "  return globalThis.__hikariFetch(String(url), String(method || 'GET'), headersJson || '{}', body == null ? '' : String(body), followRedirects !== false, String(globalThis.__hikariProviderId || ''));" +
             "};" +
             "globalThis.__nuvioBridgeStub = {" +
             "  onGetStreamsDone: function (cid, payload) { globalThis.__hikariOnStreamsDone(cid, payload); }," +
@@ -143,7 +143,7 @@ object NuvioRuntime {
         "globalThis.__nuvioRegisterModule('cheerio', globalThis.__nuvioCheerio);" +
             "if (typeof globalThis.CryptoJS !== 'undefined') globalThis.__nuvioRegisterModule('crypto-js', globalThis.CryptoJS);" +
             "globalThis.__nuvioFetchImpl = function (url, method, headersJson, body, followRedirects) {" +
-            "  return globalThis.__hikariFetch(String(url), String(method || 'GET'), headersJson || '{}', body == null ? '' : String(body), followRedirects !== false);" +
+            "  return globalThis.__hikariFetch(String(url), String(method || 'GET'), headersJson || '{}', body == null ? '' : String(body), followRedirects !== false, String(globalThis.__hikariProviderId || ''));" +
             "};" +
             "globalThis.__nuvioBridgeStub = { onGetStreamsDone: function () {}, onSettingsDone: function () {}, fetch: null, log: function () {} };"
 
@@ -295,7 +295,8 @@ object NuvioRuntime {
             val headersJson = args.getOrNull(2)?.toString() ?: "{}"
             val body = args.getOrNull(3)?.toString() ?: ""
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
-            bridgeFetchAsync(url, method, headersJson, body, followRedirects)
+            val providerId = args.getOrNull(5)?.toString() ?: ""
+            bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
         }
         qjs.function("__hikariOnStreamsDone") { args ->
             val payload = args.getOrNull(1)?.toString() ?: ""
@@ -436,6 +437,14 @@ object NuvioRuntime {
                     activeRuns[cid] = qjs to deferred
                     providerRunStart[providerId] = System.currentTimeMillis()
                     try {
+                        // Tells the shared fetch glue which provider this engine
+                        // belongs to, so cooldowns never spread across providers
+                        // that merely share an API host.
+                        qjs.evaluate<Any?>(
+                            "globalThis.__hikariProviderId = ${quote(providerId)};",
+                            "provider-id.js",
+                            false,
+                        )
                         qjs.evaluate<Any?>(buildCall(cid), "call.js", false)
                         deferred.await()
                     } catch (e: CancellationException) {
@@ -469,6 +478,7 @@ object NuvioRuntime {
                         args.getOrNull(2)?.toString() ?: "{}",
                         args.getOrNull(3)?.toString() ?: "",
                         args.getOrNull(4) as? Boolean ?: true,
+                        args.getOrNull(5)?.toString() ?: "",
                     )
                 }
                 qjs.evaluateCached("boot.js", bootJs)
@@ -511,11 +521,16 @@ object NuvioRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
+        providerId: String = "",
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
         val host = hostOf(url).lowercase()
-        val coolUntil = hostCooldownUntil[host] ?: 0L
+        // Keyed by provider + host. Keying by host alone meant one Cloudflare
+        // challenge on a shared API host put every provider using that host on
+        // cooldown — dozens of extensions "showing nothing" at once.
+        val key = cooldownKey(providerId, host)
+        val coolUntil = hostCooldownUntil[key] ?: 0L
         if (coolUntil > started) {
             fetchLogLine(host, m, "COOLDOWN", 0, 0L, " skipped rate-limited/challenged host")
             return failureJson(url, "host cooldown")
@@ -528,7 +543,7 @@ object NuvioRuntime {
         }
         val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
         if (fetched == null) {
-            noteHostFetchFailure(host, strikeLimit = 1)
+            noteHostFetchFailure(host, providerId, strikeLimit = 1)
             fetchLogLine(
                 host, m, "TIMEOUT", 0, System.currentTimeMillis() - started,
                 " fetch did not finish in " + (FETCH_TIMEOUT_MS / 1000) + "s",
@@ -537,12 +552,12 @@ object NuvioRuntime {
         }
         return when (fetched) {
             is Fetched.Ok -> {
-                hostFailureStrikes.remove(host)
-                okFetchJson(url, m, started, fetched)
+                hostFailureStrikes.remove(key)
+                okFetchJson(url, m, started, fetched, providerId)
             }
             is Fetched.Failure -> {
                 if (!fetched.reason.contains("cancel", ignoreCase = true)) {
-                    noteHostFetchFailure(host, strikeLimit = 3)
+                    noteHostFetchFailure(host, providerId, strikeLimit = 3)
                 }
                 fetchLogLine(
                     host, m, "ERR", 0, System.currentTimeMillis() - started,
@@ -553,13 +568,17 @@ object NuvioRuntime {
         }
     }
 
-    private fun noteHostFetchFailure(host: String, strikeLimit: Int) {
+    private fun cooldownKey(providerId: String, host: String): String =
+        if (providerId.isBlank()) host else providerId + "|" + host
+
+    private fun noteHostFetchFailure(host: String, providerId: String = "", strikeLimit: Int) {
         if (host.isBlank()) return
-        val strikes = (hostFailureStrikes[host] ?: 0) + 1
-        hostFailureStrikes[host] = strikes
+        val key = cooldownKey(providerId, host)
+        val strikes = (hostFailureStrikes[key] ?: 0) + 1
+        hostFailureStrikes[key] = strikes
         if (strikes >= strikeLimit) {
             if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
-            hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+            hostCooldownUntil[key] = System.currentTimeMillis() + HOST_COOLDOWN_MS
         }
     }
 
@@ -664,12 +683,19 @@ object NuvioRuntime {
      *  response that really arrived — plus the fetch-log line that makes a
      *  failing provider diagnosable (a 403 Cloudflare wall, a compressed body
      *  the provider cannot parse, or a JSON API hit). */
-    private fun okFetchJson(url: String, method: String, started: Long, ok: Fetched.Ok): String {
+    private fun okFetchJson(
+        url: String,
+        method: String,
+        started: Long,
+        ok: Fetched.Ok,
+        providerId: String = "",
+    ): String {
         val extra = StringBuilder()
         val host = hostOf(url).lowercase()
+        val key = cooldownKey(providerId, host)
         if (ok.status == 429) {
             if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
-            hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+            hostCooldownUntil[key] = System.currentTimeMillis() + HOST_COOLDOWN_MS
         }
         if (ok.status == 403 || ok.status == 503) {
             val low = String(ok.bytes, Charsets.ISO_8859_1).lowercase()
@@ -678,7 +704,7 @@ object NuvioRuntime {
             ) {
                 extra.append(" CF-CHALLENGE-UNSOLVED")
                 if (hostCooldownUntil.size > 500) hostCooldownUntil.clear()
-                hostCooldownUntil[host] = System.currentTimeMillis() + HOST_COOLDOWN_MS
+                hostCooldownUntil[key] = System.currentTimeMillis() + HOST_COOLDOWN_MS
             }
         }
         val ce = ok.headers["content-encoding"]
@@ -728,5 +754,8 @@ object NuvioRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
-    ): String = runBlocking { bridgeFetchAsync(url, method, headersJson, body, followRedirects) }
+        providerId: String = "",
+    ): String = runBlocking {
+        bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
+    }
 }

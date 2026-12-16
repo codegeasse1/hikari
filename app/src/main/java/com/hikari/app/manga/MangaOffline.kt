@@ -88,6 +88,14 @@ object MangaOffline {
 
     const val OFFLINE_PROVIDER_ID = "__offline__"
 
+    /** Chapters downloaded at the same time during "download all". */
+    private const val CHAPTER_PARALLEL = 6
+
+    /** Pictures downloaded at the same time across every active chapter. */
+    private const val IMAGE_PARALLEL = 24
+
+    private val imageGate = Semaphore(IMAGE_PARALLEL)
+
     private fun root(): File = File(HikariApp.instance.filesDir, "offline/m").apply { mkdirs() }
 
     private fun mangaDir(mangaKey: String): File {
@@ -154,7 +162,7 @@ object MangaOffline {
     private val offlineSets = ConcurrentHashMap<String, MutableSet<String>>()
 
     private fun offlineSet(mangaKey: String): MutableSet<String> =
-        offlineSets.getOrPut(mangaKey) {
+        offlineSets.computeIfAbsent(mangaKey) {
             val set = ConcurrentHashMap.newKeySet<String>()
             runCatching {
                 mangaDir(mangaKey).listFiles()?.forEach { dir ->
@@ -541,13 +549,33 @@ object MangaOffline {
             mangaJobs[mangaKey] = scope.launch {
                 try {
                     val pending = chapters.filter { !isDownloaded(mangaKey, it.url) }
-                    pending.forEachIndexed { i, c ->
-                        ensureActive()
+                    if (pending.isEmpty()) return@launch
+                    for (c in pending) {
                         states[stateKey(mangaKey, c.url)] = DlState(DlStatus.QUEUED, 0, 0)
-                        ping()
-                        runChapter(providerId, mangaUrl, title, posterUrl, c)
-                        ensureActive()
-                        Logs.log("Manga", "offline [$providerId] ${title.take(40)} all ${i + 1}/${pending.size}")
+                    }
+                    ping()
+                    // Chapters used to run one after another — a 500-chapter
+                    // series took hours. Several chapters now run together, and
+                    // their pages share one global picture limit, so the
+                    // connection stays busy instead of downloading 3 images at a
+                    // time in a single chapter.
+                    val chapterGate = Semaphore(CHAPTER_PARALLEL)
+                    val done = java.util.concurrent.atomic.AtomicInteger(0)
+                    coroutineScope {
+                        pending.map { c ->
+                            async {
+                                chapterGate.withPermit {
+                                    ensureActive()
+                                    ping()
+                                    runChapter(providerId, mangaUrl, title, posterUrl, c)
+                                    ensureActive()
+                                    val n = done.incrementAndGet()
+                                    if (n % 5 == 0 || n == pending.size) {
+                                        Logs.log("Manga", "offline [$providerId] ${title.take(40)} all $n/${pending.size}")
+                                    }
+                                }
+                            }
+                        }.awaitAll()
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -668,7 +696,7 @@ object MangaOffline {
     ) = coroutineScope {
         val mangaKey = "$providerId|$mangaUrl"
         val dir = chapterDir(mangaKey, chapter.url)
-        val sem = Semaphore(3)
+        val sem = imageGate
         val failed = java.util.concurrent.atomic.AtomicInteger(0)
         val files = pages.mapIndexed { i, s ->
             async {

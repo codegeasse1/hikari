@@ -5542,9 +5542,18 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     // An engine whose format has no settings screen at all: say what the
     // extension is, instead of an empty settings dialog.
     infoProvider?.let { provider ->
+        val movable = provider.config.type == ProviderType.MANGA ||
+            provider.config.type == ProviderType.ANIYOMI ||
+            provider.config.type == ProviderType.ANYMEX_MANGA
         ProviderInfoDialog(
             provider = provider,
             onDismiss = { infoProvider = null },
+            // The pencil for a manga/novel/anime extension: the same domain
+            // editor the video extensions use (CloneHosts rewrites list,
+            // details, chapters, images and the web view).
+            onChangeDomain = if (movable) {
+                { cloneEditId = provider.config.id; infoProvider = null }
+            } else null,
         )
     }
 }
@@ -7976,9 +7985,13 @@ private fun rememberVerifyAction(p: ContentProvider): (() -> Unit)? {
                     context.startActivity(
                         Intent(context, WebViewActivity::class.java).apply {
                             putExtra("url", site)
-                            putExtra("title", "Verify: " + (host ?: p.config.name))
+                            putExtra("title", host ?: p.config.name)
                             putExtra("providerId", p.config.id)
-                            putExtra("autoCloseWhenCloudflarePassed", true)
+                            // The globe is a BROWSER, not a verification popup:
+                            // full chrome, progress bar and ad blocking. The
+                            // host is still passed so the cookies earned here
+                            // clear the challenge on close (onDestroy).
+                            putExtra("autoCloseWhenCloudflarePassed", false)
                             if (host != null) putExtra("verifyHost", host)
                         }
                     )

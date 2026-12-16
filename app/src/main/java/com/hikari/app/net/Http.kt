@@ -31,7 +31,15 @@ object Http {
     private lateinit var quietClient: OkHttpClient
 
     fun init() {
+        // Bulk manga downloads (and provider races) need more than OkHttp's
+        // default 5 connections per host; otherwise 24 parallel page requests
+        // just queue five at a time.
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 96
+            maxRequestsPerHost = 24
+        }
         client = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -40,6 +48,10 @@ object Http {
             .dns(DohDns)
             .build()
         quietClient = OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 96
+                maxRequestsPerHost = 24
+            })
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)

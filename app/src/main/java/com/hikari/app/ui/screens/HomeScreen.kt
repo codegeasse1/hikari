@@ -895,9 +895,9 @@ fun HomeScreen(nav: NavHostController) {
                 verifyLauncher.launch(
                     Intent(context, WebViewActivity::class.java).apply {
                         putExtra("url", url)
-                        putExtra("title", "Verify: " + (host ?: selectedName ?: "site"))
+                        putExtra("title", host ?: selectedName ?: "site")
                         putExtra("providerId", selected)
-                        putExtra("autoCloseWhenCloudflarePassed", true)
+                        putExtra("autoCloseWhenCloudflarePassed", false)
                         if (host != null) putExtra("verifyHost", host)
                     }
                 )

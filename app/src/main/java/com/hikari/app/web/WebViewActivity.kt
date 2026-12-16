@@ -239,6 +239,14 @@ class WebViewActivity : ComponentActivity() {
     private var verifyHost: String? = null
     private var renderRestarts = 0
 
+    /** Verify-mode recovery state: a moved site may need a couple of cross-host
+     *  hops, and a blank first paint deserves one reload before we give up. */
+    private var verifyRedirects = 0
+    private var blankRetries = 0
+    private var verifyPollTask: Runnable? = null
+    private var verifyDeadlineTask: Runnable? = null
+    private var verifyWatchdogTask: Runnable? = null
+
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hideProgressTask: Runnable? = null
     private var hideSnackTask: Runnable? = null
@@ -423,6 +431,9 @@ class WebViewActivity : ComponentActivity() {
             restoreTabs(savedInstanceState, initialWebView)
         if (!restoredState) {
             openInitialTab(initialWebView, startUrl, initialTitle)
+        }
+        if (autoCloseWhenCloudflarePassed) {
+            scheduleVerifyFallbacks()
         }
         if (!autoCloseWhenCloudflarePassed &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
@@ -1027,6 +1038,23 @@ class WebViewActivity : ComponentActivity() {
         card.addView(errorDetailTv)
         card.addView(btnRow)
         card.addView(errorWhitelistBtn)
+        if (autoCloseWhenCloudflarePassed) {
+            // Never trap the user on a white verification page: if the site
+            // moved or its check cannot run, they can go on and let the
+            // extension try with the cookies it did collect.
+            card.addView(TextView(this).apply {
+                text = I18n.t("Continue anyway")
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF93C5FD.toInt())
+                setPadding(dp(12), dp(6), dp(12), dp(10))
+                isClickable = true
+                setOnClickListener {
+                    verifyDone = true
+                    finish()
+                }
+            })
+        }
         overlay.addView(card, LinearLayout.LayoutParams(dp(330), ViewGroup.LayoutParams.WRAP_CONTENT))
         return overlay
     }
@@ -1437,6 +1465,31 @@ class WebViewActivity : ComponentActivity() {
         uiHandler.postDelayed(r, LOAD_STALL_MS)
     }
 
+    private fun scheduleVerifyFallbacks() {
+        verifyWatchdogTask?.let { uiHandler.removeCallbacks(it) }
+        val watchdog = Runnable {
+            if (verifyDone || isFinishing || isDestroyed) return@Runnable
+            val tab = currentTab ?: return@Runnable
+            if (tab.progress > 20) return@Runnable
+            showErrorOverlay(
+                tab,
+                tab.url.ifBlank { startUrl },
+                I18n.t("The site didn't load. It may have moved to a new domain — tap Continue, Retry or open it with uBlock off."),
+            )
+        }
+        verifyWatchdogTask = watchdog
+        uiHandler.postDelayed(watchdog, VERIFY_WATCHDOG_MS)
+
+        verifyDeadlineTask?.let { uiHandler.removeCallbacks(it) }
+        val deadline = Runnable {
+            if (verifyDone || isFinishing || isDestroyed) return@Runnable
+            verifyDone = true
+            finish()
+        }
+        verifyDeadlineTask = deadline
+        uiHandler.postDelayed(deadline, VERIFY_HARD_TIMEOUT_MS)
+    }
+
     private fun cancelLoadWatchdog(tab: BrowserTab) {
         tab.loadWatchdog?.let { uiHandler.removeCallbacks(it) }
         tab.loadWatchdog = null
@@ -1802,6 +1855,15 @@ class WebViewActivity : ComponentActivity() {
                 if (!autoCloseWhenCloudflarePassed) {
                     injectUBlockShield(view, tab, injectCosmetic = false)
                     runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+                } else {
+                    // Keep the request-level shield on during verification: ad
+                    // scripts are a common reason a challenge never completes.
+                    injectUBlockShield(view, tab, injectCosmetic = false)
+                    uiHandler.postDelayed({
+                        if (autoCloseWhenCloudflarePassed && !verifyDone && tab.progress >= 40) {
+                            pollCloudflarePass()
+                        }
+                    }, 2_500L)
                 }
                 if (UserscriptManager.isLoaded() && url != null) {
                     for (js in UserscriptManager.scriptsFor(url, atStart = true)) {
@@ -1844,6 +1906,22 @@ class WebViewActivity : ComponentActivity() {
                 if (autoCloseWhenCloudflarePassed) {
                     if (translateEnabled) view?.evaluateJavascript(TRANSLATE_JS, null)
                     injectElementBlocker(view)
+                    // A site that paints a blank document (failed JS, blocked
+                    // challenge script) gets one clean reload before the error
+                    // card takes over.
+                    if (!verifyDone && blankRetries < 2) {
+                        view?.evaluateJavascript(
+                            "(function(){try{return (document.body?document.body.innerText.trim().length:0);}catch(e){return 0;}})()",
+                        ) { res ->
+                            val chars = res?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            if (chars < 20 && !verifyDone && blankRetries < 2) {
+                                blankRetries++
+                                uiHandler.postDelayed({
+                                    if (!verifyDone) runCatching { view?.reload() }
+                                }, 1_500L)
+                            }
+                        }
+                    }
                     pollCloudflarePass()
                     return
                 }
@@ -1854,6 +1932,22 @@ class WebViewActivity : ComponentActivity() {
                 injectElementBlocker(view)
                 if (tab === currentTab && PrismMediaExtractor.extractYouTubeId(tab.url) != null) {
                     updateVideoBadges()
+                }
+                // A page that paints nothing at all (not a reader with images,
+                // not a gallery) usually means the site refused the WebView's
+                // first request. One reload with the collected cookies fixes it.
+                if (blankRetries < 1) {
+                    view?.evaluateJavascript(
+                        "(function(){try{var b=document.body;return ((b?(b.innerText||'').trim().length:0))+'|'+(document.images?document.images.length:0);}catch(e){return '0|0';}})()",
+                    ) { res ->
+                        val parts = res?.trim()?.trim('"')?.split('|').orEmpty()
+                        val chars = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                        val images = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (chars < 5 && images == 0) {
+                            blankRetries++
+                            uiHandler.postDelayed({ runCatching { view?.reload() } }, 1_200L)
+                        }
+                    }
                 }
             }
 
@@ -2316,7 +2410,7 @@ class WebViewActivity : ComponentActivity() {
     // ---- Lightweight uBlock CSS + Script Shield (Zero DOM Reflow!) ----
 
     private fun injectUBlockShield(view: WebView?, tab: BrowserTab, injectCosmetic: Boolean = true) {
-        if (view == null || autoCloseWhenCloudflarePassed) return
+        if (view == null) return
         val host = currentPageHost(tab)
         val engine = adEngine
         if (isSiteWhitelistedNow(host)) {
@@ -2329,7 +2423,7 @@ class WebViewActivity : ComponentActivity() {
         }
         view.evaluateJavascript("window.__hikariShieldDisabled=false;", null)
         view.evaluateJavascript(UBLOCK_SHIELD_JS, null)
-        if (!injectCosmetic) return
+        if (!injectCosmetic || autoCloseWhenCloudflarePassed) return
         val selectors = (engine?.cosmeticSelectorsFor(host)?.takeIf { it.isNotEmpty() }
             ?: AdBlocker.BUILTIN_COSMETIC_SELECTORS)
         if (selectors.isNotEmpty() && tab.lastCosmeticHost != host) {
@@ -4157,8 +4251,36 @@ class WebViewActivity : ComponentActivity() {
     private fun isVerifyAllowed(url: String?): Boolean {
         val target = url?.let { runCatching { URI(it).host }.getOrNull() }?.lowercase(Locale.ROOT) ?: return false
         val expected = verifyHost?.lowercase(Locale.ROOT) ?: return true
-        return target == expected || target.endsWith(".$expected") || expected.endsWith(".$target") ||
-            isCloudflareInfra(url) || RedirectAllow.allowsIn(url, allowedRedirectHosts + RedirectAllow.now())
+        if (target == expected || target.endsWith(".$expected") || expected.endsWith(".$target")) return true
+        if (isCloudflareInfra(url)) return true
+        if (RedirectAllow.allowsIn(url, allowedRedirectHosts + RedirectAllow.now())) return true
+        // Sites move between TLDs all the time (comix.to -> comix.li,
+        // kagane.moe -> kagane.to, prmovies.farm -> another farm). Blocking that
+        // hop was why the verify window stayed a white page forever.
+        if (sameSiteName(expected, target)) return true
+        // A browser check can bounce through a CDN or consent host before it
+        // lands back on the site. Allow a bounded number of those hops.
+        if (verifyRedirects < VERIFY_MAX_REDIRECTS) {
+            verifyRedirects++
+            return true
+        }
+        return false
+    }
+
+    private fun sameSiteName(a: String?, b: String?): Boolean {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        val x = siteLabel(a)
+        val y = siteLabel(b)
+        return x.length >= 3 && x == y
+    }
+
+    /** The name part of a host, ignoring `www`/`m` and the TLD. */
+    private fun siteLabel(host: String): String {
+        val clean = host.trim().trimEnd('.').lowercase(Locale.ROOT)
+        val parts = clean.split('.').filter { it.isNotEmpty() }
+        if (parts.size < 2) return clean
+        val start = if (parts[0] == "www" || parts[0] == "m") 1 else 0
+        return parts.getOrElse(start) { parts[0] }
     }
 
     private fun isCloudflareInfra(url: String): Boolean {
@@ -4192,7 +4314,10 @@ class WebViewActivity : ComponentActivity() {
     }
 
     private fun pollCloudflarePass() {
-        uiHandler.removeCallbacksAndMessages(null)
+        // Only this poll may be replaced: removeCallbacksAndMessages(null) also
+        // killed the load watchdog and the hide-progress task, which is how a
+        // verify window could end up as a frozen white page.
+        verifyPollTask?.let { uiHandler.removeCallbacks(it) }
         val r = object : Runnable {
             override fun run() {
                 if (!autoCloseWhenCloudflarePassed || verifyDone) return
@@ -4208,7 +4333,8 @@ class WebViewActivity : ComponentActivity() {
                         "b.indexOf('checking your browser')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
                         "var block=(t.indexOf('you have been blocked')>=0||t.indexOf('access denied')>=0||" +
                         "h.indexOf('cf-error')>=0||b.indexOf('cf-error-details')>=0);" +
-                        "return chal?1:(block?2:0);})();",
+                        "var ready=(document.readyState==='complete');" +
+                        "return chal?1:(block?2:(ready?0:3));})();",
                 ) { res ->
                     when (res?.trim()?.trim('"')) {
                         "1" -> { challengeSeen = true; cfBlockedCount = 0; noChallengePolls = 0 }
@@ -4216,15 +4342,20 @@ class WebViewActivity : ComponentActivity() {
                             cfBlockedCount++
                             if (cfBlockedCount >= 3) { verifyDone = true; finish() }
                         }
+                        "3" -> { /* still painting: never count this as "no challenge" */ }
                         else -> if (challengeSeen || ++noChallengePolls >= VERIFY_NO_CHALLENGE_POLLS) {
                             verifyDone = true
                             finish()
                         }
                     }
-                    if (!verifyDone && autoCloseWhenCloudflarePassed) uiHandler.postDelayed(this, 1200)
+                    if (!verifyDone && autoCloseWhenCloudflarePassed) {
+                        verifyPollTask = this
+                        uiHandler.postDelayed(this, 1200)
+                    }
                 }
             }
         }
+        verifyPollTask = r
         uiHandler.postDelayed(r, 1200)
     }
 
@@ -4729,6 +4860,9 @@ class WebViewActivity : ComponentActivity() {
         }
         private const val FILE_CHOOSER_REQUEST = 4001
         private const val VERIFY_NO_CHALLENGE_POLLS = 12
+        private const val VERIFY_MAX_REDIRECTS = 3
+        private const val VERIFY_WATCHDOG_MS = 9_000L
+        private const val VERIFY_HARD_TIMEOUT_MS = 40_000L
         private const val MAX_RENDER_RESTARTS = 4
         private const val MAX_TABS = 6
         private const val MAX_SAVED_TABS = 6

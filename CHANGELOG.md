@@ -1,3 +1,11 @@
+## 0.12.233
+- Music: YouTube addresses that die after ~1 MB (the mid-song stop / 30-second preview) are no longer cached or picked over full-length sources — used only as a last resort. Mid-song reconnects now only accept a refresh from the same file (same itag/length/mime), fixing "No matching stream" song deaths.
+- Player: sniffed `.m3u8` links are checked for a real playlist body first — JSON/HTML wrappers are unwrapped to the media URL inside them, and dead page/token answers skip to the next server instead of a "server failed" error. PlaylistCheck gains verdict caching and 403/404/410 = broken.
+- Manga downloads: download-all now runs up to 6 chapters in parallel sharing one global 24-image gate (HTTP dispatcher raised to 96 requests / 24 per host), so bulk downloads finish far faster. Catalogs a site refuses (403/empty answer) now show an actionable empty result instead of an error screen.
+- WebView verify/browser: verification can no longer trap you on a white page — Continue-anyway escape, load watchdog, blank-page auto-reload, ad shield stays on during checks, moved-domain redirects (same site, new TLD) are allowed, and a 40s hard timeout always closes. The globe button now opens the full browser everywhere instead of verify-and-close (cookies still clear the challenge).
+- Extensions: manga/anime extensions get a "Change domain" button in their info dialog, using the same clone-domain editor as video extensions.
+- Nuvio: host cooldowns are keyed per provider + host, so one provider's Cloudflare challenge on a shared API host no longer takes every other extension down with it.
+
 ## 0.12.232
 - Sniffed servers are now counted as a running search, so no screen says "No streams found" while sniffing is still waiting or running; the origin settles only after the sniff finishes when it came up empty.
 - New PlaylistCheck inspects each candidate link: web pages are dropped, unreadable playlists are ranked last, and short finished playlists (likely ads/trailers) are deprioritised below real streams.

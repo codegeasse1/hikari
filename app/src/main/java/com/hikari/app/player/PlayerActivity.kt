@@ -1487,6 +1487,9 @@ class PlayerActivity : ComponentActivity() {
     /** Signed mxcontent URLs already sent through their embed page once. */
     private val mxEmbedTried = HashSet<String>()
 
+    /** HLS URLs already checked for a real #EXTM3U body this session. */
+    private val manifestGate = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** MixDrop file ids already refreshed once: each refresh mints a NEW
      *  signed URL for the SAME file, and re-refreshing that URL loops. */
     private val mxRefreshedIds = HashSet<String>()
@@ -17231,6 +17234,63 @@ class PlayerActivity : ComponentActivity() {
         // later re-extraction usually repeats most of these URLs, and freshIndex
         // must not pick one we already know dies.
         triedUrls.add(src.url)
+
+        // A URL that ends in .m3u8 is not necessarily a playlist. Player pages,
+        // expired tokens and JSON wrappers answer at that address with HTML or
+        // JSON, and ExoPlayer then fails with ERROR_CODE_PARSING_MANIFEST_MALFORMED
+        // ("server failed"). Check the body once: unwrap it when the real media
+        // URL is inside, otherwise move to the next server instead of showing
+        // an error for a link that was never playable.
+        if (!src.local && !src.torrentStream && isWebExtracted(src) &&
+            (src.isM3u8 || src.url.contains(".m3u8", true)) &&
+            manifestGate.add(src.url)
+        ) {
+            val gen = playEpoch
+            val slotIdx = currentIndex
+            lifecycleScope.launch {
+                val verdict = withTimeoutOrNull(4_500L) {
+                    withContext(Dispatchers.IO) {
+                        com.hikari.app.net.PlaylistCheck.inspect(src.url, src.headers)
+                    }
+                } ?: com.hikari.app.net.PlaylistCheck.Verdict.OK
+                if (currentIndex != slotIdx || gen != playEpoch) return@launch
+                if (verdict == com.hikari.app.net.PlaylistCheck.Verdict.BROKEN) {
+                    val real = withTimeoutOrNull(3_000L) {
+                        withContext(Dispatchers.IO) {
+                            com.hikari.app.net.PlaylistCheck.sniffRealUrl(src.url, src.headers)
+                        }
+                    }
+                    if (!real.isNullOrBlank() && real != src.url) {
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "manifest wrapper \"${src.name}\" -> ${runCatching { java.net.URI(real).host ?: "-" }.getOrDefault("-")}",
+                        )
+                        sources = sources.toMutableList().also { list ->
+                            list[currentIndex] = list[currentIndex].copy(
+                                url = real,
+                                isM3u8 = true,
+                                isMpd = false,
+                            )
+                        }
+                        playDirect(currentIndex)
+                        return@launch
+                    }
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "not a playlist (page/token expired) — skipping \"${src.name}\"",
+                    )
+                    noSubsRetry = false
+                    if (currentIndex + 1 < sources.size) playSource(currentIndex + 1)
+                    else showError(
+                        I18n.t("This server answered with a page instead of a video. Try another server."),
+                        false,
+                    )
+                    return@launch
+                }
+                playDirectInner(slotIdx)
+            }
+            return
+        }
 
         // The Source pill keeps its static label; the active server's name is
         // shown by the top-bar source chip below.

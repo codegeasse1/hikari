@@ -649,9 +649,9 @@ fun MangaReaderScreen(
                 verifyLauncher.launch(
                     Intent(context, WebViewActivity::class.java).apply {
                         putExtra("url", site)
-                        putExtra("title", "Verify: " + (host ?: title))
+                        putExtra("title", host ?: title)
                         putExtra("providerId", providerId)
-                        putExtra("autoCloseWhenCloudflarePassed", true)
+                        putExtra("autoCloseWhenCloudflarePassed", false)
                         if (host != null) putExtra("verifyHost", host)
                     }
                 )

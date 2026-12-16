@@ -826,7 +826,11 @@ fun SkyStreamSettingsDialog(
     )
 }
 @Composable
-fun ProviderInfoDialog(provider: ContentProvider, onDismiss: () -> Unit) {
+fun ProviderInfoDialog(
+    provider: ContentProvider,
+    onDismiss: () -> Unit,
+    onChangeDomain: (() -> Unit)? = null,
+) {
     val kind = when (provider.config.type) {
         ProviderType.CS3 -> tr("CloudStream plugin")
         ProviderType.HIKARI -> tr("Hikari extension")
@@ -894,7 +898,14 @@ fun ProviderInfoDialog(provider: ContentProvider, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(tr("Close")) }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                if (onChangeDomain != null) {
+                    TextButton(onClick = { onDismiss(); onChangeDomain() }) {
+                        Text(tr("Change domain"))
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text(tr("Close")) }
+            }
         },
     )
 }

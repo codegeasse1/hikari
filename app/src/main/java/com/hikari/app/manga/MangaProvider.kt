@@ -352,6 +352,20 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             }
             val why = failure ?: "unknown error"
             noteWall(why)
+            // An empty body or a 403 is not a parser bug: the site refused the
+            // request (browser check) or its domain moved. Failing the whole
+            // catalog screen with a serialization trace helps nobody — report it
+            // as an empty, actionable answer so search/other extensions still work.
+            val refused = listOf(
+                "EOFException", "limit=0", "HTTP error 403", "Status=403",
+                "HTTP error 401", "HTTP error 410", "empty popular page", "unexpected end of stream",
+            ).any { why.contains(it, ignoreCase = true) }
+            if (refused) {
+                lastOutcome[config.id] =
+                    "✗ ${ref.name.lowercase()} refused the request (empty answer) — " +
+                        "open the site once, then change its domain from the extension menu"
+                return@gate emptyList()
+            }
             return@gate fail("catalog failed: $why", emptyList())
         }
         if (mangas.isEmpty()) {

@@ -603,6 +603,59 @@ object MusicApi {
     private val startStage = ConcurrentHashMap<String, Int>()
     private val servedStage = ConcurrentHashMap<String, Int>()
 
+    /**
+     * YouTube addresses that stop serving after roughly the first megabyte.
+     * They can play a short while and then die at a byte position that depends
+     * on the track's bitrate (about 30 s for a 256 kbps file, about 1:48 for a
+     * 96 kbps one). A stream like that is only used when no other source can
+     * play the whole song.
+     */
+    private val chunkedUrls = ConcurrentHashMap<String, Boolean>()
+
+    fun isChunkedStream(url: String): Boolean = chunkedUrls[url] == true
+
+    private fun queryParamOf(url: String, name: String): String? =
+        runCatching { android.net.Uri.parse(url).getQueryParameter(name) }.getOrNull()
+
+    /**
+     * Re-resolves a YouTube address, but ONLY accepts a new URL that carries the
+     * same audio file (same itag / mime / total length). The old code called the
+     * general resolver here, which could hand back a mirror audio file; the data
+     * source then rejected it as "not the same file" and playback died with
+     * "No matching stream". Returning null is better than returning a URL whose
+     * byte offsets do not line up with the request already in flight.
+     */
+    fun refreshSameFileBlocking(id: String, expectedUrl: String): String? {
+        if (expectedUrl.isBlank()) return null
+        val wantLen = queryParamOf(expectedUrl, "clen")
+        val wantItag = queryParamOf(expectedUrl, "itag")
+        val wantMime = queryParamOf(expectedUrl, "mime")
+
+        fun sameFile(u: String?): Boolean {
+            if (u.isNullOrBlank()) return false
+            val host = runCatching { android.net.Uri.parse(u).host }.getOrNull()?.lowercase() ?: return false
+            if (!host.endsWith("googlevideo.com") && !host.endsWith("youtube.com")) return false
+            val len = queryParamOf(u, "clen")
+            if (wantLen != null && len != null && len != wantLen) return false
+            val itag = queryParamOf(u, "itag")
+            if (wantItag != null && itag != null && itag != wantItag) return false
+            val mime = queryParamOf(u, "mime")
+            if (wantMime != null && mime != null && mime != wantMime) return false
+            return true
+        }
+
+        for (c in quickClients) {
+            val u = runCatching { quickAudioUrlWith(id, c) }.getOrNull() ?: continue
+            if (sameFile(u)) {
+                runCatching { uaByUrl[u] = c.ua }
+                return u
+            }
+        }
+        val np = runCatching { newPipeUrl(id) }.getOrNull()
+        if (sameFile(np)) return np
+        return null
+    }
+
     /** Marks the current cached URL invalid; increments [attempts] only when [countAttempt] is true. */
     fun invalidate(id: String, countAttempt: Boolean = true) {
         streamCache[id]?.url?.let { u -> clientOf(u)?.let { badClient[id] = it } }
@@ -1095,6 +1148,7 @@ object MusicApi {
         badClient.clear()
         uaByUrl.clear()
         urlDescriptors.clear()
+        chunkedUrls.clear()
         lastStreamUrl = null
         lastVx = null
         lastSource = "YouTube"
@@ -1116,6 +1170,10 @@ object MusicApi {
         val hasMeta = song != null && song.title.isNotBlank() && song.artist.isNotBlank()
         var stage = startStage[id] ?: if (preferredQ == VxQuality.YOUTUBE) STAGE_YOUTUBE else STAGE_PREMIUM
         var tried = 0
+        // A YouTube address that stops after ~1 MB is kept only for the case where
+        // every other source is empty: playing 30 s - 1:48 of a song is still
+        // better than "no stream", but a full-length source always wins.
+        var lastResort: String? = null
         while (tried < STAGE_COUNT) {
             val url: String? = when (stage) {
                 STAGE_PREMIUM ->
@@ -1129,12 +1187,26 @@ object MusicApi {
                 else -> null
             }
             if (url != null) {
+                if (stage == STAGE_YOUTUBE && isChunkedStream(url)) {
+                    // Keep it only for the very first attempt. Once it has already
+                    // died mid-song, replaying it would stop at the same byte.
+                    if (lastResort == null && (attempts[id] ?: 0) == 0) lastResort = url
+                    stage = (stage + 1) % STAGE_COUNT
+                    tried++
+                    continue
+                }
                 servedStage[id] = stage
                 lastStreamUrl = url
                 return url
             }
             stage = (stage + 1) % STAGE_COUNT
             tried++
+        }
+        lastResort?.let { url ->
+            servedStage[id] = STAGE_YOUTUBE
+            lastStreamUrl = url
+            Logs.log(TAG, "only a short-stream address for $id — using it as a last resort")
+            return url
         }
         throw IOException("No audio stream for this song")
     }
@@ -1146,12 +1218,13 @@ object MusicApi {
         if (hit != null && hit.url != null) {
             if (uaByUrl.size > 300) uaByUrl.clear()
             uaByUrl[hit.url] = hit.ua
+            chunkedUrls[hit.url] = !hit.whole
             lastVx = null
             val desc = urlDescriptors[hit.url]
             lastSource = desc?.formatted() ?: "YouTube"
             sourceOf[id] = SRC_YT
-            val keepMs = if (hit.whole) 5L * 60 * 60 * 1000 else 60_000L
-            streamCache[id] = Resolved(hit.url, now + keepMs)
+            val keepMs = if (hit.whole) 5L * 60 * 60 * 1000 else 0L
+            if (keepMs > 0L) streamCache[id] = Resolved(hit.url, now + keepMs) else streamCache.remove(id)
             return hit.url
         }
         var url: String? = null
@@ -1298,6 +1371,7 @@ object MusicApi {
     private fun acceptHit(id: String, hit: Hit, url: String, now: Long, attempt: Int): String {
         if (uaByUrl.size > 300) uaByUrl.clear()
         uaByUrl[url] = hit.ua
+        chunkedUrls[url] = !hit.whole
         lastVx = null
         lastSource = "YouTube"
         sourceOf[id] = SRC_YT

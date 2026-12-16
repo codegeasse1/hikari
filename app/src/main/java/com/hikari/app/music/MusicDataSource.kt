@@ -219,11 +219,16 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
         closeChunk()
         // Do not inflate MusicPlayer retry count during internal chunk recovery.
         MusicApi.invalidate(songId, countAttempt = false)
-        val url = try {
-            resolve(songId)
-        } catch (e: FileNotFoundException) {
-            return e
-        }
+        val expected = baseUri?.toString().orEmpty()
+        // Only a byte-compatible YouTube address may continue this read. The
+        // general resolver would happily return a Qobuz/Jio/mirror file here,
+        // but a different file cannot satisfy a request for byte N of this one —
+        // that used to end the song with "No matching stream".
+        val url = MusicApi.refreshSameFileBlocking(songId, expected)
+            ?: run {
+                Logs.log(TAG, "no byte-compatible refresh for $songId — leaving this address")
+                return FileNotFoundException("No matching stream for $songId")
+            }
         val fresh = Uri.parse(url)
         val host = fresh.host.orEmpty().lowercase()
         val size = lengthInUrl(fresh)

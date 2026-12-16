@@ -1320,9 +1320,11 @@ private fun EngineRow(
                                 com.hikari.app.web.WebViewActivity::class.java,
                             ).apply {
                                 putExtra("url", a.site)
-                                putExtra("title", "Verify: " + (a.host ?: a.title))
+                                putExtra("title", a.host ?: a.title)
                                 putExtra("providerId", a.providerId)
-                                putExtra("autoCloseWhenCloudflarePassed", true)
+                                // Browse, don't verify-and-close: the globe is
+                                // the user's web view, with progress + adblock.
+                                putExtra("autoCloseWhenCloudflarePassed", false)
                                 if (a.host != null) putExtra("verifyHost", a.host)
                             }
                         )

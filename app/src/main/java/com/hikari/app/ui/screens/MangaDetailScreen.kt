@@ -201,9 +201,9 @@ fun MangaDetailScreen(
                 verifyLauncher.launch(
                     Intent(context, WebViewActivity::class.java).apply {
                         putExtra("url", a.site)
-                        putExtra("title", "Verify: " + (a.host ?: a.title))
+                        putExtra("title", a.host ?: a.title)
                         putExtra("providerId", a.providerId)
-                        putExtra("autoCloseWhenCloudflarePassed", true)
+                        putExtra("autoCloseWhenCloudflarePassed", false)
                         if (a.host != null) putExtra("verifyHost", a.host)
                     }
                 )

@@ -479,9 +479,9 @@ fun CatalogScreen(
                     android.content.Intent(context, com.hikari.app.web.WebViewActivity::class.java)
                         .apply {
                             putExtra("url", site)
-                            putExtra("title", "Verify: " + (host ?: providerName))
+                            putExtra("title", host ?: providerName)
                             putExtra("providerId", providerId)
-                            putExtra("autoCloseWhenCloudflarePassed", true)
+                            putExtra("autoCloseWhenCloudflarePassed", false)
                             if (host != null) putExtra("verifyHost", host)
                         }
                 )
