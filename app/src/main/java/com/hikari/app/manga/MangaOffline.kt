@@ -541,23 +541,13 @@ object MangaOffline {
             mangaJobs[mangaKey] = scope.launch {
                 try {
                     val pending = chapters.filter { !isDownloaded(mangaKey, it.url) }
-                    if (pending.isNotEmpty()) {
-                        // Download chapters in parallel (bounded), matching the
-                        // pattern downloadPages uses for fast bulk downloading.
-                        val sem = Semaphore(6)
-                        coroutineScope {
-                            pending.mapIndexed { i, c ->
-                                async {
-                                    ensureActive()
-                                    states[stateKey(mangaKey, c.url)] = DlState(DlStatus.QUEUED, 0, 0)
-                                    ping()
-                                    sem.withPermit {
-                                        runChapter(providerId, mangaUrl, title, posterUrl, c)
-                                    }
-                                    Logs.log("Manga", "offline [$providerId] ${title.take(40)} all ${i + 1}/${pending.size}")
-                                }
-                            }.awaitAll()
-                        }
+                    pending.forEachIndexed { i, c ->
+                        ensureActive()
+                        states[stateKey(mangaKey, c.url)] = DlState(DlStatus.QUEUED, 0, 0)
+                        ping()
+                        runChapter(providerId, mangaUrl, title, posterUrl, c)
+                        ensureActive()
+                        Logs.log("Manga", "offline [$providerId] ${title.take(40)} all ${i + 1}/${pending.size}")
                     }
                 } catch (e: CancellationException) {
                     throw e
