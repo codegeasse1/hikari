@@ -1,6 +1,14 @@
 ## 0.12.231
+- **Auto extensions:** add any website URL and Hikari turns it into an extension automatically — no extension code needed. Auto Site cards also support opt-in rendered-catalog capture.
+- **WebView sniffing fallback:** even if an extension is dead or returns no servers, Hikari now opens the page in a background WebView and sniffs the real video streams from it. The new sniffing WebView captures streams from movie, episode and provider pages, so servers still show up when scraping fails.
+- **Manga downloads section:** new Downloads section in the Manga tab — downloaded manga and novels now show up in one place.
+- **New manga/novel reader UI:** redesigned reader with new options and settings.
+- **Offline models:** on-device GGUF models for offline translation, downloadable once and usable without a connection.
+- **Performance & stability:** fixed lagging issues and out-of-memory (OOM) crashes — leaner caching, bounded background WebView work, and playback-priority cancellation keep browsing and playback smooth.
+- **MPV player option:** MPV is now available as an alternative playback engine next to ExoPlayer. Note: MPV is still experimental and most videos fail there, so ExoPlayer remains recommended.
+- **Anime calendar:** jump to any date — past or future — with the new calendar date picker.
+- **Hikari Music:** fixed songs stopping at a 30-second preview — full songs now play. Added high-quality audio streams sourced from YouTube, plus better stream selection, reconnect handling and quality labels.
 - Improve web extraction, Auto Site cards, and inline embed playback fallback.
-- Improve music stream selection, reconnect handling, and playback quality labels.
 - Add date navigation and a calendar picker for releases.
 
 ## 0.12.230
