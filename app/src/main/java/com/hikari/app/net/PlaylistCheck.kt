@@ -142,7 +142,7 @@ object PlaylistCheck {
             // only answer with the browser session's cookies (cf_clearance
             // and friends). Present them when the captured headers lack any.
             if (headers.keys.none { it.equals("Cookie", true) }) {
-                runCatching { CookieManager.getInstance().getCookie(url) }
+                runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?.let { conn.setRequestProperty("Cookie", it) }
             }
