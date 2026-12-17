@@ -6,10 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.hikari.app.HikariApp
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
-import okhttp3.JavaNetCookieJar
 import okhttp3.OkHttpClient
-import java.net.CookieManager
-import java.net.CookiePolicy
 import java.util.concurrent.TimeUnit
 
 /** Manual wiring for the universal scraper stack (no DI framework here). The
@@ -33,7 +30,6 @@ object UniversalDeps {
                     maxRequestsPerHost = 12
                 }
             )
-            .cookieJar(JavaNetCookieJar(CookieManager(null, CookiePolicy.ACCEPT_ALL)))
             .addInterceptor(DisguisedHlsMediaInterceptor())
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
