@@ -49,6 +49,8 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
     private var emptyChunks = 0
     private var delivered = 0L
     private var requestNo = 0
+    private var lastFailPosition = -1L
+    private var failAtPosition = 0
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -136,7 +138,29 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
                 openChunk()
                 if (eof) return C.RESULT_END_OF_INPUT
             }
-            val n = upstream.read(buffer, offset, length)
+            val n: Int
+            try {
+                n = upstream.read(buffer, offset, length)
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (e: IOException) {
+                // Mid-chunk read failure (connection reset / refused after the
+                // chunk opened fine). Reopen at the exact byte already reached
+                // through the normal openChunk recovery (fresh address, then
+                // plain stream) instead of killing the song. Two failures at
+                // the same byte in a row are a genuine death: surface them.
+                if (eof || (endExclusive != UNSET && position >= endExclusive)) throw e
+                if (position == lastFailPosition) {
+                    failAtPosition++
+                    if (failAtPosition >= 2) throw e
+                } else {
+                    lastFailPosition = position
+                    failAtPosition = 1
+                }
+                Logs.log(TAG, "chunk read failed at byte $position (" + describe(e) + ") for $songId, reopening there")
+                closeChunk()
+                continue
+            }
             if (n == C.RESULT_END_OF_INPUT) {
                 val got = chunkRead
                 val asked = chunkWant
@@ -192,7 +216,10 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
                 Logs.log(TAG, "address refused (" + describe(failure) + ") for $songId at byte $position, refreshing (round $refreshRoundsUsed)")
                 val again = tryFreshAddress() ?: return
                 failure = again
-                if (failure is FileNotFoundException) throw failure
+                // A failed refresh (no byte-compatible address right now) must
+                // NOT abort recovery: fall through to the plain-stream attempt
+                // below, which can still continue this read from the current
+                // byte. Throwing here was the hard "No matching stream" death.
                 if (!mayNeedNewAddress(failure)) break
                 pause(RECOVER_PAUSE_MS)
             }
@@ -471,6 +498,8 @@ class MusicDataSource(private val upstream: DataSource) : DataSource {
         emptyChunks = 0
         delivered = 0L
         requestNo = 0
+        lastFailPosition = -1L
+        failAtPosition = 0
     }
 
     private companion object {

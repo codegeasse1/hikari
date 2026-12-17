@@ -644,7 +644,16 @@ object MusicApi {
             return true
         }
 
-        for (c in quickClients) {
+        // The client that issued the dying address is tried first: its refresh
+        // is the one most likely to be byte-compatible, and asking every client
+        // in order first wasted seconds mid-song before giving up.
+        val mine = clientOf(expectedUrl)
+        val ordered = if (mine != null) {
+            quickClients.sortedBy { if (it.name.equals(mine, ignoreCase = true)) 0 else 1 }
+        } else {
+            quickClients
+        }
+        for (c in ordered) {
             val u = runCatching { quickAudioUrlWith(id, c) }.getOrNull() ?: continue
             if (sameFile(u)) {
                 runCatching { uaByUrl[u] = c.ua }
@@ -1238,6 +1247,19 @@ object MusicApi {
         if (url != null) {
             lastVx = null
             lastSource = urlDescriptors[url]?.formatted() ?: "YouTube"
+            // The legacy (NewPipe) address was never checked for the ~1 MB wall:
+            // it can die mid-song (about 30 s at 256 kbps, 50 s at 153 kbps) while
+            // looking like a normal stream, and resolveLegacyBlocking caches it
+            // for 5 hours. Probe past the first megabyte exactly like the raced
+            // clients; a short-stream address is flagged chunked (so the stage
+            // loop demotes it to last resort) and evicted from the cache.
+            val legacyUa = userAgentFor(url)
+            val legacyWhole = runCatching { streamsPastFirstMegabyte(url, legacyUa) }.getOrDefault(false)
+            chunkedUrls[url] = !legacyWhole
+            if (!legacyWhole) {
+                streamCache.remove(id)
+                Logs.log(TAG, "legacy YouTube address for $id stops after ~1 MB — last resort only")
+            }
         }
         return url
     }
@@ -1261,7 +1283,12 @@ object MusicApi {
 
     /** Qobuz first (when lossless is enabled), then JioSaavn 320k. Same logic for phone and television. */
     private fun resolvePremium(id: String, song: MSong, now: Long, tryVx: Boolean, tryJio: Boolean): String? {
-        if (tryVx) {
+        // Negative caches: a source that already answered "no match" for this
+        // song this session is not re-asked on every retry (each re-ask is a
+        // multi-second search, which is what made retries sit on Loading).
+        // Cleared on quality change (clearStreamCache) and on a fresh pick
+        // (resetAttempts), so a later retry after the user re-selects retries.
+        if (tryVx && id !in skipVx) {
             val app = com.hikari.app.HikariApp.instance.applicationContext
             if (VxQuality.preferLossless(app)) {
                 val q = VxQuality.streamQuality(app)
@@ -1294,9 +1321,14 @@ object MusicApi {
                     }
                 }
             }
+            // Qobuz was actually asked and had nothing playable: don't re-ask
+            // its slow search on the next retry of this song.
+            if (id !in skipVx) skipVx.add(id)
         }
-        if (tryJio) {
-            jioFor(id, song, now)?.let { return it }
+        if (tryJio && id !in skipJio) {
+            val jioUrl = jioFor(id, song, now)
+            if (jioUrl != null) return jioUrl
+            skipJio.add(id)
         }
         return null
     }
@@ -1317,7 +1349,10 @@ object MusicApi {
 
     // ------------------------------------------------------------------ television
 
-    private const val TV_LOOKUP_MS = 22_000L
+    // Bounded so a song with no working YouTube client falls through to the
+    // mirrors in ~14 s instead of holding the player on Loading for 22 s
+    // (the stall watchdog then no longer needs to kill the lookup).
+    private const val TV_LOOKUP_MS = 14_000L
     private const val NEWPIPE_HEAD_START_MS = 2_000L
 
     private class Hit(

@@ -65,7 +65,12 @@ object VxLosslessApi {
             val tiers = if (losslessDead && preferred != VxQuality.MP3_320) listOf(VxQuality.MP3_320)
                 else VxQuality.attemptOrder(preferred)
             var losslessFailed = false
+            // Overall tier-walk budget: a dead/slow backend must give up to
+            // the next source (JioSaavn/YouTube) promptly instead of holding
+            // the song on Loading through every tier.
+            val tierDeadline = System.currentTimeMillis() + 25_000L
             for (q in tiers) {
+                if (System.currentTimeMillis() > tierDeadline) break
                 val s = fetchTrackUrl(cand, q, title, artist, durationSec)
                 if (s != null && s.url.isNotBlank()) {
                     if (!s.mimeType.contains("flac", ignoreCase = true) && losslessFailed) {
@@ -102,9 +107,15 @@ object VxLosslessApi {
             cleanTitle.takeIf { it.isNotBlank() },
             title.trim().takeIf { it.isNotBlank() },
         ).distinct()
+        // Search budget across all query variants (each call itself is timed).
+        val searchDeadline = System.currentTimeMillis() + 15_000L
         for (q in queries) {
+            if (System.currentTimeMillis() > searchDeadline) break
             val url = BACKEND + "api/search?q=" + URLEncoder.encode(q, "UTF-8") + "&type=track&limit=15"
-            val text = runCatching { Http.getStringQuiet(url) }.getOrNull() ?: continue
+            // Hard 8 s call timeout: the untimed quiet client waits 20 s
+            // connect + 30 s read per dead host, and up to five query
+            // variants could hold a song's first buffer for minutes.
+            val text = runCatching { Http.getStringQuietTimed(url, emptyMap(), 8) }.getOrNull() ?: continue
             val items = parseSearch(text)
             if (items.isEmpty()) continue
             var best: Candidate? = null
@@ -154,7 +165,7 @@ object VxLosslessApi {
         else if (artist.isNotBlank()) sb.append("&artist=").append(URLEncoder.encode(artist, "UTF-8"))
         if (c.duration > 0) sb.append("&duration=").append(c.duration)
         else if ((durationSec ?: 0) > 0) sb.append("&duration=").append(durationSec)
-        val text = runCatching { Http.getStringQuiet(sb.toString()) }.getOrNull() ?: return null
+        val text = runCatching { Http.getStringQuietTimed(sb.toString(), emptyMap(), 8) }.getOrNull() ?: return null
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         if (!root.optBoolean("success")) return null
         val d = root.optJSONObject("data") ?: return null
@@ -222,11 +233,10 @@ object VxLosslessApi {
     }
 
     private fun probeFullAudioBytes(url: String): Pair<Boolean, Long> = try {
-        Http.request(
-            "GET",
+        Http.getQuietTimed(
             url,
-            null,
             mapOf("User-Agent" to Http.UA, "Range" to "bytes=0-1"),
+            8,
         ).use { r ->
             val ct = r.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
             if (!r.isSuccessful || ct.startsWith("text/") || ct.contains("html") || ct.contains("json")) {
@@ -336,7 +346,15 @@ object VxLosslessApi {
         if (!artistMatch(matchArtist, c)) return null
         val durDiff = if (dur != null && dur > 0) {
             if (c.duration <= 0) return null
-            kotlin.math.abs(c.duration - dur).also { if (it > MAX_DURATION_DIFF) return null }
+            val d = kotlin.math.abs(c.duration - dur)
+            // >8 s stays rejected for fuzzy matches, but an exact title +
+            // exact artist tolerates up to 20 s: YouTube uploads commonly
+            // carry a few seconds of intro/outro padding the studio
+            // catalogue lacks, and rejecting those forced every such song
+            // onto the fragile YouTube-only path.
+            if (d > 20) return null
+            if (d > MAX_DURATION_DIFF && !(exact && artistExact)) return null
+            d
         } else null
         var score = 1000 - dist * 50
         if (artistExact) score += 300

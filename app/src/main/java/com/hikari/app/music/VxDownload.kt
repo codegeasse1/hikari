@@ -39,8 +39,22 @@ object VxDownload {
                 }
             }
             // 2. Fallback: existing YouTube audio (keeps remix/slowed playable).
+            // Never download a "chunked" last-resort address: it stops after
+            // ~1 MB and would save a truncated file that looks successful.
+            // Invalidate and re-resolve (next source) instead, bounded tries.
             if (url.isNullOrBlank()) {
-                url = runCatching { MusicApi.resolveStreamBlocking(song.id, song) }.getOrNull()
+                var tries = 0
+                while (url.isNullOrBlank() && tries < 3) {
+                    val picked = runCatching { MusicApi.resolveStreamBlocking(song.id, song) }.getOrNull()
+                    if (picked == null) break
+                    if (MusicApi.isChunkedStream(picked)) {
+                        MusicApi.invalidate(song.id)
+                        url = null
+                    } else {
+                        url = picked
+                    }
+                    tries++
+                }
                 ext = "m4a"
             }
             val finalUrl = url ?: return@withContext Result.failure(Exception("No stream for this song"))

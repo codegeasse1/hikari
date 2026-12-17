@@ -67,6 +67,13 @@ object MusicPlayer {
     private const val TAG = "HikariMusic"
 
     private const val STALL_MS = 9_000L
+
+    // First buffer of a fresh pick includes the whole resolve chain
+    // (Qobuz/JioSaavn search -> YouTube race -> mirrors), which can
+    // legitimately take well over 9 s on a slow network. Killing that
+    // resolve at 9 s restarted it from zero, forever — the perpetual
+    // "Loading..." screen. A mid-song stall (position > 0) still uses 9 s.
+    private const val INITIAL_STALL_MS = 40_000L
     private const val MAX_PICKED_RETRIES = 6
 
     private val okHttp: OkHttpClient by lazy {
@@ -89,6 +96,14 @@ object MusicPlayer {
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 if (id != null && id == autoSkipTarget) autoSkipTarget = null else userPickedId = id
             }
+            // A song that ended by itself is done: its failure counters reset
+            // here (and only here). Clearing them on READY used to resurrect a
+            // dying ~1 MB stream forever — play 50 s, die, count resets, repeat.
+            val finishedId = recordedPlayId
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && finishedId != null) {
+                retryCount.remove(finishedId)
+                MusicApi.markPlayed(finishedId)
+            }
             recordedPlayId = null
             publish()
             maybeMoreRadio()
@@ -101,12 +116,22 @@ object MusicPlayer {
         override fun onTracksChanged(tracks: Tracks) = publish()
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                _state.value.song?.id?.let { doneId ->
+                    retryCount.remove(doneId)
+                    MusicApi.markPlayed(doneId)
+                }
+            }
             if (playbackState == Player.STATE_READY) {
-                retryCount.clear()
+                // Deliberately NO retryCount.clear() / markPlayed here: READY
+                // fires as soon as playback starts, so clearing on READY reset
+                // the failure counters of a stream that then died again at
+                // ~50 s — an endless die/retry loop that never reached the
+                // skip/error limit. Counters reset on natural completion
+                // (transition/ENDED above) or on an explicit fresh pick.
                 _state.value = _state.value.copy(error = null)
                 val currentSong = _state.value.song
                 if (currentSong != null) {
-                    MusicApi.markPlayed(currentSong.id)
                     if (recordedPlayId != currentSong.id) {
                         recordedPlayId = currentSong.id
                         MusicStore.recordPlay(currentSong)
@@ -302,7 +327,8 @@ object MusicPlayer {
 
     private fun armStall() {
         stallJob?.cancel()
-        val wait = STALL_MS
+        val started = (exo?.currentPosition ?: 0L) > 0L
+        val wait = if (started) STALL_MS else INITIAL_STALL_MS
         stallJob = scope.launch {
             delay(wait)
             val p = exo ?: return@launch
