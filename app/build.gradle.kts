@@ -356,7 +356,12 @@ dependencies {
     // InnerTubeX (metrolist) — VxMusic's first-choice YouTube extractor. Called
     // reflectively only (InnerTubeXExtractor.kt) because libpublishes with a
     // newer Kotlin metadata than the app; runtimeOnly, no compile linkage.
-    runtimeOnly("com.github.MetrolistGroup.innertubex:innertubex:0.4.1")
+    runtimeOnly("com.github.MetrolistGroup.innertubex:innertubex:0.4.1") {
+        // InnerTubeX pulls dokar QuickJS 1.0.14 transitively; Hikari already
+        // bundles the same classes via libs/quickjs-kt-android-1.0.5-nuvio.aar,
+        // and having both fails dex merging with duplicate classes.
+        exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
+    }
     runtimeOnly("io.ktor:ktor-client-cio:3.5.2")
     implementation("com.github.mihonapp:injekt:91edab2317")
     implementation("io.reactivex:rxjava:1.3.8")
