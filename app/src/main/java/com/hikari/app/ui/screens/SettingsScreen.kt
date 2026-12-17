@@ -8297,6 +8297,7 @@ private fun WebViewSafetyCard(app: HikariApp) {
     val scope = rememberCoroutineScope()
     var redirectProtection by remember { mutableStateOf(true) }
     var popupProtection by remember { mutableStateOf(true) }
+    var chainWalk by remember { mutableStateOf(true) }
     var allowedRedirects by remember { mutableStateOf(listOf<String>()) }
     var newAllowedDomain by remember { mutableStateOf("") }
     var popupAllow by remember { mutableStateOf(listOf<String>()) }
@@ -8306,6 +8307,7 @@ private fun WebViewSafetyCard(app: HikariApp) {
     LaunchedEffect(Unit) {
         redirectProtection = app.store.webviewRedirect()
         popupProtection = app.store.webviewPopup()
+        chainWalk = app.store.webviewChainWalk()
         allowedRedirects = app.store.webviewRedirectAllow()
         popupAllow = app.store.webviewPopupAllow()
         popupBlock = app.store.webviewPopupBlock()
@@ -8334,6 +8336,15 @@ private fun WebViewSafetyCard(app: HikariApp) {
             onCheckedChange = {
                 popupProtection = it
                 scope.launch { runCatching { app.store.setWebviewPopup(it) } }
+            },
+        )
+        SettingsToggle(
+            label = tr("Auto-follow link chains"),
+            supporting = tr("Taps a site's own Continue button through link pages. Turn off if a site starts looping"),
+            checked = chainWalk,
+            onCheckedChange = {
+                chainWalk = it
+                scope.launch { runCatching { app.store.setWebviewChainWalk(it) } }
             },
         )
         Spacer(Modifier.height(10.dp))

@@ -247,6 +247,16 @@ class WebViewActivity : ComponentActivity() {
     private var verifyDeadlineTask: Runnable? = null
     private var verifyWatchdogTask: Runnable? = null
 
+    /** Browser-mode (globe) challenge state: while a check is on screen the
+     *  chain walker and blank-page reload stay frozen, and a page that
+     *  reloads itself in a loop gets stopped with a card instead of spinning. */
+    @Volatile private var challengePresent = false
+    @Volatile private var browserChallengePassed = false
+    private var loadStartUrl: String? = null
+    private val loadStartStamps = java.util.ArrayList<Long>()
+    private var lastBlockedSnackHost: String? = null
+    private var lastBlockedSnackAtMs = 0L
+
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hideProgressTask: Runnable? = null
     private var hideSnackTask: Runnable? = null
@@ -434,6 +444,8 @@ class WebViewActivity : ComponentActivity() {
         }
         if (autoCloseWhenCloudflarePassed) {
             scheduleVerifyFallbacks()
+        } else if (verifyHost != null) {
+            pollBrowserChallenge()
         }
         if (!autoCloseWhenCloudflarePassed &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
@@ -1038,7 +1050,7 @@ class WebViewActivity : ComponentActivity() {
         card.addView(errorDetailTv)
         card.addView(btnRow)
         card.addView(errorWhitelistBtn)
-        if (autoCloseWhenCloudflarePassed) {
+        if (autoCloseWhenCloudflarePassed || verifyHost != null) {
             // Never trap the user on a white verification page: if the site
             // moved or its check cannot run, they can go on and let the
             // extension try with the cookies it did collect.
@@ -1050,8 +1062,19 @@ class WebViewActivity : ComponentActivity() {
                 setPadding(dp(12), dp(6), dp(12), dp(10))
                 isClickable = true
                 setOnClickListener {
-                    verifyDone = true
-                    finish()
+                    if (autoCloseWhenCloudflarePassed) {
+                        verifyDone = true
+                        finish()
+                    } else {
+                        val t = currentTab ?: return@setOnClickListener
+                        hideErrorOverlay(t)
+                        t.webView.visibility = View.VISIBLE
+                        if (!loadBlockedRedirect(t)) {
+                            chainTapCount = 0
+                            chainDeadlineMs = 0L
+                            t.webView.reload()
+                        }
+                    }
                 }
             })
         }
@@ -1282,18 +1305,26 @@ class WebViewActivity : ComponentActivity() {
         if (!host.isNullOrBlank()) {
             allowedRedirectHosts = allowedRedirectHosts + host
         }
+        chainTapCount = 0
+        chainDeadlineMs = 0L
         tab.webView.loadUrl(target)
     }
 
     private fun retryCurrentTab() {
         val tab = currentTab ?: return
-        val target = tab.lastFailedUrl?.takeIf { it.isNotBlank() }
-            ?: tab.url.takeIf { it.isNotBlank() && it != "about:blank" }
-            ?: startUrl
         hideErrorOverlay(tab)
         tab.isLoading = true
         tab.progress = 10
         updateChromeState()
+        // A blocked redirect is why the page is white: retrying the origin
+        // URL just re-blocks forever. Load the blocked target itself, with
+        // its host allowed — exactly what typing it in the omnibox does.
+        if (loadBlockedRedirect(tab)) return
+        val target = tab.lastFailedUrl?.takeIf { it.isNotBlank() }
+            ?: tab.url.takeIf { it.isNotBlank() && it != "about:blank" }
+            ?: startUrl
+        chainTapCount = 0
+        chainDeadlineMs = 0L
         tab.webView.loadUrl(target)
     }
 
@@ -1358,6 +1389,7 @@ class WebViewActivity : ComponentActivity() {
 
             redirectProtection = runCatching { app.store.webviewRedirect() }.getOrDefault(true)
             popupProtection = runCatching { app.store.webviewPopup() }.getOrDefault(true)
+            chainWalkEnabled = runCatching { app.store.webviewChainWalk() }.getOrDefault(true)
             allowedRedirectHosts = runCatching { app.store.webviewRedirectAllow() }.getOrDefault(emptyList()).toSet() +
                 RedirectAllow.now()
             popupAllowHosts = runCatching { app.store.webviewPopupAllow() }.getOrDefault(emptyList())
@@ -1418,6 +1450,12 @@ class WebViewActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             app.store.webviewPopupFlow().collect { popupProtection = it }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            app.store.webviewChainWalkFlow().collect { on ->
+                chainWalkEnabled = on
+                if (!on) cancelChainWalk()
+            }
         }
         lifecycleScope.launch(Dispatchers.IO) {
             app.store.sitesFlow().collect { sites ->
@@ -1805,9 +1843,11 @@ class WebViewActivity : ComponentActivity() {
                     }
                     // Block un-gestured cross-site script redirects, but allow genuine user-tap
                     // redirect chains (within 2.5s of touching the page) so legitimate links never stick.
+                    // A same-name/different-TLD server redirect is the site's own domain
+                    // move (prmovies.farm -> prmovies.institute), not a hijack: allow it.
                     val userActive = request.hasGesture() || (SystemClock.elapsedRealtime() - lastUserTouchAtMs <= 2_500L)
                     if (redirectProtection && request.isForMainFrame && curHost != null &&
-                        targetHost != curHost && !isSameSite(targetHost, curHost) &&
+                        targetHost != curHost && !isSameSite(targetHost, curHost) && !sameSiteName(targetHost, curHost) &&
                         !isSearchOrAuthInfra(targetHost) && !isRedirectAllowed(u) && !userActive
                     ) {
                         rememberBlockedRedirect(tab, u)
@@ -1827,6 +1867,29 @@ class WebViewActivity : ComponentActivity() {
                 val u = url.orEmpty()
                 val sameDoc = isSameSpaDocument(tab.url, u)
                 tab.url = u
+                // Loop guard (verifyHost pages): a check page that reloads
+                // itself every few seconds never lands and never lets the
+                // user verify. Stop it and show the card instead of spinning.
+                if (verifyHost != null && tab === currentTab && u.isNotBlank()) {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (loadStartUrl != u) {
+                        loadStartUrl = u
+                        loadStartStamps.clear()
+                    }
+                    loadStartStamps.add(nowMs)
+                    while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 15_000L) {
+                        loadStartStamps.removeAt(0)
+                    }
+                    if (loadStartStamps.size >= 4) {
+                        loadStartStamps.clear()
+                        tab.webView.stopLoading()
+                        cancelChainWalk()
+                        showErrorOverlay(
+                            tab, u,
+                            I18n.t("This site keeps reloading its check and never lands. Tap Continue to open it as-is, or Retry to try the check again."),
+                        )
+                    }
+                }
                 tab.isLoading = true
                 tab.progress = 10
                 if (!sameDoc) {
@@ -1936,7 +1999,7 @@ class WebViewActivity : ComponentActivity() {
                 // A page that paints nothing at all (not a reader with images,
                 // not a gallery) usually means the site refused the WebView's
                 // first request. One reload with the collected cookies fixes it.
-                if (blankRetries < 1) {
+                if (blankRetries < 1 && !challengePresent) {
                     view?.evaluateJavascript(
                         "(function(){try{var b=document.body;return ((b?(b.innerText||'').trim().length:0))+'|'+(document.images?document.images.length:0);}catch(e){return '0|0';}})()",
                     ) { res ->
@@ -2690,10 +2753,16 @@ class WebViewActivity : ComponentActivity() {
     private fun startChainWalk(tab: BrowserTab) {
         cancelChainWalk()
         if (!chainWalkEnabled || autoCloseWhenCloudflarePassed || addonConfig) return
+        if (challengePresent) return
         if (!isBrowserChromeEnabled()) return
-        chainTapCount = 0
-        chainSnackShown = false
-        chainDeadlineMs = SystemClock.elapsedRealtime() + CHAIN_WALK_TIMEOUT_MS
+        // The tap budget survives page reloads: resetting it on every
+        // onPageFinished turned a self-reloading page into an endless
+        // tap-reload loop the user could not interrupt.
+        val now = SystemClock.elapsedRealtime()
+        if (chainDeadlineMs <= now) {
+            chainTapCount = 0
+            chainDeadlineMs = now + CHAIN_WALK_TIMEOUT_MS
+        }
         pollChainStep(tab)
     }
 
@@ -2705,6 +2774,10 @@ class WebViewActivity : ComponentActivity() {
     private fun pollChainStep(tab: BrowserTab) {
         if (isFinishing || isDestroyed || !chainWalkEnabled) return
         if (tab !== currentTab) return
+        if (challengePresent) {
+            cancelChainWalk()
+            return
+        }
         if (SystemClock.elapsedRealtime() > chainDeadlineMs || chainTapCount >= MAX_CHAIN_TAPS) {
             cancelChainWalk()
             return
@@ -2717,9 +2790,8 @@ class WebViewActivity : ComponentActivity() {
                     cancelChainWalk()
                     return@evaluateJavascript
                 }
-                if (scan.ready && scan.vw > 0 && scan.vh > 0 && chainTapCount < MAX_CHAIN_TAPS) {
+                if (scan.ready && !scan.captcha && scan.vw > 0 && scan.vh > 0 && chainTapCount < MAX_CHAIN_TAPS) {
                     chainTapCount++
-                    chainDeadlineMs = SystemClock.elapsedRealtime() + CHAIN_WALK_TIMEOUT_MS
                     if (!chainSnackShown) {
                         chainSnackShown = true
                         showTransientSnack(
@@ -3781,6 +3853,11 @@ class WebViewActivity : ComponentActivity() {
                         redirectProtection = on
                         lifecycleScope.launch(Dispatchers.IO) { app.store.setWebviewRedirect(on) }
                     })
+                    bodyBox.addView(toggleRow("Auto-follow Link Chains", chainWalkEnabled) { on ->
+                        chainWalkEnabled = on
+                        lifecycleScope.launch(Dispatchers.IO) { app.store.setWebviewChainWalk(on) }
+                        if (!on) cancelChainWalk()
+                    })
                     val siteForStrict = host.ifBlank { WebPageShield.hostOf(tab.url).orEmpty() }
                     if (siteForStrict.isNotBlank()) {
                         val isStrict = WebPageShield.level(this, siteForStrict) == WebPageShield.Level.STRICT
@@ -4134,6 +4211,37 @@ class WebViewActivity : ComponentActivity() {
     private fun rememberBlockedRedirect(tab: BrowserTab, url: String) {
         tab.lastBlockedRedirectUrl = url
         tab.lastBlockedRedirectHost = runCatching { URI(url).host }.getOrNull()
+        val host = tab.lastBlockedRedirectHost ?: return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (host == lastBlockedSnackHost && nowMs - lastBlockedSnackAtMs < 15_000L) return
+        lastBlockedSnackHost = host
+        lastBlockedSnackAtMs = nowMs
+        if (tab === currentTab) {
+            showTransientSnack(I18n.t("Blocked a redirect to $host"), I18n.t("Allow")) {
+                loadBlockedRedirect(tab)
+            }
+        }
+    }
+
+    /** Loads the remembered blocked redirect with its host allowed — the
+     *  exact path manual omnibox entry takes. False when none is pending. */
+    private fun loadBlockedRedirect(tab: BrowserTab): Boolean {
+        val url = tab.lastBlockedRedirectUrl?.takeIf { it.isNotBlank() } ?: return false
+        val host = tab.lastBlockedRedirectHost
+        tab.lastBlockedRedirectUrl = null
+        tab.lastBlockedRedirectHost = null
+        if (!host.isNullOrBlank()) {
+            allowedRedirectHosts = allowedRedirectHosts + host
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    (applicationContext as HikariApp).store.setWebviewRedirectAllow(allowedRedirectHosts.toList())
+                }
+            }
+        }
+        chainTapCount = 0
+        chainDeadlineMs = 0L
+        tab.webView.loadUrl(url)
+        return true
     }
 
     private fun isRedirectAllowed(url: String?): Boolean =
@@ -4311,6 +4419,58 @@ class WebViewActivity : ComponentActivity() {
         Logs.log("WebView", "addon config page returned $url")
         setResult(RESULT_OK, Intent().putExtra("manifestUrl", url))
         finish()
+    }
+
+    /** Browser-mode twin of [pollCloudflarePass]: tracks whether a check is
+     *  on screen (so chain-walk/blank-reload freeze) and wakes the app the
+     *  moment it passes — without closing the window the user is browsing in. */
+    private fun pollBrowserChallenge() {
+        if (autoCloseWhenCloudflarePassed || verifyHost == null) return
+        val r = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed || autoCloseWhenCloudflarePassed) return
+                val v = webView ?: return
+                v.evaluateJavascript(
+                    "(function(){" +
+                        "var t=(document.title||'').toLowerCase();" +
+                        "var h=location.href.toLowerCase();" +
+                        "var b=document.body?document.body.innerText.slice(0,3000).toLowerCase():'';" +
+                        "var chal=(t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||" +
+                        "h.indexOf('cdn-cgi/challenge')>=0||h.indexOf('challenge-platform')>=0||" +
+                        "b.indexOf('verify you are human')>=0||b.indexOf('performing security verification')>=0||" +
+                        "b.indexOf('checking your browser')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
+                        "var block=(t.indexOf('you have been blocked')>=0||t.indexOf('access denied')>=0||" +
+                        "h.indexOf('cf-error')>=0||b.indexOf('cf-error-details')>=0);" +
+                        "var ready=(document.readyState==='complete');" +
+                        "return chal?1:(block?2:(ready?0:3));})();",
+                ) { res ->
+                    when (res?.trim()?.trim('"')) {
+                        "1" -> {
+                            if (!challengePresent) {
+                                challengePresent = true
+                                cancelChainWalk()
+                            }
+                            challengeSeen = true
+                        }
+                        "2" -> challengePresent = true
+                        "3" -> { /* still painting */ }
+                        else -> {
+                            if (challengePresent || challengeSeen) {
+                                challengePresent = false
+                                if (!browserChallengePassed) {
+                                    browserChallengePassed = true
+                                    CloudflareVerifier.onVerifyViewClosed(verifyHost)
+                                }
+                            }
+                        }
+                    }
+                    if (!isFinishing && !isDestroyed && !autoCloseWhenCloudflarePassed && verifyHost != null) {
+                        uiHandler.postDelayed(this, 1500)
+                    }
+                }
+            }
+        }
+        uiHandler.postDelayed(r, 1500)
     }
 
     private fun pollCloudflarePass() {

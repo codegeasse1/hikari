@@ -1,5 +1,6 @@
 package com.hikari.app.net
 
+import android.webkit.CookieManager
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -28,17 +29,16 @@ object PlaylistCheck {
 
     private val cache = ConcurrentHashMap<String, Entry>()
 
-    /** Anything that cannot be judged (timeout, 5xx) stays OK. A definitive
-     *  refusal (403/404/410) cannot be played by ExoPlayer with the same
-     *  headers either, so it is BROKEN. */
+    /** Anything that cannot be judged (timeout, 5xx) stays OK. A status-code
+     *  refusal (401/403/404/410) on this probe is NOT a verdict either: the
+     *  probe carries no WebView session, so cookie/Cloudflare-gated CDNs 403
+     *  it while playing perfectly in the browser and in ExoPlayer with the
+     *  captured headers. Only the body of a 200 answer can prove a link is
+     *  not a playlist. */
     fun inspect(url: String, headers: Map<String, String>): Verdict {
         cached(url)?.let { return it.verdict }
         val fetched = fetch(url, headers) ?: return Verdict.OK
         val (finalUrl, code, raw) = fetched
-        if (code == 403 || code == 404 || code == 410) {
-            remember(url, Verdict.BROKEN, raw)
-            return Verdict.BROKEN
-        }
         if (code != 200) return Verdict.OK
         var verdict = judge(finalUrl, headers, raw)
         if (verdict != Verdict.BROKEN && looksLikeWrapper(raw)) {
@@ -137,6 +137,14 @@ object PlaylistCheck {
             conn.readTimeout = 2_500
             headers.forEach { (k, v) ->
                 runCatching { conn.setRequestProperty(k, v) }
+            }
+            // The probe runs outside the WebView, but the CDN it checks may
+            // only answer with the browser session's cookies (cf_clearance
+            // and friends). Present them when the captured headers lack any.
+            if (headers.keys.none { it.equals("Cookie", true) }) {
+                runCatching { CookieManager.getInstance().getCookie(url) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { conn.setRequestProperty("Cookie", it) }
             }
             if (headers.keys.none { it.equals("User-Agent", true) }) {
                 conn.setRequestProperty("User-Agent", Http.UA)

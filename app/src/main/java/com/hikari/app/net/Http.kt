@@ -32,11 +32,11 @@ object Http {
 
     fun init() {
         // Bulk manga downloads (and provider races) need more than OkHttp's
-        // default 5 connections per host; otherwise 24 parallel page requests
-        // just queue five at a time.
+        // default 5 connections per host; otherwise dozens of parallel page
+        // requests (and manga images on one CDN host) just queue.
         val dispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 96
-            maxRequestsPerHost = 24
+            maxRequests = 192
+            maxRequestsPerHost = 48
         }
         client = OkHttpClient.Builder()
             .dispatcher(dispatcher)
@@ -49,8 +49,8 @@ object Http {
             .build()
         quietClient = OkHttpClient.Builder()
             .dispatcher(okhttp3.Dispatcher().apply {
-                maxRequests = 96
-                maxRequestsPerHost = 24
+                maxRequests = 192
+                maxRequestsPerHost = 48
             })
             .followRedirects(true)
             .followSslRedirects(true)
@@ -131,6 +131,25 @@ object Http {
         try {
             getQuietTimed(url, headers, timeoutSec).use {
                 if (it.isSuccessful) mirroredText(url, it) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+
+    /** Like [getStringQuietTimed], but also returns the FINAL url after
+     *  redirects — how a site that moved domains (old .farm answering at the
+     *  new .institute) is detected and learned. */
+    fun getStringQuietTimedFinal(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutSec: Int = 8,
+    ): Pair<String, String?>? =
+        try {
+            getQuietTimed(url, headers, timeoutSec).use {
+                if (it.isSuccessful) {
+                    val finalUrl = it.request.url.toString()
+                    mirroredText(url, it)?.let { text -> text to finalUrl }
+                } else null
             }
         } catch (e: Exception) {
             null

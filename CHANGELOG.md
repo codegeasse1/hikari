@@ -1,3 +1,11 @@
+## 0.12.234
+- Player: the manifest probe no longer blocks cookie/Cloudflare-gated CDNs (the "server answered with a page instead of a video" false failure on sniffed/Auto-Extension servers) — probe refusals are treated as unknown, the probe now carries WebView cookies, and ExoPlayer's own verdict is final.
+- WebView redirects: a site's own domain move (same name, new TLD — prmovies.farm → .institute) is no longer blocked as a hijack; blocked redirects show an Allow action, and Retry loads the blocked target instead of looping on the white page.
+- WebView verification: the globe button now watches the check even in full-browser mode — chain-walk and blank-page reloads freeze while a check is on screen, a passed check wakes the app instantly, and a page stuck reloading its check stops with a Continue/Retry card instead of looping forever.
+- Chain walk: new ON/OFF option (Settings → WebView safety, plus a toggle in the WebView's own Shield Controls) respected immediately; the walker never taps captcha pages and its tap budget survives reloads, so a looping page can be stopped for good.
+- Auto extensions: catalog fetches now carry WebView-earned cookies, a moved domain is learned and reused (no more empty catalog after a domain change), and an empty catalog is negative-cached for 10 minutes instead of refetching every few seconds.
+- Manga downloads at full speed: download-all now runs 12 chapters in parallel sharing 48 image downloads (HTTP dispatcher 192 requests / 48 per host), so bulk downloads saturate the connection instead of crawling one-by-one.
+
 ## 0.12.233
 - Music: YouTube addresses that die after ~1 MB (the mid-song stop / 30-second preview) are no longer cached or picked over full-length sources — used only as a last resort. Mid-song reconnects now only accept a refresh from the same file (same itag/length/mime), fixing "No matching stream" song deaths.
 - Player: sniffed `.m3u8` links are checked for a real playlist body first — JSON/HTML wrappers are unwrapped to the media URL inside them, and dead page/token answers skip to the next server instead of a "server failed" error. PlaylistCheck gains verdict caching and 403/404/410 = broken.

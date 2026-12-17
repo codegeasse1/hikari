@@ -89,10 +89,10 @@ object MangaOffline {
     const val OFFLINE_PROVIDER_ID = "__offline__"
 
     /** Chapters downloaded at the same time during "download all". */
-    private const val CHAPTER_PARALLEL = 6
+    private const val CHAPTER_PARALLEL = 12
 
     /** Pictures downloaded at the same time across every active chapter. */
-    private const val IMAGE_PARALLEL = 24
+    private const val IMAGE_PARALLEL = 48
 
     private val imageGate = Semaphore(IMAGE_PARALLEL)
 

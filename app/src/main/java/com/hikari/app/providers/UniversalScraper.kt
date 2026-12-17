@@ -99,12 +99,20 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private val isAuto = conf.optBoolean("autoSite", false)
     private val autoRenderHome = conf.optBoolean("renderHome", false)
     private val api = conf.optJSONObject("api")
-    private val base: String get() = (conf.optString("baseUrl").ifBlank { config.url }).trimEnd('/')
+    private val base: String get() = movedBaseOverride ?: (conf.optString("baseUrl").ifBlank { config.url }).trimEnd('/')
     private var homeJson: JSONObject? = null
     private data class AutoHtmlEntry(val ts: Long, val rendered: Boolean, val html: String)
     private val autoHtmlCache = java.util.concurrent.ConcurrentHashMap<String, AutoHtmlEntry>()
     private val autoHtmlInFlight =
         java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+    /** Learned moved domain: when the configured host redirects to a new one
+     *  (.farm -> .institute), every later fetch uses the new origin instead
+     *  of re-discovering it (and 403ing) on every pick. */
+    @Volatile
+    private var movedBaseOverride: String? = null
+    /** Empty-catalog negative cache: a provider that produced no rows stays
+     *  empty for 10 minutes of picks instead of refetching every few seconds. */
+    private val emptyCatalogUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile
     private var discoveredNextUrls: Map<Int, String> = emptyMap()
     @Volatile
@@ -645,6 +653,21 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             l.contains("access denied")
     }
 
+    /** If [requested] redirected to a different host, remember that origin as
+     *  this site's base so catalog/search/detail all use the moved domain. */
+    private fun recordMovedBase(requested: String, finalUrl: String?) {
+        if (finalUrl.isNullOrBlank() || movedBaseOverride != null) return
+        val reqHost = runCatching { java.net.URI(requested).host }.getOrNull() ?: return
+        val fin = runCatching { java.net.URI(finalUrl) }.getOrNull() ?: return
+        val finHost = fin.host ?: return
+        if (finHost.equals(reqHost, ignoreCase = true)) return
+        movedBaseOverride = buildString {
+            append(fin.scheme ?: "https"); append("://"); append(finHost)
+            if (fin.port > 0) append(":").append(fin.port)
+        }
+        com.hikari.app.data.Logs.log("Search", "${config.name} moved $reqHost -> $finHost (using $movedBaseOverride)")
+    }
+
     private suspend fun fetchAutoHtml(
         url: String,
         forceWebView: Boolean = false,
@@ -692,7 +715,16 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                     timeoutMs = 11_000L,
                 )
             } else {
-                val plain = Http.getStringQuietTimed(url, headers, timeoutSec = 5)?.takeIf { body ->
+                // Present any WebView-earned cookies (cf_clearance etc.): the
+                // quiet client has no Cloudflare interceptor, so without them
+                // a challenged site answers the catalog fetch with its wall.
+                val withCookies = if (headers.keys.none { it.equals("Cookie", true) }) {
+                    val cookie = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+                    if (!cookie.isNullOrBlank()) headers + ("Cookie" to cookie) else headers
+                } else headers
+                val fetchedPlain = Http.getStringQuietTimedFinal(url, withCookies, timeoutSec = 5)
+                if (fetchedPlain != null) recordMovedBase(url, fetchedPlain.second)
+                val plain = fetchedPlain?.first?.takeIf { body ->
                     !looksBlockedAutoHtml(body)
                 }
                 if (plain != null || !allowWebView) {
@@ -906,8 +938,14 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private suspend fun getAutoCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
         val root = (base.ifBlank { config.url }).trimEnd('/') + "/"
         val url = normalizePageUrl(root, page)
+        val negKey = config.id + "|" + page
+        val emptyUntil = emptyCatalogUntil[negKey] ?: 0L
+        if (System.currentTimeMillis() < emptyUntil) return emptyList()
         val hasCards: (String) -> Boolean = { h -> extractAutoCards(h, url).isNotEmpty() }
-        val html = fetchAutoHtml(url, forceWebView = autoRenderHome, cacheIf = hasCards) ?: return emptyList()
+        val html = fetchAutoHtml(url, forceWebView = autoRenderHome, cacheIf = hasCards) ?: run {
+            emptyCatalogUntil[negKey] = System.currentTimeMillis() + 600_000L
+            return emptyList()
+        }
         var cards = extractAutoCards(html, url)
         if (cards.size < 3 && !autoRenderHome) {
             val rendered = fetchAutoHtml(url, forceWebView = true, cacheIf = hasCards)
@@ -915,6 +953,11 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 val renderedCards = extractAutoCards(rendered, url)
                 if (renderedCards.size > cards.size) cards = renderedCards
             }
+        }
+        if (cards.isEmpty()) {
+            emptyCatalogUntil[negKey] = System.currentTimeMillis() + 600_000L
+        } else {
+            emptyCatalogUntil.remove(negKey)
         }
         return cards
     }

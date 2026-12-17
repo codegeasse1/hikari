@@ -17275,16 +17275,18 @@ class PlayerActivity : ComponentActivity() {
                         playDirect(currentIndex)
                         return@launch
                     }
+                    // The probe is a heuristic, never a verdict on its own: it
+                    // runs without the WebView session, so cookie/Cloudflare-
+                    // gated CDNs answer it with a page while playing fine in
+                    // the browser AND in ExoPlayer with the captured headers.
+                    // Hand the URL to the player anyway — ExoPlayer's own
+                    // manifest-error path (next server, then the site's
+                    // WebView player for sniffed links) is the ground truth.
                     com.hikari.app.data.Logs.log(
                         "Player",
-                        "not a playlist (page/token expired) — skipping \"${src.name}\"",
+                        "probe says not-a-playlist for \"${src.name}\" — trying the player anyway",
                     )
-                    noSubsRetry = false
-                    if (currentIndex + 1 < sources.size) playSource(currentIndex + 1)
-                    else showError(
-                        I18n.t("This server answered with a page instead of a video. Try another server."),
-                        false,
-                    )
+                    playDirectInner(slotIdx)
                     return@launch
                 }
                 playDirectInner(slotIdx)

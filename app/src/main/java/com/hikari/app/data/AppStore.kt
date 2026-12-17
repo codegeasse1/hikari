@@ -129,6 +129,7 @@ class AppStore(private val ctx: Context) {
         val AD_WHITE = stringPreferencesKey("adWhite")
         val WEBVIEW_REDIRECT = booleanPreferencesKey("webviewRedirect")
         val WEBVIEW_POPUP = booleanPreferencesKey("webviewPopup")
+        val WEBVIEW_CHAIN_WALK = booleanPreferencesKey("webviewChainWalk")
         val CF_AUTO_SOLVE = booleanPreferencesKey("cfAutoSolve")
         val EXT_VERIFY_WEBVIEW = booleanPreferencesKey("extVerifyWebview")
         val WEBVIEW_REDIRECT_ALLOW = stringPreferencesKey("webviewRedirectAllow")
@@ -3912,6 +3913,16 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setWebviewPopup(enabled: Boolean) {
         write("WEBVIEW_POPUP") { it[K.WEBVIEW_POPUP] = enabled }
+    }
+
+    /** Auto-follow link-chain "Continue" buttons in the WebView (default ON). */
+    fun webviewChainWalkFlow(): Flow<Boolean> =
+        store.data.map { it[K.WEBVIEW_CHAIN_WALK] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun webviewChainWalk(): Boolean = webviewChainWalkFlow().first()
+
+    suspend fun setWebviewChainWalk(enabled: Boolean) {
+        write("WEBVIEW_CHAIN_WALK") { it[K.WEBVIEW_CHAIN_WALK] = enabled }
     }
 
     fun cfAutoSolveFlow(): Flow<Boolean> =
