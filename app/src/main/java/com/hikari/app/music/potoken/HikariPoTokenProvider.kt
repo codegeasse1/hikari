@@ -4,7 +4,6 @@ import android.content.Context
 import android.webkit.CookieManager
 import com.hikari.app.data.Logs
 import com.hikari.app.net.Http
-import com.hikari.app.tv.TvMode
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.services.youtube.PoTokenProvider
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult
@@ -23,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock
  *     This does NOT need NewPipe at all (NewPipe's extractor cannot run on some televisions).
  *  2. NewPipeExtractor, through [getWebClientPoToken] (same as NewPipe's own app does).
  *
- * Television only: on a phone everything returns null and the phone behaves exactly as before.
+ * Phone and television: Web-family clients mint a token here (VxMusic-style).
  * If the device has no usable WebView or BotGuard cannot be loaded, null is returned (and the failure
  * is not repeated for [RETRY_AFTER_MS]), so lookups simply carry on without a token.
  */
@@ -58,13 +57,23 @@ object HikariPoTokenProvider : PoTokenProvider {
     private var pot: String? = null
     private var generator: PoTokenWebView? = null
 
+    // Player PO token (bound to a video id) cached briefly: the raced native
+    // clients in one lookup share a single mint instead of minting per thread.
+    @Volatile private var cachedPlayerPot: String? = null
+    @Volatile private var cachedPlayerPotVideo: String? = null
+    @Volatile private var cachedPlayerPotAtMs = 0L
+
     /** Remembers the application context (needed to create the WebView). */
     fun attach(ctx: Context) {
         appContext = ctx.applicationContext
     }
 
+    // VxMusic-style: PO tokens are minted on phone too (their Web-client
+    // streams carry pot= and play the whole song). Any failure (no WebView,
+    // BotGuard refused, app backgrounded) returns null and callers fall back
+    // to tokenless native clients, so enabling this can only add a source.
     private fun usable(): Boolean =
-        TvMode.isTv && appContext != null && webViewSupported && !webViewBad &&
+        appContext != null && webViewSupported && !webViewBad &&
             System.currentTimeMillis() - failedAtMs > RETRY_AFTER_MS
 
     private fun noteFailure(t: Throwable) {
@@ -80,7 +89,7 @@ object HikariPoTokenProvider : PoTokenProvider {
 
     /**
      * Blocking, background thread only. The visitor id and the streaming PO token for it, or null when
-     * there is none (not a television, no WebView, BotGuard failed, or another thread is still busy).
+     * there is none (no WebView, BotGuard failed, or another thread is still busy).
      * Every request that uses the token must send THIS visitor id.
      */
     fun streamingPot(): StreamingPot? {
@@ -94,8 +103,37 @@ object HikariPoTokenProvider : PoTokenProvider {
         }
     }
 
+    /**
+     * Blocking, background thread only. The visitor id plus a PLAYER poToken
+     * bound to [videoId] (the `serviceIntegrityDimensions.poToken` VxMusic
+     * sends on native-client player requests), or null when unavailable.
+     * Cached for a few minutes per video so raced clients mint only once.
+     */
+    fun playerPot(videoId: String): StreamingPot? {
+        if (!usable()) return null
+        val now = System.currentTimeMillis()
+        val cached = cachedPlayerPot
+        if (cached != null && cachedPlayerPotVideo == videoId && now - cachedPlayerPotAtMs < 5 * 60_000L) {
+            val v = visitorData ?: return null
+            return StreamingPot(v, cached)
+        }
+        return try {
+            val s = ensure(forceRecreate = false) ?: return null
+            val token = s.generator.generatePoToken(videoId)
+            cachedPlayerPot = token
+            cachedPlayerPotVideo = videoId
+            cachedPlayerPotAtMs = System.currentTimeMillis()
+            StreamingPot(s.visitor, token)
+        } catch (t: Throwable) {
+            noteFailure(t)
+            null
+        }
+    }
+
     /** Throws the current visitor id and token away; the next [streamingPot] starts from a fresh visitor. */
     fun rotate() {
+        cachedPlayerPot = null
+        cachedPlayerPotVideo = null
         // Busy = another thread is already building a brand-new pair, which is what rotating is for.
         if (!lock.tryLock(5, TimeUnit.SECONDS)) return
         try {

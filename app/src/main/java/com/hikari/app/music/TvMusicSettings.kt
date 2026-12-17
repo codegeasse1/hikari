@@ -58,6 +58,7 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
     var clarity by remember { mutableStateOf(VxQuality.studioClarity(ctx)) }
     var eqOn by remember { mutableStateOf(VxSettings.eqEnabled(ctx)) }
     var gains by remember { mutableStateOf(VxSettings.eqGains(ctx)) }
+    var eqPreset by remember { mutableStateOf(VxSettings.eqPresetName(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx)) }
@@ -106,12 +107,21 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
             }
             if (eqOn) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp)) {
-                        TvMusicPill("Flat") {
-                            gains = List(15) { 0f }; VxSettings.setEqPreset(ctx, gains); eqOn = true
-                        }
-                        TvMusicPill("Studio Master") {
-                            gains = VxSettings.STUDIO_MASTER; VxSettings.setEqPreset(ctx, gains); eqOn = true
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
+                    ) {
+                        VxSettings.EQ_PRESETS.chunked(3).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEach { preset ->
+                                    TvMusicPill(if (preset.name == eqPreset) "• " + preset.name else preset.name) {
+                                        gains = preset.gainsDb
+                                        VxSettings.setEqPresetByName(ctx, preset)
+                                        eqPreset = preset.name
+                                        eqOn = true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -125,10 +135,12 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
                             val v = (gains[i] + d * 0.5f).coerceIn(-8f, 8f)
                             gains = gains.toMutableList().also { l -> l[i] = v }
                             VxSettings.setEqGains(ctx, gains)
+                            eqPreset = VxSettings.eqPresetName(ctx)
                         },
                         onPress = {
                             gains = gains.toMutableList().also { l -> l[i] = 0f }
                             VxSettings.setEqGains(ctx, gains)
+                            eqPreset = VxSettings.eqPresetName(ctx)
                         },
                     )
                 }

@@ -73,6 +73,7 @@ fun VxSettingsInline() {
     var clarity by remember { mutableStateOf(VxQuality.studioClarity(ctx)) }
     var eqOn by remember { mutableStateOf(VxSettings.eqEnabled(ctx)) }
     var gains by remember { mutableStateOf(VxSettings.eqGains(ctx)) }
+    var eqPreset by remember { mutableStateOf(VxSettings.eqPresetName(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx).toFloat()) }
@@ -101,16 +102,26 @@ fun VxSettingsInline() {
                     androidx.compose.material3.Slider(
                         value = g,
                         onValueChange = { gains = gains.toMutableList().also { l -> l[i] = it } },
-                        onValueChangeFinished = { VxSettings.setEqGains(ctx, gains) },
+                        onValueChangeFinished = { VxSettings.setEqGains(ctx, gains); eqPreset = VxSettings.eqPresetName(ctx) },
                         valueRange = -8f..8f,
                         modifier = Modifier.weight(1f),
                     )
                     Text(String.format("%.1f", g), style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(36.dp))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { gains = List(15) { 0f }; VxSettings.setEqPreset(ctx, gains); eqOn = true }) { Text("Flat") }
-                TextButton(onClick = { gains = VxSettings.STUDIO_MASTER; VxSettings.setEqPreset(ctx, gains); eqOn = true }) { Text("Studio Master") }
+            VxSettings.EQ_PRESETS.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { preset ->
+                        TextButton(onClick = {
+                            gains = preset.gainsDb
+                            VxSettings.setEqPresetByName(ctx, preset)
+                            eqPreset = preset.name
+                            eqOn = true
+                        }) {
+                            Text(if (preset.name == eqPreset) "• " + preset.name else preset.name)
+                        }
+                    }
+                }
             }
         }
         VxRow("Wavy Seekbar", "Multi-layer fluid wavy progress slider", wavy) { wavy = it; VxSettings.setWavy(ctx, it) }

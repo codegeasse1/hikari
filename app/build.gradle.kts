@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
-        versionCode = 623
-        versionName = "0.12.234"
+        versionCode = 624
+        versionName = "0.12.235"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -342,6 +342,11 @@ dependencies {
     implementation(libs.kotlinx.datetime)
     implementation(libs.atomicfu)
     implementation(libs.newpipeextractor)
+    // InnerTubeX (metrolist) — VxMusic's first-choice YouTube extractor. Called
+    // reflectively only (InnerTubeXExtractor.kt) because libpublishes with a
+    // newer Kotlin metadata than the app; runtimeOnly, no compile linkage.
+    runtimeOnly("com.github.MetrolistGroup.innertubex:innertubex:0.4.1")
+    runtimeOnly("io.ktor:ktor-client-cio:3.5.2")
     implementation("com.github.mihonapp:injekt:91edab2317")
     implementation("io.reactivex:rxjava:1.3.8")
     implementation("org.nanohttpd:nanohttpd:2.3.1")

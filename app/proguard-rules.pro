@@ -111,6 +111,18 @@
 -dontwarn androidx.biometric.**
 
 # ---------------------------------------------------------------------------
+# 3b2. InnerTubeX + ktor-cio (music streaming, reflective use only)
+#
+# InnerTubeXExtractor reaches com.metrolist.innertubex and io.ktor.client
+# purely by reflection (Class.forName / Method.invoke), so R8 would strip
+# or rename them in the release build. Keep both whole, like biometric.
+# ---------------------------------------------------------------------------
+-keep class com.metrolist.innertubex.** { *; }
+-dontwarn com.metrolist.innertubex.**
+-keep class io.ktor.client.** { *; }
+-dontwarn io.ktor.client.**
+
+# ---------------------------------------------------------------------------
 # 3c. TDLib (the Telegram client's bindings)
 #
 # The native library finds the Java side by NAME, not by reference: libtdjni.so

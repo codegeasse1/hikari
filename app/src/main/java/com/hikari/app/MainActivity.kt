@@ -349,8 +349,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val safeClipboard = com.hikari.app.ui.safeClipboardManager()
             CompositionLocalProvider(
                 LocalConfiguration provides localizedConfig,
+                androidx.compose.ui.platform.LocalClipboardManager provides safeClipboard,
                 LocalLayoutDirection provides
                     if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
                 com.hikari.app.i18n.I18n.LocalMap provides i18nMap,

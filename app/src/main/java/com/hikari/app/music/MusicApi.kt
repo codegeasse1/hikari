@@ -7,8 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -576,19 +574,32 @@ object MusicApi {
 
     fun isPlainStream(url: String): Boolean = url in plainUrls
 
-    /** Same request headers the phone sends (User-Agent only). */
-    fun plainHeaders(url: String): Map<String, String> = mapOf("User-Agent" to phoneUserAgentFor(url))
+    /** Same request headers the issuing client sent (VxMusic streamRequestHeaders): UA + web Origin/Referer. */
+    fun plainHeaders(url: String): Map<String, String> =
+        mapOf("User-Agent" to phoneUserAgentFor(url)) + webOnlyHeaders(url)
 
     private fun phoneUserAgentFor(url: String): String = when {
+        url.contains("c=WEB_REMIX") || url.contains("c=WEB_EMBEDDED_PLAYER") ->
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        url.contains("c=IOS_MUSIC") ->
+            "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+        url.contains("c=IOS_CREATOR") ->
+            "com.google.ios.creator/24.32.100 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+        url.contains("c=ANDROID_CREATOR") ->
+            "com.google.android.apps.youtube.creator/24.32.100 (Linux; U; Android 13; en_US) gzip"
         url.contains("c=IOS") ->
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2;)"
         url.contains("c=ANDROID_VR") ->
-            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            "com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)"
         url.contains("c=ANDROID_MUSIC") ->
-            "com.google.android.apps.youtube.music/8.12.53 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.004) gzip"
-        url.contains("c=ANDROID") -> "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+            "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Pixel 8; Build/UD1A.230803.041) gzip"
+        url.contains("c=ANDROID_TESTSUITE") ->
+            "com.google.android.youtube/1.9 (Linux; U; Android 12) gzip"
+        url.contains("c=ANDROID") -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+        url.contains("c=TVHTML5") ->
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36"
         url.contains("c=MWEB") ->
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
         else -> Http.UA
     }
 
@@ -655,13 +666,15 @@ object MusicApi {
         }
         for (c in ordered) {
             val u = runCatching { quickAudioUrlWith(id, c) }.getOrNull() ?: continue
+            // Identical address = fake refresh (same expiring URL); VxMusic re-resolves instead.
+            if (u == expectedUrl) continue
             if (sameFile(u)) {
                 runCatching { uaByUrl[u] = c.ua }
                 return u
             }
         }
         val np = runCatching { newPipeUrl(id) }.getOrNull()
-        if (sameFile(np)) return np
+        if (np != null && np != expectedUrl && sameFile(np)) return np
         return null
     }
 
@@ -697,8 +710,11 @@ object MusicApi {
         val numeric: String,
         val version: String,
         val ua: String,
-        /** True only for Web-family clients (MWEB / WEB_REMIX) that use Web BotGuard PO tokens. */
+        val apiKey: String,
+        /** True only for Web-family clients (WEB_REMIX / WEB_EMBEDDED_PLAYER / MWEB) that use Web BotGuard PO tokens. */
         val webPoToken: Boolean = false,
+        /** WEB_REMIX talks to music.youtube.com, every other client to www.youtube.com (VxMusic). */
+        val musicApi: Boolean = false,
         val extra: JSONObject.() -> Unit,
     )
 
@@ -709,45 +725,99 @@ object MusicApi {
     private val quickClients: List<QuickClient> by lazy {
         listOf(
             QuickClient(
-                "ANDROID_VR", "28", "1.65.10",
-                "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
-                    "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                "ANDROID_VR", "28", "1.37",
+                "com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+                "AIzaSyD-p045F_WzU-vA_YgX20SCx4KAo",
             ) {
                 put("deviceMake", "Oculus"); put("deviceModel", "Quest 3")
-                put("androidSdkVersion", 32); put("osName", "Android"); put("osVersion", "12L")
+                put("androidSdkVersion", 32); put("osName", "Android"); put("osVersion", "12")
             },
             QuickClient(
-                "ANDROID_VR", "28", "1.71.26",
-                "com.google.android.apps.youtube.vr.oculus/1.71.26 " +
-                    "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                "VISIONOS", "101", "0.1",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+                "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
             ) {
-                put("deviceMake", "Oculus"); put("deviceModel", "Quest 3")
-                put("androidSdkVersion", 32); put("osName", "Android"); put("osVersion", "12L")
+                put("deviceMake", "Apple"); put("deviceModel", "RealityDevice14,1")
+                put("osName", "visionOS"); put("osVersion", "1.3.21O771")
             },
             QuickClient(
-                "IOS", "5", "20.10.4",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                "TVHTML5", "7", "7.20260308.08.00",
+                "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36",
+                "AIzaSyAO_FJ2SlqAz8GlBg1fA54p0wDE7Xk80mU",
+            ) {},
+            QuickClient(
+                "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "85", "2.0",
+                "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36",
+                "AIzaSyAO_FJ2SlqAz8GlBg1fA54p0wDE7Xk80mU",
+            ) {},
+            QuickClient(
+                "ANDROID_TESTSUITE", "30", "1.9",
+                "com.google.android.youtube/1.9 (Linux; U; Android 12) gzip",
+                "AIzaSyD-p045F_WzU-vA_YgX20SCx4KAo",
+            ) {
+                put("androidSdkVersion", 32); put("osName", "Android"); put("osVersion", "12")
+            },
+            QuickClient(
+                "IOS_MUSIC", "26", "7.27.0",
+                "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+                "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
             ) {
                 put("deviceMake", "Apple"); put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone"); put("osVersion", "18.3.2.22D82")
+                put("osName", "iOS"); put("osVersion", "17.5.1.21F90")
             },
             QuickClient(
-                "IOS", "5", "21.02.3",
-                "com.google.ios.youtube/21.02.3 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            ) {
-                put("deviceMake", "Apple"); put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone"); put("osVersion", "18.3.2.22D82")
-            },
-            QuickClient(
-                "ANDROID_MUSIC", "21", "8.12.53",
-                "com.google.android.apps.youtube.music/8.12.53 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.004) gzip",
+                "ANDROID_MUSIC", "21", "7.27.52",
+                "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Pixel 8; Build/UD1A.230803.041) gzip",
+                "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
             ) {
                 put("deviceMake", "Google"); put("deviceModel", "Pixel 8")
                 put("androidSdkVersion", 34); put("osName", "Android"); put("osVersion", "14")
             },
             QuickClient(
-                "MWEB", "2", "2.20260213.01.00",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                "IOS", "5", "21.26.4",
+                "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2;)",
+                "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
+            ) {
+                put("deviceMake", "Apple"); put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone"); put("osVersion", "18.3.2.22D82")
+            },
+            QuickClient(
+                "ANDROID", "3", "21.26.364",
+                "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+                "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
+            ) {
+                put("osName", "Android"); put("osVersion", "11")
+            },
+            QuickClient(
+                "ANDROID_CREATOR", "14", "24.32.100",
+                "com.google.android.apps.youtube.creator/24.32.100 (Linux; U; Android 13; en_US) gzip",
+                "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
+            ) {
+                put("osName", "Android"); put("osVersion", "13")
+            },
+            QuickClient(
+                "IOS_CREATOR", "15", "24.32.100",
+                "com.google.ios.creator/24.32.100 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+                "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
+            ) {
+                put("osName", "iOS"); put("osVersion", "17.5.1.21F90")
+            },
+            QuickClient(
+                "WEB_REMIX", "67", "1.20260213.01.00",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
+                webPoToken = true, musicApi = true,
+            ) {},
+            QuickClient(
+                "WEB_EMBEDDED_PLAYER", "56", "1.20260213.01.00",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
+                webPoToken = true,
+            ) {},
+            QuickClient(
+                "MWEB", "62", "2.20260707.01.00",
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+                "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
                 webPoToken = true,
             ) {
                 put("platform", "MOBILE")
@@ -761,11 +831,20 @@ object MusicApi {
         visitor: String? = if (c.webPoToken) null else nativeVisitorData,
         retried: Boolean = false,
     ): String? {
-        // Only attach Web BotGuard PO token & Web visitorData to Web-family clients (MWEB).
-        // Native clients (ANDROID_VR / IOS / ANDROID_MUSIC) must never receive a WEB pot= token.
-        val pot = if (c.webPoToken) potPair() else null
-        if (c.webPoToken && pot == null) return null
-        val vis: String? = if (c.webPoToken) pot?.visitor else visitor
+        // VxMusic-style integrity proof: Web-family clients send the streaming
+        // PO token (visitor id + pot, also appended to the stream URL as &pot=).
+        // Native clients send a PLAYER poToken inside
+        // context.serviceIntegrityDimensions when one can be minted; with no
+        // token they simply go tokenless (VxMusic does the same), never a hard
+        // failure. The streaming token is never sent to native clients.
+        val streamPot = if (c.webPoToken) potPair() else null
+        if (c.webPoToken && streamPot == null) return null
+        val playerPot = if (c.webPoToken) null else playerPotPair(id)
+        val vis: String? = when {
+            streamPot != null -> streamPot.visitor
+            playerPot != null -> playerPot.visitor
+            else -> visitor
+        }
 
         val client = JSONObject()
             .put("clientName", c.name)
@@ -779,6 +858,13 @@ object MusicApi {
         c.extra(client)
 
         val context = JSONObject().put("client", client)
+        val sidPot = streamPot?.pot ?: playerPot?.pot
+        if (!sidPot.isNullOrBlank()) {
+            context.put(
+                "serviceIntegrityDimensions",
+                JSONObject().put("poToken", sidPot),
+            )
+        }
         val body = JSONObject()
             .put("context", context)
             .put("videoId", id)
@@ -791,25 +877,28 @@ object MusicApi {
                     JSONObject().put("html5Preference", "HTML5_PREF_WANTS"),
                 ),
             )
-        if (pot != null) {
-            body.put(
-                "serviceIntegrityDimensions",
-                JSONObject().put("poToken", pot.pot),
-            )
-        }
 
         val headers = HashMap<String, String>()
         headers["User-Agent"] = c.ua
         headers["X-YouTube-Client-Name"] = c.numeric
         headers["X-YouTube-Client-Version"] = c.version
-        headers["Origin"] = if (c.webPoToken) "https://m.youtube.com" else "https://www.youtube.com"
-        if (c.webPoToken) headers["Referer"] = "https://m.youtube.com/"
+        headers["Origin"] = when (c.name) {
+            "WEB_REMIX" -> "https://music.youtube.com"
+            "MWEB" -> "https://m.youtube.com"
+            else -> "https://www.youtube.com"
+        }
+        when (c.name) {
+            "WEB_REMIX" -> headers["Referer"] = "https://music.youtube.com/"
+            "WEB_EMBEDDED_PLAYER" -> headers["Referer"] = "https://www.youtube.com/embed"
+            "MWEB" -> headers["Referer"] = "https://m.youtube.com/"
+            "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> headers["Referer"] = "https://www.youtube.com/tv"
+        }
         if (!vis.isNullOrBlank()) headers["X-Goog-Visitor-Id"] = vis
 
         val tag = c.name + " " + c.version
         val text = Http.request(
             "POST",
-            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            (if (c.musicApi) "https://music.youtube.com" else "https://www.youtube.com") + "/youtubei/v1/player?key=" + c.apiKey + "&prettyPrint=false",
             body.toString(),
             headers,
         ).use { reply ->
@@ -830,7 +919,7 @@ object MusicApi {
                 TAG,
                 "quick $tag: " + status + " " + root.o("playabilityStatus")?.optString("reason").orEmpty() + " for " + id,
             )
-            if (status == "UNPLAYABLE" && !retried && com.hikari.app.tv.TvMode.isTv) {
+            if (status == "UNPLAYABLE" && !retried) {
                 if (c.webPoToken) rotateVisitor() else nativeVisitorData = null
                 return quickAudioUrlWith(id, c, null, true)
             }
@@ -840,9 +929,12 @@ object MusicApi {
             }
             return null
         }
-        val formats = root.o("streamingData")?.a("adaptiveFormats")
-        if (formats == null) {
-            Logs.log(TAG, "quick $tag: no adaptive formats for $id")
+        val streaming = root.o("streamingData")
+        val candidates = ArrayList<JSONObject>()
+        streaming?.a("formats")?.objs()?.let { candidates.addAll(it) }
+        streaming?.a("adaptiveFormats")?.objs()?.let { candidates.addAll(it) }
+        if (candidates.isEmpty()) {
+            Logs.log(TAG, "quick $tag: no formats for $id")
             return null
         }
         // Score real perceptual audio quality cleanly:
@@ -851,7 +943,7 @@ object MusicApi {
         var bestCodec = "AAC"
         var bestKbps = 0
         var bestScore = Int.MIN_VALUE
-        for (f in formats.objs()) {
+        for (f in candidates) {
             val mime = f.optString("mimeType").lowercase()
             val u = f.optString("url")
             if (u.isBlank() || !mime.startsWith("audio/")) continue
@@ -877,8 +969,8 @@ object MusicApi {
             Logs.log(TAG, "quick $tag: no direct audio address for $id")
             return null
         }
-        val finalUrl = if (pot != null && !found.contains("pot=")) {
-            found + "&pot=" + Uri.encode(pot.pot)
+        val finalUrl = if (streamPot != null && !found.contains("pot=")) {
+            found + "&pot=" + Uri.encode(streamPot.pot)
         } else {
             found
         }
@@ -887,9 +979,17 @@ object MusicApi {
     }
 
     private fun potPair(): com.hikari.app.music.potoken.HikariPoTokenProvider.StreamingPot? {
-        if (!com.hikari.app.tv.TvMode.isTv) return null
+        // Phone included (VxMusic-style): the provider itself returns null
+        // quickly when BotGuard cannot run here, and only Web-family clients
+        // ever ask for a pair, in parallel race threads.
         com.hikari.app.music.potoken.HikariPoTokenProvider.attach(com.hikari.app.HikariApp.instance.applicationContext)
         return com.hikari.app.music.potoken.HikariPoTokenProvider.streamingPot()
+    }
+
+    /** Player poToken for native clients (VxMusic serviceIntegrityDimensions); null = tokenless. */
+    private fun playerPotPair(id: String): com.hikari.app.music.potoken.HikariPoTokenProvider.StreamingPot? {
+        com.hikari.app.music.potoken.HikariPoTokenProvider.attach(com.hikari.app.HikariApp.instance.applicationContext)
+        return com.hikari.app.music.potoken.HikariPoTokenProvider.playerPot(id)
     }
 
     private var lastRotateMs = 0L
@@ -911,52 +1011,14 @@ object MusicApi {
 
     fun formFor(url: String): StreamForm = formByUrl[url] ?: defaultForm
 
-    private val probeForms = listOf(
-        StreamForm(false, true),
-        StreamForm(false, false),
-        StreamForm(true, false),
-        StreamForm(true, true),
-    )
+    private fun urlExpiryMs(url: String): Long? =
+        queryParamOf(url, "expire")?.toLongOrNull()?.let { it * 1000L }
 
-    private fun formName(f: StreamForm): String =
-        (if (f.post) "POST" else "GET") + " with " + (if (f.param) "range parameter" else "Range header")
-
-    private const val POST_BODY_TEXT = "x\u0000"
-
-    private fun probeUrl(url: String, ua: String): Boolean {
-        val viaGet = try {
-            Http.request(
-                "GET", url, null,
-                mapOf("User-Agent" to ua, "Range" to "bytes=0-1") + webOnlyHeaders(url),
-            ).use { it.code in 200..299 }
-        } catch (e: Exception) {
-            false
-        }
-        if (viaGet) return true
-        return codeOfRead(url, ua, StreamForm(true, true), 0L) in 200..299
-    }
-
-    private val contentLengthInUrl = Regex("[?&]clen=(\\d+)")
-    private const val FIRST_MEGABYTE = 1_048_576L
-
-    private fun codeOfRead(url: String, ua: String, form: StreamForm, from: Long): Int = try {
-        val headers = HashMap<String, String>()
-        headers["User-Agent"] = ua
-        headers.putAll(webOnlyHeaders(url))
-        val last = from + 1L
-        val target = if (form.param) {
-            url + "&range=" + from + "-" + last + "&rn=1"
-        } else {
-            headers["Range"] = "bytes=" + from + "-" + last
-            url + "&rn=1"
-        }
-        if (form.post) {
-            Http.request("POST", target, POST_BODY_TEXT, headers, "application/x-www-form-urlencoded").use { it.code }
-        } else {
-            Http.request("GET", target, null, headers).use { it.code }
-        }
-    } catch (e: Exception) {
-        -1
+    /** Expiry-aware cache lifetime (VxMusic): 4h cap, never past the URL expiry minus a 2-minute margin. */
+    private fun streamKeepMs(url: String, now: Long): Long {
+        val capMs = 4L * 60 * 60 * 1000L
+        val exp = urlExpiryMs(url) ?: return capMs
+        return (minOf(now + capMs, exp - 120_000L) - now).coerceAtLeast(60_000L)
     }
 
     private val checkClient: okhttp3.OkHttpClient by lazy {
@@ -970,107 +1032,54 @@ object MusicApi {
             .build()
     }
 
-    private class PieceAnswer(val code: Int, val bytes: Long, val type: String, val declared: Long)
-
-    private fun readPiece(url: String, ua: String, form: StreamForm, from: Long, want: Long): PieceAnswer {
+    /**
+     * VxMusic-style light probe: ONE open-ended GET, first byte only.
+     * The old past-the-first-megabyte probes burned each address quota
+     * before playback even started (probe passed, song died at ~1 MB),
+     * and the 900 KB chunked playback tripped Googlevideo bot checks
+     * mid-song. Accepted addresses are played with one plain request.
+     */
+    private fun probeUrl(url: String, ua: String): Boolean {
+        val exp = urlExpiryMs(url)
+        if (exp != null && exp - System.currentTimeMillis() <= 120_000L) return false
         return try {
-            val last = from + want - 1L
-            val target = if (form.param) url + "&range=" + from + "-" + last + "&rn=1" else url + "&rn=1"
-            val b = okhttp3.Request.Builder().url(target)
-            b.header("User-Agent", ua)
+            val b = okhttp3.Request.Builder().url(url)
+            b.header("User-Agent", ua.ifBlank { Http.UA })
             for ((k, v) in webOnlyHeaders(url)) b.header(k, v)
             b.header("Accept-Encoding", "identity")
-            if (!form.param) b.header("Range", "bytes=" + from + "-" + last)
-            if (form.post) {
-                b.post(POST_BODY_TEXT.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
-            }
+            b.header("Range", "bytes=0-1")
             checkClient.newCall(b.build()).execute().use { reply ->
                 val type = reply.header("Content-Type").orEmpty().lowercase()
-                val declared = reply.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
-                var total = 0L
-                val src = reply.body?.byteStream()
-                if (src != null && reply.isSuccessful) {
-                    val buf = ByteArray(8192)
-                    val need = minOf(want, 16_384L)
-                    while (total < need) {
-                        val n = src.read(buf)
-                        if (n < 0) break
-                        total += n.toLong()
-                    }
-                }
-                PieceAnswer(reply.code, total, type, declared)
+                val badType = type.contains("html") || type.contains("json") || type.startsWith("text/plain")
+                val first = reply.body?.byteStream()?.read() ?: -1
+                (reply.code == 200 || reply.code == 206) && !badType && first >= 0
             }
         } catch (e: Exception) {
-            PieceAnswer(-1, 0L, "", -1L)
+            false
         }
-    }
-
-    private fun pieceOk(a: PieceAnswer, want: Long): Boolean {
-        if (a.code !in 200..299) return false
-        if (a.type.contains("ump") || a.type.startsWith("text/") || a.type.contains("json") || a.type.contains("html")) return false
-        if (a.declared > want + 1L) return false
-        return a.bytes >= minOf(want, 4096L)
-    }
-
-    private val variantForms: List<StreamForm> by lazy { listOf(probeForms[0], probeForms[2]) }
-
-    private fun streamsPastFirstMegabyte(url: String, ua: String, forms: List<StreamForm> = probeForms): Boolean {
-        val size = contentLengthInUrl.find(url)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-        val from = FIRST_MEGABYTE
-        if (size in 1L..(from + 2L)) return true
-        val want = if (size > from) minOf(24_576L, size - from) else 24_576L
-        val codes = StringBuilder()
-        for (form in forms) {
-            val a = readPiece(url, ua, form, from, want)
-            codes.append(a.code).append(' ')
-            if (pieceOk(a, want)) {
-                if (formByUrl.size > 300) formByUrl.clear()
-                formByUrl[url] = form
-                return true
-            }
-        }
-        Logs.log(TAG, "address refuses everything after the first megabyte (HTTP " + codes.toString().trim() + ")")
-        return false
-    }
-
-    private fun potVariants(url: String): List<Pair<String, String>> {
-        val at = url.indexOf("&pot=")
-        if (at < 0) return emptyList()
-        val rest = url.substring(at + 5)
-        val end = rest.indexOf('&')
-        val token = if (end >= 0) rest.substring(0, end) else rest
-        val tail = if (end >= 0) rest.substring(end) else ""
-        val plain = url.substring(0, at) + tail
-        val out = ArrayList<Pair<String, String>>()
-        out.add(Pair(plain, "no"))
-        val encoded = android.net.Uri.encode(token)
-        if (encoded != token) out.add(Pair(plain + "&pot=" + encoded, "an encoded"))
-        return out
     }
 
     private fun webOnlyHeaders(url: String): Map<String, String> {
-        if (url.contains("c=MWEB")) {
-            return mapOf(
-                "Origin" to "https://m.youtube.com",
-                "Referer" to "https://m.youtube.com/",
-                "Sec-Fetch-Dest" to "empty",
-                "Sec-Fetch-Mode" to "cors",
-                "Sec-Fetch-Site" to "cross-site",
-            )
+        fun web(origin: String, referer: String): Map<String, String> = mapOf(
+            "Origin" to origin,
+            "Referer" to referer,
+            "Sec-Fetch-Dest" to "empty",
+            "Sec-Fetch-Mode" to "cors",
+            "Sec-Fetch-Site" to "cross-site",
+        )
+        return when {
+            url.contains("c=WEB_REMIX") -> web("https://music.youtube.com", "https://music.youtube.com/")
+            url.contains("c=WEB_EMBEDDED_PLAYER") -> web("https://www.youtube.com", "https://www.youtube.com/embed")
+            url.contains("c=MWEB") -> web("https://m.youtube.com", "https://m.youtube.com/")
+            url.contains("c=TVHTML5") -> web("https://www.youtube.com", "https://www.youtube.com/tv")
+            else -> runCatching {
+                if (org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.isWebStreamingUrl(url)) {
+                    web("https://www.youtube.com", "https://www.youtube.com")
+                } else {
+                    emptyMap()
+                }
+            }.getOrDefault(emptyMap())
         }
-        return runCatching {
-            if (org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.isWebStreamingUrl(url)) {
-                mapOf(
-                    "Origin" to "https://www.youtube.com",
-                    "Referer" to "https://www.youtube.com",
-                    "Sec-Fetch-Dest" to "empty",
-                    "Sec-Fetch-Mode" to "cors",
-                    "Sec-Fetch-Site" to "cross-site",
-                )
-            } else {
-                emptyMap()
-            }
-        }.getOrDefault(emptyMap())
     }
 
     fun streamHeaders(url: String): Map<String, String> {
@@ -1090,15 +1099,27 @@ object MusicApi {
     fun userAgentFor(url: String): String {
         uaByUrl[url]?.let { return it }
         return when {
+            url.contains("c=WEB_REMIX") || url.contains("c=WEB_EMBEDDED_PLAYER") ->
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+            url.contains("c=IOS_MUSIC") ->
+                "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+            url.contains("c=IOS_CREATOR") ->
+                "com.google.ios.creator/24.32.100 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+            url.contains("c=ANDROID_CREATOR") ->
+                "com.google.android.apps.youtube.creator/24.32.100 (Linux; U; Android 13; en_US) gzip"
             url.contains("c=IOS") ->
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2;)"
             url.contains("c=ANDROID_VR") ->
-                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)"
             url.contains("c=ANDROID_MUSIC") ->
-                "com.google.android.apps.youtube.music/8.12.53 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.004) gzip"
-            url.contains("c=ANDROID") -> "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+                "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Pixel 8; Build/UD1A.230803.041) gzip"
+            url.contains("c=ANDROID_TESTSUITE") ->
+                "com.google.android.youtube/1.9 (Linux; U; Android 12) gzip"
+            url.contains("c=ANDROID") -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+            url.contains("c=TVHTML5") ->
+                "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36"
             url.contains("c=MWEB") ->
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
             else -> Http.UA
         }
     }
@@ -1158,6 +1179,8 @@ object MusicApi {
         uaByUrl.clear()
         urlDescriptors.clear()
         chunkedUrls.clear()
+        clientCooldownUntil.clear()
+        lastGoodClient = null
         lastStreamUrl = null
         lastVx = null
         lastSource = "YouTube"
@@ -1227,12 +1250,14 @@ object MusicApi {
         if (hit != null && hit.url != null) {
             if (uaByUrl.size > 300) uaByUrl.clear()
             uaByUrl[hit.url] = hit.ua
-            chunkedUrls[hit.url] = !hit.whole
+            if (plainUrls.size > 300) plainUrls.clear()
+            plainUrls.add(hit.url)
+            chunkedUrls[hit.url] = false
             lastVx = null
             val desc = urlDescriptors[hit.url]
             lastSource = desc?.formatted() ?: "YouTube"
             sourceOf[id] = SRC_YT
-            val keepMs = if (hit.whole) 5L * 60 * 60 * 1000 else 0L
+            val keepMs = streamKeepMs(hit.url, now)
             if (keepMs > 0L) streamCache[id] = Resolved(hit.url, now + keepMs) else streamCache.remove(id)
             return hit.url
         }
@@ -1247,19 +1272,15 @@ object MusicApi {
         if (url != null) {
             lastVx = null
             lastSource = urlDescriptors[url]?.formatted() ?: "YouTube"
-            // The legacy (NewPipe) address was never checked for the ~1 MB wall:
-            // it can die mid-song (about 30 s at 256 kbps, 50 s at 153 kbps) while
-            // looking like a normal stream, and resolveLegacyBlocking caches it
-            // for 5 hours. Probe past the first megabyte exactly like the raced
-            // clients; a short-stream address is flagged chunked (so the stage
-            // loop demotes it to last resort) and evicted from the cache.
+            // VxMusic-style: one plain open-ended request plays the whole song;
+            // the old past-1MB probing burned the address quota before playback.
             val legacyUa = userAgentFor(url)
-            val legacyWhole = runCatching { streamsPastFirstMegabyte(url, legacyUa) }.getOrDefault(false)
-            chunkedUrls[url] = !legacyWhole
-            if (!legacyWhole) {
-                streamCache.remove(id)
-                Logs.log(TAG, "legacy YouTube address for $id stops after ~1 MB — last resort only")
-            }
+            if (uaByUrl.size > 300) uaByUrl.clear()
+            uaByUrl[url] = legacyUa
+            if (plainUrls.size > 300) plainUrls.clear()
+            plainUrls.add(url)
+            chunkedUrls[url] = false
+            streamCache[id] = Resolved(url, System.currentTimeMillis() + streamKeepMs(url, System.currentTimeMillis()))
         }
         return url
     }
@@ -1363,9 +1384,6 @@ object MusicApi {
         val whole: Boolean = true,
     )
 
-    private const val LIMITED_GRACE_MS = 4_000L
-    private const val SOFT_GRACE_MS = 2_000L
-
     /**
      * Television YouTube lookup. Only reached after Qobuz and JioSaavn found nothing (or failed),
      * exactly like the phone, where YouTube is the last fallback.
@@ -1406,11 +1424,13 @@ object MusicApi {
     private fun acceptHit(id: String, hit: Hit, url: String, now: Long, attempt: Int): String {
         if (uaByUrl.size > 300) uaByUrl.clear()
         uaByUrl[url] = hit.ua
-        chunkedUrls[url] = !hit.whole
+        if (plainUrls.size > 300) plainUrls.clear()
+        plainUrls.add(url)
+        chunkedUrls[url] = false
         lastVx = null
         lastSource = "YouTube"
         sourceOf[id] = SRC_YT
-        val keepMs = if (hit.whole) 5L * 60 * 60 * 1000 else 15_000L
+        val keepMs = streamKeepMs(url, now)
         streamCache[id] = Resolved(url, now + keepMs)
         Logs.log(
             TAG,
@@ -1420,48 +1440,83 @@ object MusicApi {
         return url
     }
 
+    @Volatile
+    private var lastGoodClient: String? = null
+
+    /** Per-song per-client cooldown (VxMusic CLIENT_COOLDOWN_MS): a client that just failed is skipped for 60 s. */
+    private val clientCooldownUntil = ConcurrentHashMap<String, Long>()
+    private const val CLIENT_COOLDOWN_MS = 60_000L
+    private const val HEDGE_STAGGER_MS = 300L
+
+    /**
+     * VxMusic-style hedged YouTube lookup: InnerTubeX + NewPipe + the direct
+     * clients launched 300 ms apart (last-successful client first, failed
+     * ones cooling down per song). The first address that passes the light
+     * probe wins immediately; accepted addresses play with ONE plain request.
+     */
     private fun raceYoutube(id: String, attempt: Int): Hit? {
         val results = java.util.concurrent.LinkedBlockingQueue<Hit>()
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-        val quickDone = java.util.concurrent.atomic.AtomicInteger(0)
-        val bad = badClient[id]
-        val clients = quickClients
-        for (c in clients) {
+        val startedAt = System.currentTimeMillis()
+        var clients = quickClients.filter {
+            (clientCooldownUntil[id + "|" + it.name + "@" + it.version] ?: 0L) <= startedAt
+        }
+        if (clients.isEmpty()) clients = quickClients
+        val lg = lastGoodClient
+        if (lg != null) clients = clients.sortedByDescending { it.name == lg }
+        clients.forEachIndexed { idx, c ->
+            val label = c.name + " " + c.version
+            val ckey = id + "|" + c.name + "@" + c.version
             kotlin.concurrent.thread(start = true, isDaemon = true, name = "music-quick") {
-                val label = c.name + " " + c.version
                 var hit = Hit(null, c.ua, label, c.name)
                 try {
+                    if (idx > 0) {
+                        var slept = 0L
+                        while (!finished.get() && slept < idx * HEDGE_STAGGER_MS) {
+                            Thread.sleep(50)
+                            slept += 50L
+                        }
+                    }
                     if (!finished.get()) {
                         val u = quickAudioUrlWith(id, c)
-                        if (u != null && !finished.get()) {
-                            if (probeUrl(u, c.ua)) {
-                                var chosen: String = u
-                                var whole = streamsPastFirstMegabyte(u, c.ua)
-                                var how = if (u.contains("pot=")) "with" else "without"
-                                if (!whole && !finished.get()) {
-                                    for (v in potVariants(u)) {
-                                        if (finished.get()) break
-                                        if (streamsPastFirstMegabyte(v.first, c.ua, variantForms)) {
-                                            chosen = v.first
-                                            whole = true
-                                            how = v.second
-                                            break
-                                        }
-                                    }
-                                }
-                                Logs.log(TAG, "quick stream from $label: " + how + " PO token, " + (if (whole) "plays the whole song" else "chunked") + " ($id)")
-                                hit = Hit(chosen, c.ua, label, c.name, whole)
-                            } else {
-                                Logs.log(TAG, "quick stream from $label was refused for $id")
-                            }
+                        if (u != null && !finished.get() && probeUrl(u, c.ua)) {
+                            clientCooldownUntil.remove(ckey)
+                            Logs.log(TAG, "quick stream from $label (${if (u.contains("pot=")) "with" else "without"} PO token) for $id")
+                            hit = Hit(u, c.ua, label, c.name, true)
+                        } else if (u != null) {
+                            Logs.log(TAG, "quick stream from $label was refused for $id")
                         }
                     }
                 } catch (e: Throwable) {
                     Logs.log(TAG, "quick $label failed: " + e.message)
                 }
-                quickDone.incrementAndGet()
+                if (hit.url == null && !finished.get()) {
+                    clientCooldownUntil[ckey] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+                }
                 results.add(hit)
             }
+        }
+        kotlin.concurrent.thread(start = true, isDaemon = true, name = "music-innertubex") {
+            var hit = Hit(null, "", "InnerTubeX", "InnerTubeX")
+            try {
+                if (!finished.get()) {
+                    val vis = potPair()?.visitor ?: nativeVisitorData
+                    val x = InnerTubeXExtractor.resolveBlocking(id, vis)
+                    if (x != null && !finished.get()) {
+                        val ua = x.ua.ifBlank { userAgentFor(x.url) }
+                        if (probeUrl(x.url, ua)) {
+                            recordDescriptor(x.url, "YouTube", x.codec.ifBlank { "Audio" }, x.bitrateKbps)
+                            Logs.log(TAG, "quick stream from InnerTubeX for $id")
+                            hit = Hit(x.url, ua, "InnerTubeX", "InnerTubeX", true)
+                        } else {
+                            InnerTubeXExtractor.reportFailure(id, x.profile)
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                Logs.log(TAG, "innertubex failed: " + e.message)
+            }
+            results.add(hit)
         }
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "music-newpipe") {
             var hit = Hit(null, "", "NewPipe", "NewPipe")
@@ -1469,16 +1524,18 @@ object MusicApi {
                 if (newPipeState != 2) {
                     val headStart = if (attempt == 0) NEWPIPE_HEAD_START_MS else 0L
                     val begun = System.currentTimeMillis()
-                    while (!finished.get() && quickDone.get() < clients.size &&
+                    while (!finished.get() && results.isEmpty() &&
                         System.currentTimeMillis() - begun < headStart
                     ) {
                         Thread.sleep(80)
                     }
                     if (!finished.get()) {
                         val u = newPipeUrl(id)
-                        if (u != null) {
+                        if (u != null && !finished.get()) {
                             val ua = userAgentFor(u)
-                            hit = Hit(u, ua, "NewPipe", "NewPipe", streamsPastFirstMegabyte(u, ua))
+                            if (probeUrl(u, ua)) {
+                                hit = Hit(u, ua, "NewPipe", "NewPipe", true)
+                            }
                         }
                     }
                 }
@@ -1488,29 +1545,21 @@ object MusicApi {
             }
             results.add(hit)
         }
-        val total = clients.size + 1
+        val total = clients.size + 2
         var best: Hit? = null
         val deadline = System.currentTimeMillis() + TV_LOOKUP_MS
-        var waitUntil = deadline
         try {
             var seen = 0
             while (seen < total) {
-                val left = waitUntil - System.currentTimeMillis()
+                val left = deadline - System.currentTimeMillis()
                 if (left <= 0) break
                 val r = results.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
                 seen++
-                if (r.url == null) continue
-                val sameAsBad = bad != null && r.client.equals(bad, ignoreCase = true)
-                if (r.whole && !sameAsBad) {
+                if (r.url != null) {
                     best = r
+                    lastGoodClient = r.client
                     break
                 }
-                val current = best
-                if (current == null || (r.whole && !current.whole) || (!sameAsBad && current.client.equals(bad, ignoreCase = true))) {
-                    best = r
-                }
-                val grace = if (r.whole) SOFT_GRACE_MS else LIMITED_GRACE_MS
-                waitUntil = minOf(waitUntil, System.currentTimeMillis() + grace)
             }
         } catch (e: InterruptedException) {
             finished.set(true)
@@ -1592,7 +1641,7 @@ object MusicApi {
         }
         val url = best ?: any ?: throw IOException("No audio stream for this song")
         recordDescriptor(url, "YouTube", bestCodec, bestRate)
-        streamCache[id] = Resolved(url, now + 5L * 60 * 60 * 1000)
+        streamCache[id] = Resolved(url, now + streamKeepMs(url, now))
         Logs.log(TAG, "stream ready for $id (${bestCodec} ${bestRate}kbps)")
         return url
     }
