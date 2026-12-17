@@ -133,7 +133,7 @@ import com.hikari.app.ui.screens.ExtensionsScreen
 import com.hikari.app.ui.screens.HistoryScreen
 import com.hikari.app.ui.screens.WebSitesScreen
 import com.hikari.app.ui.screens.HomeScreen
-import com.hikari.app.ui.screens.LiveTvHomeScreen
+import com.hikari.app.iptv.kestrel.KestrelIptvHostScreen
 import com.hikari.app.ui.screens.LibraryScreen
 import com.hikari.app.ui.screens.LiveTvCalendarScreen
 import com.hikari.app.ui.screens.LiveTvGuideScreen
@@ -1285,7 +1285,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             } }
             composable(Routes.HISTORY) { HeroScope { MyStuffScreen(nav, MyStuff.HISTORY) } }
             composable(Routes.DOWNLOADS) { HeroScope { MyStuffScreen(nav, MyStuff.DOWNLOADS) } }
-            composable(Routes.IPTV) { HeroScope { LiveTvHomeScreen(nav) } }
+            composable(Routes.IPTV) { HeroScope { KestrelIptvHostScreen(onExitTab = { nav.navigate(Routes.HOME) { popUpTo(nav.graph.findStartDestination().id) { inclusive = false }; launchSingleTop = true } }) } }
             composable(Routes.LIVETV_SETTINGS) { HeroScope { LiveTvSettingsScreen(nav) } }
             composable(Routes.LIVETV_GUIDE) { HeroScope { LiveTvGuideScreen(nav) } }
             composable(Routes.LIVETV_MANAGE) { HeroScope { LiveTvManageScreen(nav) } }
