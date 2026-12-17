@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -12,6 +13,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.MotionEvent
+import android.view.View
 import com.hikari.app.HikariApp
 import com.hikari.app.data.Logs
 import com.hikari.app.net.AdBlocker
@@ -89,6 +92,57 @@ object HeadlessCapture {
                 w.removeAllViews()
                 w.destroy()
             }
+        }
+    }
+
+    /**
+     * Lay the off-screen WebView out at device size before loading. Without
+     * layout the page is never visible: IntersectionObserver / visibility-
+     * gated players never initialize and lazy stream requests never fire
+     * (hdplay4u.tv auto-extension sniff failure, log 203 — the visible
+     * WebView sniffed the same page fine).
+     */
+    private fun layoutHeadless(w: WebView) {
+        runCatching {
+            w.visibility = View.VISIBLE
+            val dm = w.resources.displayMetrics
+            val widthPx = if (dm.widthPixels > 0) dm.widthPixels else 1080
+            val heightPx = if (dm.heightPixels > 0) dm.heightPixels else 1920
+            w.measure(
+                View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY),
+            )
+            w.layout(0, 0, widthPx, heightPx)
+        }
+    }
+
+    /** One real trusted tap at a fractional position of the WebView. Click-to-play
+     *  facades whose handler ignores synthetic JS .click() still react to this. */
+    private fun tapWeb(w: WebView, fx: Float, fy: Float) {
+        runCatching {
+            if (w.width <= 0 || w.height <= 0) return
+            val x = w.width * fx
+            val y = w.height * fy
+            val downAt = SystemClock.uptimeMillis()
+            w.dispatchTouchEvent(MotionEvent.obtain(downAt, downAt, MotionEvent.ACTION_DOWN, x, y, 0))
+            w.dispatchTouchEvent(MotionEvent.obtain(downAt, downAt + 90L, MotionEvent.ACTION_UP, x, y, 0))
+        }
+    }
+
+    /** Tap cadence after page finish: player sits upper-middle on watch pages;
+     *  repeated taps cover late player initialization. Stops once done. */
+    private fun scheduleTaps(w: WebView, isDone: () -> Boolean) {
+        val spots = listOf(
+            800L to (0.5f to 0.32f),
+            2600L to (0.5f to 0.32f),
+            4800L to (0.5f to 0.5f),
+            7500L to (0.5f to 0.32f),
+            9800L to (0.5f to 0.5f),
+        )
+        for ((delayMs, spot) in spots) {
+            main.postDelayed({
+                if (!isDone()) runCatching { tapWeb(w, spot.first, spot.second) }
+            }, delayMs)
         }
     }
 
@@ -280,6 +334,20 @@ object HeadlessCapture {
     try{
       var sel=['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','.btn-play','[aria-label="Play"]','.fp-ui','.playbtn','.play-btn','.watch-btn','.art-state','.dplayer-play-icon','.age-gate-submit','[data-age-verify]','button.enter','a.enter-btn'];
       sel.forEach(function(s){var b=document.querySelector(s);if(b)b.click();});
+      try{
+        var fire=function(el){
+          try{
+            var r=el.getBoundingClientRect();if(r.width<24||r.height<24||r.width>520||r.height>520)return;
+            if(el.closest('[class*="ad-"],[class*="_ad"],.ads,.ad,header,nav,footer'))return;
+            var cx=r.left+r.width/2,cy=r.top+r.height/2;
+            ['pointerdown','mousedown'].forEach(function(ty){el.dispatchEvent(new MouseEvent(ty,{bubbles:true,cancelable:true,clientX:cx,clientY:cy,view:window}));});
+            el.click();
+            ['pointerup','mouseup','click'].forEach(function(ty){el.dispatchEvent(new MouseEvent(ty,{bubbles:true,cancelable:true,clientX:cx,clientY:cy,view:window}));});
+          }catch(e){}
+        };
+        document.querySelectorAll('[class*="play" i],[id*="play" i],[aria-label*="play" i],[title*="play" i]').forEach(fire);
+        document.querySelectorAll('video').forEach(function(v){try{v.scrollIntoView({block:'center'});}catch(e){} fire(v);if(v.parentElement)fire(v.parentElement);});
+      }catch(e){}
       if(!document.querySelector('video[src],iframe[src]')){
         document.querySelectorAll('button,a[role="button"],a.btn').forEach(function(el){
           var txt=(el.textContent||'').trim().toLowerCase();
@@ -290,7 +358,7 @@ object HeadlessCapture {
       }
     }catch(e){}
   }
-  go();setTimeout(go,900);setTimeout(go,2100);setTimeout(go,3600);setTimeout(go,5400);
+  go();setTimeout(go,900);setTimeout(go,2100);setTimeout(go,3600);setTimeout(go,5400);setTimeout(go,7800);setTimeout(go,10200);
 })();"""
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -319,12 +387,12 @@ object HeadlessCapture {
                         domStorageEnabled = true
                         mediaPlaybackRequiresUserGesture = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        loadsImagesAutomatically = false
-                        blockNetworkImage = true
+                        loadsImagesAutomatically = true
                         setSupportMultipleWindows(false)
                         javaScriptCanOpenWindowsAutomatically = false
                         userAgentString = runCatching { (appCtx as HikariApp).effectiveWebViewUa() }.getOrElse { Http.UA }
                     }
+                    layoutHeadless(wv)
                     val ua = wv.settings.userAgentString.ifBlank { Http.UA }
                     val cookies = CookieManager.getInstance().apply {
                         setAcceptCookie(true)
@@ -463,6 +531,7 @@ object HeadlessCapture {
                                 view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
                                 view?.evaluateJavascript(NUDGE_JS, null)
                             }
+                            view?.let { scheduleTaps(it) { result.isCompleted } }
                         }
 
                         override fun onReceivedError(
@@ -573,12 +642,12 @@ object HeadlessCapture {
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    loadsImagesAutomatically = false
-                    blockNetworkImage = true
+                    loadsImagesAutomatically = true
                     setSupportMultipleWindows(false)
                     javaScriptCanOpenWindowsAutomatically = false
                     userAgentString = runCatching { (appCtx as HikariApp).effectiveWebViewUa() }.getOrElse { Http.UA }
                 }
+                layoutHeadless(wv)
                 val ua = wv.settings.userAgentString.ifBlank { Http.UA }
                 val cookies = CookieManager.getInstance().apply {
                     setAcceptCookie(true)
@@ -772,6 +841,7 @@ object HeadlessCapture {
                             view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
                             view?.evaluateJavascript(NUDGE_JS, null)
                         }
+                        view?.let { scheduleTaps(it) { done.isCompleted } }
                     }
 
                     override fun onReceivedError(

@@ -27,8 +27,6 @@ fun safeClipboardManager(): ClipboardManager {
                 runCatching { real.setText(annotatedString) }
             }
 
-            override fun getPrimaryClipDescription(): android.content.ClipDescription? =
-                runCatching { real.getPrimaryClipDescription() }.getOrNull()
         }
     }
 }

@@ -6076,7 +6076,7 @@ class ContentRepository(private val manager: ProviderManager) {
         p: ContentProvider,
         item: MediaItem,
         episode: Episode?,
-        timeoutMs: Long = 10_500L,
+        timeoutMs: Long = 15_000L,
     ): List<StreamSource> {
         val pageUrl = fallbackWebUrlOf(p, item, episode)
         if (pageUrl == null) {
