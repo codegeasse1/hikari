@@ -4,7 +4,9 @@ import com.hikari.app.data.Logs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -67,7 +69,10 @@ object InnerTubeXExtractor {
         runBlocking(Dispatchers.IO) { resolve(videoId, visitorData) }
 
     private suspend fun resolve(videoId: String, visitorData: String?): XStream? = withContext(Dispatchers.IO) {
-        val stack = runtime() ?: return@withContext null
+        val stack = runtime() ?: run {
+            Logs.log(TAG, "innertubex runtime unavailable for $videoId")
+            return@withContext null
+        }
         try {
             setProperty(stack.innerTube, "VisitorData", visitorData)
             setProperty(stack.innerTube, "Cookie", null)
@@ -76,7 +81,10 @@ object InnerTubeXExtractor {
             val hints = newInstance("com.metrolist.innertubex.extraction.ContentHints")
             val withCapabilities = hints.javaClass.methods.firstOrNull {
                 it.name == "withStreamCapabilities" && it.parameterCount == 3
-            } ?: return@withContext null
+            } ?: run {
+                Logs.log(TAG, "innertubex withStreamCapabilities missing")
+                return@withContext null
+            }
             // Progressive HTTP only: SABR/segmented transports stay out.
             val constrainedHints = withCapabilities.invoke(hints, true, false, false)
             val audioQuality = enumValue("com.metrolist.innertubex.extraction.AudioQuality", "HIGH")
@@ -87,19 +95,34 @@ object InnerTubeXExtractor {
                 .mapTo(mutableSetOf()) { it.key.substringAfterLast('|') }
             val extractMethod = stack.extractor.javaClass.methods.firstOrNull {
                 it.name == "extract" && it.parameterCount == 6
-            } ?: return@withContext null
-            val extracted = invokeSuspend(
-                receiver = stack.extractor,
-                method = extractMethod,
-                arguments = arrayOf(
-                    videoId,
-                    constrainedHints,
-                    excludedProfiles,
-                    audioQuality,
-                    UUID.randomUUID().toString().replace("-", ""),
-                ),
-            ) ?: return@withContext null
+            } ?: run {
+                Logs.log(TAG, "innertubex extract method missing")
+                return@withContext null
+            }
+            Logs.log(TAG, "innertubex extract start for $videoId excludedProfiles=${excludedProfiles.size}")
+            val extracted = withTimeout(12_000L) {
+                invokeSuspend(
+                    receiver = stack.extractor,
+                    method = extractMethod,
+                    arguments = arrayOf(
+                        videoId,
+                        constrainedHints,
+                        excludedProfiles,
+                        audioQuality,
+                        UUID.randomUUID().toString().replace("-", ""),
+                    ),
+                )
+            } ?: run {
+                Logs.log(TAG, "innertubex extract returned null for $videoId")
+                return@withContext null
+            }
             extracted.toXStream(videoId)
+        } catch (e: TimeoutCancellationException) {
+            // The library suspend call never resumed (cipher/QuickJS mismatch
+            // can strand it forever); fail this race entry instead of hanging
+            // a Dispatchers.IO thread for every song.
+            Logs.log(TAG, "innertubex extract timeout for $videoId (12s)")
+            null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (error: LinkageError) {
@@ -125,10 +148,22 @@ object InnerTubeXExtractor {
         val mime = readString(this, "getMimeType")?.substringBefore(';')?.trim().orEmpty()
         val isHls = mime.equals("application/x-mpegurl", true) ||
             url.substringBefore('?').endsWith(".m3u8", true)
-        if (isHls) return null
-        if (!mime.startsWith("audio/", true)) return null
-        if (mime.lowercase() !in setOf("audio/webm", "audio/mp4", "audio/m4a", "audio/ogg", "audio/mpeg")) return null
-        if (!url.startsWith("https://", true)) return null
+        if (isHls) {
+            Logs.log(TAG, "innertubex candidate filtered: HLS mime=$mime")
+            return null
+        }
+        if (!mime.startsWith("audio/", true)) {
+            Logs.log(TAG, "innertubex candidate filtered: non-audio mime=$mime")
+            return null
+        }
+        if (mime.lowercase() !in setOf("audio/webm", "audio/mp4", "audio/m4a", "audio/ogg", "audio/mpeg")) {
+            Logs.log(TAG, "innertubex candidate filtered: unsupported mime=$mime")
+            return null
+        }
+        if (!url.startsWith("https://", true)) {
+            Logs.log(TAG, "innertubex candidate filtered: non-https url")
+            return null
+        }
 
         val rawHeaders = (readValue(this, "getHeaders") as? Map<*, *>)
             ?.mapNotNull { (name, value) ->

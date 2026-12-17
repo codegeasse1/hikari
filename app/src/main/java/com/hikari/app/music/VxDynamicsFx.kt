@@ -30,9 +30,10 @@ object VxDynamicsFx {
                 true,
             ).build()
             DynamicsProcessing(0, sid, config)
-        }.getOrNull() ?: return false
+        }.onFailure { Logs.log(TAG, "DynamicsProcessing create failed: " + it.message) }.getOrNull() ?: return false
         proc = p
         if (!runCatching { p.hasControl() }.getOrDefault(false)) {
+            Logs.log(TAG, "DynamicsProcessing hasControl=false on this audio route, falling back to legacy Equalizer")
             runCatching { p.release() }
             proc = null
             return false
@@ -52,6 +53,7 @@ object VxDynamicsFx {
                 DynamicsProcessing.Limiter(true, true, 0, 1.0f, 120.0f, 12.0f, -1.0f, 0.0f),
             )
             p.enabled = true
+            Logs.log(TAG, "DynamicsProcessing applied")
         }.onFailure { Logs.log(TAG, "DynamicsProcessing apply failed: " + it.message) }.isSuccess
     }
 

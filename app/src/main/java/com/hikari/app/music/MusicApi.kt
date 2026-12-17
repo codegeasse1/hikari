@@ -1026,6 +1026,7 @@ object MusicApi {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            .proxy(java.net.Proxy.NO_PROXY)
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .dns(com.hikari.app.net.DohDns)
@@ -1180,6 +1181,7 @@ object MusicApi {
         urlDescriptors.clear()
         chunkedUrls.clear()
         clientCooldownUntil.clear()
+        ytPrefetch.clear()
         lastGoodClient = null
         lastStreamUrl = null
         lastVx = null
@@ -1199,14 +1201,27 @@ object MusicApi {
         }
         val app = com.hikari.app.HikariApp.instance.applicationContext
         val preferredQ = runCatching { VxQuality.streamQuality(app) }.getOrDefault(VxQuality.MAX_HI_RES)
+        // Hedge in parallel: the YouTube race starts now and resolves while
+        // the premium (Qobuz/Jio) stage searches above it; if premium misses,
+        // the YouTube result is already waiting instead of starting then.
+        startYtPrefetch(id, attempts[id] ?: 0)
         val hasMeta = song != null && song.title.isNotBlank() && song.artist.isNotBlank()
-        var stage = startStage[id] ?: if (preferredQ == VxQuality.YOUTUBE) STAGE_YOUTUBE else STAGE_PREMIUM
+        // YouTube is tried FIRST on every fresh play: its hedged multi-client
+        // race usually answers in a second or two, while Qobuz/Jio searches
+        // can burn many seconds before missing. Premium (lossless) and mirrors
+        // stay as fallbacks, reached only if YouTube fails. A present
+        // startStage means this is a retry after the previously served source
+        // died, so keep the rotation to the next stage instead of re-asking
+        // the dead source first.
+        var stage = startStage[id] ?: STAGE_YOUTUBE
+        Logs.log(TAG, "resolve start $id stage=$stage attempt=${attempts[id] ?: 0} fresh=${!startStage.containsKey(id)}")
         var tried = 0
         // A YouTube address that stops after ~1 MB is kept only for the case where
         // every other source is empty: playing 30 s - 1:48 of a song is still
         // better than "no stream", but a full-length source always wins.
         var lastResort: String? = null
         while (tried < STAGE_COUNT) {
+            val stageStartedAt = System.currentTimeMillis()
             val url: String? = when (stage) {
                 STAGE_PREMIUM ->
                     if (hasMeta && song != null) {
@@ -1218,6 +1233,7 @@ object MusicApi {
                 STAGE_MIRROR -> mirrorOrNull(id, now)
                 else -> null
             }
+            Logs.log(TAG, "resolve stage $stage for $id in " + (System.currentTimeMillis() - stageStartedAt) + "ms result=" + if (url != null) "hit" else "miss")
             if (url != null) {
                 if (stage == STAGE_YOUTUBE && isChunkedStream(url)) {
                     // Keep it only for the very first attempt. Once it has already
@@ -1246,7 +1262,16 @@ object MusicApi {
     private fun youtubeOrNull(id: String, song: MSong? = null): String? {
         val now = System.currentTimeMillis()
         val attempt = attempts[id] ?: 0
-        val hit = runCatching { raceYoutube(id, attempt) }.getOrNull()
+        val prefetched = ytPrefetch.remove(id)
+        val hit: Hit? = if (prefetched != null) {
+            try {
+                prefetched.get(16, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                runCatching { raceYoutube(id, attempt) }.getOrNull()
+            }
+        } else {
+            runCatching { raceYoutube(id, attempt) }.getOrNull()
+        }
         if (hit != null && hit.url != null) {
             if (uaByUrl.size > 300) uaByUrl.clear()
             uaByUrl[hit.url] = hit.ua
@@ -1454,6 +1479,18 @@ object MusicApi {
      * ones cooling down per song). The first address that passes the light
      * probe wins immediately; accepted addresses play with ONE plain request.
      */
+    /** YouTube race prefetch: started when a resolve begins so it runs DURING the Qobuz/Jio searches instead of only after they miss (log 204: serial stages made cold songs wait tens of seconds while other apps play instantly). */
+    private val ytPrefetch = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Hit?>>()
+
+    private fun startYtPrefetch(id: String, attempt: Int) {
+        val future = java.util.concurrent.CompletableFuture<Hit?>()
+        ytPrefetch[id] = future
+        kotlin.concurrent.thread(start = true, isDaemon = true, name = "music-yt-prefetch") {
+            val hit = runCatching { raceYoutube(id, attempt) }.getOrNull()
+            future.complete(hit)
+        }
+    }
+
     private fun raceYoutube(id: String, attempt: Int): Hit? {
         val results = java.util.concurrent.LinkedBlockingQueue<Hit>()
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1501,7 +1538,9 @@ object MusicApi {
             try {
                 if (!finished.get()) {
                     val vis = potPair()?.visitor ?: nativeVisitorData
+                    val xStarted = System.currentTimeMillis()
                     val x = InnerTubeXExtractor.resolveBlocking(id, vis)
+                    Logs.log(TAG, "innertubex resolve for $id in " + (System.currentTimeMillis() - xStarted) + "ms result=" + (x?.profile ?: "null"))
                     if (x != null && !finished.get()) {
                         val ua = x.ua.ifBlank { userAgentFor(x.url) }
                         if (probeUrl(x.url, ua)) {

@@ -129,19 +129,59 @@ object HeadlessCapture {
         }
     }
 
-    /** Tap cadence after page finish: player sits upper-middle on watch pages;
-     *  repeated taps cover late player initialization. Stops once done. */
-    private fun scheduleTaps(w: WebView, isDone: () -> Boolean) {
+    /** Tap cadence after page finish, bounded by the capture budget: each tap
+     *  first measures the real play element (MEASURE_JS), waits for any
+     *  scrollIntoView to settle, re-measures, then taps trusted at the
+     *  measured center. Stops once done. */
+    private fun scheduleTaps(w: WebView, isDone: () -> Boolean, deadlineMs: Long = 14_500L) {
+        fun parseMeasure(result: String?): Triple<Float, Float, String>? {
+            val raw = result?.trim()?.trim('"').orEmpty()
+            val coords = raw.substringBefore('|')
+            val desc = raw.substringAfter('|', "")
+            val parts = coords.split(',')
+            if (parts.size != 2) return null
+            val px = parts[0].toFloatOrNull() ?: return null
+            val py = parts[1].toFloatOrNull() ?: return null
+            if (px !in 0.03f..0.97f || py !in 0.03f..0.97f) return null
+            return Triple(px, py, desc)
+        }
         val spots = listOf(
-            800L to (0.5f to 0.32f),
-            2600L to (0.5f to 0.32f),
-            4800L to (0.5f to 0.5f),
-            7500L to (0.5f to 0.32f),
-            9800L to (0.5f to 0.5f),
-        )
+            1200L to (0.5f to 0.32f),
+            3200L to (0.5f to 0.32f),
+            5800L to (0.5f to 0.5f),
+            9000L to (0.5f to 0.32f),
+            12500L to (0.5f to 0.5f),
+        ).filter { it.first < deadlineMs }
+        var diagLogged = false
         for ((delayMs, spot) in spots) {
             main.postDelayed({
-                if (!isDone()) runCatching { tapWeb(w, spot.first, spot.second) }
+                if (isDone()) return@postDelayed
+                runCatching {
+                    if (!diagLogged) {
+                        diagLogged = true
+                        w.evaluateJavascript(DIAG_JS) { d ->
+                            Logs.log("HeadlessCapture", "sniff tap diag: " + (d ?: "null"))
+                        }
+                    }
+                    w.evaluateJavascript(MEASURE_JS) { result ->
+                        val first = parseMeasure(result)
+                        main.postDelayed({
+                            if (isDone()) return@postDelayed
+                            runCatching {
+                                w.evaluateJavascript(MEASURE_JS) { result2 ->
+                                    val second = parseMeasure(result2)
+                                    val fx = second?.first ?: first?.first ?: spot.first
+                                    val fy = second?.second ?: first?.second ?: spot.second
+                                    val desc = second?.third ?: first?.third ?: "fallback-spot"
+                                    if (!isDone()) {
+                                        Logs.log("HeadlessCapture", "sniff tap fx=$fx fy=$fy target=$desc")
+                                        tapWeb(w, fx, fy)
+                                    }
+                                }
+                            }
+                        }, 350L)
+                    }
+                }
             }, delayMs)
         }
     }
@@ -361,6 +401,39 @@ object HeadlessCapture {
   go();setTimeout(go,900);setTimeout(go,2100);setTimeout(go,3600);setTimeout(go,5400);setTimeout(go,7800);setTimeout(go,10200);
 })();"""
 
+    /** Best play-target center as "fx,fy|tag.class" (viewport fractions),
+     *  measured from the live DOM. Known big-play selectors win first;
+     *  ad/header/nav elements are excluded (same zones NUDGE_JS avoids);
+     *  the scored fallback prefers large play-ish elements. */
+    private const val MEASURE_JS = """(function(){
+      function bad(el){try{return !!el.closest('[class*="ad-"],[class*="_ad"],.ads,.ad,header,nav,footer');}catch(e){return false;}}
+      function vis(el){try{var r=el.getBoundingClientRect();return r.width>=24&&r.height>=24&&r.top<window.innerHeight&&r.bottom>0&&r.left<window.innerWidth&&r.right>0;}catch(e){return false;}}
+      function center(el){var r=el.getBoundingClientRect();var fx=(r.left+r.width/2)/Math.max(1,window.innerWidth);var fy=(r.top+r.height/2)/Math.max(1,window.innerHeight);if(!(fx>0&&fx<1&&fy>0&&fy<1))return null;var d=el.tagName.toLowerCase()+'.'+String(el.className||'').replace(/\s+/g,'.').slice(0,60);return fx.toFixed(3)+','+fy.toFixed(3)+'|'+d;}
+      var known=['.vjs-big-play-button','.jw-icon-display','.plyr__control--overlaid','.play-button','#play','[aria-label="Play"]','video'];
+      for(var i=0;i<known.length;i++){var k=document.querySelector(known[i]);if(k&&vis(k)&&!bad(k)){try{k.scrollIntoView({block:'center'});}catch(e){}var c=center(k);if(c)return c;}}
+      function score(el){
+        try{
+          if(bad(el)||!vis(el))return -1;
+          var r=el.getBoundingClientRect();
+          var s=String(el.className||'')+' '+String(el.id||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'');
+          var sc=r.width*r.height;
+          if(/play/i.test(s))sc*=3;
+          if(el.tagName==='VIDEO')sc*=4;
+          return sc;
+        }catch(e){return -1;}
+      }
+      var best=null,bs=-1;
+      document.querySelectorAll('video,[class*="play" i],[id*="play" i],[aria-label*="play" i],button,[role="button"]').forEach(function(el){var sc=score(el);if(sc>bs){bs=sc;best=el;}});
+      if(!best)return '0.5,0.320|fallback';
+      try{best.scrollIntoView({block:'center'});}catch(e){}
+      return center(best)||'0.5,0.320|fallback';
+    })()"""
+
+    /** Page state at tap time (once per capture): visibility, viewport,
+     *  video count and iframe srcs — distinguishes "no player in DOM" from
+     *  "player in a cross-origin iframe JS cannot measure". */
+    private const val DIAG_JS = """(function(){var fr=[];document.querySelectorAll('iframe').forEach(function(f){fr.push((f.getAttribute('src')||'').slice(0,120));});return document.visibilityState+' '+window.innerWidth+'x'+window.innerHeight+' videos='+document.querySelectorAll('video').length+' iframes=['+fr.join(' ; ')+']';})()"""
+
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun capture(
         context: Context,
@@ -507,6 +580,7 @@ object HeadlessCapture {
                                 val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
                                 val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
                                 if (dec.action == AdBlocker.Action.BLOCK) {
+                                    if (!request.isForMainFrame) Logs.log("HeadlessCapture", "sniff blocked iframe: " + u.take(160))
                                     return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                                 }
                             }
@@ -531,7 +605,10 @@ object HeadlessCapture {
                                 view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
                                 view?.evaluateJavascript(NUDGE_JS, null)
                             }
-                            view?.let { scheduleTaps(it) { result.isCompleted } }
+                            view?.evaluateJavascript("(function(){return document.visibilityState+' '+window.innerWidth+'x'+window.innerHeight+' videos='+document.querySelectorAll('video').length+' iframes='+document.querySelectorAll('iframe').length;})()") { diag ->
+                                Logs.log("HeadlessCapture", "sniff page diag: " + (diag ?: "null"))
+                            }
+                            view?.let { scheduleTaps(it, { result.isCompleted }, deadlineMs = 8_000L) }
                         }
 
                         override fun onReceivedError(
@@ -812,6 +889,7 @@ object HeadlessCapture {
                             val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
                             val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
                             if (dec.action == AdBlocker.Action.BLOCK) {
+                                if (!request.isForMainFrame) Logs.log("HeadlessCapture", "sniff blocked iframe: " + u.take(160))
                                 return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                             }
                         }
@@ -841,7 +919,10 @@ object HeadlessCapture {
                             view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
                             view?.evaluateJavascript(NUDGE_JS, null)
                         }
-                        view?.let { scheduleTaps(it) { done.isCompleted } }
+                        view?.evaluateJavascript("(function(){return document.visibilityState+' '+window.innerWidth+'x'+window.innerHeight+' videos='+document.querySelectorAll('video').length+' iframes='+document.querySelectorAll('iframe').length;})()") { diag ->
+                            Logs.log("HeadlessCapture", "sniff page diag: " + (diag ?: "null"))
+                        }
+                        view?.let { scheduleTaps(it, { done.isCompleted }, deadlineMs = (timeoutMs - 1_500L).coerceAtLeast(3_000L)) }
                     }
 
                     override fun onReceivedError(

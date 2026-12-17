@@ -81,6 +81,11 @@ object MusicPlayer {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            // Music playback goes direct: a Wi-Fi/system HTTP proxy that
+            // refuses CONNECT tunnels to googlevideo ("Unexpected response
+            // code for CONNECT: 403", log 204) must not sit in the audio
+            // path. Other resolvers keep their own clients.
+            .proxy(java.net.Proxy.NO_PROXY)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .dns(com.hikari.app.net.DohDns)
@@ -179,10 +184,12 @@ object MusicPlayer {
         exo = p
         runCatching {
             val sid = p.audioSessionId
+            Logs.log(TAG, "audio session at build: $sid (unset=${C.AUDIO_SESSION_ID_UNSET})")
             if (sid != C.AUDIO_SESSION_ID_UNSET) VxAudioFx.attach(app, sid)
         }
         p.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                Logs.log(TAG, "audio session changed: $audioSessionId")
                 runCatching { VxAudioFx.attach(app, audioSessionId) }
             }
         })

@@ -21,12 +21,15 @@ object VxAudioFx {
     @Volatile private var eq: Equalizer? = null
     @Volatile private var loud: LoudnessEnhancer? = null
     @Volatile private var sessionId: Int = -1
+    @Volatile private var eqSession: Int = -1
 
     fun attach(ctx: Context, audioSessionId: Int) {
         try {
+            Logs.log(TAG, "attach called sid=$audioSessionId current=$sessionId")
             if (audioSessionId == sessionId && (eq != null || VxDynamicsFx.hasInstance() || VxQuality.bitPerfect(ctx))) return
             release()
             sessionId = audioSessionId
+            Logs.log(TAG, "attach audio session=$audioSessionId")
             apply(ctx)
         } catch (e: Exception) {
             Logs.log(TAG, "attach failed: " + e.message)
@@ -37,21 +40,27 @@ object VxAudioFx {
         try {
             val app = ctx.applicationContext
             val sid = sessionId
-            if (sid < 0) return
+            if (sid < 0) {
+                Logs.log(TAG, "apply skipped: no audio session attached yet (sid=$sid)")
+                return
+            }
             // Bit-perfect: no EQ, no enhancer, unity gain.
             if (VxQuality.bitPerfect(app)) {
+                Logs.log(TAG, "apply: bit-perfect mode on, releasing FX")
                 release()
                 return
             }
             val userOn = VxSettings.eqEnabled(app)
             val clarityOn = VxQuality.studioClarity(app)
             if (!userOn && !clarityOn) {
+                Logs.log(TAG, "apply: user EQ off and Studio Clarity off, nothing to apply")
                 runCatching { eq?.enabled = false }
                 VxDynamicsFx.disable()
                 runCatching { loud?.enabled = false }
                 return
             }
             val userGains = VxSettings.eqGains(app)
+            Logs.log(TAG, "apply sid=$sid userOn=$userOn clarity=$clarityOn")
             val target = FloatArray(VxSettings.EQ_FREQS.size) { i ->
                 val studio = if (clarityOn) VxSettings.STUDIO_MASTER.getOrElse(i) { 0f } else 0f
                 val user = if (userOn) userGains.getOrElse(i) { 0f } else 0f
@@ -78,41 +87,66 @@ object VxAudioFx {
         }
     }
 
+    private fun hasEqControl(e: Equalizer): Boolean = runCatching { e.hasControl() }.getOrDefault(false)
+
     private fun applyLegacy(sid: Int, gainsDb: FloatArray, clarityOn: Boolean): Boolean {
-        var e = eq
-        if (e == null) {
-            e = runCatching { Equalizer(0, sid) }.getOrNull() ?: return false
-            eq = e
+        val existing = eq
+        if (existing != null && eqSession == sid && hasEqControl(existing)) {
+            return finishLegacy(existing, sid, gainsDb, clarityOn, "app-session")
         }
+        runCatching { existing?.release() }
+        eq = null
+        eqSession = -1
+        val appEq = runCatching { Equalizer(0, sid) }.getOrNull()
+        if (appEq != null && hasEqControl(appEq)) {
+            eq = appEq
+            eqSession = sid
+            return finishLegacy(appEq, sid, gainsDb, clarityOn, "app-session")
+        }
+        // NOTE: no global-session (0,0) fallback — that would EQ every app's
+        // audio on the device, not just Hikari music. If the OEM refuses
+        // control on our own session, the log says so and tone stays flat.
+        Logs.log(TAG, "legacy Equalizer hasControl=false/unavailable on app session sid=$sid (OEM audio FX gate?)")
+        runCatching { appEq?.release() }
+        return false
+    }
+
+    private fun finishLegacy(
+        e: Equalizer,
+        effectSession: Int,
+        gainsDb: FloatArray,
+        clarityOn: Boolean,
+        label: String,
+    ): Boolean {
         val ok = runCatching {
-            val range = e!!.bandLevelRange
+            val range = e.bandLevelRange
             val minMb = range[0].toInt()
             val maxMb = range[1].toInt()
             val headroomDb = calculateHeadroomDb(gainsDb)
-            val bands = e!!.numberOfBands.toInt()
+            val bands = e.numberOfBands.toInt()
             for (b in 0 until bands) {
-                val centerHz = runCatching { e!!.getCenterFreq(b.toShort()) }.getOrNull()?.div(1000)
+                val centerHz = runCatching { e.getCenterFreq(b.toShort()) }.getOrNull()?.div(1000)
                     ?: runCatching {
-                        val r = e!!.getBandFreqRange(b.toShort())
+                        val r = e.getBandFreqRange(b.toShort())
                         ((r[0] + r[1]) / 2 / 1000).toInt()
                     }.getOrNull()
                     ?: continue
                 val gainDb = interpolateCurve(centerHz, gainsDb) + headroomDb
                 val mb = (gainDb * 100f).roundToInt().coerceIn(minMb, maxMb)
-                runCatching { e!!.setBandLevel(b.toShort(), mb.toShort()) }
+                runCatching { e.setBandLevel(b.toShort(), mb.toShort()) }
             }
             VxDynamicsFx.disable()
-            e!!.enabled = true
+            e.enabled = true
         }.onFailure { Logs.log(TAG, "legacy Equalizer apply failed: " + it.message) }.isSuccess
         if (!ok) return false
-        // Gentle loudness for the clarity curve on the legacy path only.
         if (clarityOn) {
-            if (loud == null) loud = runCatching { LoudnessEnhancer(sid) }.getOrNull()
+            if (loud == null) loud = runCatching { LoudnessEnhancer(effectSession) }.getOrNull()
             runCatching { loud?.setTargetGain(150) }
             runCatching { loud?.enabled = true }
         } else {
             runCatching { loud?.enabled = false }
         }
+        Logs.log(TAG, "legacy Equalizer applied ($label, bands=" + e.numberOfBands + ")")
         return true
     }
 
@@ -141,6 +175,7 @@ object VxAudioFx {
     fun release() {
         runCatching { eq?.release() }
         eq = null
+        eqSession = -1
         VxDynamicsFx.release()
         runCatching { loud?.release() }
         loud = null
