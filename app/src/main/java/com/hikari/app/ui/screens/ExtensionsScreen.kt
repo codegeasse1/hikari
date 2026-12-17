@@ -9508,9 +9508,10 @@ private fun SourceFolderView(
     var showUniversal by remember { mutableStateOf(false) }
     val universalScope = rememberCoroutineScope()
     if (showUniversal) {
-        val closeUniversal = {
+        val closeUniversal: () -> Unit = {
             showUniversal = false
             universalScope.launch { onSyncUniversal() }
+            Unit
         }
         androidx.activity.compose.BackHandler { closeUniversal() }
         val universalViewModel: com.hikari.app.universal.UniversalScraperViewModel =
