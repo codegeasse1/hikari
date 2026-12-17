@@ -414,6 +414,42 @@ jobs:
           done
           ls -la app/build/outputs/apk/release/
 
+      # ---- Per-variant ZIPs ----
+      # One combined artifact made everyone download ~900 MB (debug + every
+      # ABI) just to get the single ~100 MB APK their phone needs. Each
+      # build now ships as its own zip: release arm64-v8a / armeabi-v7a /
+      # universal, plus the debug variants. They are uploaded as SEPARATE
+      # artifacts below (download only the one you want) and as separate
+      # assets on the continuous release.
+      - name: Zip APKs per variant
+        run: |
+          mkdir -p dist-zips
+          DBG=app/build/outputs/apk/debug
+          APK_DEBUG_ARM64=$(ls "$DBG" 2>/dev/null | grep -E 'arm64-v8a.*\.apk$' | head -n1 || true)
+          APK_DEBUG_ARM32=$(ls "$DBG" 2>/dev/null | grep -E 'armeabi-v7a.*\.apk$' | head -n1 || true)
+          APK_DEBUG_UNIVERSAL=$(ls "$DBG" 2>/dev/null | grep -E 'universal.*\.apk$' | head -n1 || true)
+          if [ -z "$APK_DEBUG_UNIVERSAL" ] && [ -f "$DBG/app-debug.apk" ]; then
+            APK_DEBUG_UNIVERSAL=app-debug.apk
+          fi
+          make_zip() {
+            if [ -n "$1" ] && [ -f "$1" ]; then
+              STAGE=$(mktemp -d)
+              cp "$1" "$STAGE/$2"
+              (cd "$STAGE" && zip -q -0 "$GITHUB_WORKSPACE/dist-zips/$3" "$2")
+              rm -rf "$STAGE"
+              echo "zipped $3 ($(stat -c%s "dist-zips/$3") bytes)"
+            else
+              echo "::warning::$3: no source APK, skipped."
+            fi
+          }
+          make_zip "app/build/outputs/apk/release/$APK_ARM64" hikari-arm64-v8a.apk hikari-arm64-v8a.zip
+          make_zip "app/build/outputs/apk/release/$APK_ARM32" hikari-armeabi-v7a.apk hikari-armeabi-v7a.zip
+          make_zip "app/build/outputs/apk/release/$APK_UNIVERSAL" hikari-signed.apk hikari-universal.zip
+          make_zip "$DBG/$APK_DEBUG_ARM64" hikari-arm64-v8a-debug.apk hikari-arm64-v8a-debug.zip
+          make_zip "$DBG/$APK_DEBUG_ARM32" hikari-armeabi-v7a-debug.apk hikari-armeabi-v7a-debug.zip
+          make_zip "$DBG/$APK_DEBUG_UNIVERSAL" hikari-debug.apk hikari-universal-debug.zip
+          ls -la dist-zips/
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -424,14 +460,57 @@ jobs:
             gradle-test-*.log
           if-no-files-found: ignore
 
-      - name: Upload APKs
+      # One artifact per zip, so downloading the arm64 build does not drag
+      # down the universal + 32-bit + debug zips with it (the old combined
+      # artifact was ~900 MB). compression-level 0: APKs are already
+      # compressed, recompressing them only wastes minutes.
+      - name: Upload arm64 zip
         uses: actions/upload-artifact@v4
         with:
-          name: hikari-apk
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          name: hikari-arm64-v8a-zip
+          path: dist-zips/hikari-arm64-v8a.zip
+          compression-level: 0
           if-no-files-found: error
+
+      - name: Upload armeabi-v7a zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: hikari-armeabi-v7a-zip
+          path: dist-zips/hikari-armeabi-v7a.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload universal zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: hikari-universal-zip
+          path: dist-zips/hikari-universal.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload arm64 debug zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: hikari-arm64-v8a-debug-zip
+          path: dist-zips/hikari-arm64-v8a-debug.zip
+          compression-level: 0
+          if-no-files-found: ignore
+
+      - name: Upload armeabi-v7a debug zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: hikari-armeabi-v7a-debug-zip
+          path: dist-zips/hikari-armeabi-v7a-debug.zip
+          compression-level: 0
+          if-no-files-found: ignore
+
+      - name: Upload universal debug zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: hikari-universal-debug-zip
+          path: dist-zips/hikari-universal-debug.zip
+          compression-level: 0
+          if-no-files-found: ignore
 
       # ---- TEST CHANNELS: updated on every push to main ----
       # The build branch gets all three APKs (universal, arm64-v8a, armeabi-v7a), each one
@@ -500,16 +579,20 @@ jobs:
           cp "app/build/outputs/apk/release/$APK_UNIVERSAL" hikari-signed.apk
           cp "app/build/outputs/apk/release/$APK_ARM64" hikari-arm64-v8a.apk
           cp "app/build/outputs/apk/release/$APK_ARM32" hikari-armeabi-v7a.apk
+          # Separate per-variant zips (arm64-v8a / armeabi-v7a / universal +
+          # debug) so nobody has to pull one ~900 MB bundle for one APK.
+          ZIPS=$(ls dist-zips/*.zip 2>/dev/null | tr '\n' ' ')
+          if [ -n "$ZIPS" ]; then cp dist-zips/*.zip .; fi
           if gh release view continuous --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             for i in 1 2 3; do
-              gh release upload continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk --repo "$GITHUB_REPOSITORY" --clobber && break
+              gh release upload continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk $ZIPS --repo "$GITHUB_REPOSITORY" --clobber && break
               echo "continuous upload attempt $i failed (often a transient race with a concurrent build), retrying..."
               sleep 5
             done
           else
-            gh release create continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk --repo "$GITHUB_REPOSITORY" \
+            gh release create continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk $ZIPS --repo "$GITHUB_REPOSITORY" \
               --title "Continuous build" \
-              --notes "Signed test APKs, auto-built from main. hikari-signed.apk is the universal build; the arm64-v8a / armeabi-v7a ones are smaller and for that processor type only." || true
+              --notes "Signed test APKs, auto-built from main. hikari-signed.apk is the universal build; the arm64-v8a / armeabi-v7a ones are smaller and for that processor type only. Each build is also available as a separate zip (hikari-arm64-v8a.zip, hikari-armeabi-v7a.zip, hikari-universal.zip, plus -debug zips) - download only the one that matches your phone." || true
           fi
 
       # ---- MAIN RELEASE: manual only, and only with the typed confirmation ----

@@ -2,6 +2,7 @@
 package com.hikari.app.universal
 
 import android.webkit.CookieManager
+import com.hikari.app.data.Logs
 import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -153,6 +154,10 @@ class UniversalEpisodeStreamResolver constructor(
         }
         val staticDeadlineMs = (hardDeadlineMs - webViewReserveMs - verifyReserveMs)
             .coerceAtLeast(now + 6_500L)
+        Logs.log(
+            "UniversalResolver",
+            "resolve site=${site.name} base=${site.baseUrl} target=$normalizedTarget budget=${safeBudgetMs}ms"
+        )
 
         val streams = Collections.synchronizedList(mutableListOf<StreamSource>())
         val subtitles = Collections.synchronizedList(mutableListOf<SubtitleTrack>())
@@ -1033,6 +1038,10 @@ class UniversalEpisodeStreamResolver constructor(
         val shouldRunWebView = webViewSniffer.isWebViewAvailable() &&
             System.currentTimeMillis() < webViewDeadlineMs - 1_500L &&
             (streams.isEmpty() || rootChallengeOrEmpty || distinctResolvedServers < 4 || (sawUnresolvedServerUi && streams.size < 6))
+        Logs.log(
+            "UniversalResolver",
+            "static done: streams=${streams.size} embeds=${externalEmbeds.size} challenge=$rootChallengeOrEmpty unresolvedUi=$sawUnresolvedServerUi resolvedServers=$distinctResolvedServers webView=$shouldRunWebView"
+        )
 
         if (shouldRunWebView) {
             val totalWvLeft = webViewDeadlineMs - System.currentTimeMillis()
@@ -1050,6 +1059,10 @@ class UniversalEpisodeStreamResolver constructor(
                 maxStreams = 16,
                 cycleServers = true,
                 maxServersToTry = 12
+            )
+            Logs.log(
+                "UniversalResolver",
+                "webview sniff: media=${mainSniff.media.size} iframes=${mainSniff.discoveredIframes.size} servers=${mainSniff.discoveredServers.size}"
             )
 
             mainSniff.media.forEach { cand ->
@@ -1212,6 +1225,7 @@ class UniversalEpisodeStreamResolver constructor(
             .sortedByDescending { it.qualityScore }
             .take(36)
 
+        Logs.log("UniversalResolver", "resolve done: ${sorted.size} stream(s), ${subtitles.size} subtitle(s)")
         return ResolvedLinks(
             streams = sorted,
             subtitles = subtitles.distinctBy { it.url }

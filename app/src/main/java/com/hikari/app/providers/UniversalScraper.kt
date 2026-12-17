@@ -2,6 +2,7 @@ package com.hikari.app.providers
 
 import com.hikari.app.data.CatalogRef
 import com.hikari.app.data.Episode
+import com.hikari.app.data.Logs
 import com.hikari.app.data.MediaItem
 import com.hikari.app.data.MediaType
 import com.hikari.app.data.ProviderConfig
@@ -113,6 +114,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
      *  empty for 10 minutes of picks instead of refetching every few seconds. */
     @Volatile
     private var learnedUniversalSite: UniversalScraperSite? = null
+    /** Play target learned from loadDetails (first episode dataUrl /
+     *  playDataUrl). Movies have no episode argument at stream time, so
+     *  this carries the engine-resolved watch URL into getAutoStreams —
+     *  the same target the upstream player hands its resolver. */
+    @Volatile
+    private var learnedPlayTarget: String? = null
 
     private fun typeOf(t: String): MediaType = when (t.lowercase()) {
         "movie" -> MediaType.MOVIE
@@ -712,6 +719,9 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         val site = universalSite()
         val details = runCatching { UniversalDeps.engine.loadDetails(site, pageUrl) }.getOrNull()
             ?: return item
+        (details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { learnedPlayTarget = it }
         details.posterUrl?.also { recordPosterReferer(it) }
         val type = when {
             details.episodes.size >= 2 -> MediaType.SERIES
@@ -736,6 +746,9 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         val details = runCatching { UniversalDeps.engine.loadDetails(site, pageUrl) }.getOrNull()
             ?: return null
         if (details.episodes.isEmpty()) return null
+        (details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { learnedPlayTarget = it }
         return details.episodes.map { ep ->
             Episode(
                 number = ep.episodeNumber ?: 1,
@@ -752,15 +765,33 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
-        val target = (episode?.id ?: item.id).let {
+        var target = (episode?.id ?: item.id).let {
             if (it.startsWith("http", true)) it else absUrl(it)
         }
+        if (episode == null) {
+            // Upstream parity: movies play through loadDetails' resolved
+            // target (first episode dataUrl / playDataUrl — the Watch-Now
+            // page), not the bare catalogue URL: the server embeds live on
+            // the play page, not on the details page.
+            val viaDetails = learnedPlayTarget?.takeIf { it.isNotBlank() } ?: runCatching {
+                val pageUrl0 = if (item.id.startsWith("http", true)) item.id else absUrl(item.id)
+                val d = UniversalDeps.engine.loadDetails(
+                    universalSite(), pageUrl0.substringBefore("#hikari-ep=")
+                )
+                (d.episodes.firstOrNull()?.dataUrl ?: d.playDataUrl)?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            if (!viaDetails.isNullOrBlank()) {
+                learnedPlayTarget = viaDetails
+                target = if (viaDetails.startsWith("http", true)) viaDetails else absUrl(viaDetails)
+            }
+        }
         val site = universalSite()
+        Logs.log("Universal", "auto streams site=${site.name} target=$target")
         val links = runCatching {
             UniversalDeps.streamResolver.resolveEpisodeStreams(site, target, 28_000L)
         }.getOrNull() ?: return emptyList()
         val pageUrl = target.substringBefore("#hikari-ep=")
-        return links.streams.map { s ->
+        val out = links.streams.map { s ->
             val headers = LinkedHashMap<String, String>(s.headers)
             if (headers.keys.none { it.equals("Referer", true) }) {
                 s.referer?.takeIf { it.isNotBlank() }?.let { headers["Referer"] = it }
@@ -788,5 +819,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 pageUrl = pageUrl,
             )
         }.distinctBy { it.url + "|" + it.name }
+        Logs.log("Universal", "auto streams done: ${out.size} stream(s)")
+        return out
     }
 }

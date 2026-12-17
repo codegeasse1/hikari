@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
+import com.hikari.app.data.Logs
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -574,10 +575,17 @@ class UniversalWebViewSniffer constructor(
         preferDesktopUa: Boolean = false,
         wrapInIframeIfLocked: Boolean = true
     ): WebViewSniffResult {
-        if (!isWebViewAvailable()) return WebViewSniffResult(finalUrl = targetUrl)
+        if (!isWebViewAvailable()) {
+            Logs.log("UniversalSniff", "sniff skipped (WebView unavailable) url=$targetUrl")
+            return WebViewSniffResult(finalUrl = targetUrl)
+        }
 
         return webViewMutex.withLock {
             val effectiveTimeoutMs = timeoutMs.coerceAtLeast(3_000L)
+            Logs.log(
+                "UniversalSniff",
+                "sniff start url=$targetUrl timeout=${effectiveTimeoutMs}ms cycleServers=$cycleServers maxServers=$maxServersToTry"
+            )
             val hardDeadlineMs = System.currentTimeMillis() + (effectiveTimeoutMs - 400L).coerceAtLeast(2_200L)
             val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() }
                 ?: if (preferDesktopUa) CHROME_DESKTOP_UA else CHROME_MOBILE_UA
@@ -1003,6 +1011,10 @@ class UniversalWebViewSniffer constructor(
 
             // ZERO-LOSS RETURN: always return every stream, subtitle, and server iframe captured!
             val iframeList = iframeMap.values.toList()
+            Logs.log(
+                "UniversalSniff",
+                "sniff done url=$targetUrl media=${mediaMap.size} subs=${subsMap.size} iframes=${iframeList.size} servers=${discoveredServerLabels.distinct().size}"
+            )
             WebViewSniffResult(
                 media = mediaMap.values.toList(),
                 subtitles = subsMap.values.toList(),

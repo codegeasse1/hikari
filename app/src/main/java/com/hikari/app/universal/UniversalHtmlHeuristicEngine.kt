@@ -2,6 +2,7 @@
 package com.hikari.app.universal
 
 import android.webkit.CookieManager
+import com.hikari.app.data.Logs
 import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -1524,6 +1525,7 @@ class UniversalHtmlHeuristicEngine constructor(
             else -> inferMediaType("$title ${tags.joinToString(" ")}", site.mediaTypeHint)
         }
 
+        Logs.log("UniversalEngine", "details url=$activeUrl playUrl=$playUrl episodes=${episodes.size}")
         return MediaDetails(
             id = "${site.id}_${sha1Short(fetched.finalUrl)}",
             providerId = site.id,
