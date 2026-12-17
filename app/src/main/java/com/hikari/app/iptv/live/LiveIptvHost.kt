@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
@@ -32,13 +32,13 @@ import androidx.compose.ui.unit.dp
 import coil.request.ImageRequest
 
 /**
- * Hikari-side glue for the ported Kestrel IPTV section: the small designsystem
- * surface the Kestrel screens were written against (theme accent, image
+ * Hikari-side glue for the ported Live IPTV section: the small designsystem
+ * surface the Live screens were written against (theme accent, image
  * requests, TV focus helpers, nav clearance), reimplemented on Hikari's
  * Compose/Coil2 stack with the same call signatures, plus the host that
- * wires list/manage/player together the way Kestrel's navigation does.
+ * wires list/manage/player together the way Live's navigation does.
  */
-object KestrelIptvColors {
+object LiveIptvColors {
     val accent: Color = Color(0xFFEF4444)
 }
 
@@ -48,10 +48,10 @@ fun WithoutPlatformOverscroll(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun kestrelNavClearance(): Dp = 80.dp
+fun liveNavClearance(): Dp = 80.dp
 
 @Composable
-fun rememberKestrelImageRequest(
+fun rememberLiveImageRequest(
     url: String?,
     headers: Map<String, String> = emptyMap(),
     width: Int = 0,
@@ -72,13 +72,13 @@ fun rememberKestrelImageRequest(
 }
 
 @Composable
-fun rememberKestrelTvImageRequest(
+fun rememberLiveTvImageRequest(
     url: String?,
     headers: Map<String, String> = emptyMap(),
     width: Int = 0,
     height: Int = 0,
     fastScroll: Boolean = false
-): ImageRequest? = rememberKestrelImageRequest(url = url, headers = headers, width = width, height = height)
+): ImageRequest? = rememberLiveImageRequest(url = url, headers = headers, width = width, height = height)
 
 @Composable
 fun rememberIsTvLayout(mode: AppDeviceMode = AppDeviceMode.AUTO): Boolean {
@@ -146,61 +146,65 @@ fun TvModalFocusScope(
     Box(modifier) { content() }
 }
 
-private enum class KestrelIptvDest { LIST, MANAGE, PLAYER }
+private enum class LiveIptvDest { LIST, MANAGE, PLAYER }
 
 /**
- * The IPTV tab destination: phone list (Kestrel IptvScreen) or the TV
- * variant (Kestrel TvIptvScreen), with Manage and the channel player as
- * internal destinations exactly as in Kestrel's navigation graph.
+ * The IPTV tab destination: phone list (Live IptvScreen) or the TV
+ * variant (Live TvIptvScreen), with Manage and the channel player as
+ * internal destinations exactly as in Live's navigation graph.
  */
 @Composable
-fun KestrelIptvHostScreen(onExitTab: () -> Unit) {
+fun LiveIptvHostScreen(onExitTab: () -> Unit, onPlayerActiveChanged: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
-    val repository = remember { KestrelIptvRepository(context.applicationContext) }
+    val repository = remember { LiveIptvRepository(context.applicationContext) }
     val viewModel = remember(repository) { IptvViewModel(repository, repository.httpClient) }
     val isTv = rememberIsTvLayout()
-    var dest by remember { mutableStateOf(KestrelIptvDest.LIST) }
+    var dest by remember { mutableStateOf(LiveIptvDest.LIST) }
     var channelId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(dest) { onPlayerActiveChanged(dest == LiveIptvDest.PLAYER) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onPlayerActiveChanged(false) }
+    }
 
-    BackHandler(enabled = dest != KestrelIptvDest.LIST) {
-        dest = KestrelIptvDest.LIST
+    BackHandler(enabled = dest != LiveIptvDest.LIST) {
+        dest = LiveIptvDest.LIST
     }
 
     when (dest) {
-        KestrelIptvDest.LIST -> {
+        LiveIptvDest.LIST -> {
             if (isTv) {
                 TvIptvScreen(
                     viewModel = viewModel,
                     onOpenChannel = { id ->
                         channelId = id
-                        dest = KestrelIptvDest.PLAYER
+                        dest = LiveIptvDest.PLAYER
                     },
-                    onOpenManage = { dest = KestrelIptvDest.MANAGE }
+                    onOpenManage = { dest = LiveIptvDest.MANAGE }
                 )
             } else {
                 IptvScreen(
                     viewModel = viewModel,
                     onOpenChannel = { id ->
                         channelId = id
-                        dest = KestrelIptvDest.PLAYER
+                        dest = LiveIptvDest.PLAYER
                     },
-                    onOpenManage = { dest = KestrelIptvDest.MANAGE },
+                    onOpenManage = { dest = LiveIptvDest.MANAGE },
                     onBack = onExitTab
                 )
             }
         }
-        KestrelIptvDest.MANAGE -> {
+        LiveIptvDest.MANAGE -> {
             IptvManageScreen(
                 viewModel = viewModel,
-                onBack = { dest = KestrelIptvDest.LIST }
+                onBack = { dest = LiveIptvDest.LIST }
             )
         }
-        KestrelIptvDest.PLAYER -> {
+        LiveIptvDest.PLAYER -> {
             IptvPlayerScreen(
                 initialChannelId = channelId.orEmpty(),
                 viewModel = viewModel,
                 appDeviceMode = AppDeviceMode.AUTO,
-                onBack = { dest = KestrelIptvDest.LIST }
+                onBack = { dest = LiveIptvDest.LIST }
             )
         }
     }

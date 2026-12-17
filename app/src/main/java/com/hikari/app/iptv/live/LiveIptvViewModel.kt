@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel

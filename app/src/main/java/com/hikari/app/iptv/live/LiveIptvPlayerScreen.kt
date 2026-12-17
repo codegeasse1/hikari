@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import android.app.Activity
 import android.content.Context
@@ -163,7 +163,7 @@ fun IptvPlayerScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val colors = KestrelIptvColors
+    val colors = LiveIptvColors
     val isTv = rememberIsTvLayout(appDeviceMode)
     val state by viewModel.uiState.collectAsState()
     val config = LocalConfiguration.current
@@ -1027,7 +1027,7 @@ private fun DrawerChannelRow(
     isTv: Boolean,
     onClick: () -> Unit
 ) {
-    val logoReq = rememberKestrelImageRequest(url = channel.logoUrl, headers = emptyMap(), width = 120, height = 76)
+    val logoReq = rememberLiveImageRequest(url = channel.logoUrl, headers = emptyMap(), width = 120, height = 76)
     val rowShape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
@@ -1415,7 +1415,7 @@ private fun TvIptvPlayerHudAndDrawer(
                             .padding(horizontal = 4.dp, vertical = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        val logoReq = rememberKestrelTvImageRequest(
+                        val logoReq = rememberLiveTvImageRequest(
                             url = activeChannel?.logoUrl,
                             headers = emptyMap(),
                             width = 120,
@@ -2047,7 +2047,7 @@ private fun TvDrawerChannelCard(
                     .padding(horizontal = 3.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val logoReq = rememberKestrelTvImageRequest(
+                val logoReq = rememberLiveTvImageRequest(
                     url = channel.logoUrl,
                     headers = emptyMap(),
                     width = 100,

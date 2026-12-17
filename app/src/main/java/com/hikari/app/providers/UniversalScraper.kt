@@ -10,9 +10,13 @@ import com.hikari.app.data.StreamSource
 import com.hikari.app.data.SubtitleSource
 import com.hikari.app.net.Http
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.json.JSONObject
+import com.hikari.app.universal.MediaType as UMediaType
+import com.hikari.app.universal.StreamFormat as UStreamFormat
+import com.hikari.app.universal.UniversalDeps
+import com.hikari.app.universal.UniversalScraperSite
+import com.hikari.app.universal.UniversalScraperSiteJson
 
 /**
  * A JSON-rule based scraper. The `extra` field holds the full config.
@@ -97,14 +101,9 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     // Clone-site: read the original's config (see CloneHosts).
     private val conf = runCatching { JSONObject(com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: "{}") }.getOrDefault(JSONObject())
     private val isAuto = conf.optBoolean("autoSite", false)
-    private val autoRenderHome = conf.optBoolean("renderHome", false)
     private val api = conf.optJSONObject("api")
     private val base: String get() = movedBaseOverride ?: (conf.optString("baseUrl").ifBlank { config.url }).trimEnd('/')
     private var homeJson: JSONObject? = null
-    private data class AutoHtmlEntry(val ts: Long, val rendered: Boolean, val html: String)
-    private val autoHtmlCache = java.util.concurrent.ConcurrentHashMap<String, AutoHtmlEntry>()
-    private val autoHtmlInFlight =
-        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
     /** Learned moved domain: when the configured host redirects to a new one
      *  (.farm -> .institute), every later fetch uses the new origin instead
      *  of re-discovering it (and 403ing) on every pick. */
@@ -112,11 +111,8 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private var movedBaseOverride: String? = null
     /** Empty-catalog negative cache: a provider that produced no rows stays
      *  empty for 10 minutes of picks instead of refetching every few seconds. */
-    private val emptyCatalogUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile
-    private var discoveredNextUrls: Map<Int, String> = emptyMap()
-    @Volatile
-    private var discoveredSearchTpl: String? = null
+    private var learnedUniversalSite: UniversalScraperSite? = null
 
     private fun typeOf(t: String): MediaType = when (t.lowercase()) {
         "movie" -> MediaType.MOVIE
@@ -639,614 +635,158 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }
     }
 
-    // ---- Auto-Site Engine (URL-only extensions) -------------------------
+    // ---- Auto-Site Engine (universal heuristic scraper) -------------------
+    // URL-only extensions run on the universal heuristic stack: catalogue
+    // rows, search, details/episodes and the all-server stream resolver
+    // (headless WebView sniffing + site playback extraction + stream
+    // verification), mirroring the upstream universal-scraper pipeline
+    // one to one. The site learned at add time travels in the config extra
+    // as "uSite"; older auto sites without it are inspected lazily on
+    // first use and cached for the process.
 
-    private fun looksBlockedAutoHtml(body: String): Boolean {
-        if (body.length <= 500) return true
-        val l = body.take(16_000).lowercase()
-        return l.contains("just a moment") ||
-            l.contains("cf-turnstile") ||
-            l.contains("cf-chl") ||
-            l.contains("checking your browser") ||
-            l.contains("attention required") ||
-            l.contains("enable javascript") ||
-            l.contains("access denied")
-    }
+    private fun embeddedUniversalSite(): UniversalScraperSite? =
+        conf.optJSONObject("uSite")?.let {
+            runCatching { UniversalScraperSiteJson.fromJson(it) }.getOrNull()
+        }
 
-    /** If [requested] redirected to a different host, remember that origin as
-     *  this site's base so catalog/search/detail all use the moved domain. */
-    private fun recordMovedBase(requested: String, finalUrl: String?) {
-        if (finalUrl.isNullOrBlank() || movedBaseOverride != null) return
-        val reqHost = runCatching { java.net.URI(requested).host }.getOrNull() ?: return
-        val fin = runCatching { java.net.URI(finalUrl) }.getOrNull() ?: return
-        val finHost = fin.host ?: return
-        if (finHost.equals(reqHost, ignoreCase = true)) return
-        movedBaseOverride = buildString {
-            append(fin.scheme ?: "https"); append("://"); append(finHost)
-            if (fin.port > 0) append(":").append(fin.port)
-        }
-        com.hikari.app.data.Logs.log("Search", "${config.name} moved $reqHost -> $finHost (using $movedBaseOverride)")
-    }
+    private fun baseUniversalSite(): UniversalScraperSite = UniversalScraperSite(
+        id = config.id,
+        name = config.name,
+        baseUrl = (movedBaseOverride ?: base).trimEnd('/'),
+        iconUrl = config.iconUrl,
+        mediaTypeHint = UMediaType.MOVIE,
+        customHeaders = emptyMap(),
+    )
 
-    private suspend fun fetchAutoHtml(
-        url: String,
-        forceWebView: Boolean = false,
-        allowWebView: Boolean = true,
-        cacheIf: ((String) -> Boolean)? = null,
-    ): String? {
-        if (url.isBlank()) return null
-        val now = System.currentTimeMillis()
-        autoHtmlCache[url]?.let { entry ->
-            if (now - entry.ts < 90_000L && (!forceWebView || entry.rendered)) {
-                if (cacheIf == null || cacheIf(entry.html)) {
-                    return entry.html
-                } else {
-                    // Never stay stuck on a previously empty/skeleton cached capture when retrying.
-                    autoHtmlCache.remove(url, entry)
-                }
-            }
-        }
-        val flightKey = "$forceWebView|$url"
-        autoHtmlInFlight[flightKey]?.let { existing ->
-            return kotlinx.coroutines.withTimeoutOrNull(14_000L) {
-                runCatching { existing.await() }.getOrNull()
-            }
-        }
-        val mine = kotlinx.coroutines.CompletableDeferred<String?>()
-        val raced = autoHtmlInFlight.putIfAbsent(flightKey, mine)
-        if (raced != null) {
-            return kotlinx.coroutines.withTimeoutOrNull(14_000L) {
-                runCatching { raced.await() }.getOrNull()
-            }
-        }
-        val headers = mapOf(
-            "Referer" to (base.ifBlank { url } + "/"),
-            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language" to "en-US,en;q=0.9",
-        )
-        var fetched: String? = null
-        var wasRendered = forceWebView
-        return try {
-            fetched = if (forceWebView && allowWebView) {
-                wasRendered = true
-                com.hikari.app.web.HeadlessCapture.captureRenderedHtml(
-                    com.hikari.app.HikariApp.instance,
-                    url,
-                    timeoutMs = 11_000L,
-                )
-            } else {
-                // Present any WebView-earned cookies (cf_clearance etc.): the
-                // quiet client has no Cloudflare interceptor, so without them
-                // a challenged site answers the catalog fetch with its wall.
-                val withCookies = if (headers.keys.none { it.equals("Cookie", true) }) {
-                    val cookie = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
-                    if (!cookie.isNullOrBlank()) headers + ("Cookie" to cookie) else headers
-                } else headers
-                val fetchedPlain = Http.getStringQuietTimedFinal(url, withCookies, timeoutSec = 5)
-                if (fetchedPlain != null) recordMovedBase(url, fetchedPlain.second)
-                val plain = fetchedPlain?.first?.takeIf { body ->
-                    !looksBlockedAutoHtml(body)
-                }
-                if (plain != null || !allowWebView) {
-                    plain
-                } else {
-                    wasRendered = true
-                    com.hikari.app.web.HeadlessCapture.captureRenderedHtml(
-                        com.hikari.app.HikariApp.instance,
-                        url,
-                        timeoutMs = 11_000L,
-                    )
-                }
-            }
-            if (!fetched.isNullOrBlank() && (cacheIf == null || cacheIf(fetched))) {
-                if (autoHtmlCache.size > 40) autoHtmlCache.clear()
-                val prev = autoHtmlCache[url]
-                if (prev == null || !prev.rendered || wasRendered) {
-                    autoHtmlCache[url] = AutoHtmlEntry(now, wasRendered, fetched)
-                }
-            }
-            fetched
-        } finally {
-            autoHtmlInFlight.remove(flightKey, mine)
-            if (!mine.isCompleted) mine.complete(fetched)
-        }
-    }
-
-    private fun normalizePageUrl(raw: String, page: Int): String {
-        if (page <= 1) return raw
-        discoveredNextUrls[page]?.let { return it }
-        val clean = raw.trimEnd('/')
-        return if ("?" in clean) "$clean&page=$page" else "$clean/?page=$page"
-    }
-
-    private fun extractImgUrl(scope: Element, pageUrl: String): String? {
-        fun cleanCandidate(raw: String?): String? {
-            val v = raw?.trim().orEmpty()
-            if (v.isBlank() || v.startsWith("data:", true)) return null
-            val abs = resolveLinkUrl(v, pageUrl) ?: return null
-            val low = abs.lowercase()
-            if (low.endsWith(".svg") || low.endsWith(".gif") ||
-                low.contains("blank.gif") || low.contains("placeholder") ||
-                low.contains("avatar") || low.contains("/logo") ||
-                low.contains("favicon") || low.contains("mediabook") ||
-                low.contains("videopreview") || low.contains("thumb_video") ||
-                low.contains("rta.") || low.endsWith("/rta.png")
-            ) return null
-            return abs
-        }
-        val imgs = scope.select("img")
-        for (img in imgs) {
-            val attrs = listOf(
-                "data-thumb_url", "data-src", "data-original", "data-lazy-src",
-                "data-poster", "data-image", "data-thumb", "data-bg", "data-url",
-                "data-srcset", "srcset", "src",
-            )
-            for (a in attrs) {
-                var v = img.attr(a).trim()
-                if (v.isBlank() || v.startsWith("data:")) continue
-                if (a.endsWith("srcset")) {
-                    v = v.split(",").firstOrNull()?.trim()?.split(" ")?.firstOrNull().orEmpty()
-                }
-                cleanCandidate(v)?.let { return it }
-            }
-        }
-        for (vid in scope.select("video[poster], [data-poster], [data-bg], [data-background], [data-background-image]")) {
-            val v = vid.attr("poster").ifBlank {
-                vid.attr("data-poster")
-            }.ifBlank {
-                vid.attr("data-bg")
-            }.ifBlank {
-                vid.attr("data-background")
-            }.ifBlank {
-                vid.attr("data-background-image")
-            }
-            cleanCandidate(v)?.let { return it }
-        }
-        for (bgEl in scope.select("[style*=background]")) {
-            val m = Regex("""(?:background-image|background)\s*:[^;]*url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
-                .find(bgEl.attr("style"))
-            cleanCandidate(m?.groupValues?.get(1))?.let { return it }
-        }
-        return null
-    }
-
-    private fun resolveLinkUrl(raw: String, pageUrl: String): String? {
-        val r = raw.trim()
-        if (r.isBlank() || r.startsWith("#") || r.startsWith("javascript:", true) || r.startsWith("mailto:", true)) {
-            return null
-        }
-        if (r.startsWith("http://", true) || r.startsWith("https://", true)) return r
-        if (r.startsWith("//")) return "https:$r"
-        val resolved = runCatching {
-            val joinBase = if (r.startsWith("?") || pageUrl.endsWith("/")) pageUrl else "$pageUrl/"
-            java.net.URI(joinBase).resolve(r).toString()
+    private suspend fun universalSite(): UniversalScraperSite {
+        embeddedUniversalSite()?.let { return it }
+        learnedUniversalSite?.let { return it }
+        val site = baseUniversalSite()
+        val learned = runCatching {
+            UniversalDeps.engine.inspectSite(site.baseUrl, site.customHeaders).site
         }.getOrNull()
-        return resolved?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        return (learned ?: site).also { learnedUniversalSite = it }
     }
 
-    private fun isBadCardHref(href: String, baseHost: String): Boolean {
-        val l = href.lowercase()
-        val u = runCatching { java.net.URI(href) }.getOrNull() ?: return true
-        val host = u.host?.lowercase()?.removePrefix("www.").orEmpty()
-        if (baseHost.isNotBlank() && host.isNotBlank() && host != baseHost && !host.endsWith(".$baseHost") && !baseHost.endsWith(".$host")) {
-            return true
-        }
-        val path = (u.path ?: "/").lowercase()
-        if (path == "/" || path.isBlank()) return true
-        val skip = listOf(
-            "/login", "/signin", "/signup", "/register", "/auth", "/account", "/profile",
-            "/privacy", "/terms", "/dmca", "/contact", "/about", "/faq", "/help",
-            "/rss", "/feed", "/sitemap", "/wp-login", "/wp-admin", "/cdn-cgi/",
+    private fun uTypeOf(t: UMediaType): MediaType = when (t) {
+        UMediaType.MOVIE -> MediaType.MOVIE
+        UMediaType.TV_SERIES, UMediaType.ANIME, UMediaType.OVA,
+        UMediaType.CARTOON, UMediaType.DOCUMENTARY -> MediaType.SERIES
+        else -> MediaType.UNKNOWN
+    }
+
+    private fun toAutoMediaItem(s: com.hikari.app.universal.MediaSummary): MediaItem {
+        s.posterUrl?.also { recordPosterReferer(it) }
+        return MediaItem(
+            providerId = config.id,
+            id = s.url.ifBlank { s.id },
+            title = s.title,
+            type = uTypeOf(s.type),
+            posterUrl = s.posterUrl?.ifBlank { null },
+            year = s.year,
+            genres = s.genres,
+            backdropUrl = s.backdropUrl,
+            rating = s.rating,
+            quality = s.qualityLabel,
         )
-        return skip.any { path.startsWith(it) || l.contains(it) }
-    }
-
-    private fun extractAutoCards(html: String, pageUrl: String): List<MediaItem> {
-        val doc = runCatching { Jsoup.parse(html, pageUrl) }.getOrNull() ?: return emptyList()
-        val baseHost = runCatching { java.net.URI(base).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
-        discoverHomepageMeta(doc, pageUrl)
-
-        val out = LinkedHashMap<String, MediaItem>()
-        fun tryAdd(hrefRaw: String?, container: Element, linkEl: Element?): Boolean {
-            val href = resolveLinkUrl(hrefRaw.orEmpty(), pageUrl) ?: return false
-            if (isBadCardHref(href, baseHost)) return false
-            if (out.containsKey(href)) return false
-            val poster = extractImgUrl(container, pageUrl) ?: return false
-            recordPosterReferer(poster)
-            val ariaTitle = linkEl?.attr("aria-label")?.trim()?.removePrefix("Watch ")?.trim()
-                ?.takeIf { it.isNotBlank() }
-            val title = (
-                container.select("h1, h2, h3, h4, h5, .title, .name, .video-title, [class*=title]")
-                    .firstOrNull()?.text()
-                    ?: ariaTitle
-                    ?: linkEl?.attr("title")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: container.selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: linkEl?.text()?.trim()?.takeIf { it.length >= 2 }
-                    ?: container.selectFirst("p")?.text()?.trim()?.takeIf { it.length >= 2 }
-                    ?: container.text()
-                )
-                .replace(Regex("""\b\d{1,3}:\d{2}(?::\d{2})?\b"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-            if (title.length < 2) return false
-            val dur = Regex("""\b(\d{1,3}:\d{2}(?::\d{2})?)\b""").find(container.text())?.groupValues?.get(1)
-            out[href] = MediaItem(
-                providerId = config.id,
-                id = href,
-                title = title.take(140),
-                type = MediaType.UNKNOWN,
-                posterUrl = poster,
-                overview = dur?.let { "⏱ $it" },
-            )
-            return true
-        }
-
-        // Prefer content outside global nav/header/footer first.
-        val bodyScope = doc.body()?.clone()?.apply {
-            select("header, nav, footer, .navbar, .menu, .site-header, .site-footer").remove()
-        } ?: doc
-        for (a in bodyScope.select("a[href]")) {
-            if (a.select("img, video[poster], [style*=background], [data-bg], [data-background], [data-background-image]").isEmpty()) continue
-            tryAdd(a.attr("href"), a, a)
-            if (out.size >= 32) break
-        }
-        if (out.size < 4) {
-            val mediaHrefRe = Regex("""(?:/u/watch|/watch|/video|/v/|/anime|/movie|/series|/show|/episode|/play|viewkey=)""", RegexOption.IGNORE_CASE)
-            val nonMediaHrefRe = Regex("""(?:/profile/|/user/|/model/|/platform/|/category/|/tag/|/genre/)""", RegexOption.IGNORE_CASE)
-            val cardSel = ".community-video-card, article, .item, .card, .video, .video-item, .movie, .post, .thumb, [class*=card], [class*=video], [class*=item], li"
-            for (card in bodyScope.select(cardSel)) {
-                val links = card.select("a[href]").sortedBy { a ->
-                    val h = a.attr("href")
-                    when {
-                        mediaHrefRe.containsMatchIn(h) -> 0
-                        nonMediaHrefRe.containsMatchIn(h) -> 2
-                        else -> 1
-                    }
-                }
-                for (link in links) {
-                    if (tryAdd(link.attr("href"), card, link)) break
-                }
-                if (out.size >= 32) break
-            }
-        }
-        return out.values.toList()
-    }
-
-    private fun discoverHomepageMeta(doc: Document, pageUrl: String) {
-        if (discoveredSearchTpl == null) {
-            for (form in doc.select("form")) {
-                val input = form.select("input[type=search], input[type=text], input[name=s], input[name=q], input[name=query], input[name=keyword]")
-                    .firstOrNull() ?: continue
-                val param = input.attr("name").trim().ifBlank { continue }
-                val action = resolveLinkUrl(form.attr("action").ifBlank { pageUrl }, pageUrl) ?: pageUrl
-                val sep = if ("?" in action) "&" else "?"
-                discoveredSearchTpl = "$action$sep$param={query}"
-                break
-            }
-        }
-        val pageMap = HashMap<Int, String>(discoveredNextUrls)
-        for (a in doc.select("a[href]")) {
-            val text = a.text().trim()
-            val num = text.toIntOrNull()
-            if (num != null && num in 2..20) {
-                resolveLinkUrl(a.attr("href"), pageUrl)?.let { pageMap[num] = it }
-            }
-        }
-        if (pageMap.isNotEmpty()) discoveredNextUrls = pageMap
     }
 
     private suspend fun getAutoCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
-        val root = (base.ifBlank { config.url }).trimEnd('/') + "/"
-        val url = normalizePageUrl(root, page)
-        val negKey = config.id + "|" + page
-        val emptyUntil = emptyCatalogUntil[negKey] ?: 0L
-        if (System.currentTimeMillis() < emptyUntil) return emptyList()
-        val hasCards: (String) -> Boolean = { h -> extractAutoCards(h, url).isNotEmpty() }
-        val html = fetchAutoHtml(url, forceWebView = autoRenderHome, cacheIf = hasCards) ?: run {
-            emptyCatalogUntil[negKey] = System.currentTimeMillis() + 600_000L
-            return emptyList()
-        }
-        var cards = extractAutoCards(html, url)
-        if (cards.size < 3 && !autoRenderHome) {
-            val rendered = fetchAutoHtml(url, forceWebView = true, cacheIf = hasCards)
-            if (!rendered.isNullOrBlank()) {
-                val renderedCards = extractAutoCards(rendered, url)
-                if (renderedCards.size > cards.size) cards = renderedCards
-            }
-        }
-        if (cards.isEmpty()) {
-            emptyCatalogUntil[negKey] = System.currentTimeMillis() + 600_000L
-        } else {
-            emptyCatalogUntil.remove(negKey)
-        }
-        return cards
+        if (base.isBlank()) return emptyList()
+        val site = universalSite()
+        val rows = runCatching { UniversalDeps.engine.scrapeCatalog(site, page) }
+            .getOrDefault(emptyList())
+        return rows.flatMap { it.items }.distinctBy { it.url }.map { toAutoMediaItem(it) }
     }
 
     private suspend fun getAutoSearch(query: String, page: Int): List<MediaItem> {
-        val qRaw = query.trim()
-        if (qRaw.isBlank()) return emptyList()
-        val q = enc(qRaw)
-        val root = (base.ifBlank { config.url }).trimEnd('/')
-        if (discoveredSearchTpl == null) {
-            fetchAutoHtml("$root/", forceWebView = autoRenderHome)?.let { html ->
-                runCatching { Jsoup.parse(html, "$root/") }.getOrNull()?.let { discoverHomepageMeta(it, "$root/") }
-            }
-        }
-        val candidates = buildList {
-            discoveredSearchTpl?.let { add(it.replace("{query}", q)) }
-            add("$root/?s=$q")
-            add("$root/search?q=$q")
-            add("$root/search/$q")
-            add("$root/search?keyword=$q")
-        }.distinct()
-        for (tplUrl in candidates) {
-            val target = if (page > 1) normalizePageUrl(tplUrl, page) else tplUrl
-            val hasCards: (String) -> Boolean = { h -> extractAutoCards(h, target).isNotEmpty() }
-            val html = fetchAutoHtml(target, forceWebView = autoRenderHome, cacheIf = hasCards) ?: continue
-            var cards = extractAutoCards(html, target)
-            if (cards.size < 2 && !autoRenderHome) {
-                val rendered = fetchAutoHtml(target, forceWebView = true, cacheIf = hasCards)
-                if (!rendered.isNullOrBlank()) {
-                    val renderedCards = extractAutoCards(rendered, target)
-                    if (renderedCards.size > cards.size) cards = renderedCards
-                }
-            }
-            if (cards.isNotEmpty()) return cards
-        }
-        return emptyList()
-    }
-
-    private fun looksSingleVideoUrl(url: String): Boolean {
-        val l = url.lowercase()
-        return l.contains("view_video.php") || l.contains("viewkey=") ||
-            Regex("""/v/[a-z0-9_-]{4,}""", RegexOption.IGNORE_CASE).containsMatchIn(l)
-    }
-
-    private fun hasSpaMarkers(html: String): Boolean {
-        val l = html.lowercase()
-        return l.contains("id=\"__next\"") || l.contains("id='__next'") ||
-            l.contains("id=\"root\"") || l.contains("id='root'") ||
-            l.contains("id=\"app\"") || l.contains("id='app'") ||
-            l.contains("__next_data__") || l.contains("type=\"module\"") ||
-            l.contains("/_next/") || l.contains("/assets/index-") ||
-            l.contains("wire:id") || l.contains("livewire") || l.contains("__nuxt") ||
-            l.length < 6_000
+        if (base.isBlank() || query.isBlank()) return emptyList()
+        val site = universalSite()
+        val results = runCatching { UniversalDeps.engine.search(site, query, page) }
+            .getOrDefault(emptyList())
+        return results.map { toAutoMediaItem(it) }
     }
 
     private suspend fun getAutoMeta(item: MediaItem): MediaItem {
         val pageUrl = if (item.id.startsWith("http", true)) item.id else absUrl(item.id)
-        var html = fetchAutoHtml(pageUrl, forceWebView = false)
-        var doc = html?.let { runCatching { Jsoup.parse(it, pageUrl) }.getOrNull() }
-        var eps = doc?.let { parseAutoEpisodes(it, pageUrl) }.orEmpty()
-        val seriesLikePath = pageUrl.contains("/watch/", true) ||
-            pageUrl.contains("/anime/", true) ||
-            pageUrl.contains("/series/", true) ||
-            pageUrl.contains("/show/", true) ||
-            pageUrl.contains("/drama/", true)
-        if (eps.isEmpty() && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html) || seriesLikePath)) {
-            val rendered = fetchAutoHtml(pageUrl, forceWebView = true)
-            if (!rendered.isNullOrBlank()) {
-                html = rendered
-                doc = runCatching { Jsoup.parse(rendered, pageUrl) }.getOrNull()
-                if (doc != null) eps = parseAutoEpisodes(doc, pageUrl)
-            }
-        }
-        val d = doc ?: return item.copy(type = if (looksSingleVideoUrl(pageUrl)) MediaType.MOVIE else MediaType.UNKNOWN)
-        val ogTitle = d.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
-        val h1 = d.selectFirst("h1")?.text()?.trim()
-        val title = h1?.takeIf { it.length in 2..140 }
-            ?: ogTitle?.takeIf { it.length in 2..140 }
-            ?: item.title
-        val ogImg = d.selectFirst("meta[property=og:image]")?.attr("content")?.trim()
-            ?.let { resolveLinkUrl(it, pageUrl) }
-            ?.also { recordPosterReferer(it) }
-        val desc = d.selectFirst("meta[property=og:description], meta[name=description]")?.attr("content")?.trim()
-        val resolvedType = when {
-            eps.size >= 2 -> MediaType.SERIES
-            looksSingleVideoUrl(pageUrl) -> MediaType.MOVIE
-            eps.size == 1 -> MediaType.SERIES
-            else -> MediaType.MOVIE
+        val site = universalSite()
+        val details = runCatching { UniversalDeps.engine.loadDetails(site, pageUrl) }.getOrNull()
+            ?: return item
+        details.posterUrl?.also { recordPosterReferer(it) }
+        val type = when {
+            details.episodes.size >= 2 -> MediaType.SERIES
+            else -> uTypeOf(details.type).takeIf { it != MediaType.UNKNOWN } ?: item.type
         }
         return item.copy(
-            title = title,
-            type = resolvedType,
-            posterUrl = ogImg?.takeIf { it.isNotBlank() } ?: item.posterUrl,
-            overview = desc?.takeIf { it.isNotBlank() } ?: item.overview,
+            title = details.title.ifBlank { item.title },
+            type = type,
+            posterUrl = details.posterUrl?.ifBlank { null } ?: item.posterUrl,
+            year = details.year ?: item.year,
+            overview = details.plot?.ifBlank { null } ?: item.overview,
+            genres = details.tags.ifEmpty { item.genres },
+            backdropUrl = details.backdropUrl?.ifBlank { null } ?: item.backdropUrl,
+            rating = details.rating ?: item.rating,
         )
-    }
-
-    private fun cleanEpTitle(raw: String, epNum: Int): String {
-        val compact = raw.replace(Regex("""\s+"""), " ").trim()
-        if (compact.isBlank()) return "Episode $epNum"
-        val stripped = compact
-            .replace(Regex("""^(?:ep\.?|episode|e)\s*#?0*$epNum(?:\s*[-:·.]\s*|\s+)""", RegexOption.IGNORE_CASE), "")
-            .trim()
-        return when {
-            stripped.length in 2..90 -> stripped
-            compact.length in 2..90 -> compact
-            else -> "Episode $epNum"
-        }
-    }
-
-    private fun parseAutoEpisodes(doc: Document, pageUrl: String): List<Episode> {
-        val baseClean = pageUrl.substringBefore("#hikari-ep=").trim()
-        val baseHost = runCatching { java.net.URI(base).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
-        val epMap = LinkedHashMap<Int, Episode>()
-        val scope = doc.body()?.clone()?.apply {
-            select("header, nav, footer, .navbar, .site-header, .site-footer").remove()
-        } ?: doc
-
-        // Strategy 1: Explicit episode <a[href]> links (classic + SPA ?ep= / /ep- / /watch/ cards).
-        val epBadgeRe = Regex("""(?:^|\b)(?:ep\.?|episode)\s*#?0*(\d{1,4})(?:\b|$)""", RegexOption.IGNORE_CASE)
-        val hrefEpRe = Regex("""(?:[?&](?:ep|episode|e|num)=|/ep(?:isode)?[-_/]?|[-_]episode[-_])(\d{1,4})\b""", RegexOption.IGNORE_CASE)
-        val epContainers = scope.select(".episodes, .episode-list, #episodes, [class*=episode], [class*=Episode], [id*=episode], [id*=Episode], [class*=ep-list]")
-        val candidateAnchors = if (epContainers.isNotEmpty()) {
-            epContainers.select("a[href]").ifEmpty { scope.select("a[href]") }
-        } else {
-            scope.select("a[href]")
-        }
-        for (a in candidateAnchors) {
-            val href = resolveLinkUrl(a.attr("href"), baseClean) ?: continue
-            if (isBadCardHref(href, baseHost)) continue
-            val txt = a.text().trim()
-            val mHref = hrefEpRe.find(href)
-            val mText = epBadgeRe.find(txt)
-            val dataNum = a.attr("data-number").ifBlank { a.attr("data-ep") }.ifBlank { a.attr("data-episode") }
-                .trim().toIntOrNull()
-            val insideEpContainer = a.parents().any {
-                val c = (it.className() + " " + it.id()).lowercase()
-                c.contains("episode") || c.contains("ep-list") || c.contains("episodes")
-            }
-            val num = dataNum
-                ?: mHref?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: mText?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: if (insideEpContainer) Regex("""^\s*0*(\d{1,4})\b""").find(txt)?.groupValues?.getOrNull(1)?.toIntOrNull() else null
-            if (num == null || num <= 0 || num > 3000) continue
-            epMap.putIfAbsent(num, Episode(num, href, cleanEpTitle(txt, num), null, 1))
-        }
-        if (epMap.size >= 2) return epMap.values.sortedBy { it.number }
-
-        // Strategy 2: Embedded Next.js / SPA hydration JSON scripts with episode lists.
-        epMap.clear()
-        val jsonEpRe = Regex("""["'](?:number|ep|episode|episodeNum)["']\s*:\s*(\d{1,4})[^}]{0,220}?["'](?:title|name)["']\s*:\s*["']([^"']{1,100})["']""")
-        for (sc in doc.select("script")) {
-            val raw = sc.data()
-            if (raw.length < 40 || (!raw.contains("episode", true) && !raw.contains("\"number\"", true))) continue
-            for (m in jsonEpRe.findAll(raw.take(250_000))) {
-                val num = m.groupValues[1].toIntOrNull() ?: continue
-                if (num !in 1..3000) continue
-                val title = m.groupValues[2].replace("\\\"", "\"").trim()
-                epMap.putIfAbsent(num, Episode(num, "$baseClean#hikari-ep=$num", title.ifBlank { "Episode $num" }, null, 1))
-            }
-            if (epMap.size >= 2) return epMap.values.sortedBy { it.number }
-        }
-
-        // Strategy 3: Interactive SPA cards / buttons with NO <a href> (e.g. Miruro EP 5 / EP 6 cards).
-        epMap.clear()
-        val clickables = scope.select("[data-episode], [data-ep], [data-number], button, [role=button], [class*=episode], [class*=Episode], [class*=ep-], div[class*=cursor-pointer], li")
-        for (el in clickables) {
-            val txt = el.text().trim()
-            if (txt.isEmpty() || txt.length > 260) continue
-            val dataNum = el.attr("data-number").ifBlank { el.attr("data-ep") }.ifBlank { el.attr("data-episode") }
-                .trim().toIntOrNull()
-            val badgeNum = epBadgeRe.find(txt)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val num = dataNum ?: badgeNum ?: continue
-            if (num !in 1..3000) continue
-            // Avoid matching giant wrapper containers that hold multiple episode cards inside.
-            if (el.select("[data-ep], [data-episode], [data-number]").size > 1) continue
-            val epMatchCount = epBadgeRe.findAll(txt).take(3).count()
-            if (epMatchCount > 1) continue
-            val innerHref = el.selectFirst("a[href]")?.attr("href")?.let { resolveLinkUrl(it, baseClean) }
-                ?.takeIf { !isBadCardHref(it, baseHost) }
-            val epId = innerHref ?: "$baseClean#hikari-ep=$num"
-            val heading = el.selectFirst("h1,h2,h3,h4,h5,.title,[class*=title],[class*=Title]")?.text()?.trim().orEmpty()
-            val title = cleanEpTitle(heading.ifBlank { txt }, num)
-            epMap.putIfAbsent(num, Episode(num, epId, title, null, 1))
-        }
-        if (epMap.size >= 1) return epMap.values.sortedBy { it.number }
-
-        // Strategy 4: Class-agnostic React/Tailwind SPA episode badges (e.g. `EP 5` inside div cards).
-        val leafEpRe = Regex("""^\s*(?:ep\.?|episode)\s*#?0*(\d{1,4})\b.*$""", RegexOption.IGNORE_CASE)
-        for (leaf in scope.select("span, div, p, strong, b, button, a, li")) {
-            if (leaf.childrenSize() > 2) continue
-            val ownTxt = leaf.text().trim()
-            if (ownTxt.isEmpty() || ownTxt.length > 48) continue
-            val m = leafEpRe.find(ownTxt) ?: continue
-            val num = m.groupValues[1].toIntOrNull() ?: continue
-            if (num !in 1..3000) continue
-            var card: Element = leaf
-            for (step in 0 until 3) {
-                val p = card.parent() ?: break
-                if (p.tagName().equals("body", true) || p.text().length > 320) break
-                val matchesInParent = epBadgeRe.findAll(p.text()).take(2).count()
-                if (matchesInParent > 1) break
-                card = p
-            }
-            val innerHref = card.selectFirst("a[href]")?.attr("href")?.let { resolveLinkUrl(it, baseClean) }
-                ?.takeIf { !isBadCardHref(it, baseHost) }
-            val epId = innerHref ?: "$baseClean#hikari-ep=$num"
-            val heading = card.selectFirst("h1,h2,h3,h4,h5,.title,[class*=title],[class*=Title]")?.text()?.trim().orEmpty()
-            val title = cleanEpTitle(heading.ifBlank { card.text() }, num)
-            epMap.putIfAbsent(num, Episode(num, epId, title, null, 1))
-        }
-        return if (epMap.isNotEmpty()) epMap.values.sortedBy { it.number } else emptyList()
     }
 
     private suspend fun getAutoEpisodes(item: MediaItem): List<Episode>? {
         val pageUrl = (if (item.id.startsWith("http", true)) item.id else absUrl(item.id))
             .substringBefore("#hikari-ep=")
-        var html = fetchAutoHtml(pageUrl, forceWebView = false, allowWebView = true)
-        var doc = html?.let { runCatching { Jsoup.parse(it, pageUrl) }.getOrNull() }
-        var eps = doc?.let { parseAutoEpisodes(it, pageUrl) }.orEmpty()
-        if (eps.isEmpty() && !looksSingleVideoUrl(pageUrl) && (html == null || hasSpaMarkers(html))) {
-            val rendered = fetchAutoHtml(pageUrl, forceWebView = true, allowWebView = true)
-            if (!rendered.isNullOrBlank()) {
-                doc = runCatching { Jsoup.parse(rendered, pageUrl) }.getOrNull()
-                if (doc != null) eps = parseAutoEpisodes(doc, pageUrl)
-            }
-        }
-        return if (eps.isNotEmpty()) eps else null
+        val site = universalSite()
+        val details = runCatching { UniversalDeps.engine.loadDetails(site, pageUrl) }.getOrNull()
+            ?: return null
+        if (details.episodes.isEmpty()) return null
+        return details.episodes.map { ep ->
+            Episode(
+                number = ep.episodeNumber ?: 1,
+                id = ep.dataUrl,
+                name = ep.name?.ifBlank { null },
+                image = ep.posterUrl,
+                season = ep.season ?: 1,
+                overview = ep.description,
+                rating = ep.rating,
+                runtime = ep.runtimeMinutes,
+            )
+        }.distinctBy { it.season to it.number }
+            .sortedWith(compareBy({ it.season }, { it.number }))
     }
 
     private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
-        val pageUrl = (episode?.id ?: item.id).let {
+        val target = (episode?.id ?: item.id).let {
             if (it.startsWith("http", true)) it else absUrl(it)
         }
-        // Interactive SPA episode clicks (#hikari-ep=5) MUST execute inside HeadlessCapture
-        // so React clicks episode 5 and sniffs episode 5's own stream instead of episode 1.
-        if (pageUrl.contains("#hikari-ep=")) return emptyList()
-        val pageHost = runCatching { java.net.URI(pageUrl).host?.lowercase() }.getOrNull()
-        // 1. Reuse already-fetched HTML first so known direct/HLS URLs play without opening a WebView.
-        val cachedHtml = autoHtmlCache[pageUrl]?.html
-        if (!cachedHtml.isNullOrBlank()) {
-            val extracted = runCatching {
-                com.hikari.app.web.PrismMediaExtractor.extractFromHtml(cachedHtml, pageUrl, pageUrl)
-            }.getOrNull()
-            val direct = extracted?.items.orEmpty()
-                .filter { m ->
-                    (m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.HLS ||
-                        m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.DASH ||
-                        m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.VIDEO) &&
-                        !com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(m.url) &&
-                        !com.hikari.app.web.PrismMediaExtractor.looksLikeAdMedia(m.url, pageHost) &&
-                        (m.size == null || m.size >= com.hikari.app.web.PrismMediaExtractor.MIN_VIDEO_MEDIA_BYTES)
-                }
-                .map { m ->
-                    val qTag = m.quality?.let { " $it" }.orEmpty()
-                    StreamSource(
-                        name = "${config.name} · ${if (m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.HLS) "HLS" else "Video"}$qTag",
-                        url = m.url,
-                        headers = m.headers,
-                        subtitles = extracted?.subtitles.orEmpty(),
-                        isM3u8 = m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.HLS,
-                        isMpd = m.kind == com.hikari.app.web.PrismMediaExtractor.MediaKind.DASH,
-                        provider = config.type.groupLabel,
-                        providerId = config.id,
-                        providerName = config.name,
-                        pageUrl = pageUrl,
-                    )
-                }
-            if (direct.isNotEmpty()) return direct
-        }
-        // 2. Fast static FallbackResolver; if empty, ContentRepository runs HeadlessCapture sniffing.
-        return runCatching {
-            com.hikari.app.cs3.FallbackResolver.resolve(pageUrl)
-        }.getOrDefault(emptyList())
-            .filter {
-                !it.externalUrl &&
-                    it.url.isNotBlank() &&
-                    !com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(it.url) &&
-                    !com.hikari.app.web.PrismMediaExtractor.looksLikeAdMedia(it.url, pageHost)
+        val site = universalSite()
+        val links = runCatching {
+            UniversalDeps.streamResolver.resolveEpisodeStreams(site, target, 28_000L)
+        }.getOrNull() ?: return emptyList()
+        val pageUrl = target.substringBefore("#hikari-ep=")
+        return links.streams.map { s ->
+            val headers = LinkedHashMap<String, String>(s.headers)
+            if (headers.keys.none { it.equals("Referer", true) }) {
+                s.referer?.takeIf { it.isNotBlank() }?.let { headers["Referer"] = it }
             }
-            .map { s ->
-                val cleanLabel = s.name.ifBlank { "Stream" }
-                s.copy(
-                    name = if (cleanLabel.startsWith(config.name, true)) cleanLabel else "${config.name} · $cleanLabel",
-                    provider = config.type.groupLabel,
-                    providerId = config.id,
-                    providerName = config.name,
-                    pageUrl = pageUrl,
+            val q = s.qualityLabel.trim()
+            val subs = (s.subtitles.ifEmpty { links.subtitles }).map { sub ->
+                SubtitleSource(
+                    lang = sub.language.ifBlank { sub.label ?: "Sub" },
+                    url = sub.url,
+                    name = sub.label ?: sub.language,
+                    headers = sub.headers,
                 )
             }
+            StreamSource(
+                name = (s.extractorName.ifBlank { config.name } +
+                    if (q.isNotBlank() && !q.equals("Auto", true)) " $q" else "").trim(),
+                url = s.url,
+                headers = headers,
+                subtitles = subs,
+                isM3u8 = s.format == UStreamFormat.HLS,
+                isMpd = s.format == UStreamFormat.DASH,
+                provider = config.type.groupLabel,
+                providerId = config.id,
+                providerName = config.name,
+                pageUrl = pageUrl,
+            )
+        }.distinctBy { it.url + "|" + it.name }
     }
 }

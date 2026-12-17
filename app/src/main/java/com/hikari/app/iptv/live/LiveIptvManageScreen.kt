@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,7 +73,7 @@ fun IptvManageScreen(
     viewModel: IptvViewModel,
     onBack: () -> Unit
 ) {
-    val colors = KestrelIptvColors
+    val colors = LiveIptvColors
     val state by viewModel.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(ManageModeTab.GROUPS) }
     var renameTarget by remember { mutableStateOf<IptvGroupUi?>(null) }
@@ -473,7 +473,7 @@ private fun ManageChannelLogo(
     logoUrl: String?,
     name: String
 ) {
-    val req = rememberKestrelImageRequest(url = logoUrl, headers = emptyMap(), width = 128, height = 84)
+    val req = rememberLiveImageRequest(url = logoUrl, headers = emptyMap(), width = 128, height = 84)
     Box(
         modifier = Modifier
             .width(58.dp)

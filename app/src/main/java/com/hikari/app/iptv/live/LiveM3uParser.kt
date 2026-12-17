@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import java.io.BufferedReader
 import java.util.Locale
@@ -8,7 +8,7 @@ import java.util.Locale
  * Fast streaming M3U / M3U8 IPTV playlist parser designed to handle 10,000+ channels
  * in under 200ms with minimal allocations.
  */
-object KestrelM3uParser {
+object LiveM3uParser {
 
     private val ATTR_REGEX = Regex("([A-Za-z0-9_-]+)=\"([^\"]*)\"")
 

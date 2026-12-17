@@ -133,7 +133,7 @@ import com.hikari.app.ui.screens.ExtensionsScreen
 import com.hikari.app.ui.screens.HistoryScreen
 import com.hikari.app.ui.screens.WebSitesScreen
 import com.hikari.app.ui.screens.HomeScreen
-import com.hikari.app.iptv.kestrel.KestrelIptvHostScreen
+import com.hikari.app.iptv.live.LiveIptvHostScreen
 import com.hikari.app.ui.screens.LibraryScreen
 import com.hikari.app.ui.screens.LiveTvCalendarScreen
 import com.hikari.app.ui.screens.LiveTvGuideScreen
@@ -915,6 +915,12 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
     // its base path.
     val tabRoute = Routes.tabBaseOf(currentRoute)
     val showBar = tabRoute in BottomTabs.map { it.route }
+    // The IPTV tab hosts its own fullscreen player as an internal
+    // destination, so the tab route alone can no longer say whether the
+    // taskbar should draw: the host reports while its player is up and
+    // the bar (and the TV rail) step out of the playback entirely.
+    var iptvPlayerActive by remember { mutableStateOf(false) }
+    val barVisible = showBar && !(tabRoute == Routes.IPTV && iptvPlayerActive)
 
     // The WebView's "Go to app home" menu item bumps this — landing on the
     // app's own Home tab (not the website's home page).
@@ -1206,7 +1212,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             // of it with [LocalTaskbarInset].
         ) { padding ->
             CompositionLocalProvider(
-                LocalTaskbarInset provides if (showBar && !isTv) {
+                LocalTaskbarInset provides if (barVisible && !isTv) {
                     val navBarBottom = with(LocalDensity.current) {
                         WindowInsets.navigationBars.getBottom(this).toDp()
                     }
@@ -1243,14 +1249,14 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                         // would otherwise end under the three buttons; the bar
                         // itself already lifts above them.
                         .then(
-                            if (fullscreenOff && !showBar && !isTv) {
+                            if (fullscreenOff && !barVisible && !isTv) {
                                 Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                             } else {
                                 Modifier
                             }
                         )
                         .then(
-                            if (isTv && showBar && tabRoute != Routes.HOME) Modifier.padding(start = TvUi.railWidth()) else Modifier
+                            if (isTv && barVisible && tabRoute != Routes.HOME) Modifier.padding(start = TvUi.railWidth()) else Modifier
                         )
                 ) {
             composable(Routes.HOME) { HeroScope { HomeScreen(nav) } }
@@ -1285,7 +1291,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             } }
             composable(Routes.HISTORY) { HeroScope { MyStuffScreen(nav, MyStuff.HISTORY) } }
             composable(Routes.DOWNLOADS) { HeroScope { MyStuffScreen(nav, MyStuff.DOWNLOADS) } }
-            composable(Routes.IPTV) { HeroScope { KestrelIptvHostScreen(onExitTab = { nav.navigate(Routes.HOME) { popUpTo(nav.graph.findStartDestination().id) { inclusive = false }; launchSingleTop = true } }) } }
+            composable(Routes.IPTV) { HeroScope { LiveIptvHostScreen(onExitTab = { nav.navigate(Routes.HOME) { popUpTo(nav.graph.findStartDestination().id) { inclusive = false }; launchSingleTop = true } }, onPlayerActiveChanged = { iptvPlayerActive = it }) } }
             composable(Routes.LIVETV_SETTINGS) { HeroScope { LiveTvSettingsScreen(nav) } }
             composable(Routes.LIVETV_GUIDE) { HeroScope { LiveTvGuideScreen(nav) } }
             composable(Routes.LIVETV_MANAGE) { HeroScope { LiveTvManageScreen(nav) } }
@@ -1516,7 +1522,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         if (tvMusicOn) {
             com.hikari.app.music.TvMusicRoot(startPad = TvUi.railWidth() + 24.dp)
         }
-        if (showBar && !isTv && !phoneMusicOn) {
+        if (barVisible && !isTv && !phoneMusicOn) {
             if (premiumUi) {
                 // Fade the page out under the floating bar, so posters and text
                 // never collide with it at the bottom of any screen.
@@ -1555,7 +1561,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             }
         }
         // The rail steps out of the way only while the full-screen music player is open.
-        if (isTv && (showBar || tvMusicOn) && !tvMusicPlayerOpen) {
+        if (isTv && (barVisible || tvMusicOn) && !tvMusicPlayerOpen) {
             TvNavRail(
                 currentRoute = tabRoute,
                 hidden = visibleTabs,

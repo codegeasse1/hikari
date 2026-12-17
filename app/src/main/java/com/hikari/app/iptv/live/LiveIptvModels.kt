@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 /**
- * Kestrel IPTV models, ported 1:1 (field-for-field) from
- * com.kestrel.domain.model.IptvModels. The kotlinx.serialization annotations
+ * Live IPTV models, ported 1:1 (field-for-field) from
+ * com.live.domain.model.IptvModels. The kotlinx.serialization annotations
  * are dropped because Hikari does not apply the serialization compiler
- * plugin; persistence is hand-written JSON in [KestrelIptvRepository] with
+ * plugin; persistence is hand-written JSON in [LiveIptvRepository] with
  * the same file names and the same semantics.
  */
 const val DEFAULT_IPTV_PLAYLIST_ID = "iptv_org_global"

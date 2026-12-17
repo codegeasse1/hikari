@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,8 +89,8 @@ fun IptvScreen(
     onOpenManage: () -> Unit,
     onBack: (() -> Unit)? = null
 ) {
-    val colors = KestrelIptvColors
-    val navClearance = kestrelNavClearance()
+    val colors = LiveIptvColors
+    val navClearance = liveNavClearance()
     val state by viewModel.uiState.collectAsState()
 
     var selectedCategory by remember { mutableStateOf(PHONE_IPTV_ALL) }
@@ -652,7 +652,7 @@ private fun PhoneIptvRecentPillCard(
                 .padding(5.dp),
             contentAlignment = Alignment.Center
         ) {
-            val req = rememberKestrelImageRequest(channel.logoUrl, emptyMap(), 120, 120)
+            val req = rememberLiveImageRequest(channel.logoUrl, emptyMap(), 120, 120)
             if (req != null) {
                 AsyncImage(
                     model = req,
@@ -784,7 +784,7 @@ private fun PhoneIptvChannelGridCard(
                 .padding(10.dp),
             contentAlignment = Alignment.Center
         ) {
-            val req = rememberKestrelImageRequest(channel.logoUrl, emptyMap(), 220, 140)
+            val req = rememberLiveImageRequest(channel.logoUrl, emptyMap(), 220, 140)
             if (req != null) {
                 AsyncImage(
                     model = req,

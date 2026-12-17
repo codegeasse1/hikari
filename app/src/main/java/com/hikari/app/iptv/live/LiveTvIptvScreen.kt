@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -715,7 +715,7 @@ private fun TvIptvChannelCard(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val logoReq = rememberKestrelTvImageRequest(
+                val logoReq = rememberLiveTvImageRequest(
                     url = channel.logoUrl,
                     headers = emptyMap(),
                     width = 220,

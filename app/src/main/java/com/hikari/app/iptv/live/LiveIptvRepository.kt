@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.hikari.app.iptv.kestrel
+package com.hikari.app.iptv.live
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,7 +21,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Ported 1:1 from Kestrel's domain.repository.IptvRepository.
+ * Ported 1:1 from Live's domain.repository.IptvRepository.
  */
 interface IptvRepository {
     val channels: StateFlow<List<IptvChannel>>
@@ -44,14 +44,14 @@ interface IptvRepository {
 }
 
 /**
- * Ported from Kestrel's data.repository.IptvRepositoryImpl with the same
+ * Ported from Live's data.repository.IptvRepositoryImpl with the same
  * logic, caching (12h TTL), merge/renumber rules and file names. The only
  * adaptations: no Hilt (constructed directly), Dispatchers.IO instead of an
  * injected dispatcher, an internally-built OkHttpClient (also handed to the
- * player exactly like Kestrel's injected client), and hand-written JSON
+ * player exactly like Live's injected client), and hand-written JSON
  * persistence (org.json) instead of kotlinx.serialization.
  */
-class KestrelIptvRepository(
+class LiveIptvRepository(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : IptvRepository {
@@ -334,7 +334,7 @@ class KestrelIptvRepository(
     private fun fetchAndParseSource(url: String): Result<List<IptvChannel>> = runCatching {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Kestrel/1.0 IPTV")
+            .header("User-Agent", "Live/1.0 IPTV")
             .build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
@@ -342,12 +342,12 @@ class KestrelIptvRepository(
             }
             val body = response.body ?: error("Empty playlist response")
             body.charStream().buffered(64 * 1024).use { reader ->
-                KestrelM3uParser.parse(reader)
+                LiveM3uParser.parse(reader)
             }
         }
     }
 
-    // ---- Disk persistence (org.json; same file names & semantics as Kestrel) ----
+    // ---- Disk persistence (org.json; same file names & semantics as Live) ----
 
     private fun loadPreferencesFromDisk() {
         runCatching {

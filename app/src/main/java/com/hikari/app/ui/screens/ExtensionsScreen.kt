@@ -948,6 +948,8 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         customName: String,
         renderWebView: Boolean,
         editingId: String? = null,
+        universalSiteJson: String? = null,
+        enabled: Boolean? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) {
@@ -970,6 +972,9 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             put("name", name)
             put("baseUrl", cleanBase)
             put("renderHome", renderWebView)
+            if (!universalSiteJson.isNullOrBlank()) {
+                runCatching { put("uSite", org.json.JSONObject(universalSiteJson)) }
+            }
         }.toString()
         val hash = cleanBase.hashCode().toLong().let { if (it < 0) -it else it }
         val newId = "uni|auto|$hash"
@@ -983,12 +988,49 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
                 name = name,
                 type = ProviderType.UNIVERSAL,
                 url = cleanBase,
-                enabled = existing?.enabled ?: true,
+                enabled = enabled ?: existing?.enabled ?: true,
                 extra = json,
             )
         )
         manager.refresh()
         Result.success(name)
+    }
+
+    /** Mirrors the universal-scraper store into Hikari auto-site providers:
+     *  every stored universal site becomes (or updates) an auto extension
+     *  carrying its learned site record, and auto sites that were synced
+     *  before but removed from the store are deleted. Plain auto sites
+     *  (added by URL only, no learned record) are left untouched. */
+    suspend fun syncUniversalProviders() = withContext(Dispatchers.IO) {
+        val repository = com.hikari.app.universal.UniversalDeps.repository(getApplication())
+        val sites = repository.snapshotSites()
+        val byUrl = sites.associateBy { it.baseUrl.trimEnd('/').lowercase() }
+        val current = store.providers().filter { com.hikari.app.providers.UniversalScraper.isAutoSite(it) }
+        for (site in sites) {
+            val existing = current.firstOrNull {
+                com.hikari.app.providers.UniversalScraper.autoSiteUrl(it).trimEnd('/').lowercase() ==
+                    site.baseUrl.trimEnd('/').lowercase()
+            }
+            addOrUpdateAutoSite(
+                rawUrl = site.baseUrl,
+                customName = site.name,
+                renderWebView = false,
+                editingId = existing?.id,
+                universalSiteJson = com.hikari.app.universal.UniversalScraperSiteJson.toJson(site).toString(),
+                enabled = site.enabled,
+            )
+        }
+        val syncedBefore = current.filter { p ->
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(p) ?: ""
+            raw.contains("\"uSite\"")
+        }
+        for (p in syncedBefore) {
+            val url = com.hikari.app.providers.UniversalScraper.autoSiteUrl(p).trimEnd('/').lowercase()
+            if (url !in byUrl) {
+                store.removeProvider(p.id)
+            }
+        }
+        manager.refresh()
     }
 
     suspend fun toggle(id: String, enabled: Boolean) {
@@ -4219,6 +4261,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 showAutoSite = true
             },
             onWarmIptv = { vm.warmIptv() },
+            onSyncUniversal = { vm.syncUniversalProviders() },
             onToggleProvider = { id, enabled -> scope.launch { vm.toggle(id, enabled) } },
             onDeleteProvider = { id -> scope.launch { vm.remove(id) } },
             onRefreshRepo = { repo -> vm.clearStatus(); vm.refreshRepo(repo) },
@@ -9364,6 +9407,7 @@ private fun SourceFolderView(
     onAddIptv: () -> Unit,
     onAddAutoSite: () -> Unit = {},
     onEditAutoSite: (ContentProvider) -> Unit = {},
+    onSyncUniversal: suspend () -> Unit = {},
     onWarmIptv: () -> Unit = {},
     onToggleProvider: (String, Boolean) -> Unit,
     onDeleteProvider: (String) -> Unit,
@@ -9459,6 +9503,36 @@ private fun SourceFolderView(
     // many channels they hold instead of waiting for Home to do it.
     LaunchedEffect(folder, iptvProviders.map { it.config.id }) {
         if (folder == SourceFolder.IPTV) onWarmIptv()
+    }
+
+    var showUniversal by remember { mutableStateOf(false) }
+    val universalScope = rememberCoroutineScope()
+    if (showUniversal) {
+        val closeUniversal = {
+            showUniversal = false
+            universalScope.launch { onSyncUniversal() }
+        }
+        androidx.activity.compose.BackHandler { closeUniversal() }
+        val universalViewModel: com.hikari.app.universal.UniversalScraperViewModel =
+            androidx.lifecycle.viewmodel.compose.viewModel(
+                factory = com.hikari.app.universal.UniversalDeps.viewModelFactory(
+                    com.hikari.app.universal.UniversalDeps.repository(androidx.compose.ui.platform.LocalContext.current)
+                )
+            )
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            if (tvFolder) {
+                com.hikari.app.universal.TvUniversalScraperScreen(
+                    onBack = closeUniversal,
+                    viewModel = universalViewModel
+                )
+            } else {
+                com.hikari.app.universal.UniversalScraperPage(
+                    onBack = closeUniversal,
+                    viewModel = universalViewModel
+                )
+            }
+        }
+        return
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -9765,6 +9839,51 @@ private fun SourceFolderView(
                     onRemoveRepo = onRemoveRepo,
                 )
             } else if (folder == SourceFolder.AUTO_SITE) {
+                item(key = "universal-entry") {
+                    com.hikari.app.ui.premium.PremiumItem {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .clickable { showUniversal = true },
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(tr("Universal scraper"), style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        tr("Auto-detect catalogue, sniffing & playback for any site"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    Icons.Filled.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (autoSiteProviders.isEmpty()) {
                     item {
                         EmptyState(
