@@ -8051,14 +8051,40 @@ private fun ProviderIcon(p: ContentProvider, modifier: Modifier = Modifier) {
 
 @Composable
 private fun rememberCs3SettingsIds(providers: List<ContentProvider>): Set<String> {
-    val ids = remember(providers) { providers.map { it.config.id } }
+    // The reference app's gear rule, adapted: a CloudStream plugin is
+    // "configurable" only when its loaded instance exposes openSettings, and
+    // that set is populated at plugin-load time (incrementally, as each
+    // plugin finishes loading). The old cache-only check here consulted only
+    // plugins already loaded this session, so the gear appeared on some
+    // installed rows and not others depending on which providers happened
+    // to be warm. Now: fast path for already-loaded instances, then load
+    // each remaining enabled plugin file on IO (grouped by file — one .cs3
+    // registers several provider rows) and publish its ids the moment its
+    // load finishes. Loading goes through the existing timeout-guarded,
+    // failure-throttled apisFor path, and every failure simply leaves the
+    // gear hidden for that plugin — it can never crash or block the list.
     var answer by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(ids) {
-        answer = withContext(Dispatchers.IO) {
-            providers.mapNotNull { p ->
-                if (p.config.type != ProviderType.CS3) return@mapNotNull null
-                if (runCatching { p.settingsReady }.getOrDefault(false)) p.config.id else null
-            }.toSet()
+    val cs3Providers = remember(providers) {
+        providers.filter { it.config.type == ProviderType.CS3 }
+    }
+    LaunchedEffect(cs3Providers) {
+        val readyNow = cs3Providers
+            .filter { runCatching { it.settingsReady }.getOrDefault(false) }
+            .map { it.config.id }
+            .toSet()
+        if (readyNow.isNotEmpty()) answer = readyNow
+        for ((_, members) in cs3Providers.groupBy { it.config.url }) {
+            if (members.all { it.config.id in answer }) continue
+            // Disabled plugins are not loaded by the reference app either, so
+            // they never enter its configurable set; skip the dex load here
+            // too (an already-loaded disabled plugin keeps its gear above).
+            if (members.none { it.config.enabled }) continue
+            val ready = withContext(Dispatchers.IO) {
+                runCatching { members.first().settingsAvailable }.getOrDefault(false)
+            }
+            if (ready) {
+                answer = answer + members.map { it.config.id }
+            }
         }
     }
     return answer
@@ -9322,13 +9348,26 @@ private fun hasSettingsScreen(
     p: ContentProvider,
     cs3SettingsIds: Set<String>,
 ): Boolean = when (p.config.type) {
+    // The reference app's installed-row gear rule, adapted 1:1:
+    //   gear iff plugin.id in configurableIds
+    //          || repoType == STREMIO
+    //          || ((NUVIO || VEGA || ZANGETSU || SKYSTREAM) && installed)
+    // Every caller of this helper renders only installed providers, so the
+    // "installed" half is already satisfied. CS3 enters configurableIds only
+    // when its loaded instance exposes openSettings (see
+    // rememberCs3SettingsIds, which now populates that set by actually
+    // loading each plugin file — the old cache-only check made the gear
+    // depend on which providers happened to be warm this session).
+    // The other types' tap handlers already resolve safely here (schema
+    // dialog when the plugin ships one, honest info dialog otherwise), so
+    // the gear is deterministic per type instead of session-dependent.
     ProviderType.CS3 -> p.config.id in cs3SettingsIds
-    ProviderType.NUVIO -> true
-    ProviderType.VEGA -> com.hikari.app.providers.vega.VegaPluginManager.hasSettings(p.config)
+    ProviderType.STREMIO -> true
+    ProviderType.NUVIO, ProviderType.VEGA, ProviderType.ZANGETSU,
+    ProviderType.SKYSTREAM -> true
     ProviderType.ANIYOMI, ProviderType.MANGA -> true
     ProviderType.FORK_VIDEO -> true
     ProviderType.ANYMEX, ProviderType.ANYMEX_MANGA, ProviderType.SORA -> true
-    ProviderType.STREMIO -> com.hikari.app.providers.StremioAddon.noConfigPage[p.config.id] != true
     else -> false
 }
 
