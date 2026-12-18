@@ -10027,13 +10027,15 @@ private fun SourceFolderView(
                 SourceFolder.ANYMEX_HOME -> "Add Anymex / Sora repo"
                 else -> "Add repo"
             },
-            onClick = when (folder) {
-                SourceFolder.STREMIO -> onAddStremio
-                SourceFolder.IPTV -> onAddIptv
-                SourceFolder.AUTO_SITE -> { showUniversal = true }
-                SourceFolder.SORA -> onAddRepo
-                SourceFolder.ANYMEX, SourceFolder.MANGAYOMI, SourceFolder.ANYMEX_HOME -> onAddRepo
-                else -> onAddRepo
+            onClick = {
+                when (folder) {
+                    SourceFolder.STREMIO -> onAddStremio()
+                    SourceFolder.IPTV -> onAddIptv()
+                    SourceFolder.AUTO_SITE -> showUniversal = true
+                    SourceFolder.SORA -> onAddRepo()
+                    SourceFolder.ANYMEX, SourceFolder.MANGAYOMI, SourceFolder.ANYMEX_HOME -> onAddRepo()
+                    else -> onAddRepo()
+                }
             }
         )
     }
