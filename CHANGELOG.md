@@ -1,3 +1,9 @@
+## 0.12.241
+- WebView loop guard actually catches comix-style mirror bouncing now: it counts page starts per site over 90 seconds (was 20s/4, which never triggered), logs every suspicious start so it is measurable, then stops the load with the Continue/Retry card.
+- Universal/autoextension manga sites are now detected from the rendered page itself: chapter links are scraped straight from the JS-rendered DOM (comix title pages expose 0 episodes to the old extractor), sites added before detection existed are reclassified automatically when you open Extensions, and classified manga/novel sites list in the Manga tab, open the manga detail screen and read chapters in the reader instead of the video Play page and video search.
+- Music Equalizer no longer crashes the app on tap: the studio page now opens in a bounded full-screen dialog instead of being embedded inside the settings list.
+- Extension Test results are no longer truncated: the full verdict line (titles/search/details/play counts) shows in the row instead of being cut off.
+
 ## 0.12.240
 - Cloudflare check pages no longer spin forever: shield/sniffer scripts stay off the interstitial itself, the blank-page reload waits for the first challenge check, and a site bouncing between mirrors or reloading its check repeatedly is now stopped with a Continue/Retry card instead of reloading endlessly — including when you type the address yourself.
 - Universal sites can now be manga/novel sources: detected at add time when title pages expose chapters whose pages are image galleries (manga) or text (novel), they list in the Manga tab, open the manga detail screen, and chapters open in the reader with extracted pages/text — the same flow as native manga extensions, instead of a video Play page.

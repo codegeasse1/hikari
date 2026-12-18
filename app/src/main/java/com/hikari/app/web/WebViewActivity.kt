@@ -1884,10 +1884,14 @@ class WebViewActivity : ComponentActivity() {
                         loadStartStamps.clear()
                     }
                     loadStartStamps.add(nowMs)
-                    while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 20_000L) {
+                    while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 90_000L) {
                         loadStartStamps.removeAt(0)
                     }
-                    if (loadStartStamps.size >= 4) {
+                    if (loadStartStamps.size >= 3) {
+                        Logs.log("WebView", "loop guard: page start #" + loadStartStamps.size + " site=$loopKey url=$u")
+                    }
+                    if (loadStartStamps.size >= 6) {
+                        Logs.log("WebView", "loop guard tripped site=$loopKey url=$u - stopping load loop")
                         loadStartStamps.clear()
                         tab.webView.stopLoading()
                         cancelChainWalk()

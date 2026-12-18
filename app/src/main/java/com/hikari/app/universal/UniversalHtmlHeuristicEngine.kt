@@ -1504,8 +1504,20 @@ class UniversalHtmlHeuristicEngine constructor(
                 val renderedEps = extractAllEpisodes(site, renderedDoc, rendered.html, rendered.finalUrl)
                 if (renderedEps.isNotEmpty()) {
                     rawEpisodes = renderedEps
+                } else {
+                    // Manga/novel title pages (comix & friends): the chapter
+                    // list is plain anchors in the rendered DOM but matches
+                    // none of the episode extractors above - take every
+                    // chapter href directly.
+                    val chapterEps = extractChapterHrefEpisodes(site, renderedDoc, rendered.finalUrl)
+                    if (chapterEps.isNotEmpty()) rawEpisodes = chapterEps
                 }
             }
+        }
+
+        if (rawEpisodes.isEmpty()) {
+            val staticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
+            if (staticChapters.isNotEmpty()) rawEpisodes = staticChapters
         }
 
         val episodes = normalizeAndSortEpisodes(rawEpisodes)
@@ -1546,6 +1558,38 @@ class UniversalHtmlHeuristicEngine constructor(
             episodes = episodes.take(300),
             recommendations = recommendations,
             playDataUrl = playUrl
+        )
+    }
+
+    private fun extractChapterHrefEpisodes(
+        site: UniversalScraperSite,
+        doc: Document,
+        pageUrl: String,
+    ): List<Episode> {
+        val seen = LinkedHashMap<String, Episode>()
+        for (a in doc.select("a[href]")) {
+            val href = a.attr("abs:href").ifBlank { a.attr("href") }.substringBefore('#')
+            if (href.isBlank() || href == pageUrl) continue
+            if (!href.contains("chapter", ignoreCase = true)) continue
+            if (!href.any { it.isDigit() }) continue
+            if (seen.containsKey(href)) continue
+            val numInHref = Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+                .find(href)?.groupValues?.get(1)
+            val num = numInHref?.toDoubleOrNull()
+                ?: Regex("""(\d+(?:\.\d+)?)""").find(cleanText(a.text()))?.value?.toDoubleOrNull()
+            val label = cleanText(a.text()).ifBlank { "Chapter ${numInHref.orEmpty()}" }
+            seen[href] = Episode(
+                id = "${site.id}_${sha1Short(href)}",
+                name = label.ifBlank { "Chapter" },
+                season = null,
+                episodeNumber = num?.toInt(),
+                dataUrl = href
+            )
+        }
+        if (seen.isEmpty()) return emptyList()
+        Logs.log("UniversalEngine", "chapter hrefs found: " + seen.size + " on " + pageUrl)
+        return seen.values.sortedWith(
+            compareBy<Episode> { it.episodeNumber ?: Int.MAX_VALUE }.thenBy { it.dataUrl }
         )
     }
 

@@ -219,6 +219,10 @@ import com.hikari.app.tv.tvTextFieldKeys
 data class ProviderTest(val testing: Boolean, val text: String, val ok: Boolean)
 
 class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
+    companion object {
+        private val kindAttempts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    }
+
     private val store = (app as HikariApp).store
     private val manager = (app as HikariApp).providers
 
@@ -800,6 +804,10 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             sites.value = store.sites()
             reloadInstalled()
             loadReposIfNeeded()
+            // Re-sync universal sites on open so sites added before manga
+            // detection existed get (re)classified without reopening the
+            // universal manager.
+            runCatching { syncUniversalProviders() }
         }
         viewModelScope.launch {
             store.reposFlow().collect { list ->
@@ -1061,36 +1069,32 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
      *  uKind extra after the first sync): reads like manga when title pages
      *  expose chapter links whose pages are image galleries, like a novel
      *  when chapter pages are text. Everything else is video (""). */
-    private suspend fun detectUniversalKind(
+    private suspend fun fetchKindHtml(
+        url: String,
         site: com.hikari.app.universal.UniversalScraperSite,
-        existing: com.hikari.app.data.ProviderConfig?,
     ): String {
-        existing?.let {
-            val k = com.hikari.app.providers.UniversalScraper.universalKind(it)
-            if (k.isNotBlank()) return k
-        }
-        val engine = com.hikari.app.universal.UniversalDeps.engine
-        val first = runCatching {
-            engine.scrapeCatalog(site, 1).flatMap { it.items }.firstOrNull()
-        }.getOrNull() ?: return ""
-        val details = runCatching { engine.loadDetails(site, first.url) }.getOrNull() ?: return ""
-        val chapter = details.episodes.firstOrNull() ?: return ""
-        val chapterUrl = chapter.dataUrl.substringBefore("#hikari-ep=")
-        val looksChapter = chapterUrl.contains("chapter", true) || first.url.contains("/title/", true)
-        if (!looksChapter) return ""
         var html = runCatching {
             com.hikari.app.universal.UniversalDeps.webViewSniffer.renderDomHtml(
-                targetUrl = chapterUrl,
+                targetUrl = url,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
                 timeoutMs = 9_000L,
             )?.html
         }.getOrNull().orEmpty()
         if (html.isBlank()) {
-            html = runCatching { com.hikari.app.net.Http.getString(chapterUrl) }.getOrNull().orEmpty()
+            html = runCatching { com.hikari.app.net.Http.getString(url) }.getOrNull().orEmpty()
         }
-        if (html.isBlank()) return "manga"
-        val doc = runCatching { org.jsoup.Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return "manga"
+        return html
+    }
+
+    private suspend fun classifyKindFromChapterHtml(
+        chapterUrl: String,
+        site: com.hikari.app.universal.UniversalScraperSite,
+        html: String,
+    ): String {
+        val body = if (html.isNotBlank()) html else fetchKindHtml(chapterUrl, site)
+        if (body.isBlank()) return "manga"
+        val doc = runCatching { org.jsoup.Jsoup.parse(body, chapterUrl) }.getOrNull() ?: return "manga"
         doc.select("script, style, noscript").remove()
         val imgCount = doc.select("img[src]").count { el ->
             val u = el.attr("abs:src").lowercase()
@@ -1101,6 +1105,45 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         if (imgCount >= 3) return "manga"
         val longParas = doc.select("p").count { it.text().trim().length >= 80 }
         return if (longParas >= 10) "novel" else "manga"
+    }
+
+    private suspend fun detectUniversalKind(
+        site: com.hikari.app.universal.UniversalScraperSite,
+        existing: com.hikari.app.data.ProviderConfig?,
+    ): String {
+        existing?.let {
+            val k = com.hikari.app.providers.UniversalScraper.universalKind(it)
+            if (k.isNotBlank()) return k
+        }
+        // Detection costs a rendered fetch; don't redo it for the same site
+        // more than once per 10 minutes in-process (a blank verdict for a
+        // video site would otherwise re-render on every Extensions open).
+        val attemptKey = site.baseUrl.trimEnd('/').lowercase()
+        val lastAttempt = kindAttempts[attemptKey] ?: 0L
+        if (System.currentTimeMillis() - lastAttempt < 10 * 60 * 1000L) return ""
+        kindAttempts[attemptKey] = System.currentTimeMillis()
+        val engine = com.hikari.app.universal.UniversalDeps.engine
+        val first = runCatching {
+            engine.scrapeCatalog(site, 1).flatMap { it.items }.firstOrNull()
+        }.getOrNull() ?: return ""
+        // Fast path: details already exposes chapter-like episodes.
+        val details = runCatching { engine.loadDetails(site, first.url) }.getOrNull()
+        val ep = details?.episodes?.firstOrNull()
+        val epUrl = ep?.dataUrl?.substringBefore("#hikari-ep=")
+        if (epUrl != null && (epUrl.contains("chapter", true) || first.url.contains("/title/", true))) {
+            return classifyKindFromChapterHtml(epUrl, site, "")
+        }
+        // Main path (comix & friends): details episodes stay 0 because the
+        // chapter list only exists in the JS-rendered DOM - search that DOM
+        // directly for chapter hrefs on the title page.
+        val html = fetchKindHtml(first.url, site)
+        if (html.isBlank()) return ""
+        val doc = runCatching { org.jsoup.Jsoup.parse(html, first.url) }.getOrNull() ?: return ""
+        val chapterHref = doc.select("a[href]").firstNotNullOfOrNull { a ->
+            val href = a.attr("abs:href").ifBlank { a.attr("href") }
+            if (href.isNotBlank() && href.contains("chapter", true) && href.any { it.isDigit() }) href else null
+        } ?: return ""
+        return classifyKindFromChapterHtml(chapterHref, site, "")
     }
 
     suspend fun syncUniversalProviders() = withContext(Dispatchers.IO) {
@@ -8262,8 +8305,6 @@ private fun ProviderCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (testOk) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
@@ -8997,8 +9038,6 @@ private fun PluginRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (testOk) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

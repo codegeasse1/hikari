@@ -24,6 +24,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,9 +85,6 @@ fun VxSettingsInline() {
     var accent by remember { mutableStateOf(VxSettings.accent(ctx)) }
     var showStudioEq by remember { mutableStateOf(false) }
     Column {
-        if (showStudioEq) {
-            StudioEqualizerHostPage(onBack = { showStudioEq = false })
-        } else {
         Text("Experimental", style = MaterialTheme.typography.labelLarge)
         VxRow("Liquid Glass", "iOS-style translucent materials", liquid) {
             liquid = it; VxSettings.setLiquidGlass(ctx, it)
@@ -135,7 +135,6 @@ fun VxSettingsInline() {
             "Applies live: theme + accent + font change the whole app, player rows apply to the Now Playing screen.",
             style = MaterialTheme.typography.bodySmall,
         )
-        }
     }
     if (showLyricPick) {
         AlertDialog(
@@ -158,6 +157,19 @@ fun VxSettingsInline() {
             },
             confirmButton = { TextButton(onClick = { showLyricPick = false }) { Text("Close") } },
         )
+    }
+    // Full-screen bounded dialog: the EQ page has its own LazyColumn and
+    // must never be measured inside the settings LazyColumn item
+    // (infinite-height crash on open).
+    if (showStudioEq) {
+        Dialog(
+            onDismissRequest = { showStudioEq = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                StudioEqualizerHostPage(onBack = { showStudioEq = false })
+            }
+        }
     }
 }
 
