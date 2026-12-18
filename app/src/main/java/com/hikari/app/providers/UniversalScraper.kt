@@ -860,7 +860,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 targetUrl = chapterUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                timeoutMs = 9_000L,
+                // Chapter page images lazy-load on scroll (below-fold pages
+                // stay placeholders until approached) and the reader
+                // mounts from JS after the shell: scroll through the whole
+                // chapter so every page image enters the DOM.
+                timeoutMs = 18_000L,
+                scrollRounds = 12
             )
         }.getOrNull()
         if (!rendered?.html.isNullOrBlank()) return rendered!!.html
@@ -878,21 +883,101 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }
         val doc = runCatching { Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return emptyList()
         val poster = item.posterUrl?.trim().orEmpty()
-        val seen = HashSet<String>()
-        val imgs = ArrayList<String>()
-        for (img in doc.select("img")) {
-            var u = img.attr("abs:data-src").ifBlank { img.attr("abs:data-lazy-src") }
-                .ifBlank { img.attr("abs:data-original") }.ifBlank { img.attr("abs:src") }.trim()
-            if (!u.startsWith("http")) continue
+        // Real chapter pages live in one reading container; everything
+        // outside it is chrome (logos, related thumbs) and ads. The old
+        // whole-page grab returned ad banners as "pages" whenever the
+        // lazy-loaded real pages hadn't materialised in the DOM yet.
+        // Prefer the first scoped selector that yields real pages, and
+        // filter ad/network banners out of every tier.
+        val scopedSelectors = listOf(
+            ".reading-content .page-break img", ".reading-content img",
+            "#chapter-content img", ".chapter-content img",
+            ".entry-content .page-break img", ".entry-content img",
+            ".read-content img", ".manga-content img", ".comic-content img",
+            ".reader-content img", ".page-break img",
+            "article img", "main img"
+        )
+        fun isAdImage(img: org.jsoup.nodes.Element, u: String): Boolean {
             val low = u.lowercase()
-            val looksImage = low.contains(".jpg") || low.contains(".jpeg") || low.contains(".png") ||
-                low.contains(".webp") || low.contains(".avif")
-            if (!looksImage) continue
-            if (poster.isNotBlank() && u == poster) continue
-            if (low.contains("logo") || low.contains("avatar") || low.contains("icon")) continue
-            if (seen.add(u)) imgs.add(u)
+            val adHosts = listOf(
+                "doubleclick", "googlesyndication", "adsbygoogle",
+                "amazon-adsystem", "propellerads", "popads", "exoclick",
+                "trafficjunky", "adsterra", "gotaku", "adhub", "bidvertiser"
+            )
+            if (adHosts.any { low.contains(it) }) return true
+            val pathOnly = low.substringBefore('?')
+            if (pathOnly.contains("/ads/") || pathOnly.contains("banner") ||
+                pathOnly.contains("advert")
+            ) return true
+            var anc: org.jsoup.nodes.Element? = img
+            var hops = 0
+            while (anc != null && hops < 5) {
+                val cls = (anc.className() + " " + anc.id()).lowercase()
+                val tokens = cls.split(Regex("[^a-z0-9]+"))
+                if (tokens.any {
+                        it in setOf("ad", "ads", "banner", "sponsor", "advert", "advertisement") ||
+                            it.startsWith("ad-") || it.endsWith("-ad")
+                    } || cls.contains("google_ads") || cls.contains("adsbygoogle")
+                ) return true
+                anc = anc.parent()
+                hops++
+            }
+            val w = img.attr("width").toIntOrNull() ?: 0
+            val h = img.attr("height").toIntOrNull() ?: 0
+            // Classic banner shape: wide and short. Real manga pages are
+            // tall — never in doubt when both dimensions are declared.
+            if (w >= 300 && h in 1..200 && w > h * 2) return true
+            return false
         }
-        Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s)")
+        fun collect(scope: org.jsoup.select.Elements): List<String> {
+            val seenLocal = HashSet<String>()
+            val outLocal = ArrayList<String>()
+            for (img in scope) {
+                var u = img.attr("abs:data-src").ifBlank { img.attr("abs:data-lazy-src") }
+                    .ifBlank { img.attr("abs:data-original") }.ifBlank { img.attr("abs:src") }.trim()
+                if (!u.startsWith("http")) {
+                    val srcset = img.attr("abs:srcset")
+                    if (srcset.isNotBlank()) {
+                        u = srcset.substringBefore(',').trim().substringBefore(' ').trim()
+                    }
+                }
+                if (!u.startsWith("http")) continue
+                val low = u.lowercase().substringBefore('?')
+                val looksImage = low.endsWith(".jpg") || low.endsWith(".jpeg") ||
+                    low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".avif")
+                if (!looksImage) continue
+                if (poster.isNotBlank() && u == poster) continue
+                val namePart = low.substringAfterLast('/')
+                if (namePart.contains("logo") || namePart.contains("avatar") ||
+                    namePart.contains("icon")
+                ) continue
+                if (isAdImage(img, u)) continue
+                if (seenLocal.add(u)) outLocal.add(u)
+            }
+            return outLocal
+        }
+        var imgs: List<String> = emptyList()
+        var usedSelector = "(whole page filtered)"
+        for (sel in scopedSelectors) {
+            val scoped = collect(doc.select(sel))
+            if (scoped.size >= 3) {
+                imgs = scoped
+                usedSelector = sel
+                break
+            }
+            if (scoped.isNotEmpty() && imgs.isEmpty()) {
+                imgs = scoped
+                usedSelector = sel
+            }
+        }
+        if (imgs.size < 3) {
+            val whole = collect(doc.select("img"))
+            if (whole.size > imgs.size) {
+                imgs = whole
+                usedSelector = "(whole page filtered)"
+            }
+        }
+        Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s) via $usedSelector")
         val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
         return imgs.mapIndexed { i, u ->
             StreamSource(

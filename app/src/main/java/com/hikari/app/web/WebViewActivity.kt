@@ -143,6 +143,9 @@ class WebViewActivity : ComponentActivity() {
         var lastFailedUrl: String? = null
         var lastErrorMsg: String? = null
         var showingError: Boolean = false
+        var loopTrippedKey: String? = null
+        var loopTripUrl: String = ""
+        var loopTripMsg: String = ""
         val blockedCount = AtomicInteger(0)
         var lastBlockedRedirectUrl: String? = null
         var lastBlockedRedirectHost: String? = null
@@ -1345,6 +1348,21 @@ class WebViewActivity : ComponentActivity() {
     private fun hideErrorOverlay(tab: BrowserTab) {
         tab.showingError = false
         tab.lastErrorMsg = null
+        // A hide reached from a user action (Retry / Continue / Back /
+        // omnibox / tab switch) is the only legitimate exit from a tripped
+        // loop guard, so the trip state is cleared here. Automatic hides
+        // (page start/commit/finish) are guarded by loopTrippedKey at their
+        // call sites and never reach this while tripped — that was the bug:
+        // the trip showed the card and the same onPageStarted immediately
+        // hid it again, forever.
+        val wasTripped = tab.loopTrippedKey != null
+        tab.loopTrippedKey = null
+        tab.loopTripUrl = ""
+        tab.loopTripMsg = ""
+        if (wasTripped) {
+            loadStartStamps.clear()
+            loadStartUrl = null
+        }
         if (tab === currentTab) {
             errorOverlay.visibility = View.GONE
             tab.webView.visibility = View.VISIBLE
@@ -1882,6 +1900,33 @@ class WebViewActivity : ComponentActivity() {
                     if (loadStartUrl != loopKey) {
                         loadStartUrl = loopKey
                         loadStartStamps.clear()
+                        // Navigated away from the tripped site: trip is over.
+                        if (tab.loopTrippedKey != null && tab.loopTrippedKey != loopKey) {
+                            tab.loopTrippedKey = null
+                            tab.loopTripUrl = ""
+                            tab.loopTripMsg = ""
+                        }
+                    }
+                    val tripMsg = I18n.t("This site keeps reloading its check and never lands. Tap Continue to open it as-is, or Retry to try the check again.")
+                    if (tab.loopTrippedKey == loopKey) {
+                        // Already tripped for this site: swallow this reload
+                        // start and keep the card up. The check page's own
+                        // timers will keep firing starts; every one lands
+                        // here and is stopped, so the loop cannot flicker
+                        // back to life. Only a user action (Retry / Continue
+                        // / Back / omnibox, all via hideErrorOverlay) exits.
+                        tab.webView.stopLoading()
+                        cancelChainWalk()
+                        cancelLoadWatchdog(tab)
+                        tab.isLoading = false
+                        tab.progress = 100
+                        finishProgress()
+                        showErrorOverlay(
+                            tab,
+                            tab.loopTripUrl.ifBlank { u },
+                            tab.loopTripMsg.ifBlank { tripMsg },
+                        )
+                        return
                     }
                     loadStartStamps.add(nowMs)
                     while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 90_000L) {
@@ -1891,14 +1936,18 @@ class WebViewActivity : ComponentActivity() {
                         Logs.log("WebView", "loop guard: page start #" + loadStartStamps.size + " site=$loopKey url=$u")
                     }
                     if (loadStartStamps.size >= 6) {
-                        Logs.log("WebView", "loop guard tripped site=$loopKey url=$u - stopping load loop")
-                        loadStartStamps.clear()
+                        tab.loopTrippedKey = loopKey
+                        tab.loopTripUrl = u
+                        tab.loopTripMsg = tripMsg
+                        Logs.log("WebView", "loop guard tripped site=$loopKey url=$u - stopping load loop (card stays until user acts)")
                         tab.webView.stopLoading()
                         cancelChainWalk()
-                        showErrorOverlay(
-                            tab, u,
-                            I18n.t("This site keeps reloading its check and never lands. Tap Continue to open it as-is, or Retry to try the check again."),
-                        )
+                        cancelLoadWatchdog(tab)
+                        tab.isLoading = false
+                        tab.progress = 100
+                        finishProgress()
+                        showErrorOverlay(tab, u, tripMsg)
+                        return
                     }
                 }
                 tab.isLoading = true
@@ -1917,7 +1966,7 @@ class WebViewActivity : ComponentActivity() {
                     tab.lastBlockedRedirectUrl = null
                     tab.lastBlockedRedirectHost = null
                     tab.lastCosmeticHost = null
-                    hideErrorOverlay(tab)
+                    if (tab.loopTrippedKey == null) hideErrorOverlay(tab)
                 }
                 scheduleLoadWatchdog(tab)
                 if (tab === currentTab) {
@@ -1951,6 +2000,18 @@ class WebViewActivity : ComponentActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
+                if (tab.loopTrippedKey != null) {
+                    // Tripped loop guard: a committing reload must not clear
+                    // the card (this unconditional hide was one of the three
+                    // places that instantly undid the trip).
+                    tab.webView.stopLoading()
+                    showErrorOverlay(
+                        tab,
+                        tab.loopTripUrl.ifBlank { url.orEmpty() },
+                        tab.loopTripMsg.ifBlank { tab.lastErrorMsg.orEmpty() },
+                    )
+                    return
+                }
                 hideErrorOverlay(tab)
                 tab.webView.visibility = View.VISIBLE
             }
@@ -1961,6 +2022,24 @@ class WebViewActivity : ComponentActivity() {
                 tab.title = view?.title?.takeIf { it.isNotBlank() } ?: tab.url
                 tab.isLoading = false
                 tab.progress = 100
+
+                if (tab.loopTrippedKey != null) {
+                    // Tripped loop guard: keep the card, stop this cycle's
+                    // follow-ups (chain walk, blank-page reload, sniffer)
+                    // that would otherwise restart the reload loop.
+                    cancelChainWalk()
+                    tab.webView.stopLoading()
+                    if (tab === currentTab) {
+                        showErrorOverlay(
+                            tab,
+                            tab.loopTripUrl.ifBlank { url.orEmpty() },
+                            tab.loopTripMsg.ifBlank { tab.lastErrorMsg.orEmpty() },
+                        )
+                        finishProgress()
+                        updateChromeState()
+                    }
+                    return
+                }
 
                 if (tab === currentTab) {
                     hideErrorOverlay(tab)
@@ -2042,7 +2121,15 @@ class WebViewActivity : ComponentActivity() {
                 cancelLoadWatchdog(tab)
                 tab.isLoading = false
                 if (tab === currentTab) finishProgress()
-                showErrorOverlay(tab, request.url?.toString(), "$desc ($code)")
+                if (tab.loopTrippedKey != null) {
+                    showErrorOverlay(
+                        tab,
+                        tab.loopTripUrl.ifBlank { request.url?.toString().orEmpty() },
+                        tab.loopTripMsg.ifBlank { tab.lastErrorMsg.orEmpty() },
+                    )
+                } else {
+                    showErrorOverlay(tab, request.url?.toString(), "$desc ($code)")
+                }
             }
 
             override fun onReceivedHttpError(

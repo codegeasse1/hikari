@@ -387,31 +387,146 @@ object Cs3PluginManager {
         val plugin = plugins[file.absolutePath] as? Plugin
         if (plugin == null) {
             lastError = "the plugin hasn't finished loading — try again"
+            com.hikari.app.data.Logs.log("Cs3Settings", "openSettings ${file.name}: plugin instance missing")
             return false
         }
         val callback = plugin.openSettings
         if (callback == null) {
             lastError = "this plugin exposes no settings screen"
+            com.hikari.app.data.Logs.log("Cs3Settings", "openSettings ${file.name}: no openSettings callback")
             return false
         }
         val host = liveHost(activity)
         if (host == null) {
             lastError = "no activity is available to show its settings screen"
+            com.hikari.app.data.Logs.log("Cs3Settings", "openSettings ${file.name}: no live host activity")
             return false
         }
         errorDetails.get().setLength(0)
         lastError = null
+        // Full reference-app open sequence, adapted (every step defensive —
+        // a failed step must never stop the settings screen from trying):
+        // 1) bind this host as the CloudStream activity right before invoke,
+        //    so plugin code reading CommonActivity.activity finds it;
+        // 2) make sure the instance is in the PluginManager registry;
+        // 3) attach bundled plugin resources when the dex ships them but the
+        //    manifest didn't declare requiresResources (settings dialogs
+        //    inflate plugin layouts through plugin.resources — without this
+        //    they fail silently inside the plugin);
+        // 4) (re)inject this activity into the plugin's MainAPIs, exactly as
+        //    at load time, so settings code reading api.app sees a live host;
+        // 5) flush pending fragment transactions before and after invoke.
+        runCatching {
+            com.lagradost.cloudstream3.CommonActivity.setActivityInstance(host)
+        }
+        runCatching { plugins[file.absolutePath] = plugin }
+        if (runCatching { plugin.resources }.getOrNull() == null) {
+            attachBundledResources(file, plugin)
+        }
+        runCatching {
+            injectActivityIntoApis(cache[file.absolutePath].orEmpty(), host)
+        }
+        val fragHost = host as? androidx.fragment.app.FragmentActivity
+        runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
+        com.hikari.app.data.Logs.log(
+            "Cs3Settings",
+            "openSettings ${file.name}: invoking callback host=${host.javaClass.simpleName}" +
+                " fmStateSaved=${runCatching { fragHost?.supportFragmentManager?.isStateSaved }.getOrDefault("?")}" +
+                " fragmentsBefore=${runCatching { fragHost?.supportFragmentManager?.fragments?.size }.getOrDefault(-1)}" +
+                " resources=${runCatching { plugin.resources != null }.getOrDefault(false)}" +
+                " apis=${cache[file.absolutePath]?.size ?: -1}",
+        )
         return try {
             com.hikari.app.net.ExtensionUiGuard.allowFor(
                 com.hikari.app.net.ExtensionUiGuard.SETTINGS_ALLOW_MS
             )
             callback.invoke(host)
+            runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
             pendingSettingsReload = file.absolutePath
+            com.hikari.app.data.Logs.log(
+                "Cs3Settings",
+                "openSettings ${file.name}: callback returned" +
+                    " fragmentsAfter=${runCatching { fragHost?.supportFragmentManager?.fragments?.size }.getOrDefault(-1)}",
+            )
             true
         } catch (e: Throwable) {
             record("openSettings threw", e)
             lastError = errorDetails.get().toString().trim().ifBlank { e.message ?: "settings failed" }
             false
+        }
+    }
+
+    /** True when the .cs3 zip bundles Android resources (res/ or .arsc). */
+    private fun hasZipResources(file: File): Boolean =
+        runCatching {
+            java.util.zip.ZipFile(file).use { zip ->
+                if (zip.getEntry("resources.arsc") != null) return@use true
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    if (entries.nextElement().name.startsWith("res/")) return@use true
+                }
+                false
+            }
+        }.getOrDefault(false)
+
+    /** Attach the plugin archive's own resources (same mechanism loadFile
+     *  uses for manifest-declared bundled resources), with host resources as
+     *  fallback so lookups never NPE. */
+    private fun attachBundledResources(file: File, plugin: Plugin) {
+        if (!hasZipResources(file)) return
+        runCatching {
+            val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
+            val addPath = AssetManager::class.java.getMethod("addAssetPath", String::class.java)
+            addPath.invoke(assets, file.absolutePath)
+            @Suppress("DEPRECATION")
+            plugin.resources = Resources(
+                assets as AssetManager,
+                HikariApp.instance.resources.displayMetrics,
+                HikariApp.instance.resources.configuration
+            )
+            com.hikari.app.data.Logs.log("Cs3Settings", "attached bundled resources for ${file.name}")
+        }.onFailure {
+            runCatching {
+                if (plugin.resources == null) plugin.resources = HikariApp.instance.resources
+            }
+        }
+    }
+
+    /** Sets the host activity on every MainAPI of a plugin (the `app`
+     *  field, walking superclasses, then the companion) — the same
+     *  injection loadFile performs at load time, repeated at tap time so
+     *  the activity is the live one. */
+    private fun injectActivityIntoApis(apis: List<MainAPI>, activity: android.app.Activity) {
+        for (api in apis) {
+            runCatching {
+                var injected = false
+                var c: Class<*>? = api.javaClass
+                while (c != null && !injected) {
+                    runCatching {
+                        val field = c.getDeclaredField("app")
+                        if (android.app.Activity::class.java.isAssignableFrom(field.type) ||
+                            android.content.Context::class.java.isAssignableFrom(field.type)
+                        ) {
+                            field.isAccessible = true
+                            field.set(api, activity)
+                            injected = true
+                        }
+                    }
+                    c = c.superclass
+                }
+                if (!injected) {
+                    runCatching {
+                        val companion = api.javaClass.getField("Companion").get(null)
+                        val field = companion?.javaClass?.getDeclaredField("app")
+                        if (field != null && (android.app.Activity::class.java.isAssignableFrom(field.type) ||
+                                android.content.Context::class.java.isAssignableFrom(field.type))
+                        ) {
+                            field.isAccessible = true
+                            field.set(companion, activity)
+                        }
+                    }
+                }
+            }
         }
     }
 

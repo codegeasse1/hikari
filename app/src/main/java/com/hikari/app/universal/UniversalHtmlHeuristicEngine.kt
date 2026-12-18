@@ -1489,11 +1489,19 @@ class UniversalHtmlHeuristicEngine constructor(
             activeUrl.contains("/title/", ignoreCase = true) ||
             Regex("""(season\s*\d|episode|anime|series|tv\b|chapter)""", RegexOption.IGNORE_CASE).containsMatchIn("$title $activeUrl")
         if (rawEpisodes.isEmpty() && likelySeriesOrAnime && webViewSniffer.isWebViewAvailable()) {
+            val mangaLikePage = site.mediaTypeHint == MediaType.MANGA ||
+                site.mediaTypeHint == MediaType.NOVEL ||
+                activeUrl.contains("/title/", ignoreCase = true) ||
+                activeUrl.contains("/manga/", ignoreCase = true)
             val rendered = webViewSniffer.renderDomHtml(
                 targetUrl = playUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                timeoutMs = 7_500L
+                // Manga title pages mount their chapter list (and paginate
+                // it) from JS after the shell loads: give the renderer
+                // time to pass the check and scroll through the list.
+                timeoutMs = if (mangaLikePage) 16_000L else 7_500L,
+                scrollRounds = if (mangaLikePage) 6 else 0
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
@@ -1502,22 +1510,26 @@ class UniversalHtmlHeuristicEngine constructor(
                     Jsoup.parse(rendered.html, rendered.finalUrl)
                 }
                 val renderedEps = extractAllEpisodes(site, renderedDoc, rendered.html, rendered.finalUrl)
-                if (renderedEps.isNotEmpty()) {
-                    rawEpisodes = renderedEps
-                } else {
-                    // Manga/novel title pages (comix & friends): the chapter
-                    // list is plain anchors in the rendered DOM but matches
-                    // none of the episode extractors above - take every
-                    // chapter href directly.
-                    val chapterEps = extractChapterHrefEpisodes(site, renderedDoc, rendered.finalUrl)
-                    if (chapterEps.isNotEmpty()) rawEpisodes = chapterEps
-                }
+                // Manga/novel title pages (comix & friends): the chapter
+                // list is plain anchors in the rendered DOM but matches
+                // none of the episode extractors above - take every
+                // same-title chapter href directly. The larger set wins:
+                // extractAllEpisodes can return a handful of widget/latest
+                // links (4 items) that must never pre-empt the full list.
+                val chapterEps = extractChapterHrefEpisodes(site, renderedDoc, rendered.finalUrl)
+                rawEpisodes = if (chapterEps.size > renderedEps.size) chapterEps else renderedEps
             }
         }
 
         if (rawEpisodes.isEmpty()) {
             val staticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
             if (staticChapters.isNotEmpty()) rawEpisodes = staticChapters
+        } else {
+            // Same larger-set rule as the rendered branch: a static chapter
+            // list (Madara-style server-rendered anchors) beats a short
+            // extractor/widget result for the same title page.
+            val staticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
+            if (staticChapters.size > rawEpisodes.size) rawEpisodes = staticChapters
         }
 
         val episodes = normalizeAndSortEpisodes(rawEpisodes)
@@ -1566,12 +1578,20 @@ class UniversalHtmlHeuristicEngine constructor(
         doc: Document,
         pageUrl: String,
     ): List<Episode> {
+        // Same-title filter for manga-style URLs (/title/{slug}/... or
+        // /manga/{slug}/...): chapter anchors belonging to OTHER titles
+        // (latest-updates dropdowns, recommendation rails) must not leak
+        // into this title's chapter list.
+        val slugSeg = Regex("""/(?:title|manga)/([^/?#]+)""")
+            .find(pageUrl)?.groupValues?.get(1)?.trimEnd('/')
         val seen = LinkedHashMap<String, Episode>()
         for (a in doc.select("a[href]")) {
             val href = a.attr("abs:href").ifBlank { a.attr("href") }.substringBefore('#')
+                .trim().trimEnd('/')
             if (href.isBlank() || href == pageUrl) continue
             if (!href.contains("chapter", ignoreCase = true)) continue
             if (!href.any { it.isDigit() }) continue
+            if (!slugSeg.isNullOrBlank() && !href.contains("/$slugSeg/")) continue
             if (seen.containsKey(href)) continue
             val numInHref = Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
                 .find(href)?.groupValues?.get(1)

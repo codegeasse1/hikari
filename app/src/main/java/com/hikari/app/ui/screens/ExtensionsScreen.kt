@@ -8100,6 +8100,7 @@ private fun openProviderSettingsSafely(
         nonCs3()
         return
     }
+    Logs.log("Cs3Settings", "gear tap: ${p.config.name} ready=${runCatching { p.settingsReady }.getOrDefault(false)}")
     if (!p.settingsReady) {
         Toast.makeText(context, I18n.t("Loading %s…").replace("%s", p.config.name), Toast.LENGTH_SHORT).show()
     }
@@ -8127,7 +8128,11 @@ private fun openProviderSettingsSafely(
                 }.getOrDefault(false)
             }
         }
-        if (opened) return@launch
+        if (opened) {
+            Logs.log("Cs3Settings", "gear tap: ${p.config.name} callback invoked")
+            return@launch
+        }
+        Logs.log("Cs3Settings", "gear tap: ${p.config.name} did not open, lastError=${Cs3PluginManager.lastError}")
         val detail = Cs3PluginManager.lastError.orEmpty()
         if (detail.isBlank()) {
             Toast.makeText(

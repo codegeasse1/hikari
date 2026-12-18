@@ -92,6 +92,26 @@ class UniversalWebViewSniffer constructor(
         private const val CHROME_DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
+        /** Scrolls to the page bottom (triggering infinite-scroll chapter
+         *  pagination and intersection-lazy images) and promotes lazy
+         *  data-* image sources into real src attributes. */
+        private const val SCROLL_AND_PROMOTE_JS = """
+            (function(){try{
+              var de=document.documentElement;
+              var h=Math.max(document.body?document.body.scrollHeight:0, de?de.scrollHeight:0);
+              window.scrollTo(0,h);
+              if(de)de.scrollTop=h;
+              var imgs=document.querySelectorAll('img');
+              for(var i=0;i<imgs.length;i++){
+                var im=imgs[i];
+                var d=im.getAttribute('data-src')||im.getAttribute('data-original')||im.getAttribute('data-lazy-src')||im.getAttribute('data-url')||im.getAttribute('data-full')||'';
+                if(d && (!im.src || im.src.indexOf('data:')===0 || im.src.length<24)) im.src=d;
+                try{im.loading='eager';}catch(e){}
+              }
+              return 'scrolled:'+h;
+            }catch(e){return 'err:'+e}})()
+        """
+
         private val DIRECT_MEDIA_REGEX = Regex(
             """(\.m3u8(\?|$|#)|\.mpd(\?|$|#)|\.mp4(\?|$|#)|\.m4v(\?|$|#)|\.mkv(\?|$|#)|\.webm(\?|$|#)|/master\.(m3u8|txt|json|png|jpg|webp|ico|css)|/playlist\.(m3u8|txt|json)|/index[^/]*\.(m3u8|txt|png|jpg)|/hls/[^/]+\.(m3u8|txt|png|jpg)|/m3u8-?proxy|/hls-?proxy|mime=video|videoplayback\?|r2\.cloudflarestorage\.com/|cloudflarestorage\.com/|video-downloads\.googleusercontent\.com/|response-content-disposition=[^&]*(?:\.mkv|\.mp4|\.webm|%2Emkv|%2Emp4|%2Ewebm))""",
             RegexOption.IGNORE_CASE
@@ -1035,7 +1055,8 @@ class UniversalWebViewSniffer constructor(
         targetUrl: String,
         referer: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
-        timeoutMs: Long = 9_000L
+        timeoutMs: Long = 9_000L,
+        scrollRounds: Int = 0
     ): RenderedDomResult? {
         if (!isWebViewAvailable()) return null
 
@@ -1114,6 +1135,36 @@ class UniversalWebViewSniffer constructor(
                             if (!isChallenge && (snap.cards >= 6 || snap.bodyTextLen >= 1_200)) {
                                 return@repeat
                             }
+                        }
+                    }
+
+                    // Scroll rounds (manga title/chapter pages): chapter
+                    // lists paginate on scroll and chapter page images are
+                    // lazy-loaded by intersection — without scrolling, the
+                    // DOM only ever contains the first chunk / placeholders,
+                    // while ad banners (eager) are fully present. Scroll to
+                    // the bottom, promote lazy img sources, and snapshot
+                    // until the DOM stops growing.
+                    if (scrollRounds > 0) {
+                        var lastLen = bestHtml.length
+                        var stableRounds = 0
+                        repeat(scrollRounds) {
+                            if (destroyed.get()) return@repeat
+                            evaluateJsQuiet(webView, SCROLL_AND_PROMOTE_JS)
+                            delay(700L)
+                            val snap = evaluateDomSnapshot(webView)
+                            if (snap != null && snap.html.length > bestHtml.length) {
+                                bestHtml = snap.html
+                                if (snap.cards > bestCards) bestCards = snap.cards
+                            }
+                            val nowLen = bestHtml.length
+                            if (nowLen <= lastLen + 256) {
+                                stableRounds++
+                                if (stableRounds >= 2) return@repeat
+                            } else {
+                                stableRounds = 0
+                            }
+                            lastLen = nowLen
                         }
                     }
 
