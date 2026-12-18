@@ -1411,7 +1411,7 @@ class UniversalWebViewSniffer constructor(
                                 "style=\"display:none\">" +
                                 harvested.values.joinToString("") + "</div>"
                             bestHtml = if (bestHtml.contains("</body>", ignoreCase = true)) {
-                                bestHtml.replace(Regex("(?i)</body>"), 1) { inject + "</body>" }
+                                bestHtml.replace(Regex("(?i)</body>")) { inject + "</body>" }
                             } else {
                                 bestHtml + inject
                             }
