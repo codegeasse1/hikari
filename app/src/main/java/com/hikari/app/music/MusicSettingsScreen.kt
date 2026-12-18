@@ -69,11 +69,6 @@ fun VxSettingsInline() {
     var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
     var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
-    var bitPerfect by remember { mutableStateOf(VxQuality.bitPerfect(ctx)) }
-    var clarity by remember { mutableStateOf(VxQuality.studioClarity(ctx)) }
-    var eqOn by remember { mutableStateOf(VxSettings.eqEnabled(ctx)) }
-    var gains by remember { mutableStateOf(VxSettings.eqGains(ctx)) }
-    var eqPreset by remember { mutableStateOf(VxSettings.eqPresetName(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx).toFloat()) }
@@ -85,47 +80,18 @@ fun VxSettingsInline() {
     var dynNp by remember { mutableStateOf(VxSettings.dynNowPlaying(ctx)) }
     var appFont by remember { mutableStateOf(VxSettings.appFont(ctx)) }
     var accent by remember { mutableStateOf(VxSettings.accent(ctx)) }
+    var showStudioEq by remember { mutableStateOf(false) }
     Column {
+        if (showStudioEq) {
+            StudioEqualizerHostPage(onBack = { showStudioEq = false })
+        } else {
         Text("Experimental", style = MaterialTheme.typography.labelLarge)
         VxRow("Liquid Glass", "iOS-style translucent materials", liquid) {
             liquid = it; VxSettings.setLiquidGlass(ctx, it)
         }
         VxRow("Lyrics Animation", lyricAnim, null, true) { showLyricPick = true }
-        VxRow("Equalizer", if (eqOn) "On • 15 bands" else "Shape your sound across 15 frequencies", eqOn) {
-            eqOn = it; VxSettings.setEqEnabled(ctx, it); VxAudioFx.apply(ctx)
-        }
-        if (eqOn) {
-            Text("Bands (dB, -8..+8)", style = MaterialTheme.typography.bodySmall)
-            gains.forEachIndexed { i, g ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(VxSettings.eqLabel(VxSettings.EQ_FREQS[i]), modifier = Modifier.width(44.dp), style = MaterialTheme.typography.bodySmall)
-                    androidx.compose.material3.Slider(
-                        value = g,
-                        onValueChange = { gains = gains.toMutableList().also { l -> l[i] = it } },
-                        onValueChangeFinished = { VxSettings.setEqGains(ctx, gains); eqPreset = VxSettings.eqPresetName(ctx) },
-                        valueRange = -8f..8f,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(String.format("%.1f", g), style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(36.dp))
-                }
-            }
-            VxSettings.EQ_PRESETS.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { preset ->
-                        TextButton(onClick = {
-                            gains = preset.gainsDb
-                            VxSettings.setEqPresetByName(ctx, preset)
-                            eqPreset = preset.name
-                            eqOn = true
-                        }) {
-                            Text(if (preset.name == eqPreset) "• " + preset.name else preset.name)
-                        }
-                    }
-                }
-            }
-        }
+        VxRow("Music Equalizer", "10-band studio EQ, 8D spatial & presets", null, true) { showStudioEq = true }
         VxRow("Wavy Seekbar", "Multi-layer fluid wavy progress slider", wavy) { wavy = it; VxSettings.setWavy(ctx, it) }
-        VxRow("Studio Master Clarity", "Crystal-clear open sound", clarity) { clarity = it; VxQuality.setStudioClarity(ctx, it); VxAudioFx.apply(ctx) }
         Spacer(Modifier.height(8.dp))
         Text("Audio & Streaming", style = MaterialTheme.typography.labelLarge)
         Text("Streaming", style = MaterialTheme.typography.bodyMedium)
@@ -145,7 +111,6 @@ fun VxSettingsInline() {
             }
         }
         VxRow("Prefer lossless (FLAC)", "Falls back to YouTube/JioSaavn for remixes", prefer) { prefer = it; VxQuality.setPreferLossless(ctx, it) }
-        VxRow("Bit-Perfect Mode", "Bypass DSP, direct passthrough", bitPerfect) { bitPerfect = it; VxQuality.setBitPerfect(ctx, it); VxAudioFx.apply(ctx) }
         VxRow("Crossfade", "Blend end of track into next (" + xsecs.toInt() + "s)", xfade) { xfade = it; VxSettings.setCrossfade(ctx, it) }
         if (xfade) {
             androidx.compose.material3.Slider(value = xsecs, onValueChange = { xsecs = it }, onValueChangeFinished = { VxSettings.setXfadeSecs(ctx, xsecs.toInt()) }, valueRange = 1f..12f, steps = 10, modifier = Modifier.fillMaxWidth())
@@ -170,6 +135,7 @@ fun VxSettingsInline() {
             "Applies live: theme + accent + font change the whole app, player rows apply to the Now Playing screen.",
             style = MaterialTheme.typography.bodySmall,
         )
+        }
     }
     if (showLyricPick) {
         AlertDialog(

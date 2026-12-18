@@ -41,9 +41,13 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.hikari.app.ui.theme.opaquePageBackground
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -228,6 +232,7 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                 Spacer(Modifier.width(48.dp))
             }
 
+            var showStudioEq by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                 when (mode) {
                     1 -> {
@@ -288,6 +293,9 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                                 }
                             }
                         }
+                    }
+                    3 -> {
+                        StudioEqPanel(accent = accent, onOpenStudio = { showStudioEq = true })
                     }
                     else -> {
                         MusicCover(
@@ -441,6 +449,16 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                 onMore = { showQuality = false; showAllSettings = true },
             )
             if (showAllSettings) VxSettingsDialog(onClose = { showAllSettings = false })
+            if (showStudioEq) {
+                Dialog(
+                    onDismissRequest = { showStudioEq = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    Surface(Modifier.fillMaxSize()) {
+                        StudioEqualizerHostPage(onBack = { showStudioEq = false })
+                    }
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -453,6 +471,9 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                 }
                 IconButton(onClick = { mode = if (mode == 2) 0 else 2 }) {
                     Icon(Icons.Filled.Notes, contentDescription = "Lyrics", tint = if (mode == 2) accent else Color.White.copy(alpha = 0.85f))
+                }
+                IconButton(onClick = { mode = if (mode == 3) 0 else 3 }) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = "Equalizer", tint = if (mode == 3) accent else Color.White.copy(alpha = 0.85f))
                 }
             }
         }

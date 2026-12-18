@@ -185,15 +185,15 @@ object MusicPlayer {
         runCatching {
             val sid = p.audioSessionId
             Logs.log(TAG, "audio session at build: $sid (unset=${C.AUDIO_SESSION_ID_UNSET})")
-            if (sid != C.AUDIO_SESSION_ID_UNSET) VxAudioFx.attach(app, sid)
+            if (sid != C.AUDIO_SESSION_ID_UNSET) StudioEqEngine.attach(app, sid)
         }
         p.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 Logs.log(TAG, "audio session changed: $audioSessionId")
-                runCatching { VxAudioFx.attach(app, audioSessionId) }
+                runCatching { StudioEqEngine.attach(app, audioSessionId) }
             }
         })
-        runCatching { VxAudioFx.apply(app) }
+        runCatching { StudioEqEngine.ensureStarted(app) }
         startXfadeLoop(app, p)
         return p
     }

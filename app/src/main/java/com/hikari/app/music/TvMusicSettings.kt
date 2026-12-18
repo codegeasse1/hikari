@@ -21,6 +21,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,11 +56,6 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
     var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
     var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
-    var bitPerfect by remember { mutableStateOf(VxQuality.bitPerfect(ctx)) }
-    var clarity by remember { mutableStateOf(VxQuality.studioClarity(ctx)) }
-    var eqOn by remember { mutableStateOf(VxSettings.eqEnabled(ctx)) }
-    var gains by remember { mutableStateOf(VxSettings.eqGains(ctx)) }
-    var eqPreset by remember { mutableStateOf(VxSettings.eqPresetName(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx)) }
@@ -70,6 +67,10 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
     var dynNp by remember { mutableStateOf(VxSettings.dynNowPlaying(ctx)) }
     var appFont by remember { mutableStateOf(VxSettings.appFont(ctx)) }
     var accent by remember { mutableStateOf(VxSettings.accent(ctx)) }
+    var eqOpen by remember { mutableStateOf(false) }
+    val studioPrefs by MusicEqualizerPrefsStore.state.collectAsState()
+    val eqState by StudioEqEngine.state.collectAsState()
+    LaunchedEffect(Unit) { MusicEqualizerPrefsStore.initialize(ctx); StudioEqEngine.ensureStarted(ctx) }
 
     Column(Modifier.fillMaxSize().padding(top = 20.dp)) {
         Box(Modifier.padding(start = startPad)) { tabs() }
@@ -97,62 +98,56 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
                 }
             }
             item {
-                TvSetSwitchRow(
-                    "Equalizer",
-                    if (eqOn) "On \u2022 15 bands" else "Shape your sound across 15 frequencies",
-                    eqOn,
-                ) {
-                    eqOn = it; VxSettings.setEqEnabled(ctx, it); VxAudioFx.apply(ctx)
-                }
+                TvSetNavRow(
+                    "Music Equalizer",
+                    if (studioPrefs.enabled) "On \u2022 " + studioPrefs.activePreset else "10-band studio EQ, 8D spatial & presets",
+                    eqOpen,
+                ) { eqOpen = !eqOpen }
             }
-            if (eqOn) {
+            if (eqOpen) {
                 item {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
-                    ) {
-                        VxSettings.EQ_PRESETS.chunked(3).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                row.forEach { preset ->
-                                    TvMusicPill(if (preset.name == eqPreset) "• " + preset.name else preset.name) {
-                                        gains = preset.gainsDb
-                                        VxSettings.setEqPresetByName(ctx, preset)
-                                        eqPreset = preset.name
-                                        eqOn = true
-                                    }
-                                }
-                            }
-                        }
+                    TvSetSwitchRow("Equalizer", "Master switch for the studio EQ chain", studioPrefs.enabled) { on ->
+                        MusicEqualizerPrefsStore.update(studioPrefs.copy(enabled = on))
                     }
                 }
-                items(VxSettings.EQ_FREQS.size) { i ->
+                items(EqPreset.entries.toList()) { preset ->
+                    TvSetChoiceRow(preset.label, eqState.eqPreset == preset, indent = true) {
+                        StudioEqEngine.selectEqPreset(preset)
+                    }
+                }
+                items(eqState.eqBands.size) { i ->
+                    val band = eqState.eqBands[i]
                     TvSetStepRow(
-                        title = VxSettings.eqLabel(VxSettings.EQ_FREQS[i]) + " Hz",
-                        subtitle = "Left / Right to change, OK to reset (-8 to +8 dB)",
-                        value = String.format("%+.1f dB", gains[i]),
+                        title = band.freqLabel + " Hz",
+                        subtitle = "Left / Right to change, OK to reset",
+                        value = String.format("%+.1f dB", band.levelDb),
                         indent = true,
-                        onStep = { d ->
-                            val v = (gains[i] + d * 0.5f).coerceIn(-8f, 8f)
-                            gains = gains.toMutableList().also { l -> l[i] = v }
-                            VxSettings.setEqGains(ctx, gains)
-                            eqPreset = VxSettings.eqPresetName(ctx)
-                        },
-                        onPress = {
-                            gains = gains.toMutableList().also { l -> l[i] = 0f }
-                            VxSettings.setEqGains(ctx, gains)
-                            eqPreset = VxSettings.eqPresetName(ctx)
-                        },
+                        onStep = { d -> StudioEqEngine.setEqBandLevel(band.index, band.levelDb + d * 0.5f) },
+                        onPress = { StudioEqEngine.setEqBandLevel(band.index, 0f) },
+                    )
+                }
+                item {
+                    TvSetStepRow(
+                        title = "Bass Boost",
+                        subtitle = "Left / Right to change",
+                        value = (eqState.bassBoostStrength * 100).toInt().toString() + "%",
+                        indent = true,
+                        onStep = { d -> StudioEqEngine.setBassBoost(eqState.bassBoostStrength + d * 0.05f) },
+                    )
+                }
+                item {
+                    TvSetStepRow(
+                        title = "Loudness",
+                        subtitle = "Left / Right to change (0 to +12 dB)",
+                        value = "+" + eqState.loudnessGainDb.toInt() + " dB",
+                        indent = true,
+                        onStep = { d -> StudioEqEngine.setLoudnessGain(eqState.loudnessGainDb + d * 1f) },
                     )
                 }
             }
             item {
                 TvSetSwitchRow("Wavy Seekbar", "Multi-layer fluid wavy progress slider", wavy) {
                     wavy = it; VxSettings.setWavy(ctx, it)
-                }
-            }
-            item {
-                TvSetSwitchRow("Studio Master Clarity", "Crystal-clear open sound", clarity) {
-                    clarity = it; VxQuality.setStudioClarity(ctx, it); VxAudioFx.apply(ctx)
                 }
             }
 
@@ -176,11 +171,6 @@ fun TvMusicSettings(startPad: Dp, tabs: @Composable () -> Unit) {
             item {
                 TvSetSwitchRow("Prefer lossless (FLAC)", "Falls back to YouTube/JioSaavn for remixes", prefer) {
                     prefer = it; VxQuality.setPreferLossless(ctx, it)
-                }
-            }
-            item {
-                TvSetSwitchRow("Bit-Perfect Mode", "Bypass DSP, direct passthrough", bitPerfect) {
-                    bitPerfect = it; VxQuality.setBitPerfect(ctx, it); VxAudioFx.apply(ctx)
                 }
             }
             item {

@@ -18,8 +18,6 @@ object VxQuality {
     private const val K_PREFER = "prefer_lossless"
     private const val K_STREAM = "lossless_quality"
     private const val K_DOWNLOAD = "download_quality"
-    private const val K_BITPERFECT = "bit_perfect"
-    private const val K_CLARITY = "studio_clarity"
 
     val STREAM_OPTIONS = listOf(MAX_HI_RES, HI_RES_96, CD_LOSSLESS, MP3_320, YOUTUBE)
     val DOWNLOAD_OPTIONS = listOf(MAX_HI_RES, HI_RES_96, CD_LOSSLESS, MP3_320, YOUTUBE)
@@ -72,20 +70,6 @@ object VxQuality {
     fun setDownloadQuality(ctx: Context, q: Int) {
         val v = if (q in DOWNLOAD_OPTIONS) q else MAX_HI_RES
         runCatching { prefs(ctx).edit().putInt(K_DOWNLOAD, v).apply() }
-    }
-
-    fun bitPerfect(ctx: Context): Boolean =
-        runCatching { prefs(ctx).getBoolean(K_BITPERFECT, false) }.getOrDefault(false)
-
-    fun setBitPerfect(ctx: Context, v: Boolean) {
-        runCatching { prefs(ctx).edit().putBoolean(K_BITPERFECT, v).apply() }
-    }
-
-    fun studioClarity(ctx: Context): Boolean =
-        runCatching { prefs(ctx).getBoolean(K_CLARITY, true) }.getOrDefault(true)
-
-    fun setStudioClarity(ctx: Context, v: Boolean) {
-        runCatching { prefs(ctx).edit().putBoolean(K_CLARITY, v).apply() }
     }
 
     /** Same fallback order as VxMusic: preferred, then above it, then below it, then YouTube. */

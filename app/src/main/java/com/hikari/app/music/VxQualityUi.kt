@@ -36,7 +36,6 @@ fun VxQualityDialogFull(onClose: () -> Unit, onMore: () -> Unit) {
     var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
     var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
-    var bitPerfect by remember { mutableStateOf(VxQuality.bitPerfect(ctx)) }
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -84,17 +83,6 @@ fun VxQualityDialogFull(onClose: () -> Unit, onMore: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         Text(VxQuality.labelFor(q))
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Bit-perfect (no EQ)", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(checked = bitPerfect, onCheckedChange = {
-                        bitPerfect = it
-                        VxQuality.setBitPerfect(ctx, it)
-                        VxAudioFx.apply(ctx)
-                    })
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
