@@ -1140,16 +1140,12 @@ class HikariApp : Application() {
         }
         val stock = runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
             .getOrDefault(Http.UA)
-        return withoutWebViewMarkers(stock)
-    }
-
-    private fun withoutWebViewMarkers(ua: String): String {
-        if (!ua.contains("; wv") && !ua.contains("Version/4.0")) return ua
-        return ua
-            .replace("; wv", "")
-            .replace(" Version/4.0", "")
-            .replace("  ", " ")
-            .trim()
+        // Stock UA exactly as the WebView reports it. Stripping the "; wv" /
+        // "Version/4.0" markers (the old behavior) made the UA claim plain
+        // Chrome while the JS environment was still Android WebView — that
+        // fingerprint mismatch is exactly what Cloudflare's managed check
+        // loops on forever (comix.li never lands in the in-app browser).
+        return stock
     }
 
     private fun setupImageLoader() {

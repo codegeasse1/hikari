@@ -8109,7 +8109,7 @@ private fun openProviderSettingsSafely(
             runCatching { p.prepareSettings() }.getOrDefault(false)
         }
         var opened = ready && withContext(Dispatchers.Main) {
-            runCatching { p.openSettings(HikariApp.mainActivity) }.getOrDefault(false)
+            runCatching { p.openSettingsAsync(HikariApp.mainActivity) }.getOrDefault(false)
         }
         if (!opened) {
             kotlinx.coroutines.delay(250)
@@ -8124,7 +8124,7 @@ private fun openProviderSettingsSafely(
                 runCatching {
                     val live = HikariApp.mainActivity
                         ?.takeIf { !it.isFinishing && !it.isDestroyed }
-                    p.openSettings(live)
+                    p.openSettingsAsync(live)
                 }.getOrDefault(false)
             }
         }

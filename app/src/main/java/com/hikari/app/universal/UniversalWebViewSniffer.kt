@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.Collections
@@ -110,6 +111,125 @@ class UniversalWebViewSniffer constructor(
               }
               return 'scrolled:'+h;
             }catch(e){return 'err:'+e}})()
+        """
+
+        /** Count of plausibly-real reader page images currently in the DOM
+         *  (http src with an image extension, excluding logo/avatar/icon
+         *  chrome). Used to wait until a JS-mounted reader actually
+         *  materialized its pages instead of snapshotting placeholders. */
+        private const val READER_IMG_COUNT_JS = """
+            (function(){try{
+              var imgs=document.querySelectorAll('img');var n=0;
+              for(var i=0;i<imgs.length;i++){
+                var im=imgs[i];var u=im.currentSrc||im.src||'';
+                if(u.indexOf('http')!==0)continue;
+                if(!/\.(jpg|jpeg|png|webp|avif)(\?|#|$)/i.test(u.split('#')[0]))continue;
+                var cn=((im.className&&im.className.baseVal!==undefined)?im.className.baseVal:(im.className||''))+' '+(im.id||'')+' '+(im.alt||'');
+                if(/logo|avatar|icon/i.test(cn))continue;
+                n++;
+              }
+              return ''+n;
+            }catch(e){return '0';}})()
+        """
+
+        /** Pagination state of JS-paginated lists ("Showing X to Y of Z
+         *  items" footers with numbered page buttons): current range, total
+         *  items, current page number and whether a next page exists. */
+        private const val PAGINATION_STATE_JS = """
+            (function(){try{
+              var out={from:0,to:0,total:0,current:0,hasNext:false};
+              var txt=document.body?document.body.innerText:'';
+              var m=txt.match(/Showing\s+(\d+)\s+to\s+(\d+)\s+of\s+(\d+)\s+items/i);
+              if(m){out.from=+m[1];out.to=+m[2];out.total=+m[3];}
+              function vis(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}
+              function num(t){var x=parseInt((t||'').trim(),10);return isNaN(x)?0:x;}
+              function clsOf(el){return (el.className&&el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');}
+              var btns=[];var seen={};
+              function collect(scope){
+                if(!scope||!scope.querySelectorAll)return;
+                var els=scope.querySelectorAll('a,button,[role="button"]');
+                for(var k=0;k<els.length;k++){
+                  var el=els[k];
+                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'');
+                  if(seen[key])continue;seen[key]=1;btns.push(el);
+                }
+              }
+              var sels=['[class*="pag" i]','[class*="mchap" i]','nav[aria-label*="pag" i]','footer','body'];
+              for(var si=0;si<sels.length;si++){
+                var nodes=document.querySelectorAll(sels[si]);
+                for(var sj=0;sj<nodes.length;sj++)collect(nodes[sj]);
+                if(btns.length>60)break;
+              }
+              for(var b=0;b<btns.length;b++){
+                var el2=btns[b];
+                var ac=el2.getAttribute('aria-current');
+                if(ac==='page'||ac==='true'||/(active|current|selected)/i.test(clsOf(el2))){
+                  var cn=num(el2.textContent);
+                  if(cn>0){out.current=cn;break;}
+                }
+              }
+              var target=out.current+1;
+              for(var b2=0;b2<btns.length;b2++){
+                var e2=btns[b2];
+                if(!vis(e2))continue;
+                if(e2.disabled||e2.getAttribute('aria-disabled')==='true')continue;
+                var t2=(e2.textContent||'').trim();
+                var al=(e2.getAttribute('aria-label')||'');
+                var rel=(e2.getAttribute('rel')||'');
+                if(target>0&&num(t2)===target){out.hasNext=true;break;}
+                if(/next/i.test(al)||/next/i.test(rel)){out.hasNext=true;break;}
+              }
+              return JSON.stringify(out);
+            }catch(e){return JSON.stringify({from:0,to:0,total:0,current:0,hasNext:false});}})()
+        """
+
+        /** Clicks the next-page control discovered by the same logic as
+         *  PAGINATION_STATE_JS. Returns "clicked:<page>" or "none". */
+        private const val PAGINATION_CLICK_NEXT_JS = """
+            (function(){try{
+              function vis(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}
+              function num(t){var x=parseInt((t||'').trim(),10);return isNaN(x)?0:x;}
+              function clsOf(el){return (el.className&&el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');}
+              var btns=[];var seen={};
+              function collect(scope){
+                if(!scope||!scope.querySelectorAll)return;
+                var els=scope.querySelectorAll('a,button,[role="button"]');
+                for(var k=0;k<els.length;k++){
+                  var el=els[k];
+                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'');
+                  if(seen[key])continue;seen[key]=1;btns.push(el);
+                }
+              }
+              var sels=['[class*="pag" i]','[class*="mchap" i]','nav[aria-label*="pag" i]','footer','body'];
+              for(var si=0;si<sels.length;si++){
+                var nodes=document.querySelectorAll(sels[si]);
+                for(var sj=0;sj<nodes.length;sj++)collect(nodes[sj]);
+                if(btns.length>60)break;
+              }
+              var current=0;
+              for(var b=0;b<btns.length;b++){
+                var el2=btns[b];
+                var ac=el2.getAttribute('aria-current');
+                if(ac==='page'||ac==='true'||/(active|current|selected)/i.test(clsOf(el2))){
+                  var cn=num(el2.textContent);
+                  if(cn>0){current=cn;break;}
+                }
+              }
+              var target=current+1;
+              var fallback=null;
+              for(var b2=0;b2<btns.length;b2++){
+                var e2=btns[b2];
+                if(!vis(e2))continue;
+                if(e2.disabled||e2.getAttribute('aria-disabled')==='true')continue;
+                var t2=(e2.textContent||'').trim();
+                var al=(e2.getAttribute('aria-label')||'');
+                var rel=(e2.getAttribute('rel')||'');
+                if(target>0&&num(t2)===target){e2.scrollIntoView({block:'center'});e2.click();return 'clicked:'+target;}
+                if((/next/i.test(al)||/next/i.test(rel))&&fallback===null)fallback=e2;
+              }
+              if(fallback!==null){fallback.scrollIntoView({block:'center'});fallback.click();return 'clicked:next';}
+              return 'none';
+            }catch(e){return 'none';}})()
         """
 
         private val DIRECT_MEDIA_REGEX = Regex(
@@ -1056,16 +1176,26 @@ class UniversalWebViewSniffer constructor(
         referer: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
         timeoutMs: Long = 9_000L,
-        scrollRounds: Int = 0
+        scrollRounds: Int = 0,
+        allowImages: Boolean = false,
+        awaitReaderImages: Boolean = false,
+        paginationPages: Int = 0
     ): RenderedDomResult? {
         if (!isWebViewAvailable()) return null
 
         return webViewMutex.withLock {
-            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: CHROME_MOBILE_UA
+            // Stock WebView UA by default: a hard-coded desktop/mobile Chrome
+            // string mismatches the WebView JS environment and Cloudflare's
+            // managed check loops on it forever. Only an explicit caller UA
+            // overrides the stock one.
+            val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() }
+                ?: runCatching { WebSettings.getDefaultUserAgent(context) }
+                    .getOrDefault(CHROME_MOBILE_UA)
             val pageFinished = CompletableDeferred<Unit>()
             val destroyed = AtomicBoolean(false)
             var latestUrl = targetUrl
             var bestHtml = ""
+            var fallbackHtml = ""
             var bestCards = -1
             var webView: WebView? = null
 
@@ -1075,7 +1205,7 @@ class UniversalWebViewSniffer constructor(
                         val wv = WebView(context.applicationContext)
                         webView = wv
                         layoutHeadlessWebView(wv)
-                        configureHeadlessSettings(wv, ua, blockImages = true)
+                        configureHeadlessSettings(wv, ua, blockImages = !allowImages)
 
                         wv.webChromeClient = object : WebChromeClient() {
                             override fun onJsAlert(v: WebView?, u: String?, m: String?, r: JsResult?): Boolean {
@@ -1091,7 +1221,7 @@ class UniversalWebViewSniffer constructor(
                                 val reqUrl = request?.url?.toString() ?: return null
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(reqUrl)) return emptyWebResponse()
                                 val path = runCatching { Uri.parse(reqUrl).path.orEmpty().lowercase() }.getOrDefault("")
-                                if (DOM_BLOCKED_EXTENSIONS.any { path.endsWith(it) }) return emptyWebResponse()
+                                if (!allowImages && DOM_BLOCKED_EXTENSIONS.any { path.endsWith(it) }) return emptyWebResponse()
                                 return null
                             }
 
@@ -1128,7 +1258,12 @@ class UniversalWebViewSniffer constructor(
                             val isChallenge = snap.title.contains("just a moment", true) ||
                                 snap.title.contains("attention required", true) ||
                                 snap.title.contains("ddos-guard", true)
-                            if (snap.html.length > bestHtml.length || snap.cards > bestCards) {
+                            if (isChallenge) {
+                                // Never let a check interstitial become the
+                                // "best" capture: keep it only as a last
+                                // resort when no real page ever arrives.
+                                if (snap.html.length > fallbackHtml.length) fallbackHtml = snap.html
+                            } else if (snap.html.length > bestHtml.length || snap.cards > bestCards) {
                                 bestHtml = snap.html
                                 bestCards = snap.cards
                             }
@@ -1168,6 +1303,121 @@ class UniversalWebViewSniffer constructor(
                         }
                     }
 
+                    // Reader pages (chapter images): JS-mounted readers only
+                    // put real <img> elements in the DOM after their own
+                    // fetch + challenge pass. Poll until plausible page
+                    // images actually exist (scroll-promoting between polls)
+                    // instead of snapshotting placeholders/ads.
+                    if (awaitReaderImages && !destroyed.get()) {
+                        var polls = 0
+                        var lastCount = -1
+                        var stable = 0
+                        var finalCount = 0
+                        while (polls < 16 && !destroyed.get()) {
+                            val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
+                            val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            finalCount = count
+                            if (count >= 3) {
+                                val snap2 = evaluateDomSnapshot(webView)
+                                if (snap2 != null && snap2.html.length > bestHtml.length) {
+                                    bestHtml = snap2.html
+                                }
+                                if (count == lastCount) {
+                                    stable++
+                                    if (stable >= 1) break
+                                } else {
+                                    stable = 0
+                                }
+                            }
+                            lastCount = count
+                            polls++
+                            if (count < 3) {
+                                evaluateJsQuiet(webView, SCROLL_AND_PROMOTE_JS)
+                                delay(600L)
+                            } else {
+                                delay(400L)
+                            }
+                        }
+                        Logs.log(
+                            "UniversalSniff",
+                            "reader image wait done count=$finalCount polls=$polls url=$latestUrl",
+                        )
+                    }
+
+                    // Paginated lists (chapter lists split over numbered
+                    // pages): snapshot page 1 contains only that page's
+                    // rows, so walk the pager — harvest every page's
+                    // anchors, click next, wait for the range to move,
+                    // repeat until the last page — then graft all harvested
+                    // anchors into the final DOM for the extractor.
+                    if (paginationPages > 0 && !destroyed.get()) {
+                        val harvested = LinkedHashMap<String, String>()
+                        fun harvest(html: String) {
+                            if (html.isBlank()) return
+                            val doc = runCatching { Jsoup.parse(html) }.getOrNull() ?: return
+                            for (a in doc.select("a[href]")) {
+                                val href = a.attr("abs:href").ifBlank { a.attr("href") }
+                                if (href.isBlank() || harvested.containsKey(href)) continue
+                                if (harvested.size >= 6000) return
+                                harvested[href] = a.outerHtml()
+                            }
+                        }
+                        fun parseState(raw: String?): JSONObject? = runCatching {
+                            if (raw.isNullOrBlank() || raw == "null") return@runCatching null
+                            val unquoted = JSONObject("{\"v\":$raw}").optString("v", "")
+                            if (unquoted.isBlank()) return@runCatching null
+                            JSONObject(unquoted)
+                        }.getOrNull()
+                        harvest(bestHtml)
+                        var pagesWalked = 0
+                        while (pagesWalked < paginationPages && !destroyed.get()) {
+                            val st = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
+                            val done = st != null && st.optInt("total", 0) > 0 &&
+                                st.optInt("to", 0) >= st.optInt("total", 0)
+                            if (done || st == null || !st.optBoolean("hasNext", false)) break
+                            val beforeSize = harvested.size
+                            val clicked = evaluateJsValue(webView, PAGINATION_CLICK_NEXT_JS)
+                            if (clicked == null || !clicked.contains("clicked")) break
+                            pagesWalked++
+                            var waited = 0
+                            var moved = false
+                            while (waited < 2_500 && !destroyed.get()) {
+                                delay(250L)
+                                waited += 250
+                                val s2 = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
+                                if (s2 != null &&
+                                    (s2.optInt("from", 0) != st.optInt("from", 0) ||
+                                        s2.optInt("to", 0) != st.optInt("to", 0) ||
+                                        s2.optInt("current", 0) != st.optInt("current", 0))
+                                ) {
+                                    moved = true
+                                    break
+                                }
+                            }
+                            delay(350L)
+                            val ns = evaluateDomSnapshot(webView)
+                            if (ns != null && ns.html.isNotBlank()) {
+                                bestHtml = ns.html
+                                harvest(ns.html)
+                            }
+                            if (!moved && harvested.size == beforeSize) break
+                        }
+                        Logs.log(
+                            "UniversalSniff",
+                            "pagination walk pages=$pagesWalked harvested=${harvested.size} url=$latestUrl",
+                        )
+                        if (harvested.isNotEmpty()) {
+                            val inject = "<div id=\"hikari-pagination-harvest\" " +
+                                "style=\"display:none\">" +
+                                harvested.values.joinToString("") + "</div>"
+                            bestHtml = if (bestHtml.contains("</body>", ignoreCase = true)) {
+                                bestHtml.replace(Regex("(?i)</body>"), 1) { inject + "</body>" }
+                            } else {
+                                bestHtml + inject
+                            }
+                        }
+                    }
+
                     runCatching { CookieManager.getInstance()?.flush() }
                 }
             } finally {
@@ -1175,8 +1425,9 @@ class UniversalWebViewSniffer constructor(
             }
 
             val cookies = runCatching { CookieManager.getInstance()?.getCookie(latestUrl).orEmpty() }.getOrDefault("")
-            if (bestHtml.length >= 200) {
-                RenderedDomResult(html = bestHtml, finalUrl = latestUrl, cookies = cookies)
+            val finalHtml = if (bestHtml.length >= 200) bestHtml else fallbackHtml
+            if (finalHtml.length >= 200) {
+                RenderedDomResult(html = finalHtml, finalUrl = latestUrl, cookies = cookies)
             } else {
                 null
             }
@@ -1212,6 +1463,21 @@ class UniversalWebViewSniffer constructor(
                 webView.evaluateJavascript(script, null)
             }
         }
+    }
+
+    /** evaluateJavascript that returns the JS result value (unquoted by the
+     *  caller as needed). Null on any failure/timeout. */
+    private suspend fun evaluateJsValue(webView: WebView?, script: String): String? {
+        if (webView == null) return null
+        val deferred = CompletableDeferred<String?>()
+        withContext(Dispatchers.Main) {
+            runCatching {
+                webView.evaluateJavascript(script) { raw ->
+                    deferred.complete(raw)
+                }
+            }.onFailure { deferred.complete(null) }
+        }
+        return withTimeoutOrNull(2_500L) { deferred.await() }
     }
 
     private suspend fun enumerateServerButtons(webView: WebView?): List<ServerButtonSpec> {

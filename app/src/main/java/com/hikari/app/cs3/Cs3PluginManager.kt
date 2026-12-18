@@ -2,20 +2,51 @@
 
 package com.hikari.app.cs3
 
+import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CompoundButton
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Spinner
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.hikari.app.HikariApp
 import com.hikari.app.core.LoadGate
 import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.plugins.PluginData
+import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.extractorApis
 import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 object Cs3PluginManager {
 
     private val cache = ConcurrentHashMap<String, List<MainAPI>>()
@@ -416,15 +447,21 @@ object Cs3PluginManager {
         // 4) (re)inject this activity into the plugin's MainAPIs, exactly as
         //    at load time, so settings code reading api.app sees a live host;
         // 5) flush pending fragment transactions before and after invoke.
+        runCatching { CloudStreamApp.bindContextOnly(HikariApp.instance) }
         runCatching {
             com.lagradost.cloudstream3.CommonActivity.setActivityInstance(host)
         }
+        runCatching { CloudStreamApp.bindContextOnly(host) }
         runCatching { plugins[file.absolutePath] = plugin }
+        syncPluginRegistries(file, plugin)
         if (runCatching { plugin.resources }.getOrNull() == null) {
             attachBundledResources(file, plugin)
         }
         runCatching {
-            injectActivityIntoApis(cache[file.absolutePath].orEmpty(), host)
+            val targets = APIHolder.allProviders
+                .filter { it.sourcePlugin == file.absolutePath }
+                .ifEmpty { cache[file.absolutePath].orEmpty() }
+            injectActivityIntoApis(targets, host)
         }
         val fragHost = host as? androidx.fragment.app.FragmentActivity
         runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
@@ -454,6 +491,234 @@ object Cs3PluginManager {
             lastError = errorDetails.get().toString().trim().ifBlank { e.message ?: "settings failed" }
             false
         }
+    }
+
+    /**
+     * Suspend twin of [openSettings] implementing the complete host-side
+     * sequence a plugin's settings callback expects before it is invoked:
+     * app-context bind, plugin load when missing, bundled-resources attach,
+     * PluginManager registry sync (plugins map + loaded-plugin lists —
+     * settings lambdas inspect these and silently bail when the plugin is
+     * absent), activity injection into every API this file registered on
+     * the main thread, a bounded wait until the host fragment manager can
+     * accept a dialog fragment, settings-dialog host callbacks, then the
+     * invoke itself. Every step is logged so a no-op callback can be told
+     * apart from a host-side failure in the log.
+     */
+    suspend fun openSettingsAsync(file: File, activity: Activity?): Boolean {
+        var plugin = plugins[file.absolutePath] as? Plugin
+        if (plugin == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { ensureSettingsLoaded(HikariApp.instance, file) }.getOrDefault(false)
+            }
+            plugin = plugins[file.absolutePath] as? Plugin
+            if (!loaded || plugin == null) {
+                if (lastError == null) {
+                    lastError = "the plugin hasn't finished loading — try again"
+                }
+                com.hikari.app.data.Logs.log(
+                    "Cs3Settings",
+                    "openSettingsAsync ${file.name}: plugin instance missing after load attempt",
+                )
+                return false
+            }
+        }
+        val callback = plugin.openSettings
+        if (callback == null) {
+            lastError = "this plugin exposes no settings screen"
+            com.hikari.app.data.Logs.log("Cs3Settings", "openSettingsAsync ${file.name}: no openSettings callback")
+            return false
+        }
+        val readyPlugin = plugin
+        val rawHost = liveHost(activity)
+        if (rawHost == null) {
+            lastError = "no activity is available to show its settings screen"
+            com.hikari.app.data.Logs.log("Cs3Settings", "openSettingsAsync ${file.name}: no live host activity")
+            return false
+        }
+        val host = findFragmentActivityOf(rawHost)
+        errorDetails.get().setLength(0)
+        lastError = null
+        runCatching { CloudStreamApp.bindContextOnly(HikariApp.instance) }
+        if (runCatching { readyPlugin.resources }.getOrNull() == null) {
+            attachBundledResources(file, readyPlugin)
+        }
+        runCatching { plugins[file.absolutePath] = readyPlugin }
+        syncPluginRegistries(file, readyPlugin)
+        return withContext(Dispatchers.Main.immediate) {
+            if (host.isFinishing || host.isDestroyed) {
+                lastError = "host screen is closing"
+                com.hikari.app.data.Logs.log("Cs3Settings", "openSettingsAsync ${file.name}: host closing")
+                return@withContext false
+            }
+            runCatching { CommonActivity.setActivityInstance(host) }
+            runCatching { CloudStreamApp.bindContextOnly(host) }
+            runCatching {
+                (host as? com.hikari.app.MainActivity)?.let { HikariApp.mainActivity = it }
+            }
+            val targets = APIHolder.allProviders
+                .filter { it.sourcePlugin == file.absolutePath }
+                .ifEmpty { cache[file.absolutePath].orEmpty() }
+            injectActivityIntoApis(targets, host)
+            val fragHost = host as? FragmentActivity
+            if (fragHost != null) {
+                // Wait until lifecycle & FragmentManager are ready to accept
+                // a BottomSheetDialogFragment.show().
+                var waitedMs = 0L
+                while (
+                    (fragHost.supportFragmentManager.isStateSaved ||
+                        !fragHost.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) &&
+                    waitedMs < 3_000L
+                ) {
+                    delay(80L)
+                    waitedMs += 80L
+                }
+                if (host.isFinishing || host.isDestroyed) {
+                    lastError = "host screen closed before settings could open"
+                    com.hikari.app.data.Logs.log(
+                        "Cs3Settings",
+                        "openSettingsAsync ${file.name}: host closed during FM wait",
+                    )
+                    return@withContext false
+                }
+                if (fragHost.supportFragmentManager.isStateSaved) {
+                    lastError = "wait for screen to resume before opening provider settings"
+                    com.hikari.app.data.Logs.log(
+                        "Cs3Settings",
+                        "openSettingsAsync ${file.name}: fragment manager still state-saved after wait",
+                    )
+                    return@withContext false
+                }
+                attachSettingsDialogHostCallbacks(fragHost)
+            }
+            val fragmentsBefore = runCatching {
+                fragHost?.supportFragmentManager?.fragments?.size
+            }.getOrDefault(-1)
+            com.hikari.app.data.Logs.log(
+                "Cs3Settings",
+                "openSettingsAsync ${file.name}: invoking callback host=${host.javaClass.simpleName}" +
+                    " apis=${targets.size} fragmentsBefore=$fragmentsBefore" +
+                    " resources=${runCatching { readyPlugin.resources != null }.getOrDefault(false)}",
+            )
+            try {
+                com.hikari.app.net.ExtensionUiGuard.allowFor(
+                    com.hikari.app.net.ExtensionUiGuard.SETTINGS_ALLOW_MS
+                )
+                val startedAt = System.currentTimeMillis()
+                callback.invoke(host)
+                runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
+                pendingSettingsReload = file.absolutePath
+                val after = runCatching {
+                    fragHost?.supportFragmentManager?.fragments
+                }.getOrNull()
+                com.hikari.app.data.Logs.log(
+                    "Cs3Settings",
+                    "openSettingsAsync ${file.name}: callback returned in " +
+                        "${System.currentTimeMillis() - startedAt}ms fragmentsAfter=${after?.size ?: -1} " +
+                        "fragments=${after?.joinToString(",") { it.javaClass.simpleName }.orEmpty()}",
+                )
+                // Some settings lambdas post the show to the next frame;
+                // re-check shortly after so the log proves whether a dialog
+                // actually appeared instead of trusting the instant return.
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val now = runCatching {
+                        fragHost?.supportFragmentManager?.fragments
+                    }.getOrNull()
+                    com.hikari.app.data.Logs.log(
+                        "Cs3Settings",
+                        "openSettingsAsync ${file.name}: fragments+350ms=${now?.size ?: -1} " +
+                            "fragments=${now?.joinToString(",") { it.javaClass.simpleName }.orEmpty()} " +
+                            "dialogs=${now?.count { it is DialogFragment } ?: -1}",
+                    )
+                }, 350L)
+                true
+            } catch (e: Throwable) {
+                record("openSettingsAsync threw", e)
+                lastError = errorDetails.get().toString().trim().ifBlank { e.message ?: "settings failed" }
+                com.hikari.app.data.Logs.log(
+                    "Cs3Settings",
+                    "openSettingsAsync ${file.name}: callback threw ${e.javaClass.simpleName}: ${e.message}",
+                )
+                false
+            }
+        }
+    }
+
+    /**
+     * Mirror this file's loaded plugin into the shared PluginManager
+     * registries (plugins map + loaded-plugin lists). Plugin settings code
+     * inspects these registries and silently returns when its own entry is
+     * missing, so they are synced immediately before every invoke. The jar
+     * registry field names vary by core build, so writes are reflective and
+     * every outcome is logged.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun syncPluginRegistries(file: File, plugin: Plugin) {
+        val path = file.absolutePath
+        val apis = cache[path].orEmpty()
+        val data = PluginData(
+            internalName = apis.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+                ?: plugin.javaClass.simpleName,
+            url = apis.firstOrNull()?.mainUrl.orEmpty(),
+            isOnline = true,
+            filePath = path,
+            version = 1,
+        )
+        val pmClass = PluginManager::class.java
+        fun readField(name: String): Any? = runCatching {
+            val f = pmClass.getDeclaredField(name)
+            f.isAccessible = true
+            f.get(PluginManager)
+        }.getOrNull()
+        fun writeField(name: String, value: Any) {
+            runCatching {
+                val f = pmClass.getDeclaredField(name)
+                f.isAccessible = true
+                f.set(PluginManager, value)
+            }
+        }
+        runCatching {
+            val f = pmClass.getDeclaredField("plugins")
+            f.isAccessible = true
+            (f.get(PluginManager) as? MutableMap<String, BasePlugin>)?.put(path, plugin)
+        }
+        val outcomes = ArrayList<String>()
+        for (fieldName in listOf("loadedOnlinePlugins", "loadedLocalPlugins", "urlPlugins", "onlinePluginsList")) {
+            when (val cur = readField(fieldName)) {
+                is MutableList<*> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = cur as MutableList<Any?>
+                    list.removeAll { (it as? PluginData)?.filePath == path }
+                    list.add(data)
+                    outcomes += "$fieldName=mutableList(${list.size})"
+                }
+                is MutableMap<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    (cur as MutableMap<String, PluginData>)[path] = data
+                    outcomes += "$fieldName=mutableMap(${cur.size})"
+                }
+                is List<*> -> {
+                    val merged = cur.filterNot {
+                        (it as? PluginData)?.filePath == path
+                    } + data
+                    writeField(fieldName, merged)
+                    outcomes += "$fieldName=list(${merged.size})"
+                }
+                is Map<*, *> -> {
+                    val merged: Map<String, PluginData> =
+                        (cur as Map<*, *>).entries.associate { it.key.toString() to (it.value as PluginData) } +
+                            (path to data)
+                    writeField(fieldName, merged)
+                    outcomes += "$fieldName=map(${merged.size})"
+                }
+                null -> outcomes += "$fieldName=absent"
+                else -> outcomes += "$fieldName=${cur.javaClass.simpleName}"
+            }
+        }
+        com.hikari.app.data.Logs.log(
+            "Cs3Settings",
+            "syncPluginRegistries ${file.name}: ${outcomes.joinToString(" ")}",
+        )
     }
 
     /** True when the .cs3 zip bundles Android resources (res/ or .arsc). */
@@ -528,6 +793,192 @@ object Cs3PluginManager {
                 }
             }
         }
+    }
+
+    private fun findFragmentActivityOf(activity: Activity): Activity {
+        var c: Context? = activity
+        var guard = 0
+        while (c != null && guard++ < 12) {
+            if (c is FragmentActivity) return c
+            c = (c as? android.content.ContextWrapper)?.baseContext
+        }
+        return activity
+    }
+
+    private fun isTelevisionOrWideLandscape(activity: Activity): Boolean {
+        val cfg = activity.resources.configuration
+        if ((cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true
+        }
+        val uiMode = activity.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        if (uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true
+        }
+        val pm = activity.packageManager
+        @Suppress("DEPRECATION")
+        if (pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
+            pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        ) {
+            return true
+        }
+        return cfg.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.screenWidthDp >= 720
+    }
+
+    /**
+     * Registers fragment-lifecycle callbacks that restyle plugin settings
+     * dialog fragments as they start/resume (expanded sheet on phone,
+     * centered sized modal with D-pad focus on TV), then unregisters when
+     * the dialog goes away.
+     */
+    private fun attachSettingsDialogHostCallbacks(activity: FragmentActivity) {
+        val fm = activity.supportFragmentManager
+        val isTv = isTelevisionOrWideLandscape(activity)
+        val callbacks = object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    applySettingsDialogPresentation(activity, f, isTv)
+                }
+            }
+
+            override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    applySettingsDialogPresentation(activity, f, isTv)
+                }
+            }
+
+            override fun onFragmentDestroyed(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) {
+                    runCatching { fm.unregisterFragmentLifecycleCallbacks(this) }
+                }
+            }
+        }
+        fm.registerFragmentLifecycleCallbacks(callbacks, false)
+    }
+
+    private fun applySettingsDialogPresentation(
+        activity: FragmentActivity,
+        fragment: DialogFragment,
+        isTv: Boolean,
+    ) {
+        val dialog = fragment.dialog ?: return
+        val window = dialog.window ?: return
+        val dm = activity.resources.displayMetrics
+        val density = dm.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val rootView = dialog.findViewById<View>(android.R.id.content) ?: window.decorView
+        val bottomSheet = dialog.findViewById<FrameLayout>(
+            com.google.android.material.R.id.design_bottom_sheet
+        )
+
+        if (isTv) {
+            val targetWidth = (dm.widthPixels * 0.70f).toInt()
+                .coerceAtLeast(dp(540))
+                .coerceAtMost(dm.widthPixels - dp(80))
+            val targetMaxHeight = (dm.heightPixels * 0.84f).toInt()
+                .coerceAtLeast(dp(380))
+
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.setDimAmount(0.78f)
+            window.setGravity(Gravity.CENTER)
+            window.setLayout(targetWidth, targetMaxHeight)
+
+            if (bottomSheet != null) {
+                runCatching {
+                    val behavior = BottomSheetBehavior.from(bottomSheet)
+                    behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    behavior.skipCollapsed = true
+                    behavior.peekHeight = targetMaxHeight
+                    behavior.maxWidth = targetWidth
+                    behavior.isDraggable = false
+                }
+                bottomSheet.layoutParams = bottomSheet.layoutParams?.apply {
+                    width = ViewGroup.LayoutParams.MATCH_PARENT
+                    height = ViewGroup.LayoutParams.MATCH_PARENT
+                } ?: FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                bottomSheet.minimumHeight = (targetMaxHeight * 0.72f).toInt()
+                bottomSheet.background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#161923"))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+                }
+                bottomSheet.setPadding(dp(24), dp(20), dp(24), dp(20))
+            } else if (dialog is BottomSheetDialog) {
+                runCatching {
+                    dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    dialog.behavior.skipCollapsed = true
+                    dialog.behavior.peekHeight = targetMaxHeight
+                    dialog.behavior.isDraggable = false
+                }
+            }
+
+            rootView.post {
+                val focusTarget = enhanceTvDpadFocus(bottomSheet ?: rootView, density)
+                focusTarget?.requestFocus()
+            }
+        } else {
+            // Phone: keep native bottom-sheet UX, simply ensure it expands
+            // cleanly so options aren't clipped.
+            if (bottomSheet != null) {
+                runCatching {
+                    val behavior = BottomSheetBehavior.from(bottomSheet)
+                    behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    behavior.skipCollapsed = true
+                }
+            }
+        }
+    }
+
+    private fun enhanceTvDpadFocus(root: View, density: Float): View? {
+        var firstFocusable: View? = null
+        val dp2 = (2f * density).toInt().coerceAtLeast(2)
+        val dp10 = 10f * density
+
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            val isInteractive = v is Button ||
+                v is CompoundButton ||
+                v is EditText ||
+                v is Spinner ||
+                (v.isClickable && v !is ViewGroup) ||
+                (v.isClickable && v is ViewGroup && v.childCount <= 4)
+
+            if (isInteractive) {
+                v.isFocusable = true
+                if (v is EditText) {
+                    v.isFocusableInTouchMode = true
+                }
+                if (firstFocusable == null) {
+                    firstFocusable = v
+                }
+                val originalBg = v.background
+                val existingListener = v.onFocusChangeListener
+                v.setOnFocusChangeListener { view, hasFocus ->
+                    existingListener?.onFocusChange(view, hasFocus)
+                    if (hasFocus) {
+                        view.background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#2AFFFFFF"))
+                            cornerRadius = dp10
+                            setStroke(dp2, Color.WHITE)
+                        }
+                        view.animate().scaleX(1.02f).scaleY(1.02f).setDuration(80L).start()
+                    } else {
+                        view.background = originalBg
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(80L).start()
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walk(v.getChildAt(i))
+                }
+            }
+        }
+        walk(root)
+        return firstFocusable
     }
 
     private fun liveHost(preferred: android.app.Activity?): android.app.Activity? {

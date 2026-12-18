@@ -404,7 +404,8 @@ class WebViewActivity : ComponentActivity() {
         Logs.log(
             "WebView",
             "open \"$startUrl\" (title=\"$initialTitle\", verifyHost=${verifyHost ?: "-"}, " +
-                "autoClose=$autoCloseWhenCloudflarePassed, addonConfig=$addonConfig)",
+                "autoClose=$autoCloseWhenCloudflarePassed, addonConfig=$addonConfig, " +
+                "ua=\"${runCatching { (application as HikariApp).effectiveWebViewUa() }.getOrDefault("?")}\")",
         )
 
         if (PromoGuard.isDonationUrl(startUrl)) {
@@ -1886,6 +1887,17 @@ class WebViewActivity : ComponentActivity() {
                 val u = url.orEmpty()
                 val sameDoc = isSameSpaDocument(tab.url, u)
                 tab.url = u
+                // Flag a check page the moment it starts (title/URL match)
+                // instead of waiting for the first poll tick seconds later:
+                // from here until the poll reports it gone, request
+                // interception and JS injection stay completely hands-off so
+                // nothing of ours can disturb the check.
+                if (!challengePresent && isChallengePage(u, view?.title)) {
+                    challengePresent = true
+                    challengeSeen = true
+                    Logs.log("WebView", "challenge page start url=${u.take(80)} title=${view?.title}")
+                    cancelChainWalk()
+                }
                 // Loop guard (verifyHost pages): a check page that reloads
                 // itself every few seconds never lands and never lets the
                 // user verify. Stop it and show the card instead of spinning.
@@ -1992,7 +2004,7 @@ class WebViewActivity : ComponentActivity() {
                         }
                     }, 2_500L)
                 }
-                if (UserscriptManager.isLoaded() && url != null) {
+                if (!challengePresent && UserscriptManager.isLoaded() && url != null) {
                     for (js in UserscriptManager.scriptsFor(url, atStart = true)) {
                         runCatching { view?.evaluateJavascript(js, null) }
                     }
@@ -2618,6 +2630,10 @@ class WebViewActivity : ComponentActivity() {
         val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
         if (host.isEmpty()) return null
         if (isCloudflareInfra(u)) return null
+        // While a Cloudflare check is on screen, touch nothing: no request
+        // blocking, no sniffing probes. Anything we return here (even an
+        // empty 204 for an "ad") can restart the check's own script flow.
+        if (challengePresent) return null
 
         if (request.isForMainFrame && PromoGuard.isDonationUrl(u)) {
             recordBlockedEvent(tab, u, host, "ad")
@@ -4563,15 +4579,23 @@ class WebViewActivity : ComponentActivity() {
                         "1" -> {
                             if (!challengePresent) {
                                 challengePresent = true
+                                Logs.log("WebView", "challenge poll: check on screen host=$verifyHost")
                                 cancelChainWalk()
                             }
                             challengeSeen = true
                         }
-                        "2" -> challengePresent = true
+                        "2" -> {
+                            if (!challengePresent) {
+                                challengePresent = true
+                                Logs.log("WebView", "challenge poll: blocked page host=$verifyHost")
+                                cancelChainWalk()
+                            }
+                        }
                         "3" -> { /* still painting */ }
                         else -> {
                             if (challengePresent || challengeSeen) {
                                 challengePresent = false
+                                Logs.log("WebView", "challenge poll: check passed host=$verifyHost")
                                 if (!browserChallengePassed) {
                                     browserChallengePassed = true
                                     CloudflareVerifier.onVerifyViewClosed(verifyHost)

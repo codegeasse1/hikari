@@ -401,6 +401,15 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
         return Cs3PluginManager.openSettings(file, activity)
     }
 
+    /** Full host-preparation settings open (registry sync, fragment-manager
+     *  readiness wait, suspending on the main thread) — the path the gear
+     *  tap actually uses. */
+    suspend fun openSettingsAsync(activity: android.app.Activity?): Boolean {
+        val file = File(config.url)
+        if (!file.exists()) return false
+        return Cs3PluginManager.openSettingsAsync(file, activity)
+    }
+
     /** Cache-only check (safe on the main thread): true when the plugin is
      *  already loaded and exposes its settings callback, so a tap on the gear
      *  can open the screen straight away. */

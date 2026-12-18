@@ -862,10 +862,13 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 customHeaders = site.customHeaders,
                 // Chapter page images lazy-load on scroll (below-fold pages
                 // stay placeholders until approached) and the reader
-                // mounts from JS after the shell: scroll through the whole
-                // chapter so every page image enters the DOM.
-                timeoutMs = 18_000L,
-                scrollRounds = 12
+                // mounts from JS after the shell: allow real images, wait
+                // until reader <img> elements actually exist, and scroll
+                // through the whole chapter so every page enters the DOM.
+                timeoutMs = 25_000L,
+                scrollRounds = 12,
+                allowImages = true,
+                awaitReaderImages = true
             )
         }.getOrNull()
         if (!rendered?.html.isNullOrBlank()) return rendered!!.html
@@ -956,6 +959,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             }
             return outLocal
         }
+        val totalImgs = doc.select("img").size
         var imgs: List<String> = emptyList()
         var usedSelector = "(whole page filtered)"
         for (sel in scopedSelectors) {
@@ -977,7 +981,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 usedSelector = "(whole page filtered)"
             }
         }
-        Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s) via $usedSelector")
+        Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s) via $usedSelector totalImgs=$totalImgs htmlLen=${html.length}")
         val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
         return imgs.mapIndexed { i, u ->
             StreamSource(

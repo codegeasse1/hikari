@@ -90,6 +90,24 @@ class CloudStreamApp : Application() {
             _context = WeakReference(context.applicationContext ?: context)
         }
 
+        /** Bind the app context only when nothing is bound yet (first bind
+         *  wins), mirroring the host-runtime contract plugin settings code
+         *  expects: `CloudStreamApp.context` stays the application context
+         *  for the process lifetime instead of being swapped per call. */
+        fun bindContextOnly(context: Context) {
+            val ctx = context.applicationContext ?: context
+            if (_context?.get() == null) {
+                _context = WeakReference(ctx)
+            }
+        }
+
+        /** Full init entry point (context bind). Networking for the shared
+         *  CloudStream `app`/`insecureApp` clients is wired once at app
+         *  startup in HikariApp.initCloudStream. */
+        fun init(context: Context) {
+            setContext(context)
+        }
+
         fun getExceptionHandler(): ExceptionHandler? = _exceptionHandler
 
         fun setExceptionHandler(handler: ExceptionHandler?) {

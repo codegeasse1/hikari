@@ -1499,9 +1499,11 @@ class UniversalHtmlHeuristicEngine constructor(
                 customHeaders = site.customHeaders,
                 // Manga title pages mount their chapter list (and paginate
                 // it) from JS after the shell loads: give the renderer
-                // time to pass the check and scroll through the list.
-                timeoutMs = if (mangaLikePage) 16_000L else 7_500L,
-                scrollRounds = if (mangaLikePage) 6 else 0
+                // time to pass the check, then walk every numbered page
+                // (the in-page pager only ever shows ~20 rows at a time).
+                timeoutMs = if (mangaLikePage) 50_000L else 7_500L,
+                scrollRounds = if (mangaLikePage) 6 else 0,
+                paginationPages = if (mangaLikePage) 40 else 0
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
