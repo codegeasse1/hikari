@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hikari.app.universal
+import androidx.compose.runtime.LaunchedEffect
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -39,9 +40,11 @@ import java.util.Locale
 @Composable
 internal fun TvUniversalScraperScreen(
     onBack: () -> Unit,
-    viewModel: UniversalScraperViewModel
+    viewModel: UniversalScraperViewModel,
+    onSitesChanged: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    LaunchedEffect(viewModel, onSitesChanged) { viewModel.onSitesChanged = onSitesChanged }
     var searchQuery by remember { mutableStateOf("") }
     var selectedChip by remember { mutableStateOf("All") }
     var selectedEngineFilter by remember { mutableStateOf<String?>(null) }

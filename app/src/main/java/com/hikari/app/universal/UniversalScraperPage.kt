@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hikari.app.universal
+import androidx.compose.runtime.LaunchedEffect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,9 +62,11 @@ import java.net.URI
 @Composable
 fun UniversalScraperPage(
     onBack: () -> Unit,
-    viewModel: UniversalScraperViewModel
+    viewModel: UniversalScraperViewModel,
+    onSitesChanged: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    LaunchedEffect(viewModel, onSitesChanged) { viewModel.onSitesChanged = onSitesChanged }
     val style = rememberAuraResolvedStyle()
     val accent = style.accent
     val onAccent = style.onAccent
@@ -318,73 +321,10 @@ fun UniversalScraperPage(
                                 }
                             }
 
-                            HorizontalDivider(color = style.divider)
-
-                            Text(
-                                text = "QUICK INSPECT REFERENCE SITES",
-                                color = style.textMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            )
-
-                            UniversalScraperPresets.referenceSites.forEach { preset ->
-                                val presetLogo = remember(preset.url, preset.iconUrl) {
-                                    preset.iconUrl ?: resolveFallbackFavicon(preset.url)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.05f))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
-                                        .clickable(enabled = !state.isInspecting) {
-                                            viewModel.inspectAndAdd(preset.url)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    RepoAvatarBadge(
-                                        name = preset.name,
-                                        iconUrl = presetLogo,
-                                        tint = accent,
-                                        size = 36.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = preset.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = "${preset.url} • ${preset.description}",
-                                            fontSize = 12.sp,
-                                            color = style.textSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(accent.copy(alpha = 0.16f))
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "Add",
-                                            fontSize = 12.sp,
-                                            color = accent,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
+                }
                 item(key = "configured_header") {
                     AuraSectionLabel("CONFIGURED SCRAPER SOURCES (${state.sites.size})")
                 }

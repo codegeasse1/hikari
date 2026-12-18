@@ -579,20 +579,18 @@ jobs:
           cp "app/build/outputs/apk/release/$APK_UNIVERSAL" hikari-signed.apk
           cp "app/build/outputs/apk/release/$APK_ARM64" hikari-arm64-v8a.apk
           cp "app/build/outputs/apk/release/$APK_ARM32" hikari-armeabi-v7a.apk
-          # Separate per-variant zips (arm64-v8a / armeabi-v7a / universal +
-          # debug) so nobody has to pull one ~900 MB bundle for one APK.
-          ZIPS=$(ls dist-zips/*.zip 2>/dev/null | tr '\n' ' ')
-          if [ -n "$ZIPS" ]; then cp dist-zips/*.zip .; fi
+          # Per-variant zips stay as run artifacts only; the continuous
+          # release carries just the three release APKs.
           if gh release view continuous --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             for i in 1 2 3; do
-              gh release upload continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk $ZIPS --repo "$GITHUB_REPOSITORY" --clobber && break
+              gh release upload continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk --repo "$GITHUB_REPOSITORY" --clobber && break
               echo "continuous upload attempt $i failed (often a transient race with a concurrent build), retrying..."
               sleep 5
             done
           else
-            gh release create continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk $ZIPS --repo "$GITHUB_REPOSITORY" \
+            gh release create continuous hikari-signed.apk hikari-arm64-v8a.apk hikari-armeabi-v7a.apk --repo "$GITHUB_REPOSITORY" \
               --title "Continuous build" \
-              --notes "Signed test APKs, auto-built from main. hikari-signed.apk is the universal build; the arm64-v8a / armeabi-v7a ones are smaller and for that processor type only. Each build is also available as a separate zip (hikari-arm64-v8a.zip, hikari-armeabi-v7a.zip, hikari-universal.zip, plus -debug zips) - download only the one that matches your phone." || true
+              --notes "Signed test APKs, auto-built from main. hikari-signed.apk is the universal build; the arm64-v8a / armeabi-v7a ones are smaller and for that processor type only." || true
           fi
 
       # ---- MAIN RELEASE: manual only, and only with the typed confirmation ----

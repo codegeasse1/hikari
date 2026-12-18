@@ -78,64 +78,6 @@ data class UniversalScraperPreset(
     val iconUrl: String = ""
 )
 
-object UniversalScraperPresets {
-    val referenceSites = listOf(
-        UniversalScraperPreset(
-            name = "AnimeVerse",
-            url = "https://animeverse-web.github.io/",
-            description = "Firebase RTDB Hindi & Subbed Anime with direct HD MKV/MP4 links",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animeverse-web.github.io"
-        ),
-        UniversalScraperPreset(
-            name = "HindiAnimeZone",
-            url = "https://hindianimeszone.com/",
-            description = "Multi-audio Hindi/Eng/Jap anime catalog with scoped episode parsing",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=hindianimeszone.com"
-        ),
-        UniversalScraperPreset(
-            name = "AnimixStream",
-            url = "https://animixstream.com/",
-            description = "Trending & ongoing anime hub with Express SSR & embed mirrors",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animixstream.com"
-        ),
-        UniversalScraperPreset(
-            name = "AnimeHindiDub",
-            url = "https://animehindidub.com/",
-            description = "WordPress Kadence Hindi dubbed anime archive & REST fallback",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animehindidub.com"
-        ),
-        UniversalScraperPreset(
-            name = "MovieLandBD",
-            url = "https://movielandbd.com/",
-            description = "DooPlay child movie & series catalog with multi-server streams",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=movielandbd.com"
-        ),
-        UniversalScraperPreset(
-            name = "BlakiteAnime",
-            url = "https://www.blakiteanime.buzz/?m=1",
-            description = "Google Blogger Hindi/English anime feed with JSON API extraction",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=blakiteanime.buzz"
-        ),
-        UniversalScraperPreset(
-            name = "Bilibili.tv",
-            url = "https://www.bilibili.tv/en",
-            description = "Official Bilibili OGV Gateway API catalog & playback",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=bilibili.tv"
-        ),
-        UniversalScraperPreset(
-            name = "AnimeSalt",
-            url = "https://animesalt.cx/",
-            description = "Anime & cartoon catalog with multi-season episodes & ad stripping",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=animesalt.cx"
-        ),
-        UniversalScraperPreset(
-            name = "YouTube",
-            url = "https://www.youtube.com/",
-            description = "Trending, Music, Gaming, Movies & 10+ genres with direct playback",
-            iconUrl = "https://www.google.com/s2/favicons?sz=128&domain=youtube.com"
-        )
-    )
-}
 
 enum class MediaType {
     MOVIE,
@@ -145,5 +87,7 @@ enum class MediaType {
     OVA,
     CARTOON,
     DOCUMENTARY,
+    MANGA,
+    NOVEL,
     OTHER
 }

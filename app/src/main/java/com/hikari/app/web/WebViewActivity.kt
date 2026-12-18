@@ -251,6 +251,7 @@ class WebViewActivity : ComponentActivity() {
      *  chain walker and blank-page reload stay frozen, and a page that
      *  reloads itself in a loop gets stopped with a card instead of spinning. */
     @Volatile private var challengePresent = false
+    @Volatile private var challengePollSeen = false
     @Volatile private var browserChallengePassed = false
     private var loadStartUrl: String? = null
     private val loadStartStamps = java.util.ArrayList<Long>()
@@ -1870,14 +1871,20 @@ class WebViewActivity : ComponentActivity() {
                 // Loop guard (verifyHost pages): a check page that reloads
                 // itself every few seconds never lands and never lets the
                 // user verify. Stop it and show the card instead of spinning.
-                if (verifyHost != null && tab === currentTab && u.isNotBlank()) {
+                if ((verifyHost != null || challengeSeen) && tab === currentTab && u.isNotBlank()) {
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (loadStartUrl != u) {
-                        loadStartUrl = u
+                    // Key by site name, not full URL: a check page bouncing
+                    // between mirrors (comix.li -> comix.st) or varying its
+                    // challenge query must still trip the guard.
+                    val loopKey = runCatching {
+                        URI(u).host.orEmpty().removePrefix("www.").substringBefore('.')
+                    }.getOrDefault("").ifBlank { u }
+                    if (loadStartUrl != loopKey) {
+                        loadStartUrl = loopKey
                         loadStartStamps.clear()
                     }
                     loadStartStamps.add(nowMs)
-                    while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 15_000L) {
+                    while (loadStartStamps.isNotEmpty() && nowMs - loadStartStamps[0] > 20_000L) {
                         loadStartStamps.removeAt(0)
                     }
                     if (loadStartStamps.size >= 4) {
@@ -1916,8 +1923,12 @@ class WebViewActivity : ComponentActivity() {
                     updateVideoBadges()
                 }
                 if (!autoCloseWhenCloudflarePassed) {
-                    injectUBlockShield(view, tab, injectCosmetic = false)
-                    runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+                    // Never inject into Cloudflare's own interstitial: shield/
+                    // sniffer scripts disturb the check and it reloads forever.
+                    if (!challengePresent && !isChallengePage(url, view?.title)) {
+                        injectUBlockShield(view, tab, injectCosmetic = false)
+                        runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+                    }
                 } else {
                     // Keep the request-level shield on during verification: ad
                     // scripts are a common reason a challenge never completes.
@@ -1961,9 +1972,10 @@ class WebViewActivity : ComponentActivity() {
                     }
                 }
 
-                injectUBlockShield(view, tab)
+                val challengePage = challengePresent || isChallengePage(url, view?.title)
+                if (!challengePage) injectUBlockShield(view, tab)
                 if (tab === currentTab) startChainWalk(tab)
-                if (!isSiteWhitelistedNow(currentPageHost(tab))) {
+                if (!challengePage && !isSiteWhitelistedNow(currentPageHost(tab))) {
                     runCatching { view?.evaluateJavascript(WebPageShield.CLEAN_ANNOYANCES_JS, null) }
                 }
                 if (autoCloseWhenCloudflarePassed) {
@@ -1989,17 +2001,19 @@ class WebViewActivity : ComponentActivity() {
                     return
                 }
 
-                view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
-                view?.evaluateJavascript(VIDEO_POLYFILL_JS, null)
+                if (!challengePage) {
+                    view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
+                    view?.evaluateJavascript(VIDEO_POLYFILL_JS, null)
+                }
                 if (translateEnabled) view?.evaluateJavascript(TRANSLATE_JS, null)
-                injectElementBlocker(view)
+                if (!challengePage) injectElementBlocker(view)
                 if (tab === currentTab && PrismMediaExtractor.extractYouTubeId(tab.url) != null) {
                     updateVideoBadges()
                 }
                 // A page that paints nothing at all (not a reader with images,
                 // not a gallery) usually means the site refused the WebView's
                 // first request. One reload with the collected cookies fixes it.
-                if (blankRetries < 1 && !challengePresent) {
+                if (blankRetries < 1 && !challengePresent && challengePollSeen) {
                     view?.evaluateJavascript(
                         "(function(){try{var b=document.body;return ((b?(b.innerText||'').trim().length:0))+'|'+(document.images?document.images.length:0);}catch(e){return '0|0';}})()",
                     ) { res ->
@@ -4391,6 +4405,15 @@ class WebViewActivity : ComponentActivity() {
         return parts.getOrElse(start) { parts[0] }
     }
 
+    /** True when [url]/[title] is Cloudflare's own interstitial (its path
+     *  lives on the site's host, so host-based infra checks miss it). */
+    private fun isChallengePage(url: String?, title: String?): Boolean {
+        val u = url.orEmpty().lowercase(Locale.ROOT)
+        if (u.contains("cdn-cgi/challenge") || u.contains("challenge-platform")) return true
+        val t = title.orEmpty().lowercase(Locale.ROOT)
+        return t.contains("just a moment") || t.contains("attention required")
+    }
+
     private fun isCloudflareInfra(url: String): Boolean {
         val host = runCatching { URI(url).host }.getOrNull()?.lowercase(Locale.ROOT) ?: return false
         return host == "challenges.cloudflare.com" || host == "cloudflare.com" ||
@@ -4444,6 +4467,7 @@ class WebViewActivity : ComponentActivity() {
                         "var ready=(document.readyState==='complete');" +
                         "return chal?1:(block?2:(ready?0:3));})();",
                 ) { res ->
+                    challengePollSeen = true
                     when (res?.trim()?.trim('"')) {
                         "1" -> {
                             if (!challengePresent) {
@@ -4470,7 +4494,7 @@ class WebViewActivity : ComponentActivity() {
                 }
             }
         }
-        uiHandler.postDelayed(r, 1500)
+        uiHandler.postDelayed(r, 700)
     }
 
     private fun pollCloudflarePass() {

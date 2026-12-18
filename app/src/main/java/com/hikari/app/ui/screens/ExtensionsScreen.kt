@@ -527,6 +527,8 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun probeProvider(p: ContentProvider): ProviderTest {
+        val started = System.currentTimeMillis()
+        fun verdict(text: String, ok: Boolean) = ProviderTest(false, text, ok)
         return try {
             val cats = withTimeoutOrNull(15_000) { p.catalogs() }.orEmpty()
             if (cats.isEmpty()) {
@@ -534,26 +536,43 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
                 // shelves): prove the source works with a live search instead.
                 if (p.config.type == ProviderType.SORA || p.config.type == ProviderType.ANYMEX || p.config.type == ProviderType.ANYMEX_MANGA) {
                     val hits = withTimeoutOrNull(30_000) { p.search("One Piece", 1) }.orEmpty()
-                    return if (hits.isNotEmpty()) ProviderTest(
-                        false, "Working — " + hits.size + " titles for \u201cOne Piece\u201d.", true
+                    return if (hits.isNotEmpty()) verdict(
+                        "Working — " + hits.size + " titles for “One Piece”.", true
                     )
-                    else ProviderTest(false, "Search answered nothing — check the source.", false)
+                    else verdict("Search answered nothing — check the source.", false)
                 }
                 val subOnly = p.config.type == ProviderType.STREMIO &&
                     runCatching { (p as com.hikari.app.providers.StremioAddon).isSubtitleOnly() }
                         .getOrDefault(false)
-                if (subOnly) return ProviderTest(
-                    false, "Subtitle addon — it answers inside the player, not here.", true
+                if (subOnly) return verdict(
+                    "Subtitle addon — it answers inside the player, not here.", true
                 )
-                return ProviderTest(false, "No catalogues to read — check its site.", false)
+                return verdict("No catalogues to read — check its site.", false)
             }
+            // Same pipeline as the universal-scraper test: catalogue →
+            // sample search → details → episodes → streams/pages, so a
+            // source that lists titles but cannot play them reads as broken.
             val first = cats.first()
             val items = withTimeoutOrNull(20_000) { p.getCatalog(first, 1) }.orEmpty()
-            if (items.isNotEmpty()) ProviderTest(
-                false, "Working — " + items.size + " titles in \u201c" + first.name + "\u201d.", true
-            )
-            else ProviderTest(
-                false, "Opened \u201c" + first.name + "\u201d but it came back empty.", false
+            if (items.isEmpty()) {
+                return verdict("Opened “" + first.name + "” but it came back empty.", false)
+            }
+            val firstItem = items.first()
+            val query = firstItem.title.split(" ").filter { it.length > 2 }.take(2)
+                .joinToString(" ").ifBlank { firstItem.title.take(12) }
+            val hits = withTimeoutOrNull(20_000) { p.search(query, 1) }.orEmpty()
+            val meta = withTimeoutOrNull(20_000) { p.getMeta(firstItem) } ?: firstItem
+            val detailsOk = meta.title.isNotBlank()
+            val eps = runCatching { withTimeoutOrNull(20_000) { p.getEpisodes(meta) } }.getOrNull()
+            val ep = eps?.firstOrNull()
+            val playable = runCatching { withTimeoutOrNull(30_000) { p.getStreams(meta, ep) } }.getOrNull().orEmpty()
+            val secs = (System.currentTimeMillis() - started) / 1000.0
+            verdict(
+                "Working — " + items.size + " titles in “" + first.name + "”. " +
+                    "Search “" + query + "”: " + hits.size + ". " +
+                    "Details " + (if (detailsOk) "OK" else "empty") + " (" + (eps?.size ?: 0) + " episodes). " +
+                    "Playable: " + playable.size + " (" + "%.1fs".format(secs) + ").",
+                true,
             )
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
@@ -650,7 +669,39 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         if (soraVerdict != null && soraVerdict.startsWith("ERR:")) {
             return ("Script failed to load: " + soraVerdict.removePrefix("ERR:").take(120)) to false
         }
-        return ("File downloaded but it has no source entry points.") to false
+        // CloudStream source: load it for real and run the same probe a
+        // stable pipeline answers with (catalogue → search → details →
+        // streams) instead of stopping at "file looks valid".
+        val tmp = java.io.File(ctx.cacheDir, "probe-" + (url.hashCode().toString().replace('-', 'n')) + ".js")
+        return try {
+            tmp.writeText(src)
+            val parsed = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                com.hikari.app.cs3.Cs3PluginManager.apisFor(ctx, tmp)
+            }.orEmpty()
+            if (parsed.isEmpty()) {
+                ("File downloaded but the source would not load.") to false
+            } else {
+                val tempProvider = com.hikari.app.cs3.Cs3MainApiProvider(
+                    com.hikari.app.data.ProviderConfig(
+                        id = "cs3|probe|0",
+                        name = "Probe",
+                        type = ProviderType.CS3,
+                        url = tmp.absolutePath,
+                    )
+                )
+                val res = kotlinx.coroutines.withTimeoutOrNull(90_000) { probeProvider(tempProvider) }
+                if (res != null) {
+                    ("Working — " + res.text + " (" + size + ").") to res.ok
+                } else {
+                    ("Source loaded but did not answer in time.") to false
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            ("File downloaded but the source would not load: " + (t.message ?: "failed").take(120)) to false
+        } finally {
+            runCatching { tmp.delete() }
+        }
     }
 
     private fun looksAnymexScript(src: String): Boolean =
@@ -950,6 +1001,7 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         editingId: String? = null,
         universalSiteJson: String? = null,
         enabled: Boolean? = null,
+        kind: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) {
@@ -975,6 +1027,10 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             if (!universalSiteJson.isNullOrBlank()) {
                 runCatching { put("uSite", org.json.JSONObject(universalSiteJson)) }
             }
+            val resolvedKind = kind?.trim()?.lowercase()?.takeIf { it == "manga" || it == "novel" }
+                ?: editingId?.let { id -> store.providers().firstOrNull { it.id == id } }
+                    ?.let { com.hikari.app.providers.UniversalScraper.universalKind(it) }.orEmpty()
+            if (resolvedKind.isNotBlank()) put("uKind", resolvedKind)
         }.toString()
         val hash = cleanBase.hashCode().toLong().let { if (it < 0) -it else it }
         val newId = "uni|auto|$hash"
@@ -1001,6 +1057,52 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
      *  carrying its learned site record, and auto sites that were synced
      *  before but removed from the store are deleted. Plain auto sites
      *  (added by URL only, no learned record) are left untouched. */
+    /** Manga/novel detection for universal sites (cached in the provider's
+     *  uKind extra after the first sync): reads like manga when title pages
+     *  expose chapter links whose pages are image galleries, like a novel
+     *  when chapter pages are text. Everything else is video (""). */
+    private suspend fun detectUniversalKind(
+        site: com.hikari.app.universal.UniversalScraperSite,
+        existing: com.hikari.app.data.ProviderConfig?,
+    ): String {
+        existing?.let {
+            val k = com.hikari.app.providers.UniversalScraper.universalKind(it)
+            if (k.isNotBlank()) return k
+        }
+        val engine = com.hikari.app.universal.UniversalDeps.engine
+        val first = runCatching {
+            engine.scrapeCatalog(site, 1).flatMap { it.items }.firstOrNull()
+        }.getOrNull() ?: return ""
+        val details = runCatching { engine.loadDetails(site, first.url) }.getOrNull() ?: return ""
+        val chapter = details.episodes.firstOrNull() ?: return ""
+        val chapterUrl = chapter.dataUrl.substringBefore("#hikari-ep=")
+        val looksChapter = chapterUrl.contains("chapter", true) || first.url.contains("/title/", true)
+        if (!looksChapter) return ""
+        var html = runCatching {
+            com.hikari.app.universal.UniversalDeps.webViewSniffer.renderDomHtml(
+                targetUrl = chapterUrl,
+                referer = site.baseUrl,
+                customHeaders = site.customHeaders,
+                timeoutMs = 9_000L,
+            )?.html
+        }.getOrNull().orEmpty()
+        if (html.isBlank()) {
+            html = runCatching { com.hikari.app.net.Http.getString(chapterUrl) }.getOrNull().orEmpty()
+        }
+        if (html.isBlank()) return "manga"
+        val doc = runCatching { org.jsoup.Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return "manga"
+        doc.select("script, style, noscript").remove()
+        val imgCount = doc.select("img[src]").count { el ->
+            val u = el.attr("abs:src").lowercase()
+            (u.contains(".jpg") || u.contains(".jpeg") || u.contains(".png") ||
+                u.contains(".webp") || u.contains(".avif")) &&
+                !u.contains("logo") && !u.contains("avatar")
+        }
+        if (imgCount >= 3) return "manga"
+        val longParas = doc.select("p").count { it.text().trim().length >= 80 }
+        return if (longParas >= 10) "novel" else "manga"
+    }
+
     suspend fun syncUniversalProviders() = withContext(Dispatchers.IO) {
         val repository = com.hikari.app.universal.UniversalDeps.repository(getApplication())
         val sites = repository.snapshotSites()
@@ -1018,6 +1120,7 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
                 editingId = existing?.id,
                 universalSiteJson = com.hikari.app.universal.UniversalScraperSiteJson.toJson(site).toString(),
                 enabled = site.enabled,
+                kind = detectUniversalKind(site, existing),
             )
         }
         val syncedBefore = current.filter { p ->
@@ -4244,14 +4347,6 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             },
             onAddStremio = { vm.clearStatus(); showStremio = true },
             onAddIptv = { vm.clearStatus(); showIptv = true },
-            onAddAutoSite = {
-                vm.clearStatus()
-                autoSiteEditId = null
-                autoSiteUrl = ""
-                autoSiteName = ""
-                autoSiteRender = false
-                showAutoSite = true
-            },
             onEditAutoSite = { p ->
                 vm.clearStatus()
                 autoSiteEditId = p.config.id
@@ -9405,7 +9500,6 @@ private fun SourceFolderView(
     onAddRepo: () -> Unit,
     onAddStremio: () -> Unit,
     onAddIptv: () -> Unit,
-    onAddAutoSite: () -> Unit = {},
     onEditAutoSite: (ContentProvider) -> Unit = {},
     onSyncUniversal: suspend () -> Unit = {},
     onWarmIptv: () -> Unit = {},
@@ -9524,12 +9618,14 @@ private fun SourceFolderView(
             if (tvFolder) {
                 com.hikari.app.universal.TvUniversalScraperScreen(
                     onBack = closeUniversal,
-                    viewModel = universalViewModel
+                    viewModel = universalViewModel,
+                    onSitesChanged = { universalScope.launch { onSyncUniversal() } }
                 )
             } else {
                 com.hikari.app.universal.UniversalScraperPage(
                     onBack = closeUniversal,
-                    viewModel = universalViewModel
+                    viewModel = universalViewModel,
+                    onSitesChanged = { universalScope.launch { onSyncUniversal() } }
                 )
             }
         }
@@ -9840,57 +9936,12 @@ private fun SourceFolderView(
                     onRemoveRepo = onRemoveRepo,
                 )
             } else if (folder == SourceFolder.AUTO_SITE) {
-                item(key = "universal-entry") {
-                    com.hikari.app.ui.premium.PremiumItem {
-                        GlassCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .clickable { showUniversal = true },
-                        ) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(tr("Universal scraper"), style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        tr("Auto-detect catalogue, sniffing & playback for any site"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Icon(
-                                    Icons.Filled.ChevronRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
                 if (autoSiteProviders.isEmpty()) {
                     item {
                         EmptyState(
                             title = tr("No Auto Extensions yet"),
                             subtitle = tr(
-                                "Tap \"Add URL\" below and paste any streaming website URL. " +
+                                "Tap \"Add URL\" below, paste any website name or link, and the universal scraper auto-detects its catalogue and playback. " +
                                     "Select it on Home under the Auto Extension pill to load its catalogue and sniff streams automatically."
                             ),
                             actionLabel = null,
@@ -9979,7 +10030,7 @@ private fun SourceFolderView(
             onClick = when (folder) {
                 SourceFolder.STREMIO -> onAddStremio
                 SourceFolder.IPTV -> onAddIptv
-                SourceFolder.AUTO_SITE -> onAddAutoSite
+                SourceFolder.AUTO_SITE -> { showUniversal = true }
                 SourceFolder.SORA -> onAddRepo
                 SourceFolder.ANYMEX, SourceFolder.MANGAYOMI, SourceFolder.ANYMEX_HOME -> onAddRepo
                 else -> onAddRepo

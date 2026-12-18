@@ -148,8 +148,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 p is com.hikari.app.lnreader.LnReaderProvider ||
                 p.config.type == com.hikari.app.data.ProviderType.ANYMEX_MANGA ||
                 (p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL &&
-                    com.hikari.app.providers.UniversalScraper.isImageMode(p.config))
-            base && !isNovelEngineId(p.config.id)
+                    (com.hikari.app.providers.UniversalScraper.isImageMode(p.config) ||
+                        com.hikari.app.providers.UniversalScraper.isUniversalManga(p.config) ||
+                        com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config)))
+            base && !(isNovelEngineId(p.config.id) || com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config))
         }
     }
     val engines = remember(all, wantNovel) {
@@ -160,8 +162,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 p is com.hikari.app.lnreader.LnReaderProvider ||
                 p.config.type == com.hikari.app.data.ProviderType.ANYMEX_MANGA ||
                 (p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL &&
-                    com.hikari.app.providers.UniversalScraper.isImageMode(p.config))
-            base && isNovelEngineId(p.config.id) == wantNovel
+                    (com.hikari.app.providers.UniversalScraper.isImageMode(p.config) ||
+                        com.hikari.app.providers.UniversalScraper.isUniversalManga(p.config) ||
+                        com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config)))
+            base && (isNovelEngineId(p.config.id) || com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config)) == wantNovel
         }
     }
     val engineKey = remember(engines) { engines.joinToString(",") { it.config.id } }
@@ -1189,7 +1193,12 @@ private fun EngineRow(
 ) {
     val providerId = engine.config.id
     val name = engine.config.name
-    val catalogRawType = if (engine.config.type == com.hikari.app.data.ProviderType.UNIVERSAL) "" else "manga"
+    val catalogRawType = when {
+        com.hikari.app.providers.UniversalScraper.isUniversalNovel(engine.config) -> "novel"
+        com.hikari.app.providers.UniversalScraper.isUniversalManga(engine.config) -> "manga"
+        engine.config.type == com.hikari.app.data.ProviderType.UNIVERSAL -> ""
+        else -> "manga"
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Read here (a composable position) — `tr` cannot be called from inside a

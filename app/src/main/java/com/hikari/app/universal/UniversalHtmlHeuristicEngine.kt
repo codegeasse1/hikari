@@ -1484,7 +1484,10 @@ class UniversalHtmlHeuristicEngine constructor(
         // GogoAnime.by / AniWaves / HiAnime), hydrate via headless WebView DOM renderer once!
         val likelySeriesOrAnime = site.mediaTypeHint == MediaType.ANIME ||
             site.mediaTypeHint == MediaType.TV_SERIES ||
-            Regex("""(season\s*\d|episode|anime|series|tv\b)""", RegexOption.IGNORE_CASE).containsMatchIn("$title $activeUrl")
+            site.mediaTypeHint == MediaType.MANGA ||
+            site.mediaTypeHint == MediaType.NOVEL ||
+            activeUrl.contains("/title/", ignoreCase = true) ||
+            Regex("""(season\s*\d|episode|anime|series|tv\b|chapter)""", RegexOption.IGNORE_CASE).containsMatchIn("$title $activeUrl")
         if (rawEpisodes.isEmpty() && likelySeriesOrAnime && webViewSniffer.isWebViewAvailable()) {
             val rendered = webViewSniffer.renderDomHtml(
                 targetUrl = playUrl,

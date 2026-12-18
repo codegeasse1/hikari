@@ -30,6 +30,11 @@ class UniversalScraperViewModel(
     private val repository: UniversalScraperRepository
 ) : ViewModel() {
 
+    /** Fired after every successful add/edit/delete/enable change so the host
+     *  can mirror sites into Hikari providers immediately (instead of only
+     *  when the manager closes). */
+    var onSitesChanged: () -> Unit = {}
+
     private data class ActionState(
         val urlInput: String = "",
         val userAgentInput: String = "",
@@ -179,6 +184,7 @@ class UniversalScraperViewModel(
                             bannerIsError = false
                         )
                     }
+                    runCatching { onSitesChanged() }
                 }
                 .onFailure { err ->
                     actions.update {
@@ -195,6 +201,7 @@ class UniversalScraperViewModel(
     fun toggleSite(siteId: String, enabled: Boolean) {
         viewModelScope.launch {
             repository.setSiteEnabled(siteId, enabled)
+            runCatching { onSitesChanged() }
         }
     }
 
@@ -203,6 +210,7 @@ class UniversalScraperViewModel(
             repository.saveSite(site)
                 .onSuccess {
                     actions.update { it.copy(bannerMessage = "Saved rules for ${site.name}", bannerIsError = false) }
+                    runCatching { onSitesChanged() }
                 }
                 .onFailure { err ->
                     actions.update { it.copy(bannerMessage = err.message ?: "Save failed", bannerIsError = true) }
@@ -215,6 +223,7 @@ class UniversalScraperViewModel(
             repository.removeSite(siteId)
                 .onSuccess {
                     actions.update { it.copy(bannerMessage = "Removed scraper source", bannerIsError = false) }
+                    runCatching { onSitesChanged() }
                 }
         }
     }

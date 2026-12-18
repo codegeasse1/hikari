@@ -89,6 +89,17 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             return runCatching { JSONObject(raw).optBoolean("renderHome", false) }.getOrDefault(false)
         }
 
+        /** Universal-site content kind learned at sync time: "manga", "novel"
+         *  or "" (video — the default for every pre-existing auto site). */
+        fun universalKind(config: ProviderConfig): String {
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: return ""
+            return runCatching { JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
+        }
+
+        fun isUniversalManga(config: ProviderConfig): Boolean = universalKind(config) == "manga"
+
+        fun isUniversalNovel(config: ProviderConfig): Boolean = universalKind(config) == "novel"
+
         fun imageSelectorFor(extra: String?): String? {
             val s = runCatching { JSONObject(extra ?: "{}") }.getOrDefault(JSONObject())
                 .optJSONObject("streams") ?: return null
@@ -120,6 +131,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
      *  the same target the upstream player hands its resolver. */
     @Volatile
     private var learnedPlayTarget: String? = null
+    /** "manga"/"novel" for universal sites detected as reading material;
+     *  "" = video (every pre-existing auto site). */
+    private val uKind: String get() = conf.optString("uKind").trim().lowercase()
+    private val isMangaKind: Boolean get() = uKind == "manga"
+    private val isNovelKind: Boolean get() = uKind == "novel"
+    private val isReadKind: Boolean get() = isMangaKind || isNovelKind
 
     private fun typeOf(t: String): MediaType = when (t.lowercase()) {
         "movie" -> MediaType.MOVIE
@@ -467,8 +484,15 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     override suspend fun catalogs(): List<CatalogRef> {
         if (isAuto) {
-            return if (base.isBlank()) emptyList()
-            else listOf(CatalogRef(config.id, MediaType.UNKNOWN, "auto:home", "Home"))
+            if (base.isBlank()) return emptyList()
+            return if (isReadKind) {
+                listOf(
+                    CatalogRef(config.id, MediaType.SERIES, "manga:popular", "Popular", uKind),
+                    CatalogRef(config.id, MediaType.SERIES, "manga:latest", "Latest", uKind),
+                )
+            } else {
+                listOf(CatalogRef(config.id, MediaType.UNKNOWN, "auto:home", "Home"))
+            }
         }
         if (api != null) {
             val arr = api.optJSONArray("catalogs") ?: return emptyList()
@@ -682,7 +706,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         else -> MediaType.UNKNOWN
     }
 
-    private fun toAutoMediaItem(s: com.hikari.app.universal.MediaSummary): MediaItem {
+    private fun toAutoMediaItem(s: com.hikari.app.universal.MediaSummary, rawType: String = ""): MediaItem {
         s.posterUrl?.also { recordPosterReferer(it) }
         return MediaItem(
             providerId = config.id,
@@ -695,10 +719,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             backdropUrl = s.backdropUrl,
             rating = s.rating,
             quality = s.qualityLabel,
+            rawType = rawType,
         )
     }
 
     private suspend fun getAutoCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
+        if (isReadKind) return getReadCatalog(ref, page)
         if (base.isBlank()) return emptyList()
         val site = universalSite()
         val rows = runCatching { UniversalDeps.engine.scrapeCatalog(site, page) }
@@ -707,6 +733,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     private suspend fun getAutoSearch(query: String, page: Int): List<MediaItem> {
+        if (isReadKind) return getReadSearch(query, page)
         if (base.isBlank() || query.isBlank()) return emptyList()
         val site = universalSite()
         val results = runCatching { UniversalDeps.engine.search(site, query, page) }
@@ -724,12 +751,14 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             ?.let { learnedPlayTarget = it }
         details.posterUrl?.also { recordPosterReferer(it) }
         val type = when {
+            isReadKind -> MediaType.SERIES
             details.episodes.size >= 2 -> MediaType.SERIES
             else -> uTypeOf(details.type).takeIf { it != MediaType.UNKNOWN } ?: item.type
         }
         return item.copy(
             title = details.title.ifBlank { item.title },
             type = type,
+            rawType = if (isReadKind) uKind else item.rawType,
             posterUrl = details.posterUrl?.ifBlank { null } ?: item.posterUrl,
             year = details.year ?: item.year,
             overview = details.plot?.ifBlank { null } ?: item.overview,
@@ -749,6 +778,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         (details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl)
             ?.takeIf { it.isNotBlank() }
             ?.let { learnedPlayTarget = it }
+        if (isReadKind) return mangaEpisodesOf(item, details.episodes)
         return details.episodes.map { ep ->
             Episode(
                 number = ep.episodeNumber ?: 1,
@@ -764,7 +794,151 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             .sortedWith(compareBy({ it.season }, { it.number }))
     }
 
+    // ---- Manga/novel universal sites: shelves, chapters, pages/text ----
+    // Same screens as native manga extensions: items carry rawType
+    // "manga"/"novel" (the routing key), episodes are chapters, and streams
+    // are the chapter's page images (manga) or its text (novel).
+
+    private suspend fun getReadCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
+        if (base.isBlank()) return emptyList()
+        val site = universalSite()
+        val rows = runCatching { UniversalDeps.engine.scrapeCatalog(site, page) }
+            .getOrDefault(emptyList())
+        return rows.flatMap { it.items }.distinctBy { it.url }
+            .map { toAutoMediaItem(it, uKind).copy(type = MediaType.SERIES) }
+    }
+
+    private suspend fun getReadSearch(query: String, page: Int): List<MediaItem> {
+        if (base.isBlank() || query.isBlank()) return emptyList()
+        val site = universalSite()
+        val results = runCatching { UniversalDeps.engine.search(site, query, page) }
+            .getOrDefault(emptyList())
+        return results.map { toAutoMediaItem(it, uKind).copy(type = MediaType.SERIES) }
+    }
+
+    private fun mangaEpisodesOf(
+        item: MediaItem,
+        eps: List<com.hikari.app.universal.Episode>,
+    ): List<Episode> {
+        val out = eps.mapIndexed { idx, ep ->
+            Episode(
+                number = ep.episodeNumber ?: (idx + 1),
+                id = ep.dataUrl,
+                name = ep.name?.ifBlank { null },
+                image = ep.posterUrl,
+                season = ep.season ?: 1,
+                overview = ep.description,
+                rating = ep.rating,
+                runtime = ep.runtimeMinutes,
+            )
+        }.filter { it.id.isNotBlank() }.distinctBy { it.id }
+            .sortedWith(compareBy({ it.season }, { it.number }))
+        runCatching {
+            com.hikari.app.manga.MangaStore.putChapters(
+                item.providerId.ifBlank { config.id } + "|" + item.id,
+                out.map { ch ->
+                    com.hikari.app.manga.MangaChapter(
+                        url = ch.id,
+                        name = ch.name.orEmpty(),
+                        number = ch.number.toFloat(),
+                        dateUpload = 0L,
+                        scanlator = null,
+                    )
+                },
+            )
+        }
+        Logs.log("Universal", "manga chapters for ${item.title}: ${out.size} ($uKind)")
+        return out
+    }
+
+    private suspend fun chapterHtml(
+        chapterUrl: String,
+        site: com.hikari.app.universal.UniversalScraperSite,
+    ): String {
+        val rendered = runCatching {
+            UniversalDeps.webViewSniffer.renderDomHtml(
+                targetUrl = chapterUrl,
+                referer = site.baseUrl,
+                customHeaders = site.customHeaders,
+                timeoutMs = 9_000L,
+            )
+        }.getOrNull()
+        if (!rendered?.html.isNullOrBlank()) return rendered!!.html
+        return Http.getString(chapterUrl) ?: ""
+    }
+
+    private suspend fun getMangaChapterPages(item: MediaItem, episode: Episode?): List<StreamSource> {
+        val chapter = episode ?: return emptyList()
+        val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
+        val site = universalSite()
+        val html = chapterHtml(chapterUrl, site)
+        if (html.isBlank()) {
+            Logs.log("Universal", "manga pages: empty chapter html $chapterUrl")
+            return emptyList()
+        }
+        val doc = runCatching { Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return emptyList()
+        val poster = item.posterUrl?.trim().orEmpty()
+        val seen = HashSet<String>()
+        val imgs = ArrayList<String>()
+        for (img in doc.select("img")) {
+            var u = img.attr("abs:data-src").ifBlank { img.attr("abs:data-lazy-src") }
+                .ifBlank { img.attr("abs:data-original") }.ifBlank { img.attr("abs:src") }.trim()
+            if (!u.startsWith("http")) continue
+            val low = u.lowercase()
+            val looksImage = low.contains(".jpg") || low.contains(".jpeg") || low.contains(".png") ||
+                low.contains(".webp") || low.contains(".avif")
+            if (!looksImage) continue
+            if (poster.isNotBlank() && u == poster) continue
+            if (low.contains("logo") || low.contains("avatar") || low.contains("icon")) continue
+            if (seen.add(u)) imgs.add(u)
+        }
+        Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s)")
+        val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
+        return imgs.mapIndexed { i, u ->
+            StreamSource(
+                name = "Page ${i + 1}",
+                url = u,
+                headers = headers,
+                pageUrl = chapterUrl,
+                provider = config.type.groupLabel,
+                providerId = config.id,
+                providerName = config.name,
+            )
+        }
+    }
+
+    private suspend fun getNovelChapterText(item: MediaItem, episode: Episode?): List<StreamSource> {
+        val chapter = episode ?: return emptyList()
+        val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
+        val site = universalSite()
+        val html = chapterHtml(chapterUrl, site)
+        if (html.isBlank()) return emptyList()
+        val doc = runCatching { Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return emptyList()
+        doc.select("script, style, noscript, nav, footer, header").remove()
+        val container = doc.selectFirst("article, main, .reading-content, .chapter-content, #chapter-content, .entry-content")
+        val paras = (container ?: doc.body() ?: doc)
+            .select("p").map { it.text().trim() }.filter { it.length >= 20 }
+        val text = paras.joinToString("\n\n")
+        Logs.log("Universal", "novel chapter ${chapter.name} chars=${text.length}")
+        if (text.isBlank()) return emptyList()
+        return listOf(
+            StreamSource(
+                name = chapter.name ?: "Chapter",
+                url = "",
+                text = text,
+                pageUrl = chapterUrl,
+                provider = config.type.groupLabel,
+                providerId = config.id,
+                providerName = config.name,
+            )
+        )
+    }
+
     private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
+        if (isReadKind) {
+            return if (isNovelKind) getNovelChapterText(item, episode)
+            else getMangaChapterPages(item, episode)
+        }
         var target = (episode?.id ?: item.id).let {
             if (it.startsWith("http", true)) it else absUrl(it)
         }
