@@ -715,7 +715,7 @@ fun Modifier.heroPoster(key: String): Modifier = composed {
         .then(
             if (laidOut) with(sts) {
                 sharedElement(
-                    state = heroState,
+                    sharedContentState = heroState,
                     animatedVisibilityScope = avs,
                 )
             } else Modifier
