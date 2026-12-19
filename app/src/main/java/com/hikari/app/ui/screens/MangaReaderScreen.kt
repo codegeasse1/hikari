@@ -103,6 +103,7 @@ import com.hikari.app.reader.ui.ChimahonPagerReader
 import com.hikari.app.reader.ui.YomiReaderChrome
 import com.hikari.app.reader.ui.YomiWebtoonReader
 import com.hikari.app.tv.TvMode
+import com.hikari.app.ui.PosterLoader
 import com.hikari.app.ui.components.VerificationNudge
 import com.hikari.app.web.WebViewActivity
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
@@ -1401,7 +1402,7 @@ fun MangaReaderScreen(
             activeChapterId = activeChapterUrl,
             initialChapterIndex = chapterInitialIndex,
             onSelectChapter = { openChapter(it) },
-            chapterCoverModel = posterUrl.takeIf { it.isNotBlank() },
+            chapterCoverModel = PosterLoader.coverModel(posterUrl, providerId),
             chapterDownloaded = chapterDownloaded,
             chapterDownloading = chapterDownloading,
             onDownloadChapter = {

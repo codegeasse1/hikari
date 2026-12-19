@@ -1379,7 +1379,13 @@ fun SearchScreen(
                                 )
                             } else {
                                 AsyncImage(
-                                    model = if (phoneCinema) hero?.first else Artwork.model(item),
+                                    model = if (phoneCinema) {
+                                        val m = hero?.first
+                                        com.hikari.app.ui.PosterLoader.cellModel(m, 640, 360) ?: m
+                                    } else {
+                                        val m = Artwork.model(item)
+                                        com.hikari.app.ui.PosterLoader.cellModel(m, 360, 540) ?: m
+                                    },
                                     contentDescription = item.title,
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop,
@@ -1765,7 +1771,7 @@ private fun PhoneSearchCell(
             ) {
             if (phoneCinema && hero != null && !hero.second) {
                 AsyncImage(
-                    model = com.hikari.app.ui.PosterLoader.cellModel(hero.first as? String, 640, 360) ?: hero.first,
+                    model = com.hikari.app.ui.PosterLoader.cellModel(hero.first, 640, 360) ?: hero.first,
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -1774,11 +1780,11 @@ private fun PhoneSearchCell(
             } else {
                 AsyncImage(
                     model = if (phoneCinema) {
-                        val u = hero?.first as? String
-                        com.hikari.app.ui.PosterLoader.cellModel(u, 640, 360) ?: hero?.first
+                        val m = hero?.first
+                        com.hikari.app.ui.PosterLoader.cellModel(m, 640, 360) ?: m
                     } else {
-                        val u = Artwork.model(item) as? String
-                        com.hikari.app.ui.PosterLoader.cellModel(u, 360, 540) ?: Artwork.model(item)
+                        val m = Artwork.model(item)
+                        com.hikari.app.ui.PosterLoader.cellModel(m, 360, 540) ?: m
                     },
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
@@ -2056,7 +2062,10 @@ private fun GenreExploreCard(
                                     .clickable { onOpenItem(p) },
                             ) {
                                 AsyncImage(
-                                    model = p.backdropUrl ?: p.posterUrl,
+                                    model = com.hikari.app.ui.PosterLoader.coverModel(
+                                        p.backdropUrl ?: p.posterUrl,
+                                        p.providerId,
+                                    ),
                                     contentDescription = p.title,
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop,

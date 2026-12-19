@@ -384,6 +384,15 @@ fun MangaDetailScreen(
         ordered.distinctBy { it.url }
     }
 
+    // The poster the route carried may be blank (cached catalogue rows from
+    // before SPA cover extraction). Once the refreshed meta lands, heal the
+    // library/progress record and use it for every chapter open/download.
+    val detailPoster = meta?.posterUrl?.takeIf { it.isNotBlank() } ?: posterUrl
+    LaunchedEffect(meta?.posterUrl, key) {
+        val fresh = meta?.posterUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        MangaStore.backfillPoster(key, fresh)
+    }
+
     // A Box, not a plain Column, purely so the verification nudge can float over
     // the chapter list without taking a row of it (see the nudge below).
     Box(Modifier.fillMaxSize()) {
@@ -488,7 +497,7 @@ fun MangaDetailScreen(
                             modifier = Modifier.size(30.dp),
                         )
                         AsyncImage(
-                            model = PosterLoader.coverModel(meta?.posterUrl ?: posterUrl, providerId),
+                            model = PosterLoader.coverModel(detailPoster, providerId),
                             contentDescription = title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -542,14 +551,14 @@ fun MangaDetailScreen(
                                     icon = if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                     primary = followed,
                                     onClick = {
-                                        val rec = recordFor(meta, providerId, mangaUrl, title, posterUrl)
+                                        val rec = recordFor(meta, providerId, mangaUrl, title, detailPoster)
                                         followed = MangaStore.toggleFollow(rec)
                                     },
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                                 )
                             } else {
                                 FilledTonalButton(onClick = {
-                                    val rec = recordFor(meta, providerId, mangaUrl, title, posterUrl)
+                                    val rec = recordFor(meta, providerId, mangaUrl, title, detailPoster)
                                     followed = MangaStore.toggleFollow(rec)
                                 }) {
                                     Icon(
@@ -579,7 +588,7 @@ fun MangaDetailScreen(
                             label = readLabel,
                             icon = Icons.Filled.AutoStories,
                             primary = true,
-                            onClick = { openChapter(nav, providerId, mangaUrl, title, posterUrl, target) },
+                            onClick = { openChapter(nav, providerId, mangaUrl, title, detailPoster, target) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 14.dp),
@@ -587,7 +596,7 @@ fun MangaDetailScreen(
                         )
                     } else {
                         Button(
-                            onClick = { openChapter(nav, providerId, mangaUrl, title, posterUrl, target) },
+                            onClick = { openChapter(nav, providerId, mangaUrl, title, detailPoster, target) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 14.dp),
@@ -762,7 +771,7 @@ fun MangaDetailScreen(
                                     onClick = {
                                         MangaOffline.downloadAll(
                                             providerId, mangaUrl,
-                                            title, posterUrl, chapters,
+                                            title, detailPoster, chapters,
                                         )
                                     },
                                     contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
@@ -772,7 +781,7 @@ fun MangaDetailScreen(
                                     onClick = {
                                         MangaOffline.downloadAll(
                                             providerId, mangaUrl,
-                                            title, posterUrl, chapters,
+                                            title, detailPoster, chapters,
                                         )
                                     },
                                 ) {
@@ -848,12 +857,12 @@ fun MangaDetailScreen(
                             DlStatus.RUNNING, DlStatus.QUEUED ->
                                 MangaOffline.cancelChapter(key, chapter.url)
                             else -> MangaOffline.downloadChapter(
-                                providerId, mangaUrl, title, posterUrl, chapter,
+                                providerId, mangaUrl, title, detailPoster, chapter,
                             )
                         }
                     },
                     onClick = {
-                        openChapter(nav, providerId, mangaUrl, title, posterUrl, chapter)
+                        openChapter(nav, providerId, mangaUrl, title, detailPoster, chapter)
                     },
                     onMarkChapter = { finished ->
                         if (finished) MangaStore.markChapterFinished(key, chapter.url)

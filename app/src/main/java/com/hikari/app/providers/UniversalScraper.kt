@@ -865,8 +865,10 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 // mounts from JS after the shell: allow real images, wait
                 // until reader <img> elements actually exist, and scroll
                 // through the whole chapter so every page enters the DOM.
-                timeoutMs = 25_000L,
-                scrollRounds = 12,
+                timeoutMs = 50_000L,
+                // The reader wait below owns scrolling/polling; the generic
+                // pre-scroll rounds would only burn the same time budget.
+                scrollRounds = 0,
                 allowImages = true,
                 awaitReaderImages = true
             )
@@ -893,11 +895,17 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         // Prefer the first scoped selector that yields real pages, and
         // filter ad/network banners out of every tier.
         val scopedSelectors = listOf(
+            // Comix (and similar SPA readers): pages are lazy-loaded <img>
+            // elements inside the virtualised rpage strip.
+            ".rpage-page__img", ".rpage-page img", "img.rpage-page__img",
+            ".rpage-main__inner img", ".rpage-main img",
             ".reading-content .page-break img", ".reading-content img",
             "#chapter-content img", ".chapter-content img",
             ".entry-content .page-break img", ".entry-content img",
             ".read-content img", ".manga-content img", ".comic-content img",
             ".reader-content img", ".page-break img",
+            "[class*='chapter'] img", "[class*='reader'] img",
+            "[class*='comic'] img", "[class*='manga'] img",
             "article img", "main img"
         )
         fun isAdImage(img: org.jsoup.nodes.Element, u: String): Boolean {
@@ -932,14 +940,16 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             if (w >= 300 && h in 1..200 && w > h * 2) return true
             return false
         }
-        fun collect(scope: org.jsoup.select.Elements): List<String> {
+        fun collect(scope: org.jsoup.select.Elements, requireImageExt: Boolean): List<String> {
             val seenLocal = HashSet<String>()
             val outLocal = ArrayList<String>()
             for (img in scope) {
                 var u = img.attr("abs:data-src").ifBlank { img.attr("abs:data-lazy-src") }
-                    .ifBlank { img.attr("abs:data-original") }.ifBlank { img.attr("abs:src") }.trim()
+                    .ifBlank { img.attr("abs:data-original") }.ifBlank { img.attr("abs:data-url") }
+                    .ifBlank { img.attr("abs:data-full") }
+                    .ifBlank { img.attr("abs:src") }.trim()
                 if (!u.startsWith("http")) {
-                    val srcset = img.attr("abs:srcset")
+                    val srcset = img.attr("abs:srcset").ifBlank { img.attr("abs:data-srcset") }
                     if (srcset.isNotBlank()) {
                         u = srcset.substringBefore(',').trim().substringBefore(' ').trim()
                     }
@@ -948,7 +958,13 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 val low = u.lowercase().substringBefore('?')
                 val looksImage = low.endsWith(".jpg") || low.endsWith(".jpeg") ||
                     low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".avif")
-                if (!looksImage) continue
+                val clsAlt = (img.className() + " " + img.id() + " " + img.attr("alt")).lowercase()
+                val readerShaped = Regex("""(page|chapter|comic|manga|reader|rpage|webtoon)""")
+                    .containsMatchIn(clsAlt)
+                if (requireImageExt && !looksImage && !readerShaped) continue
+                if (!looksImage && !readerShaped &&
+                    Regex("""\.(js|css|html?|json|svg)(\?|#|$)""").containsMatchIn(low)
+                ) continue
                 if (poster.isNotBlank() && u == poster) continue
                 val namePart = low.substringAfterLast('/')
                 if (namePart.contains("logo") || namePart.contains("avatar") ||
@@ -963,7 +979,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         var imgs: List<String> = emptyList()
         var usedSelector = "(whole page filtered)"
         for (sel in scopedSelectors) {
-            val scoped = collect(doc.select(sel))
+            val scoped = collect(doc.select(sel), requireImageExt = false)
             if (scoped.size >= 3) {
                 imgs = scoped
                 usedSelector = sel
@@ -975,11 +991,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             }
         }
         if (imgs.size < 3) {
-            val whole = collect(doc.select("img"))
+            val whole = collect(doc.select("img"), requireImageExt = true)
             if (whole.size > imgs.size) {
                 imgs = whole
                 usedSelector = "(whole page filtered)"
             }
+        }
+        if (imgs.isEmpty() && totalImgs > 0) {
+            val sample = doc.select("img").take(6).joinToString(" | ") { im ->
+                val s = im.attr("abs:src").ifBlank { im.attr("src") }.take(120)
+                "${im.className().take(30)}@$s"
+            }
+            Logs.log("Universal", "manga pages no usable img: $sample")
         }
         Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${imgs.size} image(s) via $usedSelector totalImgs=$totalImgs htmlLen=${html.length}")
         val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)

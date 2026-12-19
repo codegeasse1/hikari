@@ -72,6 +72,22 @@ object Artwork {
     private val cacheFile: File?
         get() = runCatching { File(HikariApp.instance.filesDir, CACHE_FILE) }.getOrNull()
 
+    /** Poster/backdrop model that keeps a real manga extension's provider
+     *  context. Covers and heroes from such sources often need the extension's
+     *  own headers/client (hotlink-protected CDNs), so a bare URL is not enough. */
+    private fun artModel(
+        item: MediaItem,
+        url: String?,
+        hero: Boolean = false,
+        allowCellPlaceholder: Boolean = true,
+    ): Any? {
+        if (url.isNullOrBlank()) return null
+        val mangaPid = item.providerId
+            .takeIf { com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(it) }
+        if (mangaPid != null) return PosterLoader.coverModel(url, mangaPid)
+        return if (hero) PosterLoader.heroModel(url, allowCellPlaceholder) else PosterLoader.model(url)
+    }
+
     /** Grid/row cell model: the item's own art, else the art we looked up. */
     fun model(item: MediaItem): Any? {
         if (item.posterUrl.isNullOrBlank() &&
@@ -79,16 +95,9 @@ object Artwork {
         ) {
             prefetch(item)
         }
-        val mangaPid = item.providerId
-            .takeIf { com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(it) }
-        if (mangaPid != null) {
-            item.posterUrl?.takeIf { it.isNotBlank() }?.let {
-                return PosterLoader.coverModel(it, mangaPid)
-            }
-        }
-        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
-        item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
-        return PosterLoader.model(poster(item) ?: backdrop(item))
+        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
+        item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
+        return artModel(item, poster(item) ?: backdrop(item))
     }
 
     fun backdropModel(item: MediaItem): Any? {
@@ -97,28 +106,36 @@ object Artwork {
         ) {
             prefetch(item)
         }
-        item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
-        backdrop(item)?.let { return PosterLoader.model(it) }
-        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.model(it) }
-        return PosterLoader.model(poster(item))
+        item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
+        backdrop(item)?.let { return artModel(item, it) }
+        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
+        return artModel(item, poster(item))
     }
 
     fun heroModel(item: MediaItem, skipExtensionBackdrop: Boolean = false): Pair<Any?, Boolean> {
         if (IptvMark.of(item) && item.rawType == "channel") {
-            item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.heroModel(it) to false }
+            item.posterUrl?.takeIf { it.isNotBlank() }?.let {
+                return artModel(item, it, hero = true) to false
+            }
         }
         // Never flag a portrait as wide: if the "backdrop" is just the poster
         // URL again (extension rows often store the poster in backdropUrl, and
         // a lookup can bank the poster under both keys), fall through to the
         // poster path so heroes never hard-crop text art (the "DYSSEY" band).
         val posterUrl = poster(item) ?: item.posterUrl?.takeIf { it.isNotBlank() }
-        backdrop(item)?.takeIf { it != posterUrl }?.let { return PosterLoader.heroModel(it, allowCellPlaceholder = false) to true }
-        if (!skipExtensionBackdrop) {
-            item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }?.let { return PosterLoader.heroModel(it) to true }
+        backdrop(item)?.takeIf { it != posterUrl }?.let {
+            return artModel(item, it, hero = true, allowCellPlaceholder = false) to true
         }
-        poster(item)?.let { return PosterLoader.heroModel(it) to false }
-        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return PosterLoader.heroModel(it) to false }
-        return PosterLoader.heroModel(poster(item)) to false
+        if (!skipExtensionBackdrop) {
+            item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }?.let {
+                return artModel(item, it, hero = true) to true
+            }
+        }
+        poster(item)?.let { return artModel(item, it, hero = true) to false }
+        item.posterUrl?.takeIf { it.isNotBlank() }?.let {
+            return artModel(item, it, hero = true) to false
+        }
+        return artModel(item, poster(item), hero = true) to false
     }
 
     /** Looked-up poster for [item] (null while the lookup is still running). */

@@ -1429,11 +1429,16 @@ class UniversalHtmlHeuristicEngine constructor(
             .ifBlank { doc.title().split(Regex("[|\\-–—]")).firstOrNull()?.trim().orEmpty() }
             .ifBlank { "Untitled" }
 
-        val posterUrl = doc.selectFirst(".poster img, .post-thumbnail img, .thumb img, .wp-post-image, .film-poster img, .anime-poster img, article img, main img")
+        var posterUrl = doc.selectFirst(".poster img, .post-thumbnail img, .thumb img, .wp-post-image, .film-poster img, .anime-poster img, article img, main img")
             ?.let { resolveImageUrl(it, activeUrl) }
             ?: doc.selectFirst("meta[property='og:image']")?.attr("content")?.let { UniversalAdBlocker.normalizePosterUrl(it, activeUrl) }
             ?: doc.selectFirst("meta[name='twitter:image']")?.attr("content")?.let { UniversalAdBlocker.normalizePosterUrl(it, activeUrl) }
             ?: doc.selectFirst("link[rel='image_src']")?.attr("href")?.let { UniversalAdBlocker.normalizePosterUrl(it, activeUrl) }
+        if (posterUrl.isNullOrBlank()) {
+            // SPA pages (comix & friends) keep the cover in inline hydration
+            // JSON (poster: {medium/large}) and have no og:image / server <img>.
+            posterUrl = posterFromJsonScripts(doc, activeUrl, activeUrl)
+        }
 
         val plot = cleanText(doc.selectFirst(site.selectors.plotSelector)?.text())
             .ifBlank { cleanText(doc.selectFirst("meta[property='og:description']")?.attr("content")) }
@@ -1531,6 +1536,11 @@ class UniversalHtmlHeuristicEngine constructor(
                     UniversalAdBlocker.stripAds(rendered.html, rendered.finalUrl).document
                 } else {
                     Jsoup.parse(rendered.html, rendered.finalUrl)
+                }
+                if (posterUrl.isNullOrBlank()) {
+                    posterUrl = renderedDoc.selectFirst(".poster img, .post-thumbnail img, .thumb img, .wp-post-image, .film-poster img, .anime-poster img, article img, main img")
+                        ?.let { resolveImageUrl(it, rendered.finalUrl) }
+                        ?: posterFromJsonScripts(renderedDoc, rendered.finalUrl, activeUrl)
                 }
                 val renderedEps = extractAllEpisodes(site, renderedDoc, rendered.html, rendered.finalUrl)
                 // Manga/novel title pages (comix & friends): the chapter
@@ -4348,7 +4358,7 @@ class UniversalHtmlHeuristicEngine constructor(
         }
 
         fun walkJson(el: JsonElement) {
-            if (items.size >= 48) return
+            if (items.size >= 60) return
             when (el) {
                 is JsonObject -> {
                     val title = (el["title"] as? JsonPrimitive)?.contentOrNull
@@ -4356,21 +4366,7 @@ class UniversalHtmlHeuristicEngine constructor(
                     val link = (el["url"] as? JsonPrimitive)?.contentOrNull
                         ?: (el["href"] as? JsonPrimitive)?.contentOrNull
                         ?: (el["link"] as? JsonPrimitive)?.contentOrNull
-                    val imgEl = el["image"] ?: el["poster"] ?: el["poster_path"] ?: el["thumbnailUrl"] ?: el["thumbnail"] ?: el["cover"]
-                    val poster = when (imgEl) {
-                        is JsonPrimitive -> imgEl.contentOrNull?.let { p ->
-                            if (p.startsWith("/") && p.endsWith(".jpg") && p.length < 40) "https://image.tmdb.org/t/p/w500$p" else p
-                        }
-                        is JsonObject -> (imgEl["url"] as? JsonPrimitive)?.contentOrNull
-                        is JsonArray -> imgEl.firstOrNull()?.let { first ->
-                            when (first) {
-                                is JsonPrimitive -> first.contentOrNull
-                                is JsonObject -> (first["url"] as? JsonPrimitive)?.contentOrNull
-                                else -> null
-                            }
-                        }
-                        else -> null
-                    }
+                    val poster = jsonPosterOf(el)
                     if (!title.isNullOrBlank() && !link.isNullOrBlank() && !poster.isNullOrBlank()) {
                         addCandidate(title, link, poster)
                     }
@@ -4381,7 +4377,10 @@ class UniversalHtmlHeuristicEngine constructor(
             }
         }
 
-        doc.select("script[type='application/ld+json'], script#__NEXT_DATA__, script#__NUXT_DATA__").forEach { script ->
+        doc.select(
+            "script[type='application/ld+json'], script#initial-data, " +
+                "script#__NEXT_DATA__, script#__NUXT_DATA__, script[type='application/json']"
+        ).forEach { script ->
             val data = script.data().trim()
             if (data.startsWith("{") || data.startsWith("[")) {
                 runCatching { walkJson(json.parseToJsonElement(data)) }
@@ -4389,6 +4388,71 @@ class UniversalHtmlHeuristicEngine constructor(
         }
 
         return items
+    }
+
+    /** Poster URL out of a hydration/API JSON object. Handles plain strings,
+     *  arrays and SPA poster objects `{medium, large}` (Comix etc.). */
+    private fun jsonPosterOf(el: JsonObject): String? {
+        val imgEl = el["image"] ?: el["poster"] ?: el["poster_path"] ?: el["thumbnailUrl"]
+            ?: el["thumbnail"] ?: el["cover"] ?: return null
+        fun pick(v: JsonElement?): String? = when (v) {
+            is JsonPrimitive -> v.contentOrNull?.let { p ->
+                if (p.startsWith("/") && p.endsWith(".jpg") && p.length < 40) {
+                    "https://image.tmdb.org/t/p/w500$p"
+                } else p
+            }?.takeIf { it.isNotBlank() }
+            is JsonObject -> listOf("medium", "large", "url", "src", "path", "original", "default", "small")
+                .firstNotNullOfOrNull { k -> (v[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } }
+            is JsonArray -> v.firstNotNullOfOrNull { pick(it) }
+            else -> null
+        }
+        return pick(imgEl)
+    }
+
+    /** Pulls the page's own poster from hydration JSON (`script#initial-data`,
+     *  JSON-LD, Next/Nuxt data) when the server HTML has no og:image/<img>. */
+    private fun posterFromJsonScripts(
+        doc: Document,
+        baseUrl: String,
+        pageUrl: String,
+    ): String? {
+        val targetPath = runCatching { URI(pageUrl).path.orEmpty().trimEnd('/') }.getOrDefault("")
+        var matched: String? = null
+        var firstPoster: String? = null
+        fun walk(el: JsonElement, depth: Int) {
+            if (depth > 9) return
+            when (el) {
+                is JsonObject -> {
+                    val rawPoster = jsonPosterOf(el)
+                    if (!rawPoster.isNullOrBlank()) {
+                        val normalized = UniversalAdBlocker.normalizePosterUrl(rawPoster, baseUrl)
+                        if (!normalized.isNullOrBlank()) {
+                            if (firstPoster.isNullOrBlank()) firstPoster = normalized
+                            if (matched.isNullOrBlank() && targetPath.isNotBlank()) {
+                                val rawUrl = (el["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                val path = runCatching { URI(rawUrl).path }.getOrNull()?.trimEnd('/').orEmpty()
+                                if (path.isNotBlank() && (targetPath.endsWith(path) || path.endsWith(targetPath))) {
+                                    matched = normalized
+                                }
+                            }
+                        }
+                    }
+                    el.values.forEach { walk(it, depth + 1) }
+                }
+                is JsonArray -> el.forEach { walk(it, depth + 1) }
+                else -> Unit
+            }
+        }
+        doc.select(
+            "script#initial-data, script[type='application/ld+json'], " +
+                "script#__NEXT_DATA__, script#__NUXT_DATA__, script[type='application/json']"
+        ).forEach { script ->
+            val data = script.data().trim()
+            if (data.startsWith("{") || data.startsWith("[")) {
+                runCatching { walk(json.parseToJsonElement(data), 0) }
+            }
+        }
+        return matched ?: firstPoster
     }
 
     private fun scanTextForDirectMediaUrls(

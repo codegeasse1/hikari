@@ -1282,6 +1282,12 @@ class HikariApp : Application() {
                 }
                 .build()
             Coil.setImageLoader(loader)
+        }.onFailure { e ->
+            com.hikari.app.data.Logs.logError(
+                "ImageLoader",
+                "setupImageLoader failed — extension cover/page fetchers may be missing",
+                e,
+            )
         }
     }
 

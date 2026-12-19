@@ -313,10 +313,21 @@ object PosterLoader {
      * attach it as `placeholderMemoryCacheKey` so Frame 1 paints instantly with
      * zero blank gap while full-res or TMDB art decodes behind it.
      */
-    fun heroModel(url: String?, allowCellPlaceholder: Boolean = true): Any? {
+    fun heroModel(
+        url: String?,
+        allowCellPlaceholder: Boolean = true,
+        providerId: String? = null,
+    ): Any? {
         val raw = normalize(url) ?: return null
         val u = com.hikari.app.data.CloneHosts.rewriteGlobal(raw) ?: raw
         if (u.startsWith(DATA_IMAGE) || u.startsWith(CACHE_TOKEN)) return model(u)
+        val pid = providerId?.takeIf { it.isNotBlank() }
+        if (pid != null && com.hikari.app.manga.MangaExtensionManager.isMangaProviderId(pid)) {
+            // A real manga extension's art is hotlink/header-protected like its
+            // grid covers: keep the provider context instead of dropping to a
+            // bare URL that the app's generic image client would request anonymously.
+            return com.hikari.app.reader.source.ExtensionCoverRef(u, pid)
+        }
         if (!allowCellPlaceholder || !u.startsWith("http", ignoreCase = true)) return u
         val memCache = runCatching { coil.Coil.imageLoader(HikariApp.instance).memoryCache }.getOrNull()
         if (memCache != null && memCache[coil.memory.MemoryCache.Key(u)] != null) return u
@@ -335,13 +346,26 @@ object PosterLoader {
         return req
     }
 
-    fun cellModel(url: String?, widthPx: Int, heightPx: Int): Any? {
+    fun cellModel(model: Any?, widthPx: Int, heightPx: Int): Any? {
+        val w = widthPx.coerceAtLeast(1)
+        val h = heightPx.coerceAtLeast(1)
+        if (model is com.hikari.app.reader.source.ExtensionCoverRef) {
+            return ImageRequest.Builder(HikariApp.instance)
+                .data(model)
+                .size(w, h)
+                .memoryCacheKey(
+                    "hikari-extcell:${w}x${h}:" +
+                        fnv1a(model.providerId + "|" + model.imageUrl)
+                )
+                .build()
+        }
+        val url = model as? String ?: return model
         val u = normalize(url) ?: return null
-        if (!u.startsWith("http://") && !u.startsWith("https://")) return model(u)
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return this.model(url)
         return ImageRequest.Builder(HikariApp.instance)
             .data(u)
-            .size(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
-            .memoryCacheKey("hikari-cell:${widthPx}x${heightPx}:" + fnv1a(u))
+            .size(w, h)
+            .memoryCacheKey("hikari-cell:${w}x${h}:" + fnv1a(u))
             .build()
     }
 

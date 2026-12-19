@@ -206,7 +206,7 @@ private fun HistoryRow(h: HistoryEntry, onClick: () -> Unit, onDelete: () -> Uni
                 .padding(horizontal = if (prem) 12.dp else 0.dp, vertical = if (prem) 10.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val poster = PosterLoader.model(h.posterUrl)
+            val poster = com.hikari.app.ui.PosterLoader.coverModel(h.posterUrl, h.providerId)
             if (poster != null) {
                 AsyncImage(
                     model = poster,

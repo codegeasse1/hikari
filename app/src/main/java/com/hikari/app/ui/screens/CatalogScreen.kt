@@ -894,7 +894,7 @@ private fun CatalogCard(
             )
             if (cinema && hero != null && !hero.second) {
                 AsyncImage(
-                    model = com.hikari.app.ui.PosterLoader.cellModel(hero.first as? String, 640, 360) ?: hero.first,
+                    model = com.hikari.app.ui.PosterLoader.cellModel(hero.first, 640, 360) ?: hero.first,
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -903,13 +903,13 @@ private fun CatalogCard(
             } else {
                 AsyncImage(
                     model = if (cinema) {
-                        val u = hero?.first as? String
-                        com.hikari.app.ui.PosterLoader.cellModel(u, 640, 360) ?: hero?.first
+                        val m = hero?.first
+                        com.hikari.app.ui.PosterLoader.cellModel(m, 640, 360) ?: m
                     } else {
-                        val u = Artwork.model(item) as? String
+                        val m = Artwork.model(item)
                         // 2:3 grid cell: decode at cell size, not full
                         // resolution (see PosterLoader.cellModel).
-                        com.hikari.app.ui.PosterLoader.cellModel(u, 360, 540) ?: Artwork.model(item)
+                        com.hikari.app.ui.PosterLoader.cellModel(m, 360, 540) ?: m
                     },
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),

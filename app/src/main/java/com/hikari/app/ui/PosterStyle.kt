@@ -632,7 +632,9 @@ fun PosterArt(
                 modifier = Modifier.size(28.dp),
             )
             PosterImage(
-                model = if (coilSize != null && model is String) {
+                model = if (coilSize != null &&
+                    (model is String || model is com.hikari.app.reader.source.ExtensionCoverRef)
+                ) {
                     com.hikari.app.ui.PosterLoader.cellModel(model, coilSize.first, coilSize.second) ?: model
                 } else model,
                 contentDescription = contentDescription,

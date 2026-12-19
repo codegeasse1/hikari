@@ -213,10 +213,10 @@
 #    PreferenceFragmentCompat for its settings sheet and casts the host
 #    activity to AppCompatActivity to get a Context.
 #
-#    Deliberately NOT kept: androidx.compose.**, androidx.navigation.**,
-#    androidx.datastore.** and the other libraries only Hikari's own UI uses —
-#    that is where the shrinking actually happens. Nothing outside this APK
-#    can see Compose.
+#    androidx.navigation.**, androidx.datastore.** and the other libraries
+#    only Hikari's own UI uses — that is where the shrinking actually happens.
+#    (androidx.compose.** is also plugin-facing — see the keep rule below — so
+#    it is no longer shrunk either.)
 # ---------------------------------------------------------------------------
 -keep class androidx.appcompat.** { *; }
 -keep class androidx.fragment.** { *; }
@@ -230,6 +230,17 @@
 -keep class androidx.webkit.** { *; }
 -keep class androidx.media3.** { *; }
 -keep class com.google.android.material.** { *; }
+
+# Keep the Compose surface whole: CloudStream extensions (Phisher's
+# StreamPlay, XDMovies, etc.) build their settings screens with Compose in
+# their own DEX. They reference Compose classes/methods by exact name and
+# signature (Class.forName("androidx.compose.runtime.Composer"),
+# ComposableLambdaKt.composableLambdaInstance, Material3 Text-Nvy7gAk, ...).
+# With shrinking on, R8 was rewriting/stripping those methods in the APK, so
+# every gear tap died before the dialog fragment was even queued.
+-keep class androidx.compose.** { *; }
+-keep interface androidx.compose.** { *; }
+-dontwarn androidx.compose.**
 
 # ---------------------------------------------------------------------------
 # 5b. The androidx SUPPORT classes a PLUGIN's own screens link against
@@ -268,8 +279,9 @@
 # is NOT on the classpath is a no-op line, so the cost of an entry is nothing;
 # the cost of a MISSING entry is another "the gear crashes the app" report.
 # Deliberately still shrunk (nothing outside this APK can see them, and they are
-# where the size is): androidx.compose.**, androidx.navigation.**,
-# androidx.datastore.**, androidx.room.**, androidx.sqlite.**, androidx.work.**.
+# where the size is): androidx.navigation.**, androidx.datastore.**,
+# androidx.room.**, androidx.sqlite.**, androidx.work.**. (androidx.compose.**
+# is kept above because external Compose-based plugins call it directly.)
 -keep class androidx.core.** { *; }
 -keep class androidx.legacy.** { *; }
 -keep class androidx.localbroadcastmanager.** { *; }

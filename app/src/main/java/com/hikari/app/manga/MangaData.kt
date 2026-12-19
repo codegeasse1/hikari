@@ -174,6 +174,36 @@ object MangaStore {
         ping()
     }
 
+    /** Retroactively fill a cover onto a title already in the library or
+     *  reading history (older catalogue rows of SPA engines such as Comix had
+     *  no poster stored, leaving blank Continue-reading cards forever). */
+    fun backfillPoster(mangaKey: String, posterUrl: String) {
+        val poster = posterUrl.trim().takeIf { it.isNotBlank() } ?: return
+        var changed = false
+        val lib = library()
+        if (lib.any { it.key == mangaKey && it.posterUrl.isNullOrBlank() }) {
+            val updated = lib.map {
+                if (it.key == mangaKey && it.posterUrl.isNullOrBlank()) it.copy(posterUrl = poster) else it
+            }
+            libraryCache = updated
+            saveLibrary(updated)
+            changed = true
+        }
+        val map = progressMap()
+        val cur = map[mangaKey]
+        if (cur != null && cur.posterUrl.isNullOrBlank()) {
+            map[mangaKey] = cur.copy(posterUrl = poster)
+            progressCache = map
+            runCatching {
+                val arr = JSONArray()
+                map.values.sortedByDescending { it.at }.forEach { arr.put(jsonOf(it)) }
+                progressFile(ctx()).writeText(arr.toString())
+            }
+            changed = true
+        }
+        if (changed) ping()
+    }
+
     fun clearProgress(mangaKey: String) {
         val map = progressMap()
         map.remove(mangaKey)

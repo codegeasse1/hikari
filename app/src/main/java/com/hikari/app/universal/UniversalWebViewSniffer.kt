@@ -98,18 +98,57 @@ class UniversalWebViewSniffer constructor(
          *  data-* image sources into real src attributes. */
         private const val SCROLL_AND_PROMOTE_JS = """
             (function(){try{
-              var de=document.documentElement;
-              var h=Math.max(document.body?document.body.scrollHeight:0, de?de.scrollHeight:0);
-              window.scrollTo(0,h);
-              if(de)de.scrollTop=h;
+              var vh=window.innerHeight||720;
+              var moved=0;
+              function stepContainer(el){
+                try{
+                  if(!el)return;
+                  var sh=el.scrollHeight||0, ch=el.clientHeight||0;
+                  if(sh>ch+40){
+                    var max=sh-ch;
+                    var cur=el.scrollTop||0;
+                    if(cur<max-4){
+                      var next=Math.min(max, cur+Math.max(Math.floor(ch*0.98),240));
+                      el.scrollTop=next;
+                      try{el.dispatchEvent(new Event('scroll'));}catch(e){}
+                      moved++;
+                    }
+                  }
+                }catch(e){}
+              }
+              // Window / document scroll (regular long pages)
+              var de=document.documentElement, body=document.body;
+              var winMax=Math.max(0, Math.max(body?body.scrollHeight:0, de?de.scrollHeight:0)-vh);
+              var wy=window.scrollY||window.pageYOffset||0;
+              if(wy<winMax-4){
+                window.scrollTo(0, Math.min(winMax, wy+Math.max(Math.floor(vh*0.98),240)));
+                moved++;
+              }
+              // Inner scroll containers (Comix/webtoon readers use .rpage-main
+              // or a custom overflow:auto box, so window scrolling does nothing)
+              if(de)stepContainer(de);
+              if(body)stepContainer(body);
+              var all=document.querySelectorAll('*');
+              var limit=Math.min(all.length, 1800);
+              for(var i=0;i<limit;i++){
+                var el=all[i];
+                if(!el||el===de||el===body)continue;
+                if(el.scrollHeight>el.clientHeight+40 && el.clientHeight>=120){
+                  try{
+                    var cs=getComputedStyle(el);
+                    if(cs && (cs.visibility==='hidden' || cs.display==='none'))continue;
+                  }catch(e){}
+                  stepContainer(el);
+                }
+              }
               var imgs=document.querySelectorAll('img');
-              for(var i=0;i<imgs.length;i++){
-                var im=imgs[i];
+              for(var j=0;j<imgs.length;j++){
+                var im=imgs[j];
                 var d=im.getAttribute('data-src')||im.getAttribute('data-original')||im.getAttribute('data-lazy-src')||im.getAttribute('data-url')||im.getAttribute('data-full')||'';
-                if(d && (!im.src || im.src.indexOf('data:')===0 || im.src.length<24)) im.src=d;
+                if(d && (!im.src || im.src.indexOf('data:')===0 || im.src.length<24)){try{im.src=d;}catch(e){}}
                 try{im.loading='eager';}catch(e){}
               }
-              return 'scrolled:'+h;
+              return 'scrolled:'+moved;
             }catch(e){return 'err:'+e}})()
         """
 
@@ -123,9 +162,10 @@ class UniversalWebViewSniffer constructor(
               for(var i=0;i<imgs.length;i++){
                 var im=imgs[i];var u=im.currentSrc||im.src||'';
                 if(u.indexOf('http')!==0)continue;
-                if(!/\.(jpg|jpeg|png|webp|avif)(\?|#|$)/i.test(u.split('#')[0]))continue;
                 var cn=((im.className&&im.className.baseVal!==undefined)?im.className.baseVal:(im.className||''))+' '+(im.id||'')+' '+(im.alt||'');
                 if(/logo|avatar|icon/i.test(cn))continue;
+                if(/rpage-page|page-img|chapter|comic|reader|manga|reading/i.test(cn)){n++;continue;}
+                if(!/\.(jpg|jpeg|png|webp|avif)(\?|#|$)/i.test(u.split('#')[0]))continue;
                 n++;
               }
               return ''+n;
@@ -1223,6 +1263,10 @@ class UniversalWebViewSniffer constructor(
             // managed check loops on it forever. Only an explicit caller UA
             // overrides the stock one.
             val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() }
+                ?: runCatching {
+                    (context.applicationContext as? com.hikari.app.HikariApp)
+                        ?.effectiveWebViewUa()
+                }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: runCatching { WebSettings.getDefaultUserAgent(context) }
                     .getOrDefault(CHROME_MOBILE_UA)
             val pageFinished = CompletableDeferred<Unit>()
@@ -1345,36 +1389,61 @@ class UniversalWebViewSniffer constructor(
                     if (awaitReaderImages && !destroyed.get()) {
                         var polls = 0
                         var lastCount = -1
+                        var maxCount = 0
                         var stable = 0
                         var finalCount = 0
-                        while (polls < 16 && !destroyed.get()) {
+                        // Give a JS-mounted reader a moment to mount its first
+                        // page (and finish its own chapter API call) before
+                        // scrolling, so the top of a long-strip chapter is
+                        // never scrolled past before it exists.
+                        var warm = 0
+                        while (warm < 10 && !destroyed.get()) {
                             val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
                             val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
                             finalCount = count
-                            if (count >= 3) {
+                            if (count > 0) break
+                            warm++
+                            delay(250L)
+                        }
+                        while (polls < 140 && !destroyed.get()) {
+                            val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
+                            val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            finalCount = count
+                            if (count > maxCount) maxCount = count
+                            val changed = count != lastCount
+                            // Snapshot on every count change (not every poll):
+                            // long-strip readers only add <img> nodes as pages
+                            // enter the viewport, so each growth is a batch of
+                            // pages that must end up in bestHtml.
+                            if (changed && count > 0) {
                                 val snap2 = evaluateDomSnapshot(webView)
                                 if (snap2 != null && snap2.html.length > bestHtml.length) {
                                     bestHtml = snap2.html
                                 }
-                                if (count == lastCount) {
-                                    stable++
-                                    if (stable >= 1) break
-                                } else {
-                                    stable = 0
-                                }
                             }
+                            if (count > 0 && !changed) stable++ else stable = 0
                             lastCount = count
-                            polls++
-                            if (count < 3) {
-                                evaluateJsQuiet(webView, SCROLL_AND_PROMOTE_JS)
-                                delay(600L)
-                            } else {
-                                delay(400L)
+                            val scrollRes = evaluateJsValue(webView, SCROLL_AND_PROMOTE_JS)
+                            val atBottom = scrollRes?.contains("scrolled:0") == true
+                            // Keep walking the scroll container until it is at
+                            // the bottom and no new page images appeared for a
+                            // few polls (a slow chapter API / lazy image node
+                            // can still add pages while already at the bottom).
+                            if (atBottom && stable >= 4 && count >= 1) {
+                                polls++
+                                break
                             }
+                            polls++
+                            delay(if (count < 1) 300L else 180L)
+                        }
+                        // Final snapshot after the last scroll step.
+                        val lastSnap = evaluateDomSnapshot(webView)
+                        if (lastSnap != null && lastSnap.html.length > bestHtml.length) {
+                            bestHtml = lastSnap.html
                         }
                         Logs.log(
                             "UniversalSniff",
-                            "reader image wait done count=$finalCount polls=$polls url=$latestUrl",
+                            "reader image wait done count=$finalCount max=$maxCount polls=$polls url=$latestUrl",
                         )
                     }
 

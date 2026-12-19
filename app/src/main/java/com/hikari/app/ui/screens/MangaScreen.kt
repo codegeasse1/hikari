@@ -79,6 +79,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.hikari.app.HikariApp
+import com.hikari.app.data.MediaItem
 import com.hikari.app.data.MediaType
 import com.hikari.app.data.ProviderConfig
 import com.hikari.app.i18n.I18n
@@ -190,6 +191,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     val progress = remember(rev, wantNovel) {
         MangaStore.progress().filter { isNovelEngineId(it.providerId) == wantNovel }
     }
+    BackfillMangaProgressPosters(progress, library)
     // The engines the reader pinned to the top of Browse, and which row's pin
     // control is currently showing (see the long-press in [EngineRow]).
     val pinnedFlow = remember { app.store.pinnedMangaEnginesFlow() }
@@ -1922,6 +1924,75 @@ private fun MangaIcon(config: ProviderConfig, size: Dp) {
 private fun engineName(engines: List<ContentProvider>, providerId: String): String =
     engines.firstOrNull { it.config.id == providerId }?.config?.name.orEmpty()
 
+/** One blank cover to chase down through the provider's metadata. */
+private data class PosterBackfillTarget(
+    val key: String,
+    val providerId: String,
+    val url: String,
+    val title: String,
+)
+
+/**
+ * Covers for saved library rows and Continue-reading entries. Entries made
+ * before an SPA catalogue exposed its own poster (Comix etc.) stored a blank
+ * cover and stayed blank forever; ask the provider's metadata once in the
+ * background and write the found cover back into the store.
+ *
+ * Only blank-cover entries are asked about, each at most once per screen
+ * session, in small batches so a long history never floods the network.
+ */
+@Composable
+private fun BackfillMangaProgressPosters(
+    progress: List<MangaProgress>,
+    library: List<MangaRecord> = emptyList(),
+) {
+    val app = LocalContext.current.applicationContext as HikariApp
+    val tried = remember { mutableSetOf<String>() }
+    val targets = remember(progress, library) {
+        val out = ArrayList<PosterBackfillTarget>()
+        val keys = HashSet<String>()
+        for (p in progress) {
+            if (!p.posterUrl.isNullOrBlank()) continue
+            if (!keys.add(p.mangaKey)) continue
+            out.add(PosterBackfillTarget(p.mangaKey, p.providerId, p.mangaUrl, p.title))
+        }
+        for (r in library) {
+            if (!r.posterUrl.isNullOrBlank()) continue
+            if (!keys.add(r.key)) continue
+            out.add(PosterBackfillTarget(r.key, r.providerId, r.url, r.title))
+        }
+        out
+    }
+    LaunchedEffect(targets) {
+        val need = targets.filter {
+            !tried.contains(it.key) && it.providerId.isNotBlank() && it.url.isNotBlank()
+        }.take(6)
+        if (need.isEmpty()) return@LaunchedEffect
+        need.forEach { tried.add(it.key) }
+        coroutineScope {
+            need.forEach { p ->
+                launch {
+                    runCatching {
+                        val provider = app.providers.byId(p.providerId) ?: return@launch
+                        val base = MediaItem(
+                            providerId = p.providerId,
+                            id = p.url,
+                            title = p.title,
+                            type = MediaType.SERIES,
+                            rawType = "manga",
+                        )
+                        val meta = withTimeoutOrNull(8_000L) {
+                            withContext(Dispatchers.IO) { provider.getMeta(base) }
+                        } ?: return@launch
+                        val poster = meta.posterUrl?.takeIf { it.isNotBlank() } ?: return@launch
+                        MangaStore.backfillPoster(p.key, poster)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Re-reads the manga store whenever it changes (a follow, a page, a chapter
  * list), so every screen showing manga redraws without a poll. Returns a
@@ -1958,6 +2029,7 @@ fun MangaContinueShelf(nav: NavHostController) {
     val rev = rememberMangaRevision()
     val progress = remember(rev) { MangaStore.progress() }
     if (progress.isEmpty()) return
+    BackfillMangaProgressPosters(progress)
     var confirmingClear by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2242,7 +2314,8 @@ private fun OfflineSeriesCard(
                         .clickable { resumeChapter?.let(onRead) ?: onToggleExpand() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val model: Any? = entry.previewPageFile?.let { java.io.File(it) } ?: entry.posterUrl
+                    val model: Any? = entry.previewPageFile?.let { java.io.File(it) }
+                        ?: PosterLoader.coverModel(entry.posterUrl, entry.providerId)
                     if (model != null) {
                         AsyncImage(
                             model = model,

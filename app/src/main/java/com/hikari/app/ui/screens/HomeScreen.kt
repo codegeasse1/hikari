@@ -5041,7 +5041,10 @@ private fun HomeExploreMoreTile(art: List<MediaItem>?, onMore: () -> Unit) {
                                 .clip(RoundedCornerShape(8.dp)),
                         ) {
                             coil.compose.AsyncImage(
-                                model = p.backdropUrl ?: p.posterUrl,
+                                model = com.hikari.app.ui.PosterLoader.coverModel(
+                                    p.backdropUrl ?: p.posterUrl,
+                                    p.providerId,
+                                ),
                                 contentDescription = p.title,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
@@ -5223,7 +5226,10 @@ private fun HomeExploreGenreTile(
                                 .clip(RoundedCornerShape(8.dp)),
                         ) {
                             coil.compose.AsyncImage(
-                                model = p.backdropUrl ?: p.posterUrl,
+                                model = com.hikari.app.ui.PosterLoader.coverModel(
+                                    p.backdropUrl ?: p.posterUrl,
+                                    p.providerId,
+                                ),
                                 contentDescription = p.title,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
