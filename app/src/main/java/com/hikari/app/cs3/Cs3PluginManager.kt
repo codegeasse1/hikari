@@ -464,7 +464,7 @@ object Cs3PluginManager {
             injectActivityIntoApis(targets, host)
         }
         val fragHost = host as? androidx.fragment.app.FragmentActivity
-        runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
+        flushFragmentTransactions(fragHost, file, "pre-invoke")
         com.hikari.app.data.Logs.log(
             "Cs3Settings",
             "openSettings ${file.name}: invoking callback host=${host.javaClass.simpleName}" +
@@ -478,14 +478,15 @@ object Cs3PluginManager {
                 com.hikari.app.net.ExtensionUiGuard.SETTINGS_ALLOW_MS
             )
             callback.invoke(host)
-            runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
+            val txError = flushFragmentTransactions(fragHost, file, "post-invoke")
             pendingSettingsReload = file.absolutePath
             com.hikari.app.data.Logs.log(
                 "Cs3Settings",
                 "openSettings ${file.name}: callback returned" +
-                    " fragmentsAfter=${runCatching { fragHost?.supportFragmentManager?.fragments?.size }.getOrDefault(-1)}",
+                    " fragmentsAfter=${runCatching { fragHost?.supportFragmentManager?.fragments?.size }.getOrDefault(-1)}" +
+                    " txError=${txError?.let { "${it.javaClass.simpleName}: ${it.message}" }.orEmpty()}",
             )
-            true
+            txError == null
         } catch (e: Throwable) {
             record("openSettings threw", e)
             lastError = errorDetails.get().toString().trim().ifBlank { e.message ?: "settings failed" }
@@ -606,7 +607,7 @@ object Cs3PluginManager {
                 )
                 val startedAt = System.currentTimeMillis()
                 callback.invoke(host)
-                runCatching { fragHost?.supportFragmentManager?.executePendingTransactions() }
+                val txError = flushFragmentTransactions(fragHost, file, "post-invoke")
                 pendingSettingsReload = file.absolutePath
                 val after = runCatching {
                     fragHost?.supportFragmentManager?.fragments
@@ -615,7 +616,8 @@ object Cs3PluginManager {
                     "Cs3Settings",
                     "openSettingsAsync ${file.name}: callback returned in " +
                         "${System.currentTimeMillis() - startedAt}ms fragmentsAfter=${after?.size ?: -1} " +
-                        "fragments=${after?.joinToString(",") { it.javaClass.simpleName }.orEmpty()}",
+                        "fragments=${after?.joinToString(",") { it.javaClass.simpleName }.orEmpty()}" +
+                        " txError=${txError?.let { "${it.javaClass.simpleName}: ${it.message}" }.orEmpty()}",
                 )
                 // Some settings lambdas post the show to the next frame;
                 // re-check shortly after so the log proves whether a dialog
@@ -631,7 +633,7 @@ object Cs3PluginManager {
                             "dialogs=${now?.count { it is DialogFragment } ?: -1}",
                     )
                 }, 350L)
-                true
+                txError == null
             } catch (e: Throwable) {
                 record("openSettingsAsync threw", e)
                 lastError = errorDetails.get().toString().trim().ifBlank { e.message ?: "settings failed" }
@@ -641,6 +643,33 @@ object Cs3PluginManager {
                 )
                 false
             }
+        }
+    }
+
+    /** Executes pending FragmentManager transactions and never swallows a
+     *  plugin-dialog failure silently: records + logs the exact throwable so a
+     *  dead gear tap names its cause (e.g. NoSuchMethodError from a plugin
+     *  composed against a newer Compose than the host). */
+    private fun flushFragmentTransactions(
+        fragHost: FragmentActivity?,
+        file: File,
+        stage: String,
+    ): Throwable? {
+        val fm = fragHost?.supportFragmentManager ?: return null
+        return try {
+            fm.executePendingTransactions()
+            null
+        } catch (e: Throwable) {
+            record("openSettings $stage fragment transaction failed", e)
+            lastError = errorDetails.get().toString().trim().ifBlank {
+                e.message ?: "settings fragment transaction failed"
+            }
+            com.hikari.app.data.Logs.log(
+                "Cs3Settings",
+                "openSettings ${file.name}: $stage executePendingTransactions threw " +
+                    "${e.javaClass.name}: ${e.message}",
+            )
+            e
         }
     }
 

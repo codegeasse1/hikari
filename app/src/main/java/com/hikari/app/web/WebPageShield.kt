@@ -150,6 +150,7 @@ object WebPageShield {
         isAd: (String) -> Boolean,
         blockPopups: () -> Boolean,
         isExplicitAllow: (String) -> Boolean,
+        installScript: Boolean = true,
     ): Boolean {
         if (attached[view] != true && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             val ok = runCatching {
@@ -206,6 +207,7 @@ object WebPageShield {
             }.getOrDefault(false)
             if (ok) attached[view] = true
         }
+        if (!installScript) return attached[view] == true
         return installDocumentStartScript(view, context)
     }
 

@@ -137,20 +137,21 @@ class UniversalWebViewSniffer constructor(
          *  items, current page number and whether a next page exists. */
         private const val PAGINATION_STATE_JS = """
             (function(){try{
-              var out={from:0,to:0,total:0,current:0,hasNext:false};
+              var out={from:0,to:0,total:0,current:0,hasNext:false,url:location.href};
               var txt=document.body?document.body.innerText:'';
               var m=txt.match(/Showing\s+(\d+)\s+to\s+(\d+)\s+of\s+(\d+)\s+items/i);
               if(m){out.from=+m[1];out.to=+m[2];out.total=+m[3];}
               function vis(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}
               function num(t){var x=parseInt((t||'').trim(),10);return isNaN(x)?0:x;}
               function clsOf(el){return (el.className&&el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');}
+              function disabled(el){return !el||el.disabled||el.getAttribute('aria-disabled')==='true'||/(^|[^a-z0-9])(disabled|is-disabled)([^a-z0-9]|$)/i.test(clsOf(el));}
               var btns=[];var seen={};
               function collect(scope){
                 if(!scope||!scope.querySelectorAll)return;
                 var els=scope.querySelectorAll('a,button,[role="button"]');
                 for(var k=0;k<els.length;k++){
                   var el=els[k];
-                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'');
+                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'')+':'+(el.getAttribute('href')||'');
                   if(seen[key])continue;seen[key]=1;btns.push(el);
                 }
               }
@@ -158,7 +159,7 @@ class UniversalWebViewSniffer constructor(
               for(var si=0;si<sels.length;si++){
                 var nodes=document.querySelectorAll(sels[si]);
                 for(var sj=0;sj<nodes.length;sj++)collect(nodes[sj]);
-                if(btns.length>60)break;
+                if(btns.length>80)break;
               }
               for(var b=0;b<btns.length;b++){
                 var el2=btns[b];
@@ -168,19 +169,37 @@ class UniversalWebViewSniffer constructor(
                   if(cn>0){out.current=cn;break;}
                 }
               }
-              var target=out.current+1;
+              if(!out.current){
+                var um=location.search.match(/[?&](?:page|paged|p)=(\d+)/i);
+                if(um)out.current=+um[1];
+                else {
+                  var pm=location.pathname.match(/\/page\/(\d+)/i);
+                  if(pm)out.current=+pm[1];
+                }
+              }
+              var target=out.current>0?out.current+1:0;
+              var bestNum=0;
               for(var b2=0;b2<btns.length;b2++){
                 var e2=btns[b2];
-                if(!vis(e2))continue;
-                if(e2.disabled||e2.getAttribute('aria-disabled')==='true')continue;
+                if(!vis(e2)||disabled(e2))continue;
                 var t2=(e2.textContent||'').trim();
                 var al=(e2.getAttribute('aria-label')||'');
                 var rel=(e2.getAttribute('rel')||'');
-                if(target>0&&num(t2)===target){out.hasNext=true;break;}
-                if(/next/i.test(al)||/next/i.test(rel)){out.hasNext=true;break;}
+                var href=(e2.getAttribute('href')||'').trim();
+                if(/^#/.test(href)||/^javascript:/i.test(href)){}
+                else if((/next/i.test(al)||/next/i.test(rel)||/^(next|next page|›|»|→|>)$/i.test(t2))){
+                  out.hasNext=true;break;
+                }
+                var n2=num(t2);
+                if(n2>=2){
+                  if(target>0&&n2===target){out.hasNext=true;break;}
+                  if(target===0&&(bestNum===0||n2<bestNum))bestNum=n2;
+                  if(target>0&&n2>out.current&&(bestNum===0||n2<bestNum))bestNum=n2;
+                }
               }
+              if(!out.hasNext&&bestNum>0)out.hasNext=true;
               return JSON.stringify(out);
-            }catch(e){return JSON.stringify({from:0,to:0,total:0,current:0,hasNext:false});}})()
+            }catch(e){return JSON.stringify({from:0,to:0,total:0,current:0,hasNext:false,url:''});}})()
         """
 
         /** Clicks the next-page control discovered by the same logic as
@@ -190,13 +209,14 @@ class UniversalWebViewSniffer constructor(
               function vis(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}
               function num(t){var x=parseInt((t||'').trim(),10);return isNaN(x)?0:x;}
               function clsOf(el){return (el.className&&el.className.baseVal!==undefined)?el.className.baseVal:(el.className||'');}
+              function disabled(el){return !el||el.disabled||el.getAttribute('aria-disabled')==='true'||/(^|[^a-z0-9])(disabled|is-disabled)([^a-z0-9]|$)/i.test(clsOf(el));}
               var btns=[];var seen={};
               function collect(scope){
                 if(!scope||!scope.querySelectorAll)return;
                 var els=scope.querySelectorAll('a,button,[role="button"]');
                 for(var k=0;k<els.length;k++){
                   var el=els[k];
-                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'');
+                  var key=el.tagName+':'+(el.textContent||'').trim()+':'+(el.getAttribute('aria-label')||'')+':'+(el.getAttribute('href')||'');
                   if(seen[key])continue;seen[key]=1;btns.push(el);
                 }
               }
@@ -204,7 +224,7 @@ class UniversalWebViewSniffer constructor(
               for(var si=0;si<sels.length;si++){
                 var nodes=document.querySelectorAll(sels[si]);
                 for(var sj=0;sj<nodes.length;sj++)collect(nodes[sj]);
-                if(btns.length>60)break;
+                if(btns.length>80)break;
               }
               var current=0;
               for(var b=0;b<btns.length;b++){
@@ -215,18 +235,32 @@ class UniversalWebViewSniffer constructor(
                   if(cn>0){current=cn;break;}
                 }
               }
-              var target=current+1;
+              if(!current){
+                var um=location.search.match(/[?&](?:page|paged|p)=(\d+)/i);
+                if(um)current=+um[1];
+                else {
+                  var pm=location.pathname.match(/\/page\/(\d+)/i);
+                  if(pm)current=+pm[1];
+                }
+              }
+              var target=current>0?current+1:0;
+              var numbered=null,numberedNum=0;
               var fallback=null;
               for(var b2=0;b2<btns.length;b2++){
                 var e2=btns[b2];
-                if(!vis(e2))continue;
-                if(e2.disabled||e2.getAttribute('aria-disabled')==='true')continue;
+                if(!vis(e2)||disabled(e2))continue;
                 var t2=(e2.textContent||'').trim();
                 var al=(e2.getAttribute('aria-label')||'');
                 var rel=(e2.getAttribute('rel')||'');
-                if(target>0&&num(t2)===target){e2.scrollIntoView({block:'center'});e2.click();return 'clicked:'+target;}
-                if((/next/i.test(al)||/next/i.test(rel))&&fallback===null)fallback=e2;
+                var n2=num(t2);
+                if(target>0&&n2===target){e2.scrollIntoView({block:'center'});e2.click();return 'clicked:'+target;}
+                if(n2>=2&&(target===0||n2>current)){
+                  if(numbered===null||n2<numberedNum){numbered=e2;numberedNum=n2;}
+                }
+                var isNext=(/next/i.test(al)||/next/i.test(rel)||/^(next|next page|›|»|→|>)$/i.test(t2));
+                if(isNext&&fallback===null)fallback=e2;
               }
+              if(numbered!==null){numbered.scrollIntoView({block:'center'});numbered.click();return 'clicked:'+numberedNum;}
               if(fallback!==null){fallback.scrollIntoView({block:'center'});fallback.click();return 'clicked:next';}
               return 'none';
             }catch(e){return 'none';}})()
@@ -1352,14 +1386,16 @@ class UniversalWebViewSniffer constructor(
                     // anchors into the final DOM for the extractor.
                     if (paginationPages > 0 && !destroyed.get()) {
                         val harvested = LinkedHashMap<String, String>()
-                        fun harvest(html: String) {
+                        fun harvest(html: String, baseUrl: String) {
                             if (html.isBlank()) return
-                            val doc = runCatching { Jsoup.parse(html) }.getOrNull() ?: return
+                            val doc = runCatching { Jsoup.parse(html, baseUrl) }.getOrNull() ?: return
                             for (a in doc.select("a[href]")) {
-                                val href = a.attr("abs:href").ifBlank { a.attr("href") }
+                                val href = a.absUrl("href").ifBlank { a.attr("abs:href") }.ifBlank { a.attr("href") }
                                 if (href.isBlank() || harvested.containsKey(href)) continue
                                 if (harvested.size >= 6000) return
-                                harvested[href] = a.outerHtml()
+                                val clone = a.clone()
+                                if (href.startsWith("http", ignoreCase = true)) clone.attr("href", href)
+                                harvested[href] = clone.outerHtml()
                             }
                         }
                         fun parseState(raw: String?): JSONObject? = runCatching {
@@ -1368,7 +1404,7 @@ class UniversalWebViewSniffer constructor(
                             if (unquoted.isBlank()) return@runCatching null
                             JSONObject(unquoted)
                         }.getOrNull()
-                        harvest(bestHtml)
+                        harvest(bestHtml, latestUrl)
                         var pagesWalked = 0
                         while (pagesWalked < paginationPages && !destroyed.get()) {
                             val st = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
@@ -1385,20 +1421,24 @@ class UniversalWebViewSniffer constructor(
                                 delay(250L)
                                 waited += 250
                                 val s2 = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
-                                if (s2 != null &&
-                                    (s2.optInt("from", 0) != st.optInt("from", 0) ||
+                                if (s2 != null) {
+                                    val u2 = s2.optString("url", "")
+                                    if (u2.startsWith("http", ignoreCase = true)) latestUrl = u2
+                                    if (s2.optInt("from", 0) != st.optInt("from", 0) ||
                                         s2.optInt("to", 0) != st.optInt("to", 0) ||
-                                        s2.optInt("current", 0) != st.optInt("current", 0))
-                                ) {
-                                    moved = true
-                                    break
+                                        s2.optInt("current", 0) != st.optInt("current", 0) ||
+                                        s2.optString("url", "") != st.optString("url", "")
+                                    ) {
+                                        moved = true
+                                        break
+                                    }
                                 }
                             }
                             delay(350L)
                             val ns = evaluateDomSnapshot(webView)
                             if (ns != null && ns.html.isNotBlank()) {
                                 bestHtml = ns.html
-                                harvest(ns.html)
+                                harvest(ns.html, latestUrl)
                             }
                             if (!moved && harvested.size == beforeSize) break
                         }

@@ -1767,12 +1767,13 @@ class WebViewActivity : ComponentActivity() {
                     val h = WebPageShield.hostOf(targetUrl).orEmpty()
                     h.isNotEmpty() && (h in popupAllowHosts || isSearchOrAuthInfra(h) || adEngine?.isHostWhitelisted(h) == true)
                 },
+                // Do NOT install the document-start JS shield in the visible
+                // browser. Anti-bot/WAF bundles (Comix, Cloudflare checks,
+                // Turnstile sites) detect the overridden addEventListener /
+                // window.open / fetch functions and reload the page forever.
+                // Native request/redirect/popup guards above stay active.
+                installScript = false,
             )
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                runCatching {
-                    WebViewCompat.addDocumentStartJavaScript(wv, PrismMediaExtractor.PRISM_SNIFFER_JS, setOf("*"))
-                }
-            }
         }
 
         wv.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
@@ -1988,12 +1989,10 @@ class WebViewActivity : ComponentActivity() {
                     updateVideoBadges()
                 }
                 if (!autoCloseWhenCloudflarePassed) {
-                    // Never inject into Cloudflare's own interstitial: shield/
-                    // sniffer scripts disturb the check and it reloads forever.
-                    if (!challengePresent && !isChallengePage(url, view?.title)) {
-                        injectUBlockShield(view, tab, injectCosmetic = false)
-                        runCatching { view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
-                    }
+                    // Browser-mode JS hooks are installed only AFTER the page
+                    // has loaded and only when it is not a WAF/anti-bot page
+                    // (see runBrowserPageHooksSafely). Injecting at page-start
+                    // tripped Comix's anti-bot bundle into reloading forever.
                 } else {
                     // Keep the request-level shield on during verification: ad
                     // scripts are a common reason a challenge never completes.
@@ -2003,11 +2002,6 @@ class WebViewActivity : ComponentActivity() {
                             pollCloudflarePass()
                         }
                     }, 2_500L)
-                }
-                if (!challengePresent && UserscriptManager.isLoaded() && url != null) {
-                    for (js in UserscriptManager.scriptsFor(url, atStart = true)) {
-                        runCatching { view?.evaluateJavascript(js, null) }
-                    }
                 }
             }
 
@@ -2061,18 +2055,7 @@ class WebViewActivity : ComponentActivity() {
                     updateVideoBadges()
                 }
 
-                if (UserscriptManager.isLoaded() && url != null) {
-                    for (js in UserscriptManager.scriptsFor(url, atStart = false)) {
-                        runCatching { view?.evaluateJavascript(js, null) }
-                    }
-                }
-
                 val challengePage = challengePresent || isChallengePage(url, view?.title)
-                if (!challengePage) injectUBlockShield(view, tab)
-                if (tab === currentTab) startChainWalk(tab)
-                if (!challengePage && !isSiteWhitelistedNow(currentPageHost(tab))) {
-                    runCatching { view?.evaluateJavascript(WebPageShield.CLEAN_ANNOYANCES_JS, null) }
-                }
                 if (autoCloseWhenCloudflarePassed) {
                     if (translateEnabled) view?.evaluateJavascript(TRANSLATE_JS, null)
                     injectElementBlocker(view)
@@ -2096,30 +2079,9 @@ class WebViewActivity : ComponentActivity() {
                     return
                 }
 
-                if (!challengePage) {
-                    view?.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null)
-                    view?.evaluateJavascript(VIDEO_POLYFILL_JS, null)
-                }
-                if (translateEnabled) view?.evaluateJavascript(TRANSLATE_JS, null)
-                if (!challengePage) injectElementBlocker(view)
+                runBrowserPageHooksSafely(view, tab, url, challengePage)
                 if (tab === currentTab && PrismMediaExtractor.extractYouTubeId(tab.url) != null) {
                     updateVideoBadges()
-                }
-                // A page that paints nothing at all (not a reader with images,
-                // not a gallery) usually means the site refused the WebView's
-                // first request. One reload with the collected cookies fixes it.
-                if (blankRetries < 1 && !challengePresent && challengePollSeen) {
-                    view?.evaluateJavascript(
-                        "(function(){try{var b=document.body;return ((b?(b.innerText||'').trim().length:0))+'|'+(document.images?document.images.length:0);}catch(e){return '0|0';}})()",
-                    ) { res ->
-                        val parts = res?.trim()?.trim('"')?.split('|').orEmpty()
-                        val chars = parts.getOrNull(0)?.toIntOrNull() ?: 0
-                        val images = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                        if (chars < 5 && images == 0) {
-                            blankRetries++
-                            uiHandler.postDelayed({ runCatching { view?.reload() } }, 1_200L)
-                        }
-                    }
                 }
             }
 
@@ -2589,6 +2551,80 @@ class WebViewActivity : ComponentActivity() {
 
     // ---- Lightweight uBlock CSS + Script Shield (Zero DOM Reflow!) ----
 
+    /** Runs the cosmetic/ad/media JS hooks only after confirming the page is
+     *  not a WAF / anti-bot / CAPTCHA surface. Overriding fetch, XHR,
+     *  addEventListener or window.open on such pages makes their integrity
+     *  checks reload the page forever (seen on comix.li). */
+    private fun runBrowserPageHooksSafely(
+        view: WebView?,
+        tab: BrowserTab,
+        url: String?,
+        challengePage: Boolean,
+    ) {
+        if (view == null || challengePage) {
+            if (challengePage) cancelChainWalk()
+            return
+        }
+        val targetUrl = url.orEmpty()
+        uiHandler.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (tab !== currentTab) return@postDelayed
+            if (targetUrl.isNotBlank() &&
+                tab.url.substringBefore('#') != targetUrl.substringBefore('#')
+            ) return@postDelayed
+            view.evaluateJavascript(PROTECTED_PAGE_PROBE_JS) { res ->
+                if (challengePresent) {
+                    cancelChainWalk()
+                    return@evaluateJavascript
+                }
+                val protectedPage = res?.trim()?.trim('"') == "1"
+                if (protectedPage) {
+                    challengePresent = true
+                    challengeSeen = true
+                    cancelChainWalk()
+                    Logs.log(
+                        "WebView",
+                        "protected/anti-bot page: JS hooks skipped url=${targetUrl.take(100)}",
+                    )
+                    return@evaluateJavascript
+                }
+                if (tab === currentTab) startChainWalk(tab)
+                if (UserscriptManager.isLoaded() && url != null) {
+                    for (js in UserscriptManager.scriptsFor(url, atStart = true)) {
+                        runCatching { view.evaluateJavascript(js, null) }
+                    }
+                    for (js in UserscriptManager.scriptsFor(url, atStart = false)) {
+                        runCatching { view.evaluateJavascript(js, null) }
+                    }
+                }
+                runCatching { injectUBlockShield(view, tab) }
+                if (!isSiteWhitelistedNow(currentPageHost(tab))) {
+                    runCatching { view.evaluateJavascript(WebPageShield.CLEAN_ANNOYANCES_JS, null) }
+                }
+                runCatching { view.evaluateJavascript(PrismMediaExtractor.PRISM_SNIFFER_JS, null) }
+                runCatching { view.evaluateJavascript(VIDEO_POLYFILL_JS, null) }
+                if (translateEnabled) runCatching { view.evaluateJavascript(TRANSLATE_JS, null) }
+                runCatching { injectElementBlocker(view) }
+                // A page that paints nothing at all (not a reader with images,
+                // not a gallery) usually means the site refused the WebView's
+                // first request. One reload with the collected cookies fixes it.
+                if (blankRetries < 1 && !challengePresent && challengePollSeen) {
+                    view.evaluateJavascript(
+                        "(function(){try{var b=document.body;return ((b?(b.innerText||'').trim().length:0))+'|'+(document.images?document.images.length:0);}catch(e){return '0|0';}})()",
+                    ) { r ->
+                        val parts = r?.trim()?.trim('"')?.split('|').orEmpty()
+                        val chars = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                        val images = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (chars < 5 && images == 0) {
+                            blankRetries++
+                            uiHandler.postDelayed({ runCatching { view.reload() } }, 1_200L)
+                        }
+                    }
+                }
+            }
+        }, 2_000L)
+    }
+
     private fun injectUBlockShield(view: WebView?, tab: BrowserTab, injectCosmetic: Boolean = true) {
         if (view == null) return
         val host = currentPageHost(tab)
@@ -2630,6 +2666,7 @@ class WebViewActivity : ComponentActivity() {
         val host = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
         if (host.isEmpty()) return null
         if (isCloudflareInfra(u)) return null
+        if (u.contains("/@waf/", ignoreCase = true) || u.contains("challenge-platform", ignoreCase = true)) return null
         // While a Cloudflare check is on screen, touch nothing: no request
         // blocking, no sniffing probes. Anything we return here (even an
         // empty 204 for an "ad") can restart the check's own script flow.
@@ -3988,7 +4025,9 @@ class WebViewActivity : ComponentActivity() {
                                 siteForStrict,
                                 if (on) WebPageShield.Level.STRICT else WebPageShield.Level.STANDARD,
                             )
-                            WebPageShield.installDocumentStartScript(tab.webView, this)
+                            // The document-start JS shield is intentionally not
+                            // installed in the visible browser (WAF/anti-bot
+                            // pages reload forever when built-ins are wrapped).
                             tab.webView.reload()
                         })
                     }
@@ -4516,9 +4555,10 @@ class WebViewActivity : ComponentActivity() {
      *  lives on the site's host, so host-based infra checks miss it). */
     private fun isChallengePage(url: String?, title: String?): Boolean {
         val u = url.orEmpty().lowercase(Locale.ROOT)
-        if (u.contains("cdn-cgi/challenge") || u.contains("challenge-platform")) return true
+        if (u.contains("cdn-cgi/challenge") || u.contains("challenge-platform") || u.contains("/@waf/")) return true
         val t = title.orEmpty().lowercase(Locale.ROOT)
-        return t.contains("just a moment") || t.contains("attention required")
+        return t.contains("just a moment") || t.contains("attention required") ||
+            t.contains("security check")
     }
 
     private fun isCloudflareInfra(url: String): Boolean {
@@ -4565,10 +4605,11 @@ class WebViewActivity : ComponentActivity() {
                         "var t=(document.title||'').toLowerCase();" +
                         "var h=location.href.toLowerCase();" +
                         "var b=document.body?document.body.innerText.slice(0,3000).toLowerCase():'';" +
-                        "var chal=(t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||" +
-                        "h.indexOf('cdn-cgi/challenge')>=0||h.indexOf('challenge-platform')>=0||" +
+                        "var waf=!!document.querySelector('iframe[src*=\"@waf\"],iframe[src*=\"/@waf/\"],iframe[src*=\"turnstile\"],iframe[src*=\"challenges.cloudflare.com\"]');" +
+                        "var chal=(waf||t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||t.indexOf('security check')>=0||" +
+                        "h.indexOf('cdn-cgi/challenge')>=0||h.indexOf('challenge-platform')>=0||h.indexOf('/@waf/')>=0||" +
                         "b.indexOf('verify you are human')>=0||b.indexOf('performing security verification')>=0||" +
-                        "b.indexOf('checking your browser')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
+                        "b.indexOf('checking your browser')>=0||b.indexOf('security check')>=0||b.indexOf('captcha_required')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
                         "var block=(t.indexOf('you have been blocked')>=0||t.indexOf('access denied')>=0||" +
                         "h.indexOf('cf-error')>=0||b.indexOf('cf-error-details')>=0);" +
                         "var ready=(document.readyState==='complete');" +
@@ -4626,10 +4667,11 @@ class WebViewActivity : ComponentActivity() {
                         "var t=(document.title||'').toLowerCase();" +
                         "var h=location.href.toLowerCase();" +
                         "var b=document.body?document.body.innerText.slice(0,3000).toLowerCase():'';" +
-                        "var chal=(t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||" +
-                        "h.indexOf('cdn-cgi/challenge')>=0||h.indexOf('challenge-platform')>=0||" +
+                        "var waf=!!document.querySelector('iframe[src*=\"@waf\"],iframe[src*=\"/@waf/\"],iframe[src*=\"turnstile\"],iframe[src*=\"challenges.cloudflare.com\"]');" +
+                        "var chal=(waf||t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||t.indexOf('security check')>=0||" +
+                        "h.indexOf('cdn-cgi/challenge')>=0||h.indexOf('challenge-platform')>=0||h.indexOf('/@waf/')>=0||" +
                         "b.indexOf('verify you are human')>=0||b.indexOf('performing security verification')>=0||" +
-                        "b.indexOf('checking your browser')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
+                        "b.indexOf('checking your browser')>=0||b.indexOf('security check')>=0||b.indexOf('captcha_required')>=0||b.indexOf('cf-chl')>=0||b.indexOf('turnstile')>=0);" +
                         "var block=(t.indexOf('you have been blocked')>=0||t.indexOf('access denied')>=0||" +
                         "h.indexOf('cf-error')>=0||b.indexOf('cf-error-details')>=0);" +
                         "var ready=(document.readyState==='complete');" +
@@ -5192,6 +5234,23 @@ class WebViewActivity : ComponentActivity() {
             document.querySelectorAll('button[aria-label]').forEach(function(b){try{var a=(b.getAttribute('aria-label')||'').toLowerCase();if(a.indexOf('play')>=0)b.click();}catch(e){}});
             document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=true;var p=m.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});
             }catch(e){}})();
+        """
+
+        /** Detects WAF / anti-bot / Turnstile surfaces before any JS hook is
+         *  installed. Returns "1" when the page must be left hands-off. */
+        private const val PROTECTED_PAGE_PROBE_JS = """
+            (function(){try{
+              var t=(document.title||'').toLowerCase();
+              var h=location.href.toLowerCase();
+              var b=(document.body?document.body.innerText:'').slice(0,4000).toLowerCase();
+              var frame=!!document.querySelector('iframe[src*="@waf"],iframe[src*="/@waf/"],iframe[src*="turnstile"],iframe[src*="challenges.cloudflare.com"],iframe[src*="captcha"]');
+              var waf=frame||t.indexOf('just a moment')>=0||t.indexOf('attention required')>=0||t.indexOf('security check')>=0||
+                h.indexOf('/@waf/')>=0||h.indexOf('challenge-platform')>=0||h.indexOf('cdn-cgi/challenge')>=0||
+                b.indexOf('verify you are human')>=0||b.indexOf('security check')>=0||b.indexOf('captcha_required')>=0||
+                b.indexOf('checking your browser')>=0||b.indexOf('performing security verification')>=0||
+                b.indexOf('turnstile')>=0;
+              return waf?'1':'0';
+            }catch(e){return '0';}})()
         """
 
         /**

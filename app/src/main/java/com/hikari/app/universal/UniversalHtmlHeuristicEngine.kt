@@ -1480,19 +1480,40 @@ class UniversalHtmlHeuristicEngine constructor(
             }
         }
 
+        // Static chapter anchors (server-rendered Madara/Comix-style pages).
+        // Paginated chapter lists are common (5 or 20 rows per page): page 1
+        // alone must never be mistaken for the full list.
+        val initialStaticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
+        val mangaLikePage = site.mediaTypeHint == MediaType.MANGA ||
+            site.mediaTypeHint == MediaType.NOVEL ||
+            activeUrl.contains("/title/", ignoreCase = true) ||
+            activeUrl.contains("/manga/", ignoreCase = true) ||
+            activeUrl.contains("/comic/", ignoreCase = true) ||
+            activeUrl.contains("/novel/", ignoreCase = true)
+        val chapterListing = mangaLikePage || initialStaticChapters.isNotEmpty() ||
+            rawEpisodes.any { it.dataUrl.contains("chapter", ignoreCase = true) }
+        var pagedStaticChapters = emptyList<Episode>()
+        if (chapterListing && !site.baseUrl.isBlank()) {
+            pagedStaticChapters = collectPaginatedChapterEpisodes(site, doc, fetched.finalUrl)
+            if (pagedStaticChapters.isNotEmpty()) {
+                Logs.log(
+                    "UniversalEngine",
+                    "static chapter pages total=${pagedStaticChapters.size} url=${fetched.finalUrl.take(100)}",
+                )
+            }
+        }
+
         // If a Series/Anime page still has 0 episodes statically (JS-rendered episode grid like
         // GogoAnime.by / AniWaves / HiAnime), hydrate via headless WebView DOM renderer once!
+        // Manga/novel title pages ALWAYS hydrate too: even when page 1 has static anchors, the
+        // rest of the chapter list may be JS-mounted or paginated.
         val likelySeriesOrAnime = site.mediaTypeHint == MediaType.ANIME ||
             site.mediaTypeHint == MediaType.TV_SERIES ||
             site.mediaTypeHint == MediaType.MANGA ||
             site.mediaTypeHint == MediaType.NOVEL ||
             activeUrl.contains("/title/", ignoreCase = true) ||
             Regex("""(season\s*\d|episode|anime|series|tv\b|chapter)""", RegexOption.IGNORE_CASE).containsMatchIn("$title $activeUrl")
-        if (rawEpisodes.isEmpty() && likelySeriesOrAnime && webViewSniffer.isWebViewAvailable()) {
-            val mangaLikePage = site.mediaTypeHint == MediaType.MANGA ||
-                site.mediaTypeHint == MediaType.NOVEL ||
-                activeUrl.contains("/title/", ignoreCase = true) ||
-                activeUrl.contains("/manga/", ignoreCase = true)
+        if (((rawEpisodes.isEmpty() && likelySeriesOrAnime) || chapterListing) && webViewSniffer.isWebViewAvailable()) {
             val rendered = webViewSniffer.renderDomHtml(
                 targetUrl = playUrl,
                 referer = site.baseUrl,
@@ -1501,9 +1522,9 @@ class UniversalHtmlHeuristicEngine constructor(
                 // it) from JS after the shell loads: give the renderer
                 // time to pass the check, then walk every numbered page
                 // (the in-page pager only ever shows ~20 rows at a time).
-                timeoutMs = if (mangaLikePage) 50_000L else 7_500L,
-                scrollRounds = if (mangaLikePage) 6 else 0,
-                paginationPages = if (mangaLikePage) 40 else 0
+                timeoutMs = if (mangaLikePage || chapterListing) 50_000L else 7_500L,
+                scrollRounds = if (mangaLikePage || chapterListing) 6 else 0,
+                paginationPages = if (mangaLikePage || chapterListing) 60 else 0
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
@@ -1515,23 +1536,36 @@ class UniversalHtmlHeuristicEngine constructor(
                 // Manga/novel title pages (comix & friends): the chapter
                 // list is plain anchors in the rendered DOM but matches
                 // none of the episode extractors above - take every
-                // same-title chapter href directly. The larger set wins:
-                // extractAllEpisodes can return a handful of widget/latest
-                // links (4 items) that must never pre-empt the full list.
+                // same-title chapter href directly, then merge with the
+                // static pages and any server-fetched pagination pages.
                 val chapterEps = extractChapterHrefEpisodes(site, renderedDoc, rendered.finalUrl)
-                rawEpisodes = if (chapterEps.size > renderedEps.size) chapterEps else renderedEps
+                val renderedPaged = if (chapterListing && site.baseUrl.isNotBlank()) {
+                    collectPaginatedChapterEpisodes(site, renderedDoc, rendered.finalUrl)
+                } else emptyList()
+                val chapterPool = mergeEpisodesByUrl(
+                    mergeEpisodesByUrl(pagedStaticChapters, chapterEps),
+                    renderedPaged,
+                )
+                if (chapterPool.isNotEmpty()) {
+                    rawEpisodes = chapterPool
+                } else {
+                    rawEpisodes = if (chapterEps.size > renderedEps.size) chapterEps else renderedEps
+                }
             }
         }
 
+        if (pagedStaticChapters.isNotEmpty() && chapterListing) {
+            rawEpisodes = mergeEpisodesByUrl(pagedStaticChapters, rawEpisodes)
+        } else if (pagedStaticChapters.isNotEmpty()) {
+            rawEpisodes = mergeEpisodesByUrl(rawEpisodes, pagedStaticChapters)
+        }
         if (rawEpisodes.isEmpty()) {
-            val staticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
-            if (staticChapters.isNotEmpty()) rawEpisodes = staticChapters
+            if (initialStaticChapters.isNotEmpty()) rawEpisodes = initialStaticChapters
         } else {
             // Same larger-set rule as the rendered branch: a static chapter
             // list (Madara-style server-rendered anchors) beats a short
             // extractor/widget result for the same title page.
-            val staticChapters = extractChapterHrefEpisodes(site, doc, fetched.finalUrl)
-            if (staticChapters.size > rawEpisodes.size) rawEpisodes = staticChapters
+            if (initialStaticChapters.size > rawEpisodes.size) rawEpisodes = initialStaticChapters
         }
 
         val episodes = normalizeAndSortEpisodes(rawEpisodes)
@@ -1569,10 +1603,218 @@ class UniversalHtmlHeuristicEngine constructor(
             year = inferYear(title),
             tags = tags,
             seasons = seasons,
-            episodes = episodes.take(300),
+            episodes = episodes.take(2000),
             recommendations = recommendations,
             playDataUrl = playUrl
         )
+    }
+
+    private fun mergeEpisodesByUrl(
+        primary: List<Episode>,
+        extra: List<Episode>,
+    ): List<Episode> {
+        if (primary.isEmpty()) return extra
+        if (extra.isEmpty()) return primary
+        val out = LinkedHashMap<String, Episode>()
+        for (e in primary) {
+            if (e.dataUrl.isNotBlank()) out.putIfAbsent(e.dataUrl, e)
+        }
+        for (e in extra) {
+            if (e.dataUrl.isNotBlank()) out.putIfAbsent(e.dataUrl, e)
+        }
+        return out.values.toList()
+    }
+
+    /** Finds the next chapter-list page URL from a page's own pager:
+     *  rel=next / Next buttons / numbered pagination links. Returns null
+     *  when there is no explicit next control. */
+    private fun findNextChapterPageUrl(
+        doc: Document,
+        currentUrl: String,
+        pageNo: Int,
+    ): String? {
+        fun absolute(raw: String?): String? {
+            val r = raw?.trim().orEmpty()
+            if (r.isBlank() || r.startsWith("#") || r.startsWith("javascript:", ignoreCase = true)) return null
+            val resolved = UniversalAdBlocker.resolveAbsoluteUrl(r, currentUrl)
+                ?: runCatching { URI(currentUrl).resolve(r).toString() }.getOrNull()
+                ?: return null
+            if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) return null
+            if (resolved.substringBefore('#') == currentUrl.substringBefore('#')) return null
+            if (resolved.contains("/chapter", ignoreCase = true) &&
+                Regex("""chapter[-_/]""", RegexOption.IGNORE_CASE).containsMatchIn(resolved)
+            ) return null
+            return resolved
+        }
+
+        fun isDisabled(el: Element): Boolean {
+            if (el.hasAttr("disabled") || el.attr("aria-disabled").equals("true", ignoreCase = true)) return true
+            val cls = (el.className() + " " + el.id()).lowercase(Locale.US)
+            return cls.split(Regex("[^a-z0-9]+")).any { it == "disabled" || it == "is-disabled" }
+        }
+
+        fun looksNext(el: Element): Boolean {
+            val rel = el.attr("rel").lowercase(Locale.US).split(Regex("\\s+"))
+            val aria = el.attr("aria-label").lowercase(Locale.US)
+            val text = cleanText(el.text()).lowercase(Locale.US)
+            val titleAttr = el.attr("title").lowercase(Locale.US)
+            if (rel.contains("next") || aria.contains("next")) return true
+            if (titleAttr.contains("next")) return true
+            return text == "next" || text == "next page" || text == "›" || text == "»" ||
+                text == "→" || text == ">" || text.startsWith("next ")
+        }
+
+        // 1. Explicit rel=next / Next controls anywhere on the page.
+        for (sel in listOf(
+            "a[rel~=next][href]", "link[rel~=next][href]", "a.next[href]",
+            "a.nextpostslink[href]", "a[aria-label*='next' i][href]",
+        )) {
+            val el = doc.selectFirst(sel) ?: continue
+            if (isDisabled(el)) continue
+            absolute(el.attr("href"))?.let { return it }
+        }
+
+        // 2. Pager containers: active/current page marker + numbered links.
+        val containers = doc.select(
+            ".pagination, .pager, .page-numbers, .wp-pagenavi, .pagenav, .pagination-list, " +
+                ".nav-links, .navigation, nav[aria-label*='pag' i], [class*='paginat'], " +
+                "[id*='paginat'], .chapter-pagination, .chapters-pagination, .chapter-pager"
+        )
+        fun pickPager(scope: Element): String? {
+            var current = 0
+            for (el in scope.select("a, button, span, li")) {
+                val ac = el.attr("aria-current").lowercase(Locale.US)
+                val cls = (el.className() + " " + el.id()).lowercase(Locale.US)
+                val active = ac == "page" || ac == "true" ||
+                    cls.split(Regex("[^a-z0-9]+")).any { it == "active" || it == "current" || it == "selected" }
+                if (!active) continue
+                val n = cleanText(el.text()).filter { it.isDigit() }.toIntOrNull()
+                if (n != null && n > 0) {
+                    current = n
+                    break
+                }
+            }
+            var fallbackUrl: String? = null
+            var fallbackNum = Int.MAX_VALUE
+            for (a in scope.select("a[href]")) {
+                if (isDisabled(a)) continue
+                val url = absolute(a.attr("href")) ?: continue
+                if (looksNext(a)) return url
+                val label = cleanText(a.text())
+                val num = label.trim(' ', '[', ']', '(', ')').toIntOrNull() ?: continue
+                if (num < 2) continue
+                val target = if (current > 0) current + 1 else 0
+                if (target > 0 && num == target) return url
+                if (target > 0 && num <= current) continue
+                if (num < fallbackNum) {
+                    fallbackNum = num
+                    fallbackUrl = url
+                }
+            }
+            return fallbackUrl
+        }
+        for (container in containers) {
+            pickPager(container)?.let { return it }
+        }
+
+        // 3. No recognizable pager class: look for a plain Next link or a
+        //    numbered page link that points at a page URL (same host + page param).
+        for (a in doc.select("a[href]")) {
+            if (!looksNext(a) || isDisabled(a)) continue
+            absolute(a.attr("href"))?.let { return it }
+        }
+        for (a in doc.select("a[href]")) {
+            if (isDisabled(a)) continue
+            val label = cleanText(a.text()).trim(' ', '[', ']', '(', ')')
+            val num = label.toIntOrNull() ?: continue
+            if (num < 2) continue
+            val href = a.attr("href")
+            if (!Regex("""(?:[?&](?:page|paged|p)=|/page/)""", RegexOption.IGNORE_CASE).containsMatchIn(href)) continue
+            val url = absolute(href) ?: continue
+            val currentNum = Regex("""(?:[?&](?:page|paged|p)=|/page/)(\d+)""", RegexOption.IGNORE_CASE)
+                .find(currentUrl)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: pageNo
+            if (num == currentNum + 1 || (currentNum == 0 && num == 2)) return url
+        }
+        return null
+    }
+
+    /** Best-effort next page URL generated from the current URL pattern
+     *  (`?page=N`, `&page=N`, `/page/N/`). Used only when a chapter list has
+     *  content but the pager itself has no recognizable next link. */
+    private fun guessNextChapterPageUrl(currentUrl: String, targetPage: Int): String? {
+        val noHash = currentUrl.substringBefore('#')
+        val q = Regex("""([?&](?:page|paged|p)=\d+)""", RegexOption.IGNORE_CASE).find(noHash)
+        if (q != null) {
+            val replaced = noHash.replaceRange(
+                q.range,
+                Regex("""(\d+)""").replace(q.value) { targetPage.toString() },
+            )
+            if (replaced != noHash) return replaced
+        }
+        val pathPage = Regex("""/page/\d+(?=/|$)""", RegexOption.IGNORE_CASE).find(noHash)
+        if (pathPage != null) {
+            return noHash.replaceRange(pathPage.range, "/page/$targetPage")
+        }
+        val uri = runCatching { URI(noHash) }.getOrNull() ?: return null
+        val sep = if (uri.rawQuery.isNullOrBlank()) "?" else "&"
+        return noHash + sep + "page=" + targetPage
+    }
+
+    /** Fetches a title page's chapter list across all its numbered pages and
+     *  returns the merged chapter anchors. Follows explicit pager links and,
+     *  when necessary, the page-URL pattern; never fetches chapter pages
+     *  themselves and stops on no progress / loops / page cap. */
+    private suspend fun collectPaginatedChapterEpisodes(
+        site: UniversalScraperSite,
+        firstDoc: Document,
+        firstUrl: String,
+    ): List<Episode> {
+        val merged = LinkedHashMap<String, Episode>()
+        fun addAll(list: List<Episode>) {
+            for (e in list) {
+                if (e.dataUrl.isNotBlank()) merged.putIfAbsent(e.dataUrl, e)
+            }
+        }
+
+        var doc = firstDoc
+        var currentUrl = firstUrl
+        val visited = HashSet<String>()
+        visited.add(firstUrl.substringBefore('#'))
+        addAll(extractChapterHrefEpisodes(site, doc, currentUrl))
+        var pageNo = 1
+        while (pageNo < 80 && merged.size < 5000) {
+            var next = findNextChapterPageUrl(doc, currentUrl, pageNo)
+            if (next == null && merged.isNotEmpty()) {
+                // Pager has no recognizable control: try the URL pattern
+                // (?page=N / /page/N/). If the server returns the same set we
+                // stop immediately on the no-progress check below.
+                next = guessNextChapterPageUrl(currentUrl, pageNo + 1)
+            }
+            if (next == null) break
+            val normalizedNext = next.substringBefore('#')
+            if (!visited.add(normalizedNext)) break
+            val fetched = runCatching {
+                fetchUrl(normalizedNext, site.customHeaders, referer = currentUrl, timeoutMs = 8_000L)
+            }.getOrNull() ?: break
+            if (fetched.statusCode !in 200..399 || fetched.body.isBlank()) break
+            val nextDoc = if (site.adBlockEnabled) {
+                UniversalAdBlocker.stripAds(fetched.body, fetched.finalUrl).document
+            } else {
+                Jsoup.parse(fetched.body, fetched.finalUrl)
+            }
+            val before = merged.size
+            val pageEps = extractChapterHrefEpisodes(site, nextDoc, fetched.finalUrl)
+            addAll(pageEps)
+            Logs.log(
+                "UniversalEngine",
+                "chapter page ${pageNo + 1}: found=${pageEps.size} total=${merged.size} url=${fetched.finalUrl.take(100)}",
+            )
+            if (merged.size == before) break
+            doc = nextDoc
+            currentUrl = fetched.finalUrl
+            pageNo++
+        }
+        return merged.values.toList()
     }
 
     private fun extractChapterHrefEpisodes(
@@ -1584,7 +1826,7 @@ class UniversalHtmlHeuristicEngine constructor(
         // /manga/{slug}/...): chapter anchors belonging to OTHER titles
         // (latest-updates dropdowns, recommendation rails) must not leak
         // into this title's chapter list.
-        val slugSeg = Regex("""/(?:title|manga)/([^/?#]+)""")
+        val slugSeg = Regex("""/(?:title|manga|comic|novel)/([^/?#]+)""")
             .find(pageUrl)?.groupValues?.get(1)?.trimEnd('/')
         val seen = LinkedHashMap<String, Episode>()
         for (a in doc.select("a[href]")) {
