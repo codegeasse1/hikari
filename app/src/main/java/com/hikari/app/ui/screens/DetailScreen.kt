@@ -2093,8 +2093,8 @@ fun DetailScreen(
         // the living-room layout users expect). TALL was full-width art only.
         if (com.hikari.app.tv.TvMode.current() && tvDetailBig) DetailHeroStyles.SIDE
         else when (detailStudioCfg.detailStyle) {
-            com.hikari.app.customization.DetailPageStyle.CLASSIC -> DetailHeroStyles.SIDE
-            com.hikari.app.customization.DetailPageStyle.MODERN -> detailHeroStyle
+            com.hikari.app.customization.DetailPageStyle.CLASSIC -> DetailHeroStyles.POSTER
+            com.hikari.app.customization.DetailPageStyle.MODERN -> DetailHeroStyles.WIDE
         }
     // How big the title LOGO is drawn (Settings → App Layout → Details header →
     // Title logo size), in percent of the size it has always been drawn at.
@@ -2378,7 +2378,7 @@ fun DetailScreen(
     var userPickedTab by rememberSaveable { mutableStateOf(false) }
     var showFullCast by remember { mutableStateOf(false) }
     val hasEpisodesTab = m?.type == MediaType.SERIES || !episodes.isNullOrEmpty()
-    LaunchedEffect(hasEpisodesTab, episodes?.size) {
+    LaunchedEffect(hasEpisodesTab, episodes?.size, customCfg.detailTabOrder) {
         if (!userPickedTab && hasEpisodesTab) {
             val preferred = customCfg.detailTabOrder.firstOrNull {
                 when (it) {
@@ -5152,9 +5152,27 @@ fun DetailScreen(
                 }
             }
             else -> {
-                LazyColumn(state = detailList, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = detailList,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (detailStudioCfg.detailOled || detailStudioCfg.pureBlackSurfaces) {
+                                Modifier.background(Color.Black)
+                            } else Modifier,
+                        ),
+                ) {
                     item(key = "hero") {
-                        Box(Modifier.premiumParallax(detailList)) { heroBlock() }
+                        val heroTrailerKey = extras?.trailers?.firstOrNull()?.youtubeKey?.takeIf { it.isNotBlank() }
+                        if (detailStudioCfg.detailBackdropPlayTrailer && heroTrailerKey != null) {
+                            com.hikari.app.customization.DetailBackdropTrailerPlayer(
+                                youtubeKey = heroTrailerKey,
+                                heightDp = if (detailStudioCfg.detailStyle == com.hikari.app.customization.DetailPageStyle.CLASSIC) 230 else 300,
+                                onBack = { nav.popBackStack() },
+                            )
+                        } else {
+                            Box(Modifier.premiumParallax(detailList)) { heroBlock() }
+                        }
                     }
                     if (isTvLayout && detailIsSeries && episodePosterStyle) {
                         item(key = "tv-poster-episodes") {
@@ -7607,7 +7625,7 @@ private fun MinimalLoadingCard(
             // Keep the premium backdrop/aurora visible while the page loads
             // instead of flashing an opaque rectangle over it.
             .background(
-                if (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.detailOled) Color.Black
+                if (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.let { it.detailOled || it.pureBlackSurfaces }) Color.Black
                 else com.hikari.app.ui.theme.pageBackground(),
             )
     ) {
@@ -7818,7 +7836,7 @@ private fun Hero(
     // Blank disables the modifier on styles with no portrait art.
     val heroKey = if (com.hikari.app.tv.TvMode.current()) "" else meta?.uniqueId.orEmpty()
     val adaptive = if (DetailHeroStyles.normalize(style) == DetailHeroStyles.WIDE && !image.second) {
-        DetailHeroStyles.SIDE
+        DetailHeroStyles.TALL
     } else {
         style
     }
@@ -7849,6 +7867,7 @@ private fun Hero(
                 .aspectRatio(3f / 4f)
                 .flightTarget(heroKey)
         ) {
+            val tallDim = (1f - (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.detailBackdropBrightness / 100f)).coerceIn(0f, 0.78f)
             androidx.compose.animation.Crossfade(targetState = image.first ?: posterModel, label = "heroTall") { img ->
                 PosterArt(
                     model = img,
@@ -7857,6 +7876,9 @@ private fun Hero(
                     contentScale = if (image.second) ContentScale.Crop else ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            if (tallDim > 0.01f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = tallDim)))
             }
             Box(
                 Modifier
@@ -7965,6 +7987,10 @@ private fun Hero(
                 .fillMaxWidth()
                 .height(214.dp),
         ) {
+            val sideDim = (1f - (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.detailBackdropBrightness / 100f)).coerceIn(0f, 0.78f)
+            if (sideDim > 0.01f) {
+                Box(Modifier.fillMaxSize().zIndex(0.5f).background(Color.Black.copy(alpha = sideDim)))
+            }
             androidx.compose.animation.Crossfade(targetState = image.first ?: posterModel, label = "heroSide") { img ->
                 PosterArt(
                     model = img,

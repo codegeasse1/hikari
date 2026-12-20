@@ -979,7 +979,7 @@ fun HomeScreen(nav: NavHostController) {
     val feedKeys = remember(uniqueRows, continueEntries, collectionFolderRows, loading, hideContinue, rows.isEmpty(), tvHome, selected, selection, streamingRowOn, discoveryOn, exploreGenresOn) {
         buildList {
             add("home-header")
-            if (!hideContinue && continueEntries.isNotEmpty()) add("continue-watching")
+            if (!hideContinue && homeStudioCfg.showWatchlistOnHome && continueEntries.isNotEmpty()) add("continue-watching")
             // Reference-style discovery rows (streaming services + explore
             // genres): right below Continue Watching, in every phone state —
             // picks narrow through the same scope question genres use.
@@ -1032,8 +1032,12 @@ fun HomeScreen(nav: NavHostController) {
                     heroConfig.style == com.hikari.app.ui.components.HeroStyles.IMMERSIVE2 &&
                     featured.isNotEmpty()
                 if (immersive2Full) {
-                    val cropDp = (homeStudioCfg.headerSideCropFraction * 72f).dp
-                    Box(Modifier.fillMaxWidth().padding(horizontal = cropDp)) {
+                    val cropDp = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
+                    val heroEl = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
+                    val heroOffX = (((heroEl?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
+                    val heroOffY = (((heroEl?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
+                    val hideHeroForTvGrid = tvHome && homeStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.GRID
+                    if (!hideHeroForTvGrid && heroEl?.visible != false) Box(Modifier.fillMaxWidth().padding(horizontal = cropDp).offset(x = heroOffX, y = heroOffY)) {
                         HeroBanner(
                             items = featured,
                             onClick = { item ->
@@ -1138,6 +1142,12 @@ fun HomeScreen(nav: NavHostController) {
                                 },
                             )
                         } else {
+                            val cropDp2 = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
+                            val heroEl2 = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
+                            val heroOffX2 = (((heroEl2?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
+                            val heroOffY2 = (((heroEl2?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
+                            val hideHero2 = tvHome && homeStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.GRID
+                            if (!hideHero2 && heroEl2?.visible != false) Box(Modifier.fillMaxWidth().padding(horizontal = cropDp2).offset(x = heroOffX2, y = heroOffY2)) {
                             HeroBanner(
                                 items = featured,
                                 onClick = { item ->
@@ -1178,12 +1188,13 @@ fun HomeScreen(nav: NavHostController) {
                                 },
                                 config = heroConfig,
                             )
+                            }
                         }
                     }
                 }
                 }
             }
-            if (!hideContinue && continueEntries.isNotEmpty()) {
+            if (!hideContinue && homeStudioCfg.showWatchlistOnHome && continueEntries.isNotEmpty()) {
                 item(key = "continue-watching") {
                     ContinueWatchingRow(
                         entries = continueEntries,
@@ -3796,22 +3807,34 @@ private fun HomeHeader(
         }
         Column(Modifier.weight(1f)) {
             val studioHeaderCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val titleEl = studioHeaderCfg.headerPlacements.firstOrNull { it.id == "title" }
+            val badgeEl = studioHeaderCfg.headerPlacements.firstOrNull { it.id == "badge" }
             val studioHomeTitle = studioHeaderCfg.customAppTitle
             val studioBadge = studioHeaderCfg.headerBadgeText
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text(
-                    studioHomeTitle.ifBlank { tr("Hikari") },
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = accent,
-                )
-                if (studioBadge.isNotBlank() && studioBadge != "SPOTLIGHT") {
+                val titleOffX = (((titleEl?.xFraction ?: 0.14f) - 0.14f) * 240f).dp
+                val titleOffY = (((titleEl?.yFraction ?: 0.25f) - 0.25f) * 80f).dp
+                val badgeOffX = (((badgeEl?.xFraction ?: 0.45f) - 0.45f) * 240f).dp
+                val badgeOffY = (((badgeEl?.yFraction ?: 0.25f) - 0.25f) * 80f).dp
+                if (titleEl?.visible != false) {
+                    Text(
+                        studioHomeTitle.ifBlank { tr("Hikari") },
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontSize = (MaterialTheme.typography.headlineLarge.fontSize * (titleEl?.scale ?: 1f)),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accent,
+                        modifier = Modifier.offset(x = titleOffX, y = titleOffY),
+                    )
+                }
+                if (badgeEl?.visible != false && studioBadge.isNotBlank() && studioBadge != "SPOTLIGHT") {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         studioBadge,
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = (MaterialTheme.typography.labelSmall.fontSize * (badgeEl?.scale ?: 1f)),
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
+                            .offset(x = badgeOffX, y = badgeOffY)
                             .background(accent, RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )

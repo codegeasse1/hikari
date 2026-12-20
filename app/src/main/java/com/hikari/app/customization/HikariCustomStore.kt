@@ -3,7 +3,16 @@ package com.hikari.app.customization
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,7 +22,7 @@ import java.io.File
 import java.util.UUID
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Live Enums (every value maps directly to real Hikari runtime code)
+// Enums (every option maps to real runtime behavior on Normal & Premium UI)
 // ─────────────────────────────────────────────────────────────────────────────
 
 enum class HomeInterfaceStyle(val label: String, val subtitle: String) {
@@ -25,13 +34,25 @@ enum class HomeInterfaceStyle(val label: String, val subtitle: String) {
 }
 
 enum class DetailPageStyle(val label: String, val subtitle: String) {
-    MODERN("Modern Detail", "Full-bleed backdrop hero layout"),
-    CLASSIC("Classic Detail", "Compact side-card hero layout"),
+    MODERN("Modern Detail", "Full-bleed tall/wide dynamic backdrop hero"),
+    CLASSIC("Classic Detail", "Compact centered poster card hero"),
+}
+
+enum class TvHomeLayoutStyle(val label: String, val subtitle: String) {
+    MODERN("Modern View", "Ambient hero backdrop & sleek focus rails"),
+    CLASSIC("Classic View", "Billboard header & expand-on-focus cards"),
+    GRID("Grid View", "Compact high-density poster browsing"),
 }
 
 enum class TvCardLayoutStyle(val label: String) {
     LANDSCAPE_16_9("Landscape (16:9)"),
     POSTER_2_3("Poster (2:3)"),
+}
+
+enum class TvSettingsStyle(val label: String, val subtitle: String) {
+    DEFAULT("Default", "Standard layout with cards"),
+    MINIMAL("Minimal", "Simple, flat layout"),
+    TOP_BAR("Top Bar", "Compact top strip style"),
 }
 
 enum class PaletteSourceMode(val label: String) {
@@ -44,6 +65,40 @@ enum class TonalHarmonyMode(val label: String) {
     VIBRANT("Vibrant"),
     MUTED("Muted"),
     MONOCHROME("Monochrome"),
+}
+
+enum class NavBarStylePreset(val label: String, val subtitle: String) {
+    AURA_GLASS("Aura Glass", "Floating frosted pill dock"),
+    DYNAMIC_CAPSULE("Dynamic Capsule", "Active tab expands into labeled capsule"),
+    EDGE_DOCK("Edge Dock", "Full-width anchored edge-to-edge bar"),
+    HIKARI("Hikari", "Classic balanced pill dock"),
+}
+
+enum class DockChromeStyle(val label: String, val subtitle: String) {
+    FLOATING_CAPSULE("Floating Capsule", "Detached pill hovering above content"),
+    CLASSIC_RAIL("Classic Rail", "Anchored full-width bottom rail"),
+}
+
+enum class NavIconFrameShape(val label: String) {
+    NONE("None"),
+    CIRCLE("Circle"),
+    SQUIRCLE("Squircle"),
+    ROUNDED("Rounded"),
+    DIAMOND("Diamond"),
+    PILL_H("Wide Pill"),
+    PILL_V("Tall Pill"),
+    CUT("Bevel"),
+}
+
+fun navFrameShapeOf(kind: NavIconFrameShape): Shape = when (kind) {
+    NavIconFrameShape.NONE -> RoundedCornerShape(0.dp)
+    NavIconFrameShape.CIRCLE -> CircleShape
+    NavIconFrameShape.SQUIRCLE -> RoundedCornerShape(32)
+    NavIconFrameShape.ROUNDED -> RoundedCornerShape(10.dp)
+    NavIconFrameShape.DIAMOND -> CutCornerShape(50)
+    NavIconFrameShape.PILL_H -> RoundedCornerShape(50)
+    NavIconFrameShape.PILL_V -> RoundedCornerShape(14.dp)
+    NavIconFrameShape.CUT -> CutCornerShape(8.dp)
 }
 
 enum class ResumeCardPreset(val label: String) {
@@ -65,11 +120,7 @@ enum class PosterCardStylePreset(val label: String, val ratio: Float) {
     WIDE_STILL("Cinema 16:9", 16f / 9f),
 }
 
-enum class NovelThemePreset(
-    val label: String,
-    val bgHex: Long,
-    val textHex: Long,
-) {
+enum class NovelThemePreset(val label: String, val bgHex: Long, val textHex: Long) {
     SYSTEM("System", 0xFF121212L, 0xFFE8E8E8L),
     AMOLED("AMOLED", 0xFF000000L, 0xFFEAECEFL),
     SEPIA("Sepia", 0xFFF4ECD8L, 0xFF3E3122L),
@@ -119,6 +170,15 @@ enum class ProxyProtocolMode(val label: String) {
     SOCKS5("SOCKS5"),
 }
 
+data class HeaderElementPlacement(
+    val id: String,
+    val label: String,
+    val xFraction: Float,
+    val yFraction: Float,
+    val scale: Float = 1f,
+    val visible: Boolean = true,
+)
+
 data class StudioSnapshot(
     val id: String = UUID.randomUUID().toString().take(8),
     val name: String,
@@ -135,44 +195,57 @@ enum class StudioBuildPreset(
     CINEMA_SPOTLIGHT("cinema_spotlight", "Cinema Spotlight", "Spotlight hero, glow & warm amber", "#F5C569"),
     AURA_GLASS("aura_glass", "Aura Glass", "Full-bleed Immersive 2 & frosted dock", "#5AB8FF"),
     MODERN_HUB("modern_hub", "Modern Hub", "Tall Immersive hero & violet accent", "#B98CFF"),
-    OLED_MINIMAL("oled_minimal", "OLED Minimal", "Pure #000000, compact hero & zero bloom", "#E6E8F0"),
+    OLED_MINIMAL("oled_minimal", "OLED Minimal", "Pure #000000 bg + surfaces, compact hero", "#E6E8F0"),
     NEON_CYBER("neon_cyber", "Neon Cyber", "OLED + cyan glow + subtle film grain", "#22E1E8"),
-    CLASSIC_CLEAN("classic_clean", "Classic Clean", "Fast zero-grain, stock Hikari style", "#7BE86B"),
+    CLASSIC_CLEAN("classic_clean", "Classic Clean", "Fast zero-grain, compact detail card", "#7BE86B"),
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Every single field below is 100% read & applied by real runtime code.
-// Zero dead / show-off fields.
+// Every single field below is live-wired in BOTH Normal & Premium UI
 // ─────────────────────────────────────────────────────────────────────────────
 
 data class HikariCustomConfig(
-    // 1. Interface & Layout
+    // 1. Interface & Layout (Phone + TV)
     val homeStyle: HomeInterfaceStyle = HomeInterfaceStyle.DEFAULT,
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
     val heroHeaderHeightDp: Int = 520,
     val liquidGlassUi: Boolean = false,
+    val tvHomeLayout: TvHomeLayoutStyle = TvHomeLayoutStyle.MODERN,
     val tvCardLayout: TvCardLayoutStyle = TvCardLayoutStyle.LANDSCAPE_16_9,
+    val tvSettingsStyle: TvSettingsStyle = TvSettingsStyle.DEFAULT,
     val tvPosterScalePercent: Int = 100,
+    val tvNetflixStyleHome: Boolean = true,
+    val showWatchlistOnHome: Boolean = true,
+    val fullscreenHeroBackdrop: Boolean = true,
 
-    // 2. Home Header & Chroma
+    // 2. Home Header & Freehand Editor
     val customAppTitle: String = "Hikari",
     val headerBadgeText: String = "SPOTLIGHT",
     val headerSideCropFraction: Float = 0f,
+    val headerPlacements: List<HeaderElementPlacement> = defaultHeaderPlacements(),
+
+    // 3. Chroma, OLED & Atmosphere
     val paletteSource: PaletteSourceMode = PaletteSourceMode.DEFAULT,
     val customAccentHex: String = "#B98CFF",
     val oledPitchBlack: Boolean = false,
+    val pureBlackSurfaces: Boolean = false,
     val tonalHarmony: TonalHarmonyMode = TonalHarmonyMode.BALANCED,
     val ambientBloomIntensity: Float = 0.0f,
     val filmGrainEnabled: Boolean = false,
     val filmGrainAlpha: Float = 0.04f,
     val stageGlassCards: Boolean = true,
 
-    // 3. Dock, Shelves & Multipliers
+    // 4. Dock, Shelves & Multipliers
     val navTabOrder: List<String> = DEFAULT_NAV_ORDER,
     val navHiddenTabs: Set<String> = emptySet(),
     val navBarScale: Float = 1.0f,
     val navBottomMarginDp: Int = 12,
     val navTranslucent: Boolean = true,
+    val navBarPreset: NavBarStylePreset = NavBarStylePreset.AURA_GLASS,
+    val dockChromeStyle: DockChromeStyle = DockChromeStyle.FLOATING_CAPSULE,
+    val navOpacityPercent: Int = 88,
+    val navCompactMode: Boolean = false,
+    val navIconFrameShape: NavIconFrameShape = NavIconFrameShape.SQUIRCLE,
     val resumeShelfStyle: ResumeCardPreset = ResumeCardPreset.CLASSIC_STRIP,
     val carouselPreset: CarouselStylePreset = CarouselStylePreset.AIR_PARALLAX,
     val glowMultiplier: Float = 1.0f,
@@ -181,7 +254,7 @@ data class HikariCustomConfig(
     val cardRoundnessDp: Int = 16,
     val immersiveFullscreen: Boolean = false,
 
-    // 4. Poster Showcase
+    // 5. Poster Showcase
     val posterPreset: PosterCardStylePreset = PosterCardStylePreset.GALLERY_CLASSIC,
     val showPosterTitles: Boolean = true,
     val showRatingBadge: Boolean = true,
@@ -189,13 +262,14 @@ data class HikariCustomConfig(
     val posterGlow: Boolean = false,
     val highlightedCarousel: Boolean = false,
 
-    // 5. Title Stage (Detail Screen)
+    // 6. Title Stage (Detail Screen)
     val detailTabOrder: List<String> = DEFAULT_DETAIL_TABS,
     val hiddenDetailSections: Set<String> = emptySet(),
     val detailBackdropBrightness: Int = 78,
     val detailOled: Boolean = false,
+    val detailBackdropPlayTrailer: Boolean = false,
 
-    // 6. Player (Cinema Deck)
+    // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
     val playerHoldBoostEnabled: Boolean = true,
     val playerHoldBoostSpeed: Float = 2.0f,
@@ -203,7 +277,7 @@ data class HikariCustomConfig(
     val playerBurstJumpSec: Int = 85,
     val playerEdgeSwipe: Boolean = true,
 
-    // 7. Reader (Manga & Novel)
+    // 8. Reading (Manga & Novel)
     val readerGapSpacing: Boolean = false,
     val readerKeepAwake: Boolean = true,
     val readerAutoCruise: Boolean = false,
@@ -215,7 +289,7 @@ data class HikariCustomConfig(
     val novelLetterSpacing: Float = 0f,
     val novelParagraphGapDp: Float = 14f,
 
-    // 8. System, Network & Downloads
+    // 9. System, Network & Downloads
     val liveFpsOverlay: Boolean = false,
     val preferredRefreshHz: Int = 0,
     val netUaProfile: UserAgentProfile = UserAgentProfile.DEFAULT,
@@ -241,11 +315,17 @@ data class HikariCustomConfig(
         val DEFAULT_DETAIL_TABS = listOf(
             "episodes", "details", "cast", "production", "trailer",
         )
+
+        fun defaultHeaderPlacements(): List<HeaderElementPlacement> = listOf(
+            HeaderElementPlacement("title", "Brand Title", 0.14f, 0.25f, 1.0f, true),
+            HeaderElementPlacement("badge", "Badge Pill", 0.45f, 0.25f, 1.0f, true),
+            HeaderElementPlacement("hero", "Hero Banner", 0.50f, 0.62f, 1.0f, true),
+        )
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Switchable launcher icons (exact AndroidManifest.xml aliases)
+// Switchable launcher icons (exact AndroidManifest.xml aliases + real icon loader)
 // ─────────────────────────────────────────────────────────────────────────────
 
 data class LauncherIconOption(val id: String, val label: String, val aliasClass: String)
@@ -265,6 +345,17 @@ val HIKARI_LAUNCHER_ICONS: List<LauncherIconOption> = listOf(
     LauncherIconOption("toriimoon", "Torii Moon", "com.hikari.app.icon.ToriiMoon"),
     LauncherIconOption("sakuramoon", "Sakura Moon", "com.hikari.app.icon.SakuraMoon"),
 )
+
+/** Safely renders any adaptive/vector/PNG launcher icon alias into a crisp ImageBitmap preview. */
+fun loadLauncherIconBitmap(context: Context, aliasClass: String, sizePx: Int = 128): ImageBitmap? = runCatching {
+    val pm = context.packageManager
+    val drawable = pm.getActivityIcon(ComponentName(context.packageName, aliasClass))
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    bmp.asImageBitmap()
+}.getOrNull()
 
 object HikariCustomStore {
     private const val FILE_NAME = "hikari_custom_config_v1.json"
@@ -325,6 +416,7 @@ object HikariCustomStore {
                     paletteSource = PaletteSourceMode.CUSTOM_HEX,
                     customAccentHex = preset.accentHex,
                     oledPitchBlack = false,
+                    pureBlackSurfaces = false,
                     ambientBloomIntensity = 0.35f,
                     posterGlow = true,
                     highlightedCarousel = true,
@@ -361,6 +453,7 @@ object HikariCustomStore {
                     paletteSource = PaletteSourceMode.CUSTOM_HEX,
                     customAccentHex = preset.accentHex,
                     oledPitchBlack = true,
+                    pureBlackSurfaces = true,
                     detailOled = true,
                     ambientBloomIntensity = 0f,
                     filmGrainEnabled = false,
@@ -375,6 +468,7 @@ object HikariCustomStore {
                     paletteSource = PaletteSourceMode.CUSTOM_HEX,
                     customAccentHex = preset.accentHex,
                     oledPitchBlack = true,
+                    pureBlackSurfaces = false,
                     ambientBloomIntensity = 0.6f,
                     filmGrainEnabled = true,
                     filmGrainAlpha = 0.055f,
@@ -388,6 +482,7 @@ object HikariCustomStore {
                     liquidGlassUi = false,
                     paletteSource = PaletteSourceMode.DEFAULT,
                     oledPitchBlack = false,
+                    pureBlackSurfaces = false,
                     detailOled = false,
                     filmGrainEnabled = false,
                     ambientBloomIntensity = 0f,
@@ -460,14 +555,32 @@ object HikariCustomStore {
         put("detailStyle", cfg.detailStyle.name)
         put("heroHeaderHeightDp", cfg.heroHeaderHeightDp)
         put("liquidGlassUi", cfg.liquidGlassUi)
+        put("tvHomeLayout", cfg.tvHomeLayout.name)
         put("tvCardLayout", cfg.tvCardLayout.name)
+        put("tvSettingsStyle", cfg.tvSettingsStyle.name)
         put("tvPosterScalePercent", cfg.tvPosterScalePercent)
+        put("tvNetflixStyleHome", cfg.tvNetflixStyleHome)
+        put("showWatchlistOnHome", cfg.showWatchlistOnHome)
+        put("fullscreenHeroBackdrop", cfg.fullscreenHeroBackdrop)
         put("customAppTitle", cfg.customAppTitle)
         put("headerBadgeText", cfg.headerBadgeText)
         put("headerSideCropFraction", cfg.headerSideCropFraction.toDouble())
+        put("headerPlacements", JSONArray().apply {
+            cfg.headerPlacements.forEach { p ->
+                put(JSONObject().apply {
+                    put("id", p.id)
+                    put("label", p.label)
+                    put("x", p.xFraction.toDouble())
+                    put("y", p.yFraction.toDouble())
+                    put("scale", p.scale.toDouble())
+                    put("visible", p.visible)
+                })
+            }
+        })
         put("paletteSource", cfg.paletteSource.name)
         put("customAccentHex", cfg.customAccentHex)
         put("oledPitchBlack", cfg.oledPitchBlack)
+        put("pureBlackSurfaces", cfg.pureBlackSurfaces)
         put("tonalHarmony", cfg.tonalHarmony.name)
         put("ambientBloomIntensity", cfg.ambientBloomIntensity.toDouble())
         put("filmGrainEnabled", cfg.filmGrainEnabled)
@@ -478,6 +591,11 @@ object HikariCustomStore {
         put("navBarScale", cfg.navBarScale.toDouble())
         put("navBottomMarginDp", cfg.navBottomMarginDp)
         put("navTranslucent", cfg.navTranslucent)
+        put("navBarPreset", cfg.navBarPreset.name)
+        put("dockChromeStyle", cfg.dockChromeStyle.name)
+        put("navOpacityPercent", cfg.navOpacityPercent)
+        put("navCompactMode", cfg.navCompactMode)
+        put("navIconFrameShape", cfg.navIconFrameShape.name)
         put("resumeShelfStyle", cfg.resumeShelfStyle.name)
         put("carouselPreset", cfg.carouselPreset.name)
         put("glowMultiplier", cfg.glowMultiplier.toDouble())
@@ -495,6 +613,7 @@ object HikariCustomStore {
         put("hiddenDetailSections", JSONArray(cfg.hiddenDetailSections.toList()))
         put("detailBackdropBrightness", cfg.detailBackdropBrightness)
         put("detailOled", cfg.detailOled)
+        put("detailBackdropPlayTrailer", cfg.detailBackdropPlayTrailer)
         put("playerCustomAccentHex", cfg.playerCustomAccentHex)
         put("playerHoldBoostEnabled", cfg.playerHoldBoostEnabled)
         put("playerHoldBoostSpeed", cfg.playerHoldBoostSpeed.toDouble())
@@ -547,19 +666,41 @@ object HikariCustomStore {
     private fun fromJson(raw: String): HikariCustomConfig {
         val o = JSONObject(raw)
         val d = HikariCustomConfig()
+        val pArr = o.optJSONArray("headerPlacements")
+        val placements = if (pArr != null && pArr.length() > 0) {
+            (0 until pArr.length()).mapNotNull { i ->
+                val p = pArr.optJSONObject(i) ?: return@mapNotNull null
+                HeaderElementPlacement(
+                    id = p.optString("id"),
+                    label = p.optString("label"),
+                    xFraction = p.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
+                    yFraction = p.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+                    scale = p.optDouble("scale", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    visible = p.optBoolean("visible", true),
+                )
+            }.ifEmpty { HikariCustomConfig.defaultHeaderPlacements() }
+        } else HikariCustomConfig.defaultHeaderPlacements()
+
         return HikariCustomConfig(
             homeStyle = o.optEnum("homeStyle", d.homeStyle),
             detailStyle = o.optEnum("detailStyle", d.detailStyle),
             heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
             liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
+            tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),
             tvCardLayout = o.optEnum("tvCardLayout", d.tvCardLayout),
+            tvSettingsStyle = o.optEnum("tvSettingsStyle", d.tvSettingsStyle),
             tvPosterScalePercent = o.optInt("tvPosterScalePercent", d.tvPosterScalePercent).coerceIn(75, 145),
+            tvNetflixStyleHome = o.optBoolean("tvNetflixStyleHome", d.tvNetflixStyleHome),
+            showWatchlistOnHome = o.optBoolean("showWatchlistOnHome", d.showWatchlistOnHome),
+            fullscreenHeroBackdrop = o.optBoolean("fullscreenHeroBackdrop", d.fullscreenHeroBackdrop),
             customAppTitle = o.optString("customAppTitle", d.customAppTitle).ifBlank { "Hikari" },
             headerBadgeText = o.optString("headerBadgeText", d.headerBadgeText),
             headerSideCropFraction = o.optDouble("headerSideCropFraction", d.headerSideCropFraction.toDouble()).toFloat().coerceIn(0f, 0.22f),
+            headerPlacements = placements,
             paletteSource = o.optEnum("paletteSource", d.paletteSource),
             customAccentHex = o.optString("customAccentHex", d.customAccentHex),
             oledPitchBlack = o.optBoolean("oledPitchBlack", d.oledPitchBlack),
+            pureBlackSurfaces = o.optBoolean("pureBlackSurfaces", d.pureBlackSurfaces),
             tonalHarmony = o.optEnum("tonalHarmony", d.tonalHarmony),
             ambientBloomIntensity = o.optDouble("ambientBloomIntensity", d.ambientBloomIntensity.toDouble()).toFloat().coerceIn(0f, 1f),
             filmGrainEnabled = o.optBoolean("filmGrainEnabled", d.filmGrainEnabled),
@@ -570,6 +711,11 @@ object HikariCustomStore {
             navBarScale = o.optDouble("navBarScale", d.navBarScale.toDouble()).toFloat().coerceIn(0.8f, 1.2f),
             navBottomMarginDp = o.optInt("navBottomMarginDp", d.navBottomMarginDp).coerceIn(0, 36),
             navTranslucent = o.optBoolean("navTranslucent", d.navTranslucent),
+            navBarPreset = o.optEnum("navBarPreset", d.navBarPreset),
+            dockChromeStyle = o.optEnum("dockChromeStyle", d.dockChromeStyle),
+            navOpacityPercent = o.optInt("navOpacityPercent", d.navOpacityPercent).coerceIn(35, 100),
+            navCompactMode = o.optBoolean("navCompactMode", d.navCompactMode),
+            navIconFrameShape = o.optEnum("navIconFrameShape", d.navIconFrameShape),
             resumeShelfStyle = o.optEnum("resumeShelfStyle", d.resumeShelfStyle),
             carouselPreset = o.optEnum("carouselPreset", d.carouselPreset),
             glowMultiplier = o.optDouble("glowMultiplier", d.glowMultiplier.toDouble()).toFloat().coerceIn(0f, 2f),
@@ -587,6 +733,7 @@ object HikariCustomStore {
             hiddenDetailSections = o.optStringList("hiddenDetailSections", emptyList()).toSet(),
             detailBackdropBrightness = o.optInt("detailBackdropBrightness", d.detailBackdropBrightness).coerceIn(22, 100),
             detailOled = o.optBoolean("detailOled", d.detailOled),
+            detailBackdropPlayTrailer = o.optBoolean("detailBackdropPlayTrailer", d.detailBackdropPlayTrailer),
             playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
             playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
             playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),

@@ -473,16 +473,52 @@ private fun SettingsCard(
     top: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val style = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
+    val pure = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.pureBlackSurfaces
     val modifier = Modifier
         .fillMaxWidth()
         .padding(top = top)
-    // Premium settings are real bento cards, not a flat page with dividers.
-    if (isPremiumUi()) {
-        com.hikari.app.ui.premium.PremiumBentoCard(modifier = modifier) {
-            content()
+    when (style) {
+        com.hikari.app.customization.TvSettingsStyle.MINIMAL -> {
+            Column(
+                modifier = modifier
+                    .background(if (pure) Color.Black else Color.Transparent)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                content()
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 8.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+            }
         }
-    } else {
-        GlassCard(modifier = modifier, content = content)
+        com.hikari.app.customization.TvSettingsStyle.TOP_BAR -> {
+            Column(
+                modifier = modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (pure) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f))
+                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                )
+                Spacer(Modifier.height(4.dp))
+                content()
+            }
+        }
+        com.hikari.app.customization.TvSettingsStyle.DEFAULT -> {
+            if (isPremiumUi()) {
+                com.hikari.app.ui.premium.PremiumBentoCard(modifier = modifier) {
+                    content()
+                }
+            } else {
+                GlassCard(modifier = modifier, content = content)
+            }
+        }
     }
 }
 
@@ -1146,7 +1182,8 @@ fun SettingsScreen(nav: NavHostController) {
                 }
                 SettingsFolder.CUSTOMIZE -> {
                     item {
-                        SettingsCard(top = 2.dp) {
+                        val tvSetStyle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
+                        SettingsCard(top = if (tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp) {
                             Column(
                                 Modifier
                                     .fillMaxWidth()

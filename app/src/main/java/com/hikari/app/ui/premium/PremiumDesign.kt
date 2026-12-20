@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,11 +171,14 @@ fun rememberPremiumPalette(): PremiumPalette {
     val mode = LocalThemeMode.current
     val accent = LocalAccent.current
     val cs = MaterialTheme.colorScheme
-    return remember(mode, accent, cs.primary, cs.background) {
-        val start = if (mode == HikariThemeMode.LIGHT) accent.light else accent.start
-        val end = if (mode == HikariThemeMode.LIGHT) lerp(accent.light, accent.end, 0.35f) else accent.end
-        val onAcc = if (mode == HikariThemeMode.LIGHT) Color.White else inkOn(start)
-        when (mode) {
+    val studioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    return remember(mode, accent, cs.primary, cs.background, studioCfg.paletteSource, studioCfg.customAccentHex, studioCfg.tonalHarmony, studioCfg.oledPitchBlack, studioCfg.pureBlackSurfaces) {
+        val useCustom = studioCfg.paletteSource == com.hikari.app.customization.PaletteSourceMode.CUSTOM_HEX ||
+            studioCfg.tonalHarmony != com.hikari.app.customization.TonalHarmonyMode.BALANCED
+        val start = if (useCustom) cs.primary else if (mode == HikariThemeMode.LIGHT) accent.light else accent.start
+        val end = if (useCustom) lerp(cs.primary, Color.Black, 0.22f) else if (mode == HikariThemeMode.LIGHT) lerp(accent.light, accent.end, 0.35f) else accent.end
+        val onAcc = if (useCustom) inkOn(start) else if (mode == HikariThemeMode.LIGHT) Color.White else inkOn(start)
+        val rawPal = when (mode) {
             HikariThemeMode.AMOLED -> PremiumPalette(
                 mode = mode,
                 accent = accent,
@@ -293,6 +297,22 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentHighlight = accent.highlight,
             )
         }
+        val withOled = if (studioCfg.oledPitchBlack && mode != HikariThemeMode.LIGHT) {
+            rawPal.copy(isAmoled = true, canvas = Color.Black)
+        } else rawPal
+        if (studioCfg.pureBlackSurfaces && mode != HikariThemeMode.LIGHT) {
+            withOled.copy(
+                canvas = Color.Black,
+                cardTop = Color.Black,
+                cardBottom = Color.Black,
+                cardElevatedTop = Color(0xFF050507),
+                cardElevatedBottom = Color.Black,
+                pillBg = Color.Black,
+                dockBg = Color.Black,
+                sheetTop = Color.Black,
+                sheetBottom = Color.Black,
+            )
+        } else withOled
     }
 }
 

@@ -265,10 +265,22 @@ fun HikariTheme(
     } else {
         harmonizedScheme
     }
+    val pureScheme = if (customCfg.pureBlackSurfaces && mode != HikariThemeMode.LIGHT) {
+        oledScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceVariant = Color(0xFF050507),
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color.Black,
+            surfaceContainer = Color.Black,
+            surfaceContainerHigh = Color(0xFF050507),
+            surfaceContainerHighest = Color(0xFF0A0A0D),
+        )
+    } else oledScheme
     val shownScheme = if (hasPicture) {
-        oledScheme.copy(background = oledScheme.background.copy(alpha = 0f))
+        pureScheme.copy(background = pureScheme.background.copy(alpha = 0f))
     } else {
-        oledScheme
+        pureScheme
     }
     CompositionLocalProvider(
         LocalDensity provides density,

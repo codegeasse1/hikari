@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -152,28 +153,45 @@ fun PremiumBottomBar(
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
+    val dockCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val orderedBottomTabs = remember(dockCfg.navTabOrder) {
+        val byRoute = BottomTabs.associateBy { it.route }
+        buildList {
+            for (r in dockCfg.navTabOrder) byRoute[r]?.let { add(it) }
+            for (t in BottomTabs) if (none { it.route == t.route }) add(t)
+        }
+    }
+    val effectiveHidden = hidden + dockCfg.navHiddenTabs
+    val tabs = orderedBottomTabs.filter { it.route !in effectiveHidden }.ifEmpty { orderedBottomTabs }
     val pal = rememberPremiumPalette()
     val haptic = LocalHapticFeedback.current
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
 
+    val isEdgeRail = dockCfg.navBarPreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK ||
+        dockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL
+    val isDynamicCapsule = dockCfg.navBarPreset == com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE && !isEdgeRail
+    val isCompact = dockCfg.navCompactMode || !expanded
     val barHeight by animateDpAsState(
-        targetValue = if (expanded) 58.dp else 50.dp,
+        targetValue = if (isCompact) 48.dp else 58.dp,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-h",
     )
     val horizontalInset by animateDpAsState(
         targetValue = when {
-            !expanded -> 36.dp
+            isEdgeRail -> 0.dp
+            isCompact -> 36.dp
             tabs.size >= 7 -> 10.dp
             else -> 14.dp
         },
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "pbar-pad",
     )
-    val shape = RoundedCornerShape(26.dp)
-    // Keep all 9 icons spacious inside the pill dock while letting active item breathe.
+    val shape = if (isEdgeRail) RoundedCornerShape(0.dp) else RoundedCornerShape(26.dp)
+    val itemShape = com.hikari.app.customization.navFrameShapeOf(dockCfg.navIconFrameShape)
+    val showFrame = dockCfg.navIconFrameShape != com.hikari.app.customization.NavIconFrameShape.NONE
     val selectedWeight = when {
+        isDynamicCapsule -> if (tabs.size <= 6) 2.65f else 2.25f
+        dockCfg.navBarPreset == com.hikari.app.customization.NavBarStylePreset.HIKARI -> 1.0f
         tabs.size <= 4 -> 2.15f
         tabs.size <= 6 -> 2.35f
         else -> 1.85f
@@ -185,16 +203,22 @@ fun PremiumBottomBar(
     val navigateNow by rememberUpdatedState(onNavigate)
     val activeIdx = dragHoverIdx ?: selectedIndex
 
+    val studioScale = if (isEdgeRail) 1f else dockCfg.navBarScale.coerceIn(0.8f, 1.2f)
+    val studioMargin = if (isEdgeRail) 0.dp else dockCfg.navBottomMarginDp.dp
+    val effAlpha = (dockCfg.navOpacityPercent / 100f).coerceIn(0.35f, 1f).let {
+        if (dockCfg.navTranslucent) (it * 0.85f).coerceIn(0.35f, 0.96f) else 0.98f
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = horizontalInset, vertical = 12.dp)
+            .padding(horizontal = horizontalInset, vertical = studioMargin),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             Modifier
-                .fillMaxWidth()
-                .height(barHeight)
+                .fillMaxWidth(studioScale.coerceAtMost(1f))
+                .height((barHeight.value * studioScale.coerceIn(0.85f, 1.15f)).dp)
                 .shadow(
                     elevation = if (pal.isAmoled) 8.dp else 14.dp,
                     shape = shape,
@@ -203,7 +227,10 @@ fun PremiumBottomBar(
                     spotColor = pal.accentStart.copy(alpha = 0.16f),
                 )
                 .clip(shape)
-                .background(pal.dockBg)
+                .background(
+                    if (dockCfg.pureBlackSurfaces) Color.Black.copy(alpha = effAlpha)
+                    else pal.dockBg.copy(alpha = effAlpha),
+                )
                 .border(
                     width = 0.8.dp,
                     brush = Brush.verticalGradient(listOf(pal.dockBorder, pal.dockHighlight.copy(alpha = 0.35f))),
@@ -283,20 +310,20 @@ fun PremiumBottomBar(
                             scaleX = press
                             scaleY = press
                         }
-                        .clip(shape)
+                        .clip(itemShape)
                         .background(
-                            if (selected) {
+                            if (selected && showFrame) {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f * pillAlpha)
                             } else {
                                 Color.Transparent
                             }
                         )
                         .then(
-                            if (selected) {
+                            if (selected && showFrame) {
                                 Modifier.border(
                                     width = 0.9.dp,
                                     color = pal.accentStart.copy(alpha = 0.55f * pillAlpha),
-                                    shape = shape,
+                                    shape = itemShape,
                                 )
                             } else Modifier
                         )
@@ -328,7 +355,7 @@ fun PremiumBottomBar(
                                 },
                         )
                         AnimatedVisibility(
-                            visible = selected && expanded && showLabels,
+                            visible = selected && !isCompact && (showLabels || isDynamicCapsule),
                             enter = fadeIn(tween(200, delayMillis = 60)) +
                                 expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),
                             exit = fadeOut(tween(90)) + shrinkHorizontally(tween(180)),

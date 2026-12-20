@@ -302,9 +302,11 @@ private fun TvStageArtLayer(art: TvStageArt?, title: String?) {
 
 @Composable
 fun TvHomeBackdropLayer(item: MediaItem?, modifier: Modifier = Modifier) {
-    val bg = Color(0xFF090A0F)
+    val tvBgCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val bg = if (tvBgCfg.oledPitchBlack || tvBgCfg.pureBlackSurfaces) Color.Black else Color(0xFF090A0F)
+    val heroPad = if (tvBgCfg.fullscreenHeroBackdrop) 0.dp else 18.dp
     val context = LocalContext.current
-    Box(modifier = modifier.fillMaxSize().background(bg)) {
+    Box(modifier = modifier.fillMaxSize().background(bg).padding(horizontal = heroPad)) {
         if (item != null) {
             var tmdbArt by remember(item.uniqueId) { mutableStateOf<String?>(null) }
             LaunchedEffect(item.uniqueId) {
@@ -1034,8 +1036,11 @@ private fun TvExpandingPosterCard(
     // rest too, so "wide" is true whether or not the remote is on it.
     val tvStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val tvScale = (tvStudioCfg.tvPosterScalePercent / 100f).coerceIn(0.75f, 1.45f)
-    val studioLandscape = tvStudioCfg.tvCardLayout == com.hikari.app.customization.TvCardLayoutStyle.LANDSCAPE_16_9
-    val wide = focused || landscape || studioLandscape
+    val studioLandscape = tvStudioCfg.tvCardLayout == com.hikari.app.customization.TvCardLayoutStyle.LANDSCAPE_16_9 ||
+        tvStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.CLASSIC
+    val expandOnFocus = tvStudioCfg.tvNetflixStyleHome &&
+        tvStudioCfg.tvHomeLayout != com.hikari.app.customization.TvHomeLayoutStyle.GRID
+    val wide = (expandOnFocus && focused) || landscape || studioLandscape
 
     // Poster-shaped at rest, landscape backdrop while focused; both derive
     // from the solved card height so they follow the screen size.

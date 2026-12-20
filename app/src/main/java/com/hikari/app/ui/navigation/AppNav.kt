@@ -587,9 +587,15 @@ private fun AppBottomBar(
     // page. A floating bar is TRANSLUCENT and rounded on every edge, so the
     // page (and the artwork scrolling behind it) still shows through — and it
     // never sits in a strip of its own.
-    val floating = style != NavStyles.CLASSIC
-    val withLabels = showLabels && !animatedShrunk
-    val edgeToEdge = style == NavStyles.CLASSIC
+    val studioEdge = customDockCfg.navBarPreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK ||
+        customDockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL
+    val studioCompact = customDockCfg.navCompactMode
+    val studioAlpha = (customDockCfg.navOpacityPercent / 100f).coerceIn(0.35f, 1f).let {
+        if (customDockCfg.navTranslucent) (it * 0.85f).coerceIn(0.35f, 0.96f) else 0.98f
+    }
+    val edgeToEdge = style == NavStyles.CLASSIC || studioEdge
+    val floating = !edgeToEdge
+    val withLabels = showLabels && !animatedShrunk && !studioCompact
     // One cached text measurer, used below to size the labels to the width
     // they actually have (see the comment on the Row).
     val measurer = rememberTextMeasurer()
@@ -689,12 +695,12 @@ private fun AppBottomBar(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(glass.border))
             }
             Surface(
-                shape = RoundedCornerShape(radius),
+                shape = if (edgeToEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(radius),
                 color = if (edgeToEdge) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                    (if (customDockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = studioAlpha)
                 } else {
-                    val alpha = if (customDockCfg.navTranslucent) (if (glass.dark) 0.68f else 0.80f) else (if (glass.dark) 0.96f else 0.98f)
-                    MaterialTheme.colorScheme.surface.copy(alpha = alpha)
+                    val baseBg = if (customDockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.surface
+                    baseBg.copy(alpha = studioAlpha)
                 },
                 border = if (floating) BorderStroke(1.dp, glass.border) else null,
                 shadowElevation = if (floating && !glass.dark) 8.dp else 0.dp,
@@ -753,7 +759,7 @@ private fun AppBottomBar(
                     val lanePx = with(densityNow) { laneDp.toPx() }
                     val lensPadPx = with(densityNow) { 2.dp.toPx() }
                     val lensTopPx = with(densityNow) { 5.dp.toPx() }
-                    val lensShape = RoundedCornerShape(50)
+                    val lensShape = com.hikari.app.customization.navFrameShapeOf(customDockCfg.navIconFrameShape)
                     val lensTravel = abs(lensTarget - lensIdx).coerceAtMost(1.5f)
                     // Accent-tinted lens: the active tab is a soft glowing pill
                     // of the app accent, not a grey smudge.

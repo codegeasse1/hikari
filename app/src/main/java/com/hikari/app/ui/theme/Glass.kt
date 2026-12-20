@@ -33,9 +33,19 @@ fun rememberGlassTokens(): GlassTokens {
     val mode = LocalThemeMode.current
     val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val glassBoost = customCfg.liquidGlassUi && customCfg.stageGlassCards
+    val forcePure = customCfg.pureBlackSurfaces && dark
     val forceOled = customCfg.oledPitchBlack && dark
-    return remember(dark, premium, mode, glassBoost, forceOled) {
-        if (forceOled || (premium && mode == HikariThemeMode.AMOLED)) {
+    return remember(dark, premium, mode, glassBoost, forceOled, forcePure) {
+        if (forcePure) {
+            GlassTokens(
+                fillTop = Color.Black,
+                fillBottom = Color.Black,
+                border = Color.White.copy(alpha = 0.12f),
+                dark = true,
+                highlight = Color.White.copy(alpha = 0.18f),
+                borderStrong = Color.White.copy(alpha = 0.24f),
+            )
+        } else if (forceOled || (premium && mode == HikariThemeMode.AMOLED)) {
             // AMOLED + Premium: true black OLED obsidian cards (never milky white glass),
             // with a razor-sharp specular top hairline so cards separate cleanly on #000000.
             GlassTokens(
