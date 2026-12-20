@@ -402,7 +402,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
         val sem = kotlinx.coroutines.sync.Semaphore(6)
         val mergedLock = Any()
         val mergedMap = LinkedHashMap<String, MediaItem>(128)
-        @Volatile var dirty = false
+        var dirty = false
         val pendingDone = java.util.concurrent.atomic.AtomicInteger(targets.size)
         coroutineScope {
             // Batch UI state updates every ~250ms instead of recomposing the grid 116 times

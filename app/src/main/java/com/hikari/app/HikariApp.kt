@@ -1279,7 +1279,7 @@ class HikariApp : Application() {
                 .memoryCache {
                     val pct = if (com.hikari.app.data.PerfMode.tvDevice) 0.16 else 0.28
                     coil.memory.MemoryCache.Builder(this@HikariApp)
-                        .maxSizePercent(this@HikariApp, pct)
+                        .maxSizePercent(pct)
                         .build()
                 }
                 .diskCache {

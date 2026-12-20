@@ -253,7 +253,7 @@ fun rememberPosterStyle(): PosterStyle {
     val glowStrength by glowStrengthFlow.collectAsState(initial = 55)
     val posterType by posterTypeFlow.collectAsState(initial = app.store.posterTypeMemory)
     val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
-    val baseEffects = if (perf) emptySet() else PosterEffects.normalizeSet(effects).toMutableSet()
+    val baseEffects = if (perf) mutableSetOf<String>() else PosterEffects.normalizeSet(effects).toMutableSet()
     if (!perf && customCfg.posterGlow) baseEffects.add(PosterEffects.AURA)
     val studioCorner = (customCfg.cardRoundnessDp * customCfg.radiusMultiplier).toInt().coerceIn(0, 32)
     val studioType = when (customCfg.posterPreset) {
