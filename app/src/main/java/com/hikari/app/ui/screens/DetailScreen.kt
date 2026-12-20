@@ -2087,11 +2087,15 @@ fun DetailScreen(
     // use below is a phone no-op and the phone layout never moves.
     val tvTypeScale = com.hikari.app.tv.TvUi.scale()
     val tvText = tvTypeScale * com.hikari.app.tv.TvUi.textScale()
+    val detailStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val heroStyle =
         // Big TV detail: SIDE puts poster left + info/episodes right (matches
         // the living-room layout users expect). TALL was full-width art only.
         if (com.hikari.app.tv.TvMode.current() && tvDetailBig) DetailHeroStyles.SIDE
-        else detailHeroStyle
+        else when (detailStudioCfg.detailStyle) {
+            com.hikari.app.customization.DetailPageStyle.CLASSIC -> DetailHeroStyles.SIDE
+            com.hikari.app.customization.DetailPageStyle.MODERN -> detailHeroStyle
+        }
     // How big the title LOGO is drawn (Settings → App Layout → Details header →
     // Title logo size), in percent of the size it has always been drawn at.
     val detailLogoFlow = remember { detailApp.store.detailLogoSizeFlow() }
@@ -2221,16 +2225,20 @@ fun DetailScreen(
         }
     }
 
+    val lastEpLogSig = remember { arrayOf("") }
     val sortedEps = remember(episodes) {
         val list = episodes.orEmpty()
-        // Log episode data for debugging episode mismatch bugs
         if (list.isNotEmpty()) {
-            com.hikari.app.data.Logs.log(
-                "Detail",
-                "Episodes loaded: ${list.size} total, first 3: ${
-                    list.take(3).joinToString { "S${it.season}E${it.number} id=${it.id.take(8)}" }
-                }"
-            )
+            val sig = "${list.size}|${list.first().id}"
+            if (lastEpLogSig[0] != sig) {
+                lastEpLogSig[0] = sig
+                com.hikari.app.data.Logs.log(
+                    "Detail",
+                    "Episodes loaded: ${list.size} total, first 3: ${
+                        list.take(3).joinToString { "S${it.season}E${it.number} id=${it.id.take(8)}" }
+                    }"
+                )
+            }
         }
         list.sortedWith(compareBy({ it.season }, { it.number }))
     }
@@ -5664,7 +5672,7 @@ fun DetailScreen(
                     }  // PremiumItem
                 }
                 }
-                if (!isTvLayout) {
+                if (!isTvLayout && "TABS" !in detailStudioCfg.hiddenDetailSections) {
                     item {
                         com.hikari.app.ui.premium.PremiumItem {
                         DetailPillTabs(
@@ -7598,7 +7606,10 @@ private fun MinimalLoadingCard(
             .fillMaxSize()
             // Keep the premium backdrop/aurora visible while the page loads
             // instead of flashing an opaque rectangle over it.
-            .background(com.hikari.app.ui.theme.pageBackground())
+            .background(
+                if (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.detailOled) Color.Black
+                else com.hikari.app.ui.theme.pageBackground(),
+            )
     ) {
         Column(
             Modifier
@@ -7900,7 +7911,11 @@ private fun Hero(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.42f))
+                    .background(
+                    MaterialTheme.colorScheme.background.copy(
+                        alpha = (1f - (com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.detailBackdropBrightness / 100f)).coerceIn(0.10f, 0.78f),
+                    ),
+                )
             )
             // Lookahead-crash guard: aspect sizer outer, shared hero inner (see PosterCard).
             Box(

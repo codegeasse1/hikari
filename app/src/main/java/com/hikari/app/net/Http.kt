@@ -65,6 +65,13 @@ object Http {
                 }
                 override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) {}
             })
+            .proxyAuthenticator { _, response ->
+                val c = runCatching { com.hikari.app.customization.HikariCustomStore.current() }.getOrNull()
+                if (c != null && c.netProxyEnabled && c.netProxyUser.isNotBlank()) {
+                    val cred = okhttp3.Credentials.basic(c.netProxyUser, c.netProxyPass)
+                    response.request.newBuilder().header("Proxy-Authorization", cred).build()
+                } else null
+            }
             .dns(DohDns)
             .build()
         quietClient = OkHttpClient.Builder()

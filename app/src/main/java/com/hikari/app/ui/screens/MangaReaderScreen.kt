@@ -723,9 +723,11 @@ fun MangaReaderScreen(
 
     // ---- Keep the screen awake, orientation lock, brightness ----
     val chromeBrightness = settings.customBrightness
-    DisposableEffect(settings.keepScreenOn, activity) {
+    val readerStudioKeep = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerKeepAwake
+    val effKeepAwake = settings.keepScreenOn || readerStudioKeep
+    DisposableEffect(effKeepAwake, activity) {
         val window = activity?.window
-        if (settings.keepScreenOn && window != null) {
+        if (effKeepAwake && window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }

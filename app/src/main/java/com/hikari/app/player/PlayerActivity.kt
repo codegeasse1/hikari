@@ -3490,7 +3490,8 @@ class PlayerActivity : ComponentActivity() {
         rotateBtn?.setOnClickListener { cycleRotation() }
         skipBtn?.setOnClickListener {
             if (!mainReady()) return@setOnClickListener
-            val target = (posMs() + 85_000L).coerceIn(
+            val burstMs = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerBurstJumpSec }.getOrDefault(85) * 1000L
+            val target = (posMs() + burstMs).coerceIn(
                 0L, durMs().takeIf { it > 0L } ?: Long.MAX_VALUE
             )
             seekBoth(target)
@@ -3808,7 +3809,8 @@ class PlayerActivity : ComponentActivity() {
                     val task = Runnable {
                         // Finger has stayed down for the configured threshold →
                         // play at the user's chosen fast speed until lift.
-                        if (controlsLocked) return@Runnable
+                        val holdOn = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerHoldBoostEnabled }.getOrDefault(true)
+                        if (controlsLocked || !holdOn) return@Runnable
                         holdingFast = true
                         applySpeed(holdFastSpeed)
                         showHoldSpeedBadge()
@@ -3856,7 +3858,7 @@ class PlayerActivity : ComponentActivity() {
                             requestTestingUiRefresh()
                             showScrubFeedback(scrubTargetMs, 0L, flash = false)
                             updateScrubTimeBar(scrubTargetMs)
-                        } else if (swipesEnabled && !controlsLocked && abs(dy) > slop && abs(dy) > abs(dx)) {
+                        } else if (swipesEnabled && runCatching { com.hikari.app.customization.HikariCustomStore.current().playerEdgeSwipe }.getOrDefault(true) && !controlsLocked && abs(dy) > slop && abs(dy) > abs(dx)) {
                             holdSpeedTimer?.let { speedHandler.removeCallbacks(it) }
                             holdSpeedTimer = null
                             if (holdingFast) {
@@ -5834,7 +5836,8 @@ class PlayerActivity : ComponentActivity() {
         if (!mainReady()) return
         val mid = (playerView?.width ?: resources.displayMetrics.widthPixels) / 2f
         val forward = x >= mid
-        val delta = if (forward) 10_000L else -10_000L
+        val tapMs = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerDoubleTapJumpSec }.getOrDefault(10) * 1000L
+        val delta = if (forward) tapMs else -tapMs
         val target = (posMs() + delta)
             .coerceIn(0L, durMs().takeIf { it > 0L } ?: Long.MAX_VALUE)
         seekBoth(target)

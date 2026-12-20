@@ -241,8 +241,21 @@ fun HikariTheme(
     } else {
         baseScheme
     }
+    val harmonizedScheme = when (customCfg.tonalHarmony) {
+        com.hikari.app.customization.TonalHarmonyMode.MONOCHROME -> {
+            val gray = androidx.compose.ui.graphics.lerp(customTintedScheme.primary, Color(0xFFCCCCCC), 0.72f)
+            customTintedScheme.copy(primary = gray, secondary = gray, tertiary = gray, onPrimary = inkOn(gray))
+        }
+        com.hikari.app.customization.TonalHarmonyMode.MUTED -> customTintedScheme.copy(
+            primary = androidx.compose.ui.graphics.lerp(customTintedScheme.primary, customTintedScheme.onSurface, 0.25f),
+        )
+        com.hikari.app.customization.TonalHarmonyMode.VIBRANT -> customTintedScheme.copy(
+            primary = androidx.compose.ui.graphics.lerp(customTintedScheme.primary, Color.White, 0.14f),
+        )
+        com.hikari.app.customization.TonalHarmonyMode.BALANCED -> customTintedScheme
+    }
     val oledScheme = if (customCfg.oledPitchBlack && mode != HikariThemeMode.LIGHT) {
-        customTintedScheme.copy(
+        harmonizedScheme.copy(
             background = Color.Black,
             surface = Color(0xFF07080B),
             surfaceContainerLowest = Color.Black,
@@ -250,7 +263,7 @@ fun HikariTheme(
             surfaceContainer = Color(0xFF0C0E13),
         )
     } else {
-        customTintedScheme
+        harmonizedScheme
     }
     val shownScheme = if (hasPicture) {
         oledScheme.copy(background = oledScheme.background.copy(alpha = 0f))

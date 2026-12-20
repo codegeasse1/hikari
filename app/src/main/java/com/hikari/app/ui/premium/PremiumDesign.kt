@@ -28,6 +28,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -504,6 +506,70 @@ fun PremiumSegmentedBar(
     // A true liquid capsule, matching the provider pill and the circular
     // top-bar controls — not a rounded rectangle.
     val barShape = RoundedCornerShape(50)
+    if (labels.size >= 4) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(barShape)
+                .background(pal.cardBrush)
+                .border(1.dp, pal.rimBrush, barShape)
+                .padding(4.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val pillShape = RoundedCornerShape(50)
+            labels.forEachIndexed { idx, label ->
+                val selected = idx == safeIndex
+                val fg by animateColorAsState(
+                    targetValue = if (selected) {
+                        if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
+                        else pal.onAccent
+                    } else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(200),
+                    label = "seg-fg-scroll",
+                )
+                val bg by animateColorAsState(
+                    targetValue = if (selected) pillColor else Color.Transparent,
+                    animationSpec = tween(200),
+                    label = "seg-bg-scroll",
+                )
+                val icon = icons.getOrNull(idx)
+                Row(
+                    Modifier
+                        .fillMaxHeight()
+                        .clip(pillShape)
+                        .background(bg)
+                        .then(
+                            if (selected) Modifier.border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
+                            else Modifier,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(idx) }
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (icon != null) {
+                        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()

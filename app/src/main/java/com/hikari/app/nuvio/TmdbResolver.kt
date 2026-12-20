@@ -121,7 +121,12 @@ object TmdbResolver {
     suspend fun resolve(item: MediaItem, allowAio: Boolean = true): Resolved? = withContext(Dispatchers.IO) {
         if (isNonTmdbItem(item)) return@withContext null
         val rawKind = item.rawType.lowercase()
-        if (rawKind == "manga" || rawKind == "novel" || rawKind == "manhwa" || rawKind == "manhua" || rawKind == "comic") {
+        val provLow = item.providerId.lowercase()
+        if (rawKind == "manga" || rawKind == "novel" || rawKind == "manhwa" || rawKind == "manhua" || rawKind == "comic" ||
+            provLow.startsWith("manga|") || provLow.startsWith("anymex_manga|") ||
+            provLow.startsWith("cs3_manga|") || provLow.startsWith("sora_manga|") ||
+            provLow.startsWith("lnreader|")
+        ) {
             return@withContext null
         }
         // AioMetadata first (all engines): a configured Aio backend that already

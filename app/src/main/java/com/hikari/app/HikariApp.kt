@@ -915,7 +915,11 @@ class HikariApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val pressured = heapPressure()
-        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !pressured) return
+        val isUiHidden = level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        val isRunningLow = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val isSevereBg = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        if ((isUiHidden || (!isRunningLow && !isSevereBg)) && !pressured) return
         // Read BEFORE anything is dropped: the number that matters is what the
         // process held when the device decided it was tight.
         val held = com.hikari.app.data.MemoryReport.short()
@@ -935,7 +939,8 @@ class HikariApp : Application() {
         // alone cannot interrupt a parked read; cancelling the Calls can.
         runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
         val onTv = com.hikari.app.data.PerfMode.tvDevice
-        val critical = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         if (onTv || critical || pressured) {
             // TV already drops stills via the poster path; on a pressured
             // phone every re-fetchable cache goes, plus a GC nudge.

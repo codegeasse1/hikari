@@ -728,16 +728,42 @@ fun HomeScreen(nav: NavHostController) {
     val heroMeta by heroMetaFlow.collectAsState(initial = true)
     val heroScaleFlow = remember { app.store.heroScaleFlow() }
     val heroScale by heroScaleFlow.collectAsState(initial = 100)
-    val heroConfig = remember(heroStyle, heroOverview, heroRating, heroMeta, heroScale) {
+    val homeStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val effectiveHeroStyle = when (homeStudioCfg.homeStyle) {
+        com.hikari.app.customization.HomeInterfaceStyle.SPOTLIGHT_SIMPLE -> HeroStyles.SPOTLIGHT
+        com.hikari.app.customization.HomeInterfaceStyle.AURA_GLASS -> HeroStyles.IMMERSIVE2
+        com.hikari.app.customization.HomeInterfaceStyle.MODERN_HUB -> HeroStyles.IMMERSIVE
+        com.hikari.app.customization.HomeInterfaceStyle.CLASSIC -> HeroStyles.COMPACT
+        com.hikari.app.customization.HomeInterfaceStyle.DEFAULT -> when (homeStudioCfg.carouselPreset) {
+            com.hikari.app.customization.CarouselStylePreset.ANGLED_FAN -> HeroStyles.SHOWCASE
+            com.hikari.app.customization.CarouselStylePreset.STACKED_DECK -> HeroStyles.SPOTLIGHT
+            com.hikari.app.customization.CarouselStylePreset.FLAT_BANNER -> HeroStyles.COMPACT
+            com.hikari.app.customization.CarouselStylePreset.AIR_PARALLAX -> heroStyle
+        }
+    }
+    val studioHeightScale = (homeStudioCfg.heroHeaderHeightDp / 480f).coerceIn(0.65f, 1.45f)
+    val studioBoost = if (homeStudioCfg.highlightedCarousel) 1.08f else 1f
+    val finalHeroScale = if (homeStudioCfg.heroHeaderHeightDp != 520 || homeStudioCfg.highlightedCarousel) {
+        (studioHeightScale * studioBoost).coerceIn(0.65f, 1.50f)
+    } else {
+        (heroScale.coerceIn(50, 150)) / 100f
+    }
+    val heroConfig = remember(effectiveHeroStyle, heroOverview, heroRating, heroMeta, finalHeroScale) {
         HeroConfig(
-            style = heroStyle,
-            showOverview = heroOverview,
-            showRating = heroRating,
+            style = effectiveHeroStyle,
+            showOverview = heroOverview && homeStudioCfg.homeStyle != com.hikari.app.customization.HomeInterfaceStyle.CLASSIC,
+            showRating = heroRating && homeStudioCfg.showRatingBadge,
             showMeta = heroMeta,
-            scale = (heroScale.coerceIn(50, 150)) / 100f,
+            scale = finalHeroScale,
         )
     }
-    val continueEntries = remember(history) {
+    val continueLimit = when (homeStudioCfg.resumeShelfStyle) {
+        com.hikari.app.customization.ResumeCardPreset.COMPACT_CHIP -> 6
+        com.hikari.app.customization.ResumeCardPreset.WIDE_GLASS -> 10
+        com.hikari.app.customization.ResumeCardPreset.CINEMA_CARD -> 8
+        com.hikari.app.customization.ResumeCardPreset.CLASSIC_STRIP -> 12
+    }
+    val continueEntries = remember(history, continueLimit) {
         history.asSequence()
             .filter {
                 it.positionMs >= WatchProgress.STARTED_MS &&
@@ -745,7 +771,7 @@ fun HomeScreen(nav: NavHostController) {
             }
             .sortedByDescending { it.watchedAt }
             .distinctBy { it.uniqueKey }
-            .take(12)
+            .take(continueLimit)
             .toList()
     }
     // History only stores a poster; backdrops live on the catalog items, so map
@@ -1006,7 +1032,8 @@ fun HomeScreen(nav: NavHostController) {
                     heroConfig.style == com.hikari.app.ui.components.HeroStyles.IMMERSIVE2 &&
                     featured.isNotEmpty()
                 if (immersive2Full) {
-                    Box(Modifier.fillMaxWidth()) {
+                    val cropDp = (homeStudioCfg.headerSideCropFraction * 72f).dp
+                    Box(Modifier.fillMaxWidth().padding(horizontal = cropDp)) {
                         HeroBanner(
                             items = featured,
                             onClick = { item ->
@@ -3768,14 +3795,28 @@ private fun HomeHeader(
             }
         }
         Column(Modifier.weight(1f)) {
-            val studioHomeTitle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.customAppTitle
-            Text(
-                studioHomeTitle.ifBlank { tr("Hikari") },
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = accent,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
+            val studioHeaderCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val studioHomeTitle = studioHeaderCfg.customAppTitle
+            val studioBadge = studioHeaderCfg.headerBadgeText
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text(
+                    studioHomeTitle.ifBlank { tr("Hikari") },
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accent,
+                )
+                if (studioBadge.isNotBlank() && studioBadge != "SPOTLIGHT") {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        studioBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .background(accent, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Text(
                 tr("Every stream, one place."),
                 style = MaterialTheme.typography.bodyMedium,
