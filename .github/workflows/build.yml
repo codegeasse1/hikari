@@ -47,7 +47,7 @@ jobs:
     # A build that stalls (a Maven download that never lands) used to sit on
     # the runner for half an hour with no output. The per-attempt timeout in
     # the build step handles the common case; this is the backstop.
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -213,6 +213,11 @@ jobs:
           #
           # A stalled build used to be noticed only when the 25-minute per-attempt timeout
           # fired - twice in a row that is 50 of the job's 60 minutes gone for nothing.
+          # The caps were then raised (MAX 1500s->3300s, STALL 720s->1800s, job 60->120min)
+          # after cold builds proved to legitimately exceed them: attempt 1 was killed at
+          # exactly 1500s while still compiling (attempt 2 finished it incrementally), and
+          # silent phases (cold dependency downloads, R8) trip a short silence cap even
+          # though they are making progress.
           # Also, `timeout` stopped only the `gradle` launcher and could leave the Gradle
           # JVM (and the Kotlin compile daemon) running in the background, still holding
           # the dependency locks, so the next attempt stalled behind it.
@@ -224,8 +229,8 @@ jobs:
           # `set +e` is load-bearing: this step's shell runs with `-e`, and a failing
           # command would abort the script before the retry and before the error dump below.
           set +e
-          MAX=1500
-          STALL=720
+          MAX=3300
+          STALL=1800
 
           kill_gradle() {
             [ -n "$GPID" ] && kill -TERM -- "-$GPID" 2>/dev/null
@@ -272,8 +277,8 @@ jobs:
           }
 
           code=1
-          for attempt in 1 2 3 4 5; do
-            echo "==== Gradle build attempt $attempt/5 ===="
+          for attempt in 1 2 3; do
+            echo "==== Gradle build attempt $attempt/3 ===="
             run_gradle
             code=$?
             if [ $code -eq 0 ]; then
