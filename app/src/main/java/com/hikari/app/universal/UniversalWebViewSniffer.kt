@@ -163,8 +163,12 @@ class UniversalWebViewSniffer constructor(
                 var im=imgs[i];var u=im.currentSrc||im.src||'';
                 if(u.indexOf('http')!==0)continue;
                 var cn=((im.className&&im.className.baseVal!==undefined)?im.className.baseVal:(im.className||''))+' '+(im.id||'')+' '+(im.alt||'');
-                if(/logo|avatar|icon/i.test(cn))continue;
-                if(/rpage-page|page-img|chapter|comic|reader|manga|reading/i.test(cn)){n++;continue;}
+                if(/logo|avatar|icon|banner|sponsor|promo|advert|gotaku|badge|thumb|cover/i.test(cn + ' ' + u))continue;
+                if(im.naturalWidth > 0 && im.naturalHeight > 0){
+                  if(im.naturalWidth < 240 || im.naturalHeight < 240)continue;
+                  if(im.naturalWidth > im.naturalHeight * 2.1)continue;
+                }
+                if(/rpage-page|page-img|chapter-img|comic-page|reader-img|reading-content|webtoon/i.test(cn)){n++;continue;}
                 if(!/\.(jpg|jpeg|png|webp|avif)(\?|#|$)/i.test(u.split('#')[0]))continue;
                 n++;
               }
@@ -1275,6 +1279,9 @@ class UniversalWebViewSniffer constructor(
             var bestHtml = ""
             var fallbackHtml = ""
             var bestCards = -1
+            val harvestedImages = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+            val adImageRegex = Regex("(logo|avatar|icon|banner|sponsor|promo|advert|gotaku|favicon|emoji|badge|doubleclick|googlesyndication)", RegexOption.IGNORE_CASE)
+            val pageImgExtRegex = Regex("""\.(jpe?g|png|webp|avif)(\?|#|$)""", RegexOption.IGNORE_CASE)
             var webView: WebView? = null
 
             try {
@@ -1299,6 +1306,11 @@ class UniversalWebViewSniffer constructor(
                                 val reqUrl = request?.url?.toString() ?: return null
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(reqUrl)) return emptyWebResponse()
                                 val path = runCatching { Uri.parse(reqUrl).path.orEmpty().lowercase() }.getOrDefault("")
+                                if (awaitReaderImages && pageImgExtRegex.containsMatchIn(reqUrl) && !adImageRegex.containsMatchIn(reqUrl)) {
+                                    if (!reqUrl.contains("/assets/", true) && !reqUrl.contains("/static/", true)) {
+                                        harvestedImages.add(reqUrl)
+                                    }
+                                }
                                 if (!allowImages && DOM_BLOCKED_EXTENSIONS.any { path.endsWith(it) }) return emptyWebResponse()
                                 return null
                             }
@@ -1405,7 +1417,7 @@ class UniversalWebViewSniffer constructor(
                             warm++
                             delay(250L)
                         }
-                        while (polls < 140 && !destroyed.get()) {
+                        while (polls < 75 && !destroyed.get()) {
                             val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
                             val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
                             finalCount = count
@@ -1441,9 +1453,38 @@ class UniversalWebViewSniffer constructor(
                         if (lastSnap != null && lastSnap.html.length > bestHtml.length) {
                             bestHtml = lastSnap.html
                         }
+                        // Also harvest any live <img> URLs currently in DOM before virtualised unmount
+                        runCatching {
+                            val liveJson = evaluateJsValue(
+                                webView,
+                                "(function(){var a=[];document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||'';if(u.indexOf('http')===0)a.push(u);});return JSON.stringify(a);})()",
+                            )
+                            if (!liveJson.isNullOrBlank() && liveJson != "null") {
+                                val unq = JSONObject("{\"v\":$liveJson}").optString("v", "")
+                                if (unq.startsWith("[")) {
+                                    val arr = org.json.JSONArray(unq)
+                                    for (idx in 0 until arr.length()) {
+                                        val u = arr.optString(idx)
+                                        if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && pageImgExtRegex.containsMatchIn(u)) {
+                                            harvestedImages.add(u)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (harvestedImages.isNotEmpty()) {
+                            val injectImgs = "<div id=\"hikari-reader-harvest\" style=\"display:none\">" +
+                                harvestedImages.joinToString("") { "<img data-hikari-harvested=\"1\" src=\"${it.replace("\"", "&quot;")}\">" } +
+                                "</div>"
+                            bestHtml = if (bestHtml.contains("</body>", ignoreCase = true)) {
+                                bestHtml.replace(Regex("(?i)</body>")) { injectImgs + "</body>" }
+                            } else {
+                                bestHtml + injectImgs
+                            }
+                        }
                         Logs.log(
                             "UniversalSniff",
-                            "reader image wait done count=$finalCount max=$maxCount polls=$polls url=$latestUrl",
+                            "reader image wait done count=$finalCount max=$maxCount harvested=${harvestedImages.size} polls=$polls url=$latestUrl",
                         )
                     }
 

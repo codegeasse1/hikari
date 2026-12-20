@@ -1147,6 +1147,62 @@ fun SettingsScreen(nav: NavHostController) {
                 SettingsFolder.CUSTOMIZE -> {
                     item {
                         SettingsCard(top = 2.dp) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { Routes.safeNavigate(nav, Routes.customStudio("layout")) }
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            tr("Customization & Studio Hub"),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            tr("UI Editor, Chroma, Dock, Posters, Title Stage, Cinema Deck, Reading, NetShield & Snapshots"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    listOf(
+                                        "layout" to "App Layout",
+                                        "editor" to "UI Editor",
+                                        "chroma" to "Chroma",
+                                        "dock" to "Dock",
+                                        "posters" to "Posters",
+                                        "detail" to "Title Stage",
+                                        "player" to "Cinema Deck",
+                                        "reader" to "Reading",
+                                        "system" to "System/Net",
+                                        "vault" to "Snapshots",
+                                    ).forEach { (tabKey, lbl) ->
+                                        OutlinedButton(
+                                            onClick = { Routes.safeNavigate(nav, Routes.customStudio(tabKey)) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(lbl, fontSize = 11.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        SettingsCard {
                             SettingsSection(
                                 id = "customize.background",
                                 icon = Icons.Filled.Wallpaper,

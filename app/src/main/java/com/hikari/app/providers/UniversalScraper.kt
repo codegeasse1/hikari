@@ -865,7 +865,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 // mounts from JS after the shell: allow real images, wait
                 // until reader <img> elements actually exist, and scroll
                 // through the whole chapter so every page enters the DOM.
-                timeoutMs = 50_000L,
+                timeoutMs = 30_000L,
                 // The reader wait below owns scrolling/polling; the generic
                 // pre-scroll rounds would only burn the same time budget.
                 scrollRounds = 0,
@@ -894,6 +894,32 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         // lazy-loaded real pages hadn't materialised in the DOM yet.
         // Prefer the first scoped selector that yields real pages, and
         // filter ad/network banners out of every tier.
+        // Fast path: progressively harvested network/DOM chapter images from virtualised readers (e.g. comix.li)
+        val harvestedEls = doc.select("img[data-hikari-harvested='1']")
+        if (harvestedEls.isNotEmpty()) {
+            val hUrls = harvestedEls.mapNotNull { it.attr("abs:src").ifBlank { it.attr("src") }.trim().takeIf { u -> u.startsWith("http") } }
+                .filterNot { u ->
+                    val low = u.lowercase()
+                    low.contains("banner") || low.contains("logo") || low.contains("avatar") ||
+                        low.contains("gotaku") || low.contains("sponsor") || low.contains("favicon")
+                }
+                .distinct()
+            if (hUrls.size >= 2) {
+                Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${hUrls.size} image(s) via (progressive harvest)")
+                val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
+                return hUrls.mapIndexed { i, u ->
+                    StreamSource(
+                        name = "Page ${i + 1}",
+                        url = u,
+                        headers = headers,
+                        pageUrl = chapterUrl,
+                        provider = config.type.groupLabel,
+                        providerId = config.id,
+                        providerName = config.name,
+                    )
+                }
+            }
+        }
         val scopedSelectors = listOf(
             // Comix (and similar SPA readers): pages are lazy-loaded <img>
             // elements inside the virtualised rpage strip.

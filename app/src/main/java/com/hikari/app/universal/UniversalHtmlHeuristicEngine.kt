@@ -1401,7 +1401,37 @@ class UniversalHtmlHeuristicEngine constructor(
     //  DETAILS & MULTI-SEASON EPISODE LOADER
     // =========================================================================
 
+    private data class CachedDetails(val atMs: Long, val value: MediaDetails)
+    private val detailsCache = object : LinkedHashMap<String, CachedDetails>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDetails>?): Boolean =
+            size > 48
+    }
+    private val detailsCacheTtlMs = 5L * 60L * 1000L
+
+    private fun getCachedDetails(key: String): MediaDetails? = synchronized(detailsCache) {
+        val hit = detailsCache[key] ?: return null
+        if (System.currentTimeMillis() - hit.atMs > detailsCacheTtlMs) {
+            detailsCache.remove(key)
+            null
+        } else hit.value
+    }
+
+    private fun putCachedDetails(key: String, value: MediaDetails): MediaDetails {
+        if (value.episodes.isNotEmpty() || value.plot?.isNotBlank() == true) {
+            synchronized(detailsCache) {
+                detailsCache[key] = CachedDetails(System.currentTimeMillis(), value)
+            }
+        }
+        return value
+    }
+
     suspend fun loadDetails(site: UniversalScraperSite, url: String): MediaDetails {
+        val cacheKey = "${site.id}|${url.trim().substringBefore('#')}"
+        getCachedDetails(cacheKey)?.let { return it }
+        return loadDetailsUncached(site, url).also { putCachedDetails(cacheKey, it) }
+    }
+
+    private suspend fun loadDetailsUncached(site: UniversalScraperSite, url: String): MediaDetails {
         if (isYouTubeHost(url) || isYouTubeHost(site.baseUrl)) {
             return loadYouTubeDetails(site, url)
         }
@@ -1527,9 +1557,9 @@ class UniversalHtmlHeuristicEngine constructor(
                 // it) from JS after the shell loads: give the renderer
                 // time to pass the check, then walk every numbered page
                 // (the in-page pager only ever shows ~20 rows at a time).
-                timeoutMs = if (mangaLikePage || chapterListing) 50_000L else 7_500L,
-                scrollRounds = if (mangaLikePage || chapterListing) 6 else 0,
-                paginationPages = if (mangaLikePage || chapterListing) 60 else 0
+                timeoutMs = if (mangaLikePage || chapterListing) 30_000L else 7_500L,
+                scrollRounds = if (mangaLikePage || chapterListing) 3 else 0,
+                paginationPages = if (mangaLikePage || chapterListing) 20 else 0
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {

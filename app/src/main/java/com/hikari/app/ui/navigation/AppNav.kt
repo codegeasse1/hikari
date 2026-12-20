@@ -171,6 +171,8 @@ object Routes {
     const val SEARCH = "search"
     const val EXTENSIONS = "extensions"
     const val SETTINGS = "settings"
+    const val CUSTOM_STUDIO = "custom-studio?tab={tab}"
+    fun customStudio(tab: String = "layout"): String = "custom-studio?tab=$tab"
     const val HISTORY = "history"
     const val DOWNLOADS = "downloads"
     /** Titles saved with the player's heart (the favourites store). */
@@ -568,7 +570,16 @@ private fun AppBottomBar(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val tabs = BottomTabs.filter { it.route !in hidden }.ifEmpty { BottomTabs }
+    val customDockCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val orderedBottomTabs = remember(customDockCfg.navTabOrder) {
+        val byRoute = BottomTabs.associateBy { it.route }
+        buildList {
+            for (r in customDockCfg.navTabOrder) byRoute[r]?.let { add(it) }
+            for (t in BottomTabs) if (none { it.route == t.route }) add(t)
+        }
+    }
+    val effectiveHidden = hidden + customDockCfg.navHiddenTabs
+    val tabs = orderedBottomTabs.filter { it.route !in effectiveHidden }.ifEmpty { orderedBottomTabs }
     val glass = rememberGlassTokens()
     val style = NavStyles.normalize(navStyle)
     val animatedShrunk = (style == NavStyles.ANIMATED && !expanded) || style == NavStyles.COMPACT
@@ -665,11 +676,13 @@ private fun AppBottomBar(
     val tabsNow by rememberUpdatedState(tabs)
     val selectedNow by rememberUpdatedState(selectedIndex)
     val navigateNow by rememberUpdatedState(onNavigate)
+    val studioBottomMargin = if (edgeToEdge) 0.dp else customDockCfg.navBottomMarginDp.dp
+    val studioScale = customDockCfg.navBarScale.coerceIn(0.8f, 1.2f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = hPad, vertical = vPad)
+            .padding(horizontal = hPad, vertical = studioBottomMargin)
     ) {
         Column {
             if (edgeToEdge) {
@@ -680,11 +693,13 @@ private fun AppBottomBar(
                 color = if (edgeToEdge) {
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 } else {
-                    MaterialTheme.colorScheme.surface.copy(alpha = if (glass.dark) 0.92f else 0.95f)
+                    val alpha = if (customDockCfg.navTranslucent) (if (glass.dark) 0.68f else 0.80f) else (if (glass.dark) 0.96f else 0.98f)
+                    MaterialTheme.colorScheme.surface.copy(alpha = alpha)
                 },
                 border = if (floating) BorderStroke(1.dp, glass.border) else null,
                 shadowElevation = if (floating && !glass.dark) 8.dp else 0.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(studioScale.coerceAtMost(1f))
+                    .align(Alignment.CenterHorizontally)
             ) {
                 BoxWithConstraints(
                     Modifier
@@ -1394,6 +1409,13 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                 ScraperReaderScreen(nav, key, title)
             } }
             composable(Routes.SETTINGS) { HeroScope { SettingsScreen(nav) } }
+            composable(
+                route = Routes.CUSTOM_STUDIO,
+                arguments = listOf(navArgument("tab") { defaultValue = "layout" }),
+            ) { entry ->
+                val tab = entry.arguments?.getString("tab") ?: "layout"
+                HeroScope { com.hikari.app.customization.HikariStudioHubScreen(nav, initialTab = tab) }
+            }
             composable(Routes.STATS) { HeroScope {
                 StatsScreen(
                     app,

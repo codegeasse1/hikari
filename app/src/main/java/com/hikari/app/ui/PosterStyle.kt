@@ -252,21 +252,29 @@ fun rememberPosterStyle(): PosterStyle {
     val glowPoint by glowPointFlow.collectAsState(initial = 0.5f to 0.14f)
     val glowStrength by glowStrengthFlow.collectAsState(initial = 55)
     val posterType by posterTypeFlow.collectAsState(initial = app.store.posterTypeMemory)
+    val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val baseEffects = if (perf) emptySet() else PosterEffects.normalizeSet(effects).toMutableSet()
+    if (!perf && customCfg.posterGlow) baseEffects.add(PosterEffects.AURA)
+    val studioCorner = (customCfg.cardRoundnessDp * customCfg.radiusMultiplier).toInt().coerceIn(0, 32)
+    val studioType = when (customCfg.posterPreset) {
+        com.hikari.app.customization.PosterCardStylePreset.WIDE_STILL -> PosterTypes.CINEMA
+        else -> PosterTypes.normalize(posterType)
+    }
     return PosterStyle(
-        blur = if (perf) 0 else blur.coerceIn(0, 24),
-        corner = corner.coerceIn(0, 28),
-        showTitles = titles,
-        showRatings = ratings,
+        blur = if (perf) 0 else (blur * customCfg.blurMultiplier).toInt().coerceIn(0, 24),
+        corner = if (customCfg.cardRoundnessDp != 16 || customCfg.radiusMultiplier != 1f) studioCorner else corner.coerceIn(0, 28),
+        showTitles = titles && customCfg.showPosterTitles,
+        showRatings = ratings || customCfg.showRatingBadge,
         showType = showType,
-        showQuality = showQuality,
+        showQuality = showQuality || customCfg.showProviderBadge,
         showEpBadges = showEpBadges,
-        glass = glass,
-        effects = if (perf) emptySet() else PosterEffects.normalizeSet(effects),
+        glass = glass || customCfg.liquidGlassUi,
+        effects = baseEffects,
         auraColor = AuraColors.normalize(auraColor),
         glowX = glowPoint.first.coerceIn(0f, 1f),
         glowY = glowPoint.second.coerceIn(0f, 1f),
-        glowStrength = if (perf) 0 else glowStrength.coerceIn(0, 100),
-        posterType = PosterTypes.normalize(posterType),
+        glowStrength = if (perf) 0 else (glowStrength * customCfg.glowMultiplier).toInt().coerceIn(0, 100),
+        posterType = studioType,
     )
 }
 

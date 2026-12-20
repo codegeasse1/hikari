@@ -116,6 +116,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 private fun genreMatches(itemGenres: List<String>, tag: String): Boolean {
@@ -398,18 +399,41 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
         // user scrolls, and the spinner only owns the screen while NOTHING
         // has arrived yet.
         enginesLeft = targets.size
+        val sem = kotlinx.coroutines.sync.Semaphore(6)
+        val mergedLock = Any()
+        val mergedMap = LinkedHashMap<String, MediaItem>(128)
+        @Volatile var dirty = false
+        val pendingDone = java.util.concurrent.atomic.AtomicInteger(targets.size)
         coroutineScope {
+            // Batch UI state updates every ~250ms instead of recomposing the grid 116 times
+            val flusher = launch {
+                while (isActive) {
+                    delay(250L)
+                    if (dirty) {
+                        val snapshot = synchronized(mergedLock) {
+                            dirty = false
+                            mergedMap.values.toList()
+                        }
+                        results = snapshot
+                    }
+                    val left = pendingDone.get()
+                    if (enginesLeft != left) enginesLeft = left
+                    if (left <= 0) break
+                }
+            }
             targets.forEach { p ->
-                launch {
+                launch(Dispatchers.IO) {
                     try {
                         val keyword = typed.ifBlank { tag }
-                        val found = withTimeoutOrNull(25_000L) {
-                            runCatching {
-                                if (tag.isNotBlank()) {
-                                    (p as? com.hikari.app.manga.MangaProvider)?.searchByGenre(tag, 1)
-                                        ?: p.search(keyword, 1)
-                                } else p.search(typed, 1)
-                            }.getOrNull()
+                        val found = sem.withPermit {
+                            withTimeoutOrNull(22_000L) {
+                                runCatching {
+                                    if (tag.isNotBlank()) {
+                                        (p as? com.hikari.app.manga.MangaProvider)?.searchByGenre(tag, 1)
+                                            ?: p.search(keyword, 1)
+                                    } else p.search(typed, 1)
+                                }.getOrNull()
+                            }
                         }
                         if (found == null) {
                             val id = p.config.id
@@ -422,23 +446,28 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         val kept = if (tag.isNotBlank()) found.filter { genreMatches(it.genres, tag) }
                         else found
                         if (kept.isNotEmpty()) {
-                            results = (results + kept).distinctBy { it.uniqueId }
+                            synchronized(mergedLock) {
+                                for (item in kept) {
+                                    if (mergedMap.putIfAbsent(item.uniqueId, item) == null) {
+                                        dirty = true
+                                    }
+                                }
+                            }
                             searchVm.nextPage[p.config.id] = 2
                             searchVm.pageFails[p.config.id] = 0
                         } else {
                             searchVm.pagesDone[p.config.id] = true
                         }
                     } finally {
-                        // A restarted query cancels these children: their
-                        // finally must not eat the new run's own count.
-                        if (isActive) {
-                            enginesLeft--
-                            if (enginesLeft <= 0) searching = false
-                        }
+                        pendingDone.decrementAndGet()
                     }
                 }
             }
+            flusher.join()
         }
+        val finalSnapshot = synchronized(mergedLock) { mergedMap.values.toList() }
+        if (finalSnapshot.isNotEmpty() || results.isEmpty()) results = finalSnapshot
+        enginesLeft = 0
         searching = false
     }
 
@@ -462,7 +491,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     }
 
     val mangaQueryActive = typed.isNotBlank() || genreTag.isNotBlank()
-    val mangaGridKeys = buildList {
+    val mangaGridKeys = remember(mangaQueryActive, searching, visibleResults, results.isEmpty(), progress.size, shownEngines, packs, expandedPacks) { buildList {
         add("manga-header")
         if (mangaQueryActive) {
             add("manga-engines")
@@ -491,7 +520,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 }
             }
         }
-    }
+    } }
 
     val mangaGridState = com.hikari.app.ui.components.keptGridState(
         "manga:$mangaTab|$typed|$genreTag|$enginePick",

@@ -44,7 +44,27 @@ object Http {
             .followSslRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val customUa = runCatching { com.hikari.app.customization.HikariCustomStore.effectiveUserAgent() }.getOrNull()
+                val req = if (!customUa.isNullOrBlank()) {
+                    chain.request().newBuilder().header("User-Agent", customUa).build()
+                } else chain.request()
+                chain.proceed(req)
+            }
             .addInterceptor { chain -> CloudflareVerifier.intercept(chain) }
+            .proxySelector(object : java.net.ProxySelector() {
+                override fun select(uri: java.net.URI?): List<java.net.Proxy> {
+                    val c = runCatching { com.hikari.app.customization.HikariCustomStore.current() }.getOrNull()
+                    if (c != null && c.netProxyEnabled && c.netProxyHost.isNotBlank()) {
+                        val type = if (c.netProxyProtocol == com.hikari.app.customization.ProxyProtocolMode.SOCKS5) {
+                            java.net.Proxy.Type.SOCKS
+                        } else java.net.Proxy.Type.HTTP
+                        return listOf(java.net.Proxy(type, java.net.InetSocketAddress(c.netProxyHost, c.netProxyPort)))
+                    }
+                    return listOf(java.net.Proxy.NO_PROXY)
+                }
+                override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) {}
+            })
             .dns(DohDns)
             .build()
         quietClient = OkHttpClient.Builder()

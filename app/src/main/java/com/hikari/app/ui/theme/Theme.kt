@@ -9,6 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -226,10 +227,35 @@ fun HikariTheme(
     } else {
         scheme
     }
-    val shownScheme = if (hasPicture) {
-        baseScheme.copy(background = baseScheme.background.copy(alpha = 0f))
+    com.hikari.app.customization.HikariCustomStore.init(context)
+    val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val customTintedScheme = if (customCfg.paletteSource == com.hikari.app.customization.PaletteSourceMode.CUSTOM_HEX) {
+        val hexColor = com.hikari.app.customization.HikariCustomStore.parseHexColor(
+            customCfg.customAccentHex,
+            baseScheme.primary,
+        )
+        baseScheme.copy(
+            primary = hexColor,
+            onPrimary = inkOn(hexColor),
+        )
     } else {
         baseScheme
+    }
+    val oledScheme = if (customCfg.oledPitchBlack && mode != HikariThemeMode.LIGHT) {
+        customTintedScheme.copy(
+            background = Color.Black,
+            surface = Color(0xFF07080B),
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF07080B),
+            surfaceContainer = Color(0xFF0C0E13),
+        )
+    } else {
+        customTintedScheme
+    }
+    val shownScheme = if (hasPicture) {
+        oledScheme.copy(background = oledScheme.background.copy(alpha = 0f))
+    } else {
+        oledScheme
     }
     CompositionLocalProvider(
         LocalDensity provides density,

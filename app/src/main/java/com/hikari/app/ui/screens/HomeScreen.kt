@@ -3768,8 +3768,9 @@ private fun HomeHeader(
             }
         }
         Column(Modifier.weight(1f)) {
+            val studioHomeTitle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.customAppTitle
             Text(
-                tr("Hikari"),
+                studioHomeTitle.ifBlank { tr("Hikari") },
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
                 color = accent,

@@ -991,6 +991,52 @@ object TmdbMeta {
         return preferredHit ?: fallback
     }
 
+    data class TmdbEpisodeMeta(
+        val season: Int,
+        val number: Int,
+        val name: String?,
+        val overview: String?,
+        val stillUrl: String?,
+        val rating: Double?,
+        val runtimeMinutes: Int?,
+        val airDate: String?,
+    )
+
+    private val seasonMetaCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<Int, TmdbEpisodeMeta>>>()
+    private const val SEASON_META_TTL_MS = 30 * 60 * 1000L
+
+    /** Fetches rich episode metadata (still, overview, rating, runtime, air date) for one TV season
+     *  in a single cached call, matching KizaKu's detailed episode rows. */
+    suspend fun seasonEpisodes(tmdbTvId: String, seasonNumber: Int): Map<Int, TmdbEpisodeMeta> = withContext(Dispatchers.IO) {
+        val key = "$tmdbTvId|$seasonNumber"
+        val now = System.currentTimeMillis()
+        seasonMetaCache[key]?.let { (at, data) ->
+            if (now - at < SEASON_META_TTL_MS) return@withContext data
+        }
+        val d = TmdbResolver.apiGet("/tv/$tmdbTvId/season/$seasonNumber", emptyMap()) ?: return@withContext emptyMap()
+        val arr = d.optJSONArray("episodes") ?: return@withContext emptyMap()
+        val out = LinkedHashMap<Int, TmdbEpisodeMeta>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val epNum = o.optInt("episode_number", -1)
+            if (epNum <= 0) continue
+            val still = o.optString("still_path").takeIf { it.isNotBlank() && it != "null" }
+                ?.let { "https://image.tmdb.org/t/p/w500$it" }
+            out[epNum] = TmdbEpisodeMeta(
+                season = seasonNumber,
+                number = epNum,
+                name = o.optString("name").trim().takeIf { it.isNotBlank() && it != "null" },
+                overview = o.optString("overview").trim().takeIf { it.isNotBlank() && it != "null" },
+                stillUrl = still,
+                rating = o.optDouble("vote_average", 0.0).takeIf { it > 0.0 },
+                runtimeMinutes = o.optInt("runtime", 0).takeIf { it > 0 },
+                airDate = o.optString("air_date").trim().takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+        if (out.isNotEmpty()) seasonMetaCache[key] = now to out
+        out
+    }
+
     private fun originCountryOf(d: JSONObject): String? {
         d.optJSONArray("origin_country")?.let { arr ->
             for (i in 0 until arr.length()) {

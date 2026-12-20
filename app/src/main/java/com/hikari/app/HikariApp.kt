@@ -1150,16 +1150,30 @@ class HikariApp : Application() {
 
     private fun setupImageLoader() {
         runCatching {
-            val dispatcher = Dispatcher().apply {
-                maxRequests = 96
-                maxRequestsPerHost = 24
+            val imgCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            val imgExec = java.util.concurrent.ThreadPoolExecutor(
+                3, 6, 45L, TimeUnit.SECONDS,
+                java.util.concurrent.LinkedBlockingQueue(),
+                java.util.concurrent.ThreadFactory { task ->
+                    Thread({
+                        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND + 1) }
+                        task.run()
+                    }, "hikari-img-${imgCounter.incrementAndGet()}").apply {
+                        isDaemon = true
+                        priority = Thread.MIN_PRIORITY + 1
+                    }
+                },
+            ).apply { allowCoreThreadTimeOut(true) }
+            val dispatcher = Dispatcher(imgExec).apply {
+                maxRequests = 40
+                maxRequestsPerHost = 10
             }
             val client = OkHttpClient.Builder()
                 .dns(DohDns)
                 .dispatcher(dispatcher)
-                .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
-                .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(18, TimeUnit.SECONDS)
                 // Clone-site host moves (see CloneHosts): posters scraped
                 // from a clone's pages name the old host — request the new
                 // one. Bodies are never touched here (images are bytes).
@@ -1227,6 +1241,7 @@ class HikariApp : Application() {
                 .build()
             val loader = ImageLoader.Builder(this)
                 .okHttpClient(client)
+                .allowRgb565(true)
                 .crossfade(true)
                 .components {
                     add(coil.decode.SvgDecoder.Factory())
@@ -1262,16 +1277,9 @@ class HikariApp : Application() {
                 // aggregator hosts) should still land in Coil's disk cache.
                 .respectCacheHeaders(false)
                 .memoryCache {
-                    val heap = Runtime.getRuntime().maxMemory()
-                    val cap = if (com.hikari.app.data.PerfMode.tvDevice) {
-                        (heap / 12).coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024)
-                    } else if (heap <= 384L * 1024 * 1024) {
-                        32L * 1024 * 1024
-                    } else {
-                        (heap / 10).coerceIn(24L * 1024 * 1024, 64L * 1024 * 1024)
-                    }
+                    val pct = if (com.hikari.app.data.PerfMode.tvDevice) 0.16 else 0.28
                     coil.memory.MemoryCache.Builder(this@HikariApp)
-                        .maxSizeBytes(cap.toInt())
+                        .maxSizePercent(this@HikariApp, pct)
                         .build()
                 }
                 .diskCache {

@@ -3571,9 +3571,10 @@ class PlayerActivity : ComponentActivity() {
             }.getOrDefault(true)
         }
         lifecycleScope.launch {
+            val studioHold = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerHoldBoostSpeed }.getOrDefault(2f)
             holdFastSpeed = runCatching {
                 (applicationContext as HikariApp).store.playerHoldSpeed()
-            }.getOrDefault(2f).coerceIn(2f, 4f)
+            }.getOrDefault(studioHold).let { if (studioHold != 2f) studioHold else it }.coerceIn(1.25f, 4f)
         }
         lifecycleScope.launch {
             showHoldSpeedBadge = runCatching {
@@ -6080,9 +6081,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setAccent(next: HikariAccent) {
         accent = next
-        accentStartColor = next.start.toArgb()
-        accentEndColor = next.end.toArgb()
-        accentMidColor = next.mid.toArgb()
+        val studioPlayerHex = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerCustomAccentHex }.getOrNull()
+        val studioAccentArgb = if (!studioPlayerHex.isNullOrBlank() && studioPlayerHex != "#00B4DB") {
+            com.hikari.app.customization.HikariCustomStore.parseHexColor(studioPlayerHex, next.mid).toArgb()
+        } else null
+        accentStartColor = studioAccentArgb ?: next.start.toArgb()
+        accentEndColor = studioAccentArgb ?: next.end.toArgb()
+        accentMidColor = studioAccentArgb ?: next.mid.toArgb()
     }
 
     /** The pill controls whose fill is the accent gradient (recoloured at

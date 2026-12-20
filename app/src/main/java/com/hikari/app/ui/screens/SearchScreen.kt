@@ -2058,8 +2058,7 @@ private fun GenreExploreCard(
                                         top = (i * 7).dp,
                                         bottom = ((posters.size - 1 - i) * 7).dp,
                                     )
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onOpenItem(p) },
+                                    .clip(RoundedCornerShape(8.dp)),
                             ) {
                                 AsyncImage(
                                     model = com.hikari.app.ui.PosterLoader.coverModel(

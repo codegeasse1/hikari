@@ -153,7 +153,21 @@ object DohDns : Dns {
     }
 
     private fun currentProvider(): DnsProvider? {
-        val chosen = NetTuning.activeDns()
+        val studioCfg = runCatching { com.hikari.app.customization.HikariCustomStore.current() }.getOrNull()
+        val chosen = if (studioCfg != null && studioCfg.netDohEnabled) {
+            val url = if (studioCfg.netDohProvider == com.hikari.app.customization.DohProviderPreset.CUSTOM) {
+                studioCfg.netCustomDohUrl.trim()
+            } else {
+                studioCfg.netDohProvider.endpoint
+            }
+            if (url.startsWith("http", ignoreCase = true)) {
+                DnsProvider(
+                    key = "studio_${studioCfg.netDohProvider.name.lowercase()}",
+                    label = studioCfg.netDohProvider.label,
+                    url = url,
+                )
+            } else NetTuning.activeDns()
+        } else NetTuning.activeDns()
         val stamp = stampOf(chosen)
         if (stamp != providerStamp) {
             providerStamp = stamp

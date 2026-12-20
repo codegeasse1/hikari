@@ -120,6 +120,10 @@ object TmdbResolver {
 
     suspend fun resolve(item: MediaItem, allowAio: Boolean = true): Resolved? = withContext(Dispatchers.IO) {
         if (isNonTmdbItem(item)) return@withContext null
+        val rawKind = item.rawType.lowercase()
+        if (rawKind == "manga" || rawKind == "novel" || rawKind == "manhwa" || rawKind == "manhua" || rawKind == "comic") {
+            return@withContext null
+        }
         // AioMetadata first (all engines): a configured Aio backend that already
         // knows this title's TMDB row wins over a fuzzy name search — this is
         // what stops wrong-show / wrong-episode TMDB hits. Miss -> TMDB below.

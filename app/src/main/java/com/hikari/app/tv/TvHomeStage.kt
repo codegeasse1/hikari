@@ -1032,15 +1032,18 @@ private fun TvExpandingPosterCard(
     var focused by remember { mutableStateOf(false) }
     // Poster cards (Settings -> Customize): in landscape the card is wide at
     // rest too, so "wide" is true whether or not the remote is on it.
-    val wide = focused || landscape
+    val tvStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val tvScale = (tvStudioCfg.tvPosterScalePercent / 100f).coerceIn(0.75f, 1.45f)
+    val studioLandscape = tvStudioCfg.tvCardLayout == com.hikari.app.customization.TvCardLayoutStyle.LANDSCAPE_16_9
+    val wide = focused || landscape || studioLandscape
 
     // Poster-shaped at rest, landscape backdrop while focused; both derive
     // from the solved card height so they follow the screen size.
     val cardWidth by animateDpAsState(
         targetValue = if (wide) {
-            cardHeight * TvHomeMetrics.EXPANDED_ASPECT
+            cardHeight * TvHomeMetrics.EXPANDED_ASPECT * tvScale
         } else {
-            cardHeight * TvHomeMetrics.CARD_ASPECT
+            cardHeight * TvHomeMetrics.CARD_ASPECT * tvScale
         },
         animationSpec = tween(durationMillis = 240),
         label = "tv-card-width",

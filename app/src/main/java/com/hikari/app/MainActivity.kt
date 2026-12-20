@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.content.res.Configuration
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -45,6 +46,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         HikariApp.mainActivity = this
+        com.hikari.app.customization.HikariCustomStore.init(this)
         com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this)
         // No window title bar, ever — every screen is header-free by design.
         window.requestFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -369,7 +371,31 @@ class MainActivity : AppCompatActivity() {
             ) {
                 TvFocusProvider(androidx.compose.material3.MaterialTheme.colorScheme.primary) {
                 com.hikari.app.ui.AppLockGate(this@MainActivity) {
-                AppRoot(themeMode.key)
+                val studioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+                LaunchedEffect(studioCfg.preferredRefreshHz) {
+                    if (studioCfg.preferredRefreshHz > 0) {
+                        com.hikari.app.customization.applyRefreshRateHint(this@MainActivity, studioCfg.preferredRefreshHz)
+                    }
+                }
+                LaunchedEffect(studioCfg.immersiveFullscreen) {
+                    com.hikari.app.customization.applyImmersiveFullscreen(this@MainActivity, studioCfg.immersiveFullscreen)
+                }
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    if (studioCfg.ambientBloomIntensity > 0.01f) {
+                        com.hikari.app.customization.AmbientBloomLayer(
+                            accent = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                            intensity = studioCfg.ambientBloomIntensity,
+                        )
+                    }
+                    AppRoot(themeMode.key)
+                    com.hikari.app.customization.FilmGrainOverlay(
+                        enabled = studioCfg.filmGrainEnabled,
+                        alpha = studioCfg.filmGrainAlpha,
+                    )
+                    com.hikari.app.customization.LiveFpsOverlay(
+                        enabled = studioCfg.liveFpsOverlay,
+                    )
+                }
                 if (showUpdateDialog) {
                     UpdateDialog(
                         context = this@MainActivity,

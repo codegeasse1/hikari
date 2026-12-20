@@ -1117,15 +1117,15 @@ fun MangaReaderScreen(
                 segSizes = segmentDescriptors.map { it.size },
                 bgColor = bgColor,
                 textColor = textColor,
-                gaps = readerMode == ReaderMode.WEBTOON_GAPS,
+                gaps = readerMode == ReaderMode.WEBTOON_GAPS || com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerGapSpacing,
                 config = webtoonConfig,
                 onHideMenu = { showHud = false },
                 colorFilter = pageColorFilter,
                 decodeWidth = displayDecodeWidth,
                 rgb565 = useRgb565,
                 sharpen = sharpenPages,
-                autoScroll = settings.autoScroll,
-                autoScrollSpeedDp = settings.autoScrollSpeedDp,
+                autoScroll = settings.autoScroll || com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerAutoCruise,
+                autoScrollSpeedDp = (settings.autoScrollSpeedDp * com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerCruiseSpeed).coerceIn(10f, 320f),
                 initialPageIndex = webtoonInitialPos,
                 trailer = when {
                     loadingNext -> WebtoonTrailer.Loading

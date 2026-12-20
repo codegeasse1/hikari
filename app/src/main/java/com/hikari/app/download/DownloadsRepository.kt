@@ -169,7 +169,8 @@ object DownloadsRepository {
     private fun claimNextQueued(): DownloadTask? {
         var claimed: DownloadTask? = null
         _tasks.update { list ->
-            val limit = maxConcurrent.coerceIn(MIN_CONCURRENCY, MAX_CONCURRENCY)
+            val studioLimit = runCatching { com.hikari.app.customization.HikariCustomStore.current().dlParallelLimit }.getOrDefault(maxConcurrent)
+            val limit = studioLimit.coerceIn(MIN_CONCURRENCY, MAX_CONCURRENCY)
             // A task that is converting is still occupying its slot, so it
             // counts against the concurrency limit.
             val running = list.count {

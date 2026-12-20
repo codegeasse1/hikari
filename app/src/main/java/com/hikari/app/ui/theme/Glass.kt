@@ -2,6 +2,7 @@ package com.hikari.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -30,8 +31,11 @@ fun rememberGlassTokens(): GlassTokens {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val premium = com.hikari.app.ui.premium.isPremiumUi()
     val mode = LocalThemeMode.current
-    return remember(dark, premium, mode) {
-        if (premium && mode == HikariThemeMode.AMOLED) {
+    val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val glassBoost = customCfg.liquidGlassUi && customCfg.stageGlassCards
+    val forceOled = customCfg.oledPitchBlack && dark
+    return remember(dark, premium, mode, glassBoost, forceOled) {
+        if (forceOled || (premium && mode == HikariThemeMode.AMOLED)) {
             // AMOLED + Premium: true black OLED obsidian cards (never milky white glass),
             // with a razor-sharp specular top hairline so cards separate cleanly on #000000.
             GlassTokens(

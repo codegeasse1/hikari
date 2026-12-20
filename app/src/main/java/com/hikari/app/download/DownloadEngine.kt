@@ -433,7 +433,8 @@ object DownloadEngine {
         val bytesAcc = AtomicLong(0L)
         val doneDurMsAcc = AtomicLong(0L)
         val nextSeg = AtomicInteger(0)
-        val workers = minOf(SEGMENT_CONCURRENCY, segs.size)
+        val hlsCap = runCatching { com.hikari.app.customization.HikariCustomStore.current().dlHlsLanes }.getOrDefault(SEGMENT_CONCURRENCY).coerceIn(1, 16)
+        val workers = minOf(hlsCap, segs.size)
         coroutineScope {
             repeat(workers) {
                 launch {
@@ -576,7 +577,8 @@ object DownloadEngine {
         val total = runCatching { probeLength(task.url, headers, ua) }.getOrDefault(-1L)
         if (total <= 0L) return single()
         val host = runCatching { java.net.URI(task.url).host ?: "?" }.getOrDefault("?")
-        var parts = (hostParts[host] ?: MULTI_START_PARTS)
+        val splitCap = runCatching { com.hikari.app.customization.HikariCustomStore.current().dlFileSplitStreams }.getOrDefault(MULTI_START_PARTS).coerceIn(1, 16)
+        var parts = (hostParts[host] ?: splitCap)
             .coerceAtMost(maxOf(1, (total / PART_MIN_BYTES).toInt()))
         if (parts <= 1) return single()
         var resumeParts = task.resumePartial

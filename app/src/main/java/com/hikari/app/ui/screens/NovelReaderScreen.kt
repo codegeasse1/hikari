@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -405,12 +406,23 @@ fun NovelReaderScreen(
         highlights = MangaStore.highlightsFor(key).filter { it.chapterUrl == chapter }
     }
 
-    val bg = when (theme) {
+    val studioNovel = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val bg = if (studioNovel.novelTheme != com.hikari.app.customization.NovelThemePreset.SYSTEM) {
+        Color(studioNovel.novelTheme.bgHex)
+    } else when (theme) {
         1 -> Color(0xFFF4ECD8)
         2 -> Color(0xFFFFFFFF)
         else -> Color(0xFF121212)
     }
-    val fg = when (theme) {
+    val studioNovelFamily = when (studioNovel.novelFont) {
+        com.hikari.app.customization.NovelFontPreset.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
+        com.hikari.app.customization.NovelFontPreset.SANS -> androidx.compose.ui.text.font.FontFamily.SansSerif
+        com.hikari.app.customization.NovelFontPreset.MONO -> androidx.compose.ui.text.font.FontFamily.Monospace
+        com.hikari.app.customization.NovelFontPreset.SYSTEM -> androidx.compose.ui.text.font.FontFamily.Default
+    }
+    val fg = if (studioNovel.novelTheme != com.hikari.app.customization.NovelThemePreset.SYSTEM) {
+        Color(studioNovel.novelTheme.textHex)
+    } else when (theme) {
         1 -> Color(0xFF3E3526)
         2 -> Color(0xFF1A1A1A)
         else -> Color(0xFFE8E8E8)
@@ -637,15 +649,18 @@ fun NovelReaderScreen(
                                 }
                             }
                         }
+                        val effFontSize = if (studioNovel.novelFontSizeSp != 16f) studioNovel.novelFontSizeSp else fontSize
                         Text(
                             text = annotated,
-                            fontSize = fontSize.sp,
-                            lineHeight = (fontSize + 8f).sp,
+                            fontSize = effFontSize.sp,
+                            lineHeight = (effFontSize * studioNovel.novelLineLeading).sp,
+                            letterSpacing = studioNovel.novelLetterSpacing.sp,
+                            fontFamily = studioNovelFamily,
                             color = fg,
                             onTextLayout = { layout = it },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 14.dp)
+                                .padding(bottom = studioNovel.novelParagraphGapDp.dp)
                                 .pointerInput(highlightMode, hlUnit, hlErase, para) {
                                     detectTapGestures(
                                         onTap = { pos ->

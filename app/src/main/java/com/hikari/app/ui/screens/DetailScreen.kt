@@ -1096,7 +1096,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     _shelvesSettled.value = true
                 }
             }
-            val fastMeta = withTimeoutOrNull(3_000L) { metaDeferred.await() }
+            val fastMeta = if (metaDeferred.isCompleted) runCatching { metaDeferred.await() }.getOrNull() else null
             launch {
                 val full = runCatching { metaDeferred.await() }.getOrNull() ?: return@launch
                 if (gen == episodeGeneration) {
@@ -1169,7 +1169,31 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     _episodesLoading.value = true
                     try {
-                        val list = loadEpisodesFor(meta, gen)
+                        val rawList = loadEpisodesFor(meta, gen)
+                        // Enrich episodes with TMDB season metadata (stills, overview, rating, runtime) when missing
+                        val list = if (rawList.isNotEmpty() && rawList.any { it.image.isNullOrBlank() || it.overview.isNullOrBlank() || it.rating == null }) {
+                            runCatching {
+                                val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(meta)
+                                if (resolved != null && resolved.mediaType == "tv") {
+                                    val seasonsToFetch = rawList.map { it.season }.distinct().take(4)
+                                    val metaBySeason = HashMap<Int, Map<Int, com.hikari.app.data.TmdbMeta.TmdbEpisodeMeta>>()
+                                    for (sn in seasonsToFetch) {
+                                        val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, sn)
+                                        if (sm.isNotEmpty()) metaBySeason[sn] = sm
+                                    }
+                                    rawList.map { ep ->
+                                        val tm = metaBySeason[ep.season]?.get(ep.number) ?: return@map ep
+                                        ep.copy(
+                                            name = ep.name?.ifBlank { null } ?: tm.name,
+                                            overview = ep.overview?.ifBlank { null } ?: tm.overview,
+                                            image = ep.image?.ifBlank { null } ?: tm.stillUrl,
+                                            rating = ep.rating ?: tm.rating,
+                                            runtime = ep.runtime ?: tm.runtimeMinutes,
+                                        )
+                                    }
+                                } else rawList
+                            }.getOrDefault(rawList)
+                        } else rawList
                         if (gen == episodeGeneration) {
                             _episodes.value = list
                             val cur = _meta.value
@@ -2341,8 +2365,26 @@ fun DetailScreen(
     var markSheet by remember { mutableStateOf(false) }
     // Premium phone detail: the yellow reference's Details / Cast / Production /
     // Trailer pills. TV keeps its own stacked layout.
+    val customCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
     var detailTab by rememberSaveable { mutableStateOf("details") }
+    var userPickedTab by rememberSaveable { mutableStateOf(false) }
     var showFullCast by remember { mutableStateOf(false) }
+    val hasEpisodesTab = m?.type == MediaType.SERIES || !episodes.isNullOrEmpty()
+    LaunchedEffect(hasEpisodesTab, episodes?.size) {
+        if (!userPickedTab && hasEpisodesTab) {
+            val preferred = customCfg.detailTabOrder.firstOrNull {
+                when (it) {
+                    "episodes" -> hasEpisodesTab
+                    "details" -> true
+                    "cast" -> extras?.cast?.isNotEmpty() == true
+                    "production" -> extras?.companies?.isNotEmpty() == true
+                    "trailer" -> extras?.trailers?.isNotEmpty() == true
+                    else -> false
+                }
+            } ?: "episodes"
+            detailTab = preferred
+        }
+    }
 
     var playerLaunched by remember { mutableStateOf(false) }
     val playerLauncher = rememberLauncherForActivityResult(
@@ -5627,10 +5669,15 @@ fun DetailScreen(
                         com.hikari.app.ui.premium.PremiumItem {
                         DetailPillTabs(
                             selected = detailTab,
+                            hasEpisodes = hasEpisodesTab,
                             hasCast = extras?.cast?.isNotEmpty() == true,
                             hasProduction = extras?.companies?.isNotEmpty() == true,
                             hasTrailer = extras?.trailers?.isNotEmpty() == true,
-                            onSelect = { detailTab = it },
+                            tabOrder = customCfg.detailTabOrder,
+                            onSelect = {
+                                userPickedTab = true
+                                detailTab = it
+                            },
                         )
                         }  // PremiumItem
                     }
@@ -5907,7 +5954,7 @@ fun DetailScreen(
                         }
                     }
                 }
-                if (isSeries && !isTvLayout) {
+                if (isSeries && !isTvLayout && detailTab == "episodes") {
                     if (isVegaPage && vegaPacks.size > 1) {
                         item {
                             com.hikari.app.ui.premium.PremiumItem {
@@ -10156,22 +10203,32 @@ private suspend fun englishSearchName(title: String, isTmdbRow: Boolean): String
 @Composable
 private fun DetailPillTabs(
     selected: String,
+    hasEpisodes: Boolean = false,
     hasCast: Boolean,
     hasProduction: Boolean,
     hasTrailer: Boolean,
+    tabOrder: List<String> = com.hikari.app.customization.HikariCustomConfig.DEFAULT_DETAIL_TABS,
     onSelect: (String) -> Unit,
 ) {
+    val available = LinkedHashMap<String, String>()
+    if (hasEpisodes) available["episodes"] = tr("Episodes")
+    available["details"] = tr("Details")
+    if (hasCast) available["cast"] = tr("Cast")
+    if (hasProduction) available["production"] = tr("Production")
+    if (hasTrailer) available["trailer"] = tr("Trailer")
     val tabs = buildList {
-        add("details" to tr("Details"))
-        if (hasCast) add("cast" to tr("Cast"))
-        if (hasProduction) add("production" to tr("Production"))
-        if (hasTrailer) add("trailer" to tr("Trailer"))
+        for (key in tabOrder) {
+            available[key]?.let { add(key to it) }
+        }
+        for ((k, v) in available) {
+            if (none { it.first == k }) add(k to v)
+        }
     }
     if (tabs.size <= 1) return
     com.hikari.app.ui.premium.PremiumSegmentedBar(
         labels = tabs.map { it.second },
         selectedIndex = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0),
-        onSelect = { idx -> onSelect(tabs.getOrNull(idx)?.first ?: "details") },
+        onSelect = { idx -> onSelect(tabs.getOrNull(idx)?.first ?: tabs.first().first) },
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
