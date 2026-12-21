@@ -745,4 +745,179 @@ object HikariCustomStore {
         put("novelFontSizeSp", cfg.novelFontSizeSp.toDouble())
         put("novelLineLeading", cfg.novelLineLeading.toDouble())
         put("novelLetterSpacing", cfg.novelLetterSpacing.toDouble())
-        put("novelParagraphGapDp", cfg.nov
+        put("novelParagraphGapDp", cfg.novelParagraphGapDp.toDouble())
+        put("liveFpsOverlay", cfg.liveFpsOverlay)
+        put("preferredRefreshHz", cfg.preferredRefreshHz)
+        put("netUaProfile", cfg.netUaProfile.name)
+        put("netCustomUa", cfg.netCustomUa)
+        put("netDohEnabled", cfg.netDohEnabled)
+        put("netDohProvider", cfg.netDohProvider.name)
+        put("netCustomDohUrl", cfg.netCustomDohUrl)
+        put("netProxyEnabled", cfg.netProxyEnabled)
+        put("netProxyProtocol", cfg.netProxyProtocol.name)
+        put("netProxyHost", cfg.netProxyHost)
+        put("netProxyPort", cfg.netProxyPort)
+        put("netProxyUser", cfg.netProxyUser)
+        put("netProxyPass", cfg.netProxyPass)
+        put("dlParallelLimit", cfg.dlParallelLimit)
+        put("dlHlsLanes", cfg.dlHlsLanes)
+        put("dlFileSplitStreams", cfg.dlFileSplitStreams)
+    }.toString(2)
+
+    fun importJson(raw: String): Boolean = runCatching {
+        val next = fromJson(raw)
+        _savedConfig.value = next
+        publish()
+        persist(next)
+        true
+    }.getOrDefault(false)
+
+    private inline fun <reified E : Enum<E>> JSONObject.optEnum(key: String, def: E): E =
+        runCatching { enumValueOf<E>(optString(key, def.name)) }.getOrDefault(def)
+
+    private fun JSONObject.optStringList(key: String, def: List<String>): List<String> {
+        val arr = optJSONArray(key) ?: return def
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.ifEmpty { def }
+    }
+
+    private fun fromJson(raw: String): HikariCustomConfig {
+        val o = JSONObject(raw)
+        val d = HikariCustomConfig()
+        val pArr = o.optJSONArray("headerPlacements")
+        val placements = if (pArr != null && pArr.length() > 0) {
+            (0 until pArr.length()).mapNotNull { i ->
+                val p = pArr.optJSONObject(i) ?: return@mapNotNull null
+                HeaderElementPlacement(
+                    id = p.optString("id"),
+                    label = p.optString("label"),
+                    xFraction = p.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
+                    yFraction = p.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+                    scale = p.optDouble("scale", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    visible = p.optBoolean("visible", true),
+                )
+            }.ifEmpty { HikariCustomConfig.defaultHeaderPlacements() }
+        } else HikariCustomConfig.defaultHeaderPlacements()
+
+        return HikariCustomConfig(
+            studioHubEnabled = o.optBoolean("studioHubEnabled", d.studioHubEnabled),
+            homeStyle = o.optEnum("homeStyle", d.homeStyle),
+            detailStyle = o.optEnum("detailStyle", d.detailStyle),
+            heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
+            liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
+            tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),
+            tvCardLayout = o.optEnum("tvCardLayout", d.tvCardLayout),
+            tvSettingsStyle = o.optEnum("tvSettingsStyle", d.tvSettingsStyle),
+            tvPosterScalePercent = o.optInt("tvPosterScalePercent", d.tvPosterScalePercent).coerceIn(75, 145),
+            tvNetflixStyleHome = o.optBoolean("tvNetflixStyleHome", d.tvNetflixStyleHome),
+            showWatchlistOnHome = o.optBoolean("showWatchlistOnHome", d.showWatchlistOnHome),
+            fullscreenHeroBackdrop = o.optBoolean("fullscreenHeroBackdrop", d.fullscreenHeroBackdrop),
+            customAppTitle = o.optString("customAppTitle", d.customAppTitle).ifBlank { "Hikari" },
+            headerBadgeText = o.optString("headerBadgeText", d.headerBadgeText),
+            headerSideCropFraction = o.optDouble("headerSideCropFraction", d.headerSideCropFraction.toDouble()).toFloat().coerceIn(0f, 0.22f),
+            headerPlacements = placements,
+            paletteSource = o.optEnum("paletteSource", d.paletteSource),
+            customAccentHex = o.optString("customAccentHex", d.customAccentHex),
+            oledPitchBlack = o.optBoolean("oledPitchBlack", d.oledPitchBlack),
+            pureBlackSurfaces = o.optBoolean("pureBlackSurfaces", d.pureBlackSurfaces),
+            tonalHarmony = o.optEnum("tonalHarmony", d.tonalHarmony),
+            ambientBloomIntensity = o.optDouble("ambientBloomIntensity", d.ambientBloomIntensity.toDouble()).toFloat().coerceIn(0f, 1f),
+            filmGrainEnabled = o.optBoolean("filmGrainEnabled", d.filmGrainEnabled),
+            filmGrainAlpha = o.optDouble("filmGrainAlpha", d.filmGrainAlpha.toDouble()).toFloat().coerceIn(0.01f, 0.14f),
+            stageGlassCards = o.optBoolean("stageGlassCards", d.stageGlassCards),
+            navTabOrder = o.optStringList("navTabOrder", d.navTabOrder),
+            navHiddenTabs = o.optStringList("navHiddenTabs", emptyList()).toSet(),
+            navBarScale = o.optDouble("navBarScale", d.navBarScale.toDouble()).toFloat().coerceIn(0.8f, 1.2f),
+            navBottomMarginDp = o.optInt("navBottomMarginDp", d.navBottomMarginDp).coerceIn(0, 36),
+            navTranslucent = o.optBoolean("navTranslucent", d.navTranslucent),
+            navBarPreset = o.optEnum("navBarPreset", d.navBarPreset),
+            dockChromeStyle = o.optEnum("dockChromeStyle", d.dockChromeStyle),
+            navOpacityPercent = o.optInt("navOpacityPercent", d.navOpacityPercent).coerceIn(35, 100),
+            navCompactMode = o.optBoolean("navCompactMode", d.navCompactMode),
+            navIconFrameShape = o.optEnum("navIconFrameShape", d.navIconFrameShape),
+            resumeShelfStyle = o.optEnum("resumeShelfStyle", d.resumeShelfStyle),
+            carouselPreset = o.optEnum("carouselPreset", d.carouselPreset),
+            glowMultiplier = o.optDouble("glowMultiplier", d.glowMultiplier.toDouble()).toFloat().coerceIn(0f, 2f),
+            radiusMultiplier = o.optDouble("radiusMultiplier", d.radiusMultiplier.toDouble()).toFloat().coerceIn(0.5f, 1.8f),
+            blurMultiplier = o.optDouble("blurMultiplier", d.blurMultiplier.toDouble()).toFloat().coerceIn(0f, 2f),
+            cardRoundnessDp = o.optInt("cardRoundnessDp", d.cardRoundnessDp).coerceIn(0, 32),
+            immersiveFullscreen = o.optBoolean("immersiveFullscreen", d.immersiveFullscreen),
+            posterPreset = o.optEnum("posterPreset", d.posterPreset),
+            showPosterTitles = o.optBoolean("showPosterTitles", d.showPosterTitles),
+            showRatingBadge = o.optBoolean("showRatingBadge", d.showRatingBadge),
+            showProviderBadge = o.optBoolean("showProviderBadge", d.showProviderBadge),
+            posterGlow = o.optBoolean("posterGlow", d.posterGlow),
+            highlightedCarousel = o.optBoolean("highlightedCarousel", d.highlightedCarousel),
+            detailTabOrder = o.optStringList("detailTabOrder", d.detailTabOrder),
+            hiddenDetailSections = o.optStringList("hiddenDetailSections", emptyList()).toSet(),
+            detailBackdropBrightness = o.optInt("detailBackdropBrightness", d.detailBackdropBrightness).coerceIn(22, 100),
+            detailOled = o.optBoolean("detailOled", d.detailOled),
+            detailBackdropPlayTrailer = o.optBoolean("detailBackdropPlayTrailer", d.detailBackdropPlayTrailer),
+            playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
+            playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
+            playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),
+            playerDoubleTapJumpSec = o.optInt("playerDoubleTapJumpSec", d.playerDoubleTapJumpSec).coerceIn(5, 30),
+            playerBurstJumpSec = o.optInt("playerBurstJumpSec", d.playerBurstJumpSec).coerceIn(30, 120),
+            playerEdgeSwipe = o.optBoolean("playerEdgeSwipe", d.playerEdgeSwipe),
+            readerGapSpacing = o.optBoolean("readerGapSpacing", d.readerGapSpacing),
+            readerKeepAwake = o.optBoolean("readerKeepAwake", d.readerKeepAwake),
+            readerAutoCruise = o.optBoolean("readerAutoCruise", d.readerAutoCruise),
+            readerCruiseSpeed = o.optDouble("readerCruiseSpeed", d.readerCruiseSpeed.toDouble()).toFloat().coerceIn(0.3f, 3.0f),
+            novelTheme = o.optEnum("novelTheme", d.novelTheme),
+            novelFont = o.optEnum("novelFont", d.novelFont),
+            novelFontSizeSp = o.optDouble("novelFontSizeSp", d.novelFontSizeSp.toDouble()).toFloat().coerceIn(11f, 32f),
+            novelLineLeading = o.optDouble("novelLineLeading", d.novelLineLeading.toDouble()).toFloat().coerceIn(1.1f, 2.4f),
+            novelLetterSpacing = o.optDouble("novelLetterSpacing", d.novelLetterSpacing.toDouble()).toFloat().coerceIn(-0.5f, 4f),
+            novelParagraphGapDp = o.optDouble("novelParagraphGapDp", d.novelParagraphGapDp.toDouble()).toFloat().coerceIn(4f, 40f),
+            liveFpsOverlay = o.optBoolean("liveFpsOverlay", d.liveFpsOverlay),
+            preferredRefreshHz = o.optInt("preferredRefreshHz", d.preferredRefreshHz),
+            netUaProfile = o.optEnum("netUaProfile", d.netUaProfile),
+            netCustomUa = o.optString("netCustomUa", d.netCustomUa),
+            netDohEnabled = o.optBoolean("netDohEnabled", d.netDohEnabled),
+            netDohProvider = o.optEnum("netDohProvider", d.netDohProvider),
+            netCustomDohUrl = o.optString("netCustomDohUrl", d.netCustomDohUrl),
+            netProxyEnabled = o.optBoolean("netProxyEnabled", d.netProxyEnabled),
+            netProxyProtocol = o.optEnum("netProxyProtocol", d.netProxyProtocol),
+            netProxyHost = o.optString("netProxyHost", d.netProxyHost),
+            netProxyPort = o.optInt("netProxyPort", d.netProxyPort).coerceIn(1, 65535),
+            netProxyUser = o.optString("netProxyUser", d.netProxyUser),
+            netProxyPass = o.optString("netProxyPass", d.netProxyPass),
+            dlParallelLimit = o.optInt("dlParallelLimit", d.dlParallelLimit).coerceIn(1, 10),
+            dlHlsLanes = o.optInt("dlHlsLanes", d.dlHlsLanes).coerceIn(1, 16),
+            dlFileSplitStreams = o.optInt("dlFileSplitStreams", d.dlFileSplitStreams).coerceIn(1, 16),
+        )
+    }
+
+    private fun parseSnapshots(raw: String): List<StudioSnapshot> = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            StudioSnapshot(
+                id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
+                name = o.optString("name", "Saved Build"),
+                savedAtMs = o.optLong("savedAtMs", System.currentTimeMillis()),
+                configJson = o.optString("configJson", ""),
+            )
+        }.filter { it.configJson.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    private fun persist(cfg: HikariCustomConfig) {
+        configFile?.let { runCatching { it.writeText(exportJson(cfg)) } }
+    }
+
+    private fun persistSnapshots(list: List<StudioSnapshot>) {
+        snapshotsFile?.let { f ->
+            runCatching {
+                val arr = JSONArray()
+                list.forEach { s ->
+                    arr.put(JSONObject().apply {
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("savedAtMs", s.savedAtMs)
+                        put("configJson", s.configJson)
+                    })
+                }
+                f.writeText(arr.toString())
+            }
+        }
+    }
+}
