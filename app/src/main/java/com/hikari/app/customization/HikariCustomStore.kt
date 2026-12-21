@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.hikari.app.R
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,8 +37,13 @@ enum class HomeInterfaceStyle(val label: String, val subtitle: String) {
 }
 
 enum class DetailPageStyle(val label: String, val subtitle: String) {
-    MODERN("Modern Detail", "Full-bleed tall/wide dynamic backdrop hero"),
+    MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
+    WIDE("Wide banner", "A 16:9 banner that fades into the page"),
+    SIDE("Art + poster", "Wide art with the poster standing beside it"),
+    TALL("Tall cinematic", "Tall 3:4 artwork owns the top of the page"),
+    POSTER("Poster only", "Just the poster, on a blurred copy of itself"),
+    PLAIN("No art", "No header art — the page starts at the title"),
 }
 
 enum class TvHomeLayoutStyle(val label: String, val subtitle: String) {
@@ -205,6 +213,9 @@ enum class StudioBuildPreset(
 // ─────────────────────────────────────────────────────────────────────────────
 
 data class HikariCustomConfig(
+    // 0. Master switch: OFF instantly restores stock Hikari without losing saved settings
+    val studioHubEnabled: Boolean = true,
+
     // 1. Interface & Layout (Phone + TV)
     val homeStyle: HomeInterfaceStyle = HomeInterfaceStyle.DEFAULT,
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
@@ -328,34 +339,54 @@ data class HikariCustomConfig(
 // Switchable launcher icons (exact AndroidManifest.xml aliases + real icon loader)
 // ─────────────────────────────────────────────────────────────────────────────
 
-data class LauncherIconOption(val id: String, val label: String, val aliasClass: String)
-
-val HIKARI_LAUNCHER_ICONS: List<LauncherIconOption> = listOf(
-    LauncherIconOption("default", "Classic", "com.hikari.app.icon.Classic"),
-    LauncherIconOption("cine", "Cine", "com.hikari.app.icon.Cine"),
-    LauncherIconOption("orbit", "Orbit Play", "com.hikari.app.icon.OrbitPlay"),
-    LauncherIconOption("moonstar", "Moon Star", "com.hikari.app.icon.MoonStar"),
-    LauncherIconOption("redplay", "Red Play", "com.hikari.app.icon.RedPlay"),
-    LauncherIconOption("sakura", "Sakura", "com.hikari.app.icon.Sakura"),
-    LauncherIconOption("enso", "Enso Play", "com.hikari.app.icon.EnsoPlay"),
-    LauncherIconOption("silverh", "Silver H", "com.hikari.app.icon.SilverH"),
-    LauncherIconOption("violet", "Violet Play", "com.hikari.app.icon.VioletPlay"),
-    LauncherIconOption("horizon", "Horizon", "com.hikari.app.icon.Horizon"),
-    LauncherIconOption("nekomoon", "Neko Moon", "com.hikari.app.icon.NekoMoon"),
-    LauncherIconOption("toriimoon", "Torii Moon", "com.hikari.app.icon.ToriiMoon"),
-    LauncherIconOption("sakuramoon", "Sakura Moon", "com.hikari.app.icon.SakuraMoon"),
+data class LauncherIconOption(
+    val id: String,
+    val label: String,
+    val aliasClass: String,
+    val mipmapRes: Int,
 )
 
-/** Safely renders any adaptive/vector/PNG launcher icon alias into a crisp ImageBitmap preview. */
-fun loadLauncherIconBitmap(context: Context, aliasClass: String, sizePx: Int = 128): ImageBitmap? = runCatching {
-    val pm = context.packageManager
-    val drawable = pm.getActivityIcon(ComponentName(context.packageName, aliasClass))
+val HIKARI_LAUNCHER_ICONS: List<LauncherIconOption> = listOf(
+    LauncherIconOption("default", "Classic", "com.hikari.app.icon.Classic", R.mipmap.ic_launcher),
+    LauncherIconOption("cine", "Cine", "com.hikari.app.icon.Cine", R.mipmap.ic_launcher_v2),
+    LauncherIconOption("orbit", "Orbit Play", "com.hikari.app.icon.OrbitPlay", R.mipmap.ic_launcher_v3),
+    LauncherIconOption("moonstar", "Moon Star", "com.hikari.app.icon.MoonStar", R.mipmap.ic_launcher_v4),
+    LauncherIconOption("redplay", "Red Play", "com.hikari.app.icon.RedPlay", R.mipmap.ic_launcher_v5),
+    LauncherIconOption("sakura", "Sakura", "com.hikari.app.icon.Sakura", R.mipmap.ic_launcher_v6),
+    LauncherIconOption("enso", "Enso Play", "com.hikari.app.icon.EnsoPlay", R.mipmap.ic_launcher_v7),
+    LauncherIconOption("silverh", "Silver H", "com.hikari.app.icon.SilverH", R.mipmap.ic_launcher_v8),
+    LauncherIconOption("violet", "Violet Play", "com.hikari.app.icon.VioletPlay", R.mipmap.ic_launcher_v9),
+    LauncherIconOption("horizon", "Horizon", "com.hikari.app.icon.Horizon", R.mipmap.ic_launcher_v10),
+    LauncherIconOption("nekomoon", "Neko Moon", "com.hikari.app.icon.NekoMoon", R.mipmap.ic_launcher_v11),
+    LauncherIconOption("toriimoon", "Torii Moon", "com.hikari.app.icon.ToriiMoon", R.mipmap.ic_launcher_v12),
+    LauncherIconOption("sakuramoon", "Sakura Moon", "com.hikari.app.icon.SakuraMoon", R.mipmap.ic_launcher_v13),
+)
+
+/** Safely renders any adaptive/vector/PNG launcher icon into a crisp ImageBitmap preview,
+ *  even when its activity-alias is currently disabled (fixes 12/13 blank icons). */
+fun loadLauncherIconBitmap(context: Context, opt: LauncherIconOption, sizePx: Int = 128): ImageBitmap? = runCatching {
+    val drawable = ContextCompat.getDrawable(context, opt.mipmapRes) ?: run {
+        val pm = context.packageManager
+        val cn = ComponentName(context.packageName, opt.aliasClass)
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getActivityInfo(cn, PackageManager.ComponentInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getActivityInfo(cn, PackageManager.MATCH_DISABLED_COMPONENTS)
+        }
+        info.loadIcon(pm)
+    }
     val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     drawable.setBounds(0, 0, sizePx, sizePx)
     drawable.draw(canvas)
     bmp.asImageBitmap()
 }.getOrNull()
+
+fun loadLauncherIconBitmap(context: Context, aliasClass: String, sizePx: Int = 128): ImageBitmap? {
+    val opt = HIKARI_LAUNCHER_ICONS.firstOrNull { it.aliasClass == aliasClass } ?: return null
+    return loadLauncherIconBitmap(context, opt, sizePx)
+}
 
 object HikariCustomStore {
     private const val FILE_NAME = "hikari_custom_config_v1.json"
@@ -366,13 +397,90 @@ object HikariCustomStore {
     private var configFile: File? = null
     private var snapshotsFile: File? = null
 
+    /** The user's persisted Studio Hub configuration (always kept intact when toggled OFF). */
+    private val _savedConfig = MutableStateFlow(HikariCustomConfig())
+    val savedConfig: StateFlow<HikariCustomConfig> = _savedConfig.asStateFlow()
+
+    /** The effective runtime config consumed across the app: returns exact stock defaults
+     *  whenever [HikariCustomConfig.studioHubEnabled] is false. */
     private val _config = MutableStateFlow(HikariCustomConfig())
     val config: StateFlow<HikariCustomConfig> = _config.asStateFlow()
 
     private val _snapshots = MutableStateFlow<List<StudioSnapshot>>(emptyList())
     val snapshots: StateFlow<List<StudioSnapshot>> = _snapshots.asStateFlow()
 
+    private fun disabledDefaults(): HikariCustomConfig = HikariCustomConfig(
+        studioHubEnabled = false,
+        homeStyle = HomeInterfaceStyle.DEFAULT,
+        detailStyle = DetailPageStyle.WIDE,
+        heroHeaderHeightDp = 520,
+        liquidGlassUi = false,
+        tvHomeLayout = TvHomeLayoutStyle.MODERN,
+        tvCardLayout = TvCardLayoutStyle.LANDSCAPE_16_9,
+        tvSettingsStyle = TvSettingsStyle.DEFAULT,
+        tvPosterScalePercent = 100,
+        tvNetflixStyleHome = true,
+        showWatchlistOnHome = true,
+        fullscreenHeroBackdrop = false,
+        customAppTitle = "Hikari",
+        headerBadgeText = "",
+        headerSideCropFraction = 0f,
+        headerPlacements = HikariCustomConfig.defaultHeaderPlacements(),
+        paletteSource = PaletteSourceMode.DEFAULT,
+        oledPitchBlack = false,
+        pureBlackSurfaces = false,
+        tonalHarmony = TonalHarmonyMode.BALANCED,
+        ambientBloomIntensity = 0f,
+        filmGrainEnabled = false,
+        stageGlassCards = true,
+        navTabOrder = HikariCustomConfig.DEFAULT_NAV_ORDER,
+        navHiddenTabs = emptySet(),
+        navBarScale = 1.0f,
+        navBottomMarginDp = 12,
+        navTranslucent = true,
+        navBarPreset = NavBarStylePreset.HIKARI,
+        dockChromeStyle = DockChromeStyle.FLOATING_CAPSULE,
+        navOpacityPercent = 88,
+        navCompactMode = false,
+        navIconFrameShape = NavIconFrameShape.NONE,
+        resumeShelfStyle = ResumeCardPreset.CLASSIC_STRIP,
+        carouselPreset = CarouselStylePreset.AIR_PARALLAX,
+        glowMultiplier = 1.0f,
+        radiusMultiplier = 1.0f,
+        blurMultiplier = 1.0f,
+        cardRoundnessDp = 14,
+        immersiveFullscreen = false,
+        posterPreset = PosterCardStylePreset.GALLERY_CLASSIC,
+        showPosterTitles = true,
+        showRatingBadge = true,
+        showProviderBadge = true,
+        posterGlow = false,
+        highlightedCarousel = false,
+        detailTabOrder = HikariCustomConfig.DEFAULT_DETAIL_TABS,
+        hiddenDetailSections = emptySet(),
+        detailBackdropBrightness = 100,
+        detailOled = false,
+        detailBackdropPlayTrailer = false,
+        playerHoldBoostEnabled = false,
+        playerEdgeSwipe = true,
+        readerGapSpacing = false,
+        readerKeepAwake = true,
+        readerAutoCruise = false,
+        liveFpsOverlay = false,
+        preferredRefreshHz = 0,
+        netUaProfile = UserAgentProfile.DEFAULT,
+        netDohEnabled = false,
+        netProxyEnabled = false,
+    )
+
+    private fun publish() {
+        val s = _savedConfig.value
+        _config.value = if (s.studioHubEnabled) s else disabledDefaults()
+    }
+
     fun current(): HikariCustomConfig = _config.value
+
+    fun currentSaved(): HikariCustomConfig = _savedConfig.value
 
     fun init(context: Context) {
         if (initialized) return
@@ -383,8 +491,9 @@ object HikariCustomStore {
             snapshotsFile = File(dir, SNAPSHOTS_FILE)
             runCatching {
                 val raw = configFile?.takeIf { it.exists() }?.readText()
-                if (!raw.isNullOrBlank()) _config.value = fromJson(raw)
+                if (!raw.isNullOrBlank()) _savedConfig.value = fromJson(raw)
             }
+            publish()
             runCatching {
                 val raw = snapshotsFile?.takeIf { it.exists() }?.readText()
                 if (!raw.isNullOrBlank()) _snapshots.value = parseSnapshots(raw)
@@ -394,14 +503,20 @@ object HikariCustomStore {
     }
 
     fun update(transform: (HikariCustomConfig) -> HikariCustomConfig) {
-        val next = transform(_config.value)
-        _config.value = next
+        val next = transform(_savedConfig.value)
+        _savedConfig.value = next
+        publish()
         persist(next)
+    }
+
+    fun setStudioHubEnabled(enabled: Boolean) {
+        update { it.copy(studioHubEnabled = enabled) }
     }
 
     fun resetAll() {
         val fresh = HikariCustomConfig()
-        _config.value = fresh
+        _savedConfig.value = fresh
+        publish()
         persist(fresh)
     }
 
@@ -550,7 +665,8 @@ object HikariCustomStore {
         persistSnapshots(next)
     }
 
-    fun exportJson(cfg: HikariCustomConfig = _config.value): String = JSONObject().apply {
+    fun exportJson(cfg: HikariCustomConfig = _savedConfig.value): String = JSONObject().apply {
+        put("studioHubEnabled", cfg.studioHubEnabled)
         put("homeStyle", cfg.homeStyle.name)
         put("detailStyle", cfg.detailStyle.name)
         put("heroHeaderHeightDp", cfg.heroHeaderHeightDp)
@@ -629,177 +745,4 @@ object HikariCustomStore {
         put("novelFontSizeSp", cfg.novelFontSizeSp.toDouble())
         put("novelLineLeading", cfg.novelLineLeading.toDouble())
         put("novelLetterSpacing", cfg.novelLetterSpacing.toDouble())
-        put("novelParagraphGapDp", cfg.novelParagraphGapDp.toDouble())
-        put("liveFpsOverlay", cfg.liveFpsOverlay)
-        put("preferredRefreshHz", cfg.preferredRefreshHz)
-        put("netUaProfile", cfg.netUaProfile.name)
-        put("netCustomUa", cfg.netCustomUa)
-        put("netDohEnabled", cfg.netDohEnabled)
-        put("netDohProvider", cfg.netDohProvider.name)
-        put("netCustomDohUrl", cfg.netCustomDohUrl)
-        put("netProxyEnabled", cfg.netProxyEnabled)
-        put("netProxyProtocol", cfg.netProxyProtocol.name)
-        put("netProxyHost", cfg.netProxyHost)
-        put("netProxyPort", cfg.netProxyPort)
-        put("netProxyUser", cfg.netProxyUser)
-        put("netProxyPass", cfg.netProxyPass)
-        put("dlParallelLimit", cfg.dlParallelLimit)
-        put("dlHlsLanes", cfg.dlHlsLanes)
-        put("dlFileSplitStreams", cfg.dlFileSplitStreams)
-    }.toString(2)
-
-    fun importJson(raw: String): Boolean = runCatching {
-        val next = fromJson(raw)
-        _config.value = next
-        persist(next)
-        true
-    }.getOrDefault(false)
-
-    private inline fun <reified E : Enum<E>> JSONObject.optEnum(key: String, def: E): E =
-        runCatching { enumValueOf<E>(optString(key, def.name)) }.getOrDefault(def)
-
-    private fun JSONObject.optStringList(key: String, def: List<String>): List<String> {
-        val arr = optJSONArray(key) ?: return def
-        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.ifEmpty { def }
-    }
-
-    private fun fromJson(raw: String): HikariCustomConfig {
-        val o = JSONObject(raw)
-        val d = HikariCustomConfig()
-        val pArr = o.optJSONArray("headerPlacements")
-        val placements = if (pArr != null && pArr.length() > 0) {
-            (0 until pArr.length()).mapNotNull { i ->
-                val p = pArr.optJSONObject(i) ?: return@mapNotNull null
-                HeaderElementPlacement(
-                    id = p.optString("id"),
-                    label = p.optString("label"),
-                    xFraction = p.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
-                    yFraction = p.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
-                    scale = p.optDouble("scale", 1.0).toFloat().coerceIn(0.6f, 1.6f),
-                    visible = p.optBoolean("visible", true),
-                )
-            }.ifEmpty { HikariCustomConfig.defaultHeaderPlacements() }
-        } else HikariCustomConfig.defaultHeaderPlacements()
-
-        return HikariCustomConfig(
-            homeStyle = o.optEnum("homeStyle", d.homeStyle),
-            detailStyle = o.optEnum("detailStyle", d.detailStyle),
-            heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
-            liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
-            tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),
-            tvCardLayout = o.optEnum("tvCardLayout", d.tvCardLayout),
-            tvSettingsStyle = o.optEnum("tvSettingsStyle", d.tvSettingsStyle),
-            tvPosterScalePercent = o.optInt("tvPosterScalePercent", d.tvPosterScalePercent).coerceIn(75, 145),
-            tvNetflixStyleHome = o.optBoolean("tvNetflixStyleHome", d.tvNetflixStyleHome),
-            showWatchlistOnHome = o.optBoolean("showWatchlistOnHome", d.showWatchlistOnHome),
-            fullscreenHeroBackdrop = o.optBoolean("fullscreenHeroBackdrop", d.fullscreenHeroBackdrop),
-            customAppTitle = o.optString("customAppTitle", d.customAppTitle).ifBlank { "Hikari" },
-            headerBadgeText = o.optString("headerBadgeText", d.headerBadgeText),
-            headerSideCropFraction = o.optDouble("headerSideCropFraction", d.headerSideCropFraction.toDouble()).toFloat().coerceIn(0f, 0.22f),
-            headerPlacements = placements,
-            paletteSource = o.optEnum("paletteSource", d.paletteSource),
-            customAccentHex = o.optString("customAccentHex", d.customAccentHex),
-            oledPitchBlack = o.optBoolean("oledPitchBlack", d.oledPitchBlack),
-            pureBlackSurfaces = o.optBoolean("pureBlackSurfaces", d.pureBlackSurfaces),
-            tonalHarmony = o.optEnum("tonalHarmony", d.tonalHarmony),
-            ambientBloomIntensity = o.optDouble("ambientBloomIntensity", d.ambientBloomIntensity.toDouble()).toFloat().coerceIn(0f, 1f),
-            filmGrainEnabled = o.optBoolean("filmGrainEnabled", d.filmGrainEnabled),
-            filmGrainAlpha = o.optDouble("filmGrainAlpha", d.filmGrainAlpha.toDouble()).toFloat().coerceIn(0.01f, 0.14f),
-            stageGlassCards = o.optBoolean("stageGlassCards", d.stageGlassCards),
-            navTabOrder = o.optStringList("navTabOrder", d.navTabOrder),
-            navHiddenTabs = o.optStringList("navHiddenTabs", emptyList()).toSet(),
-            navBarScale = o.optDouble("navBarScale", d.navBarScale.toDouble()).toFloat().coerceIn(0.8f, 1.2f),
-            navBottomMarginDp = o.optInt("navBottomMarginDp", d.navBottomMarginDp).coerceIn(0, 36),
-            navTranslucent = o.optBoolean("navTranslucent", d.navTranslucent),
-            navBarPreset = o.optEnum("navBarPreset", d.navBarPreset),
-            dockChromeStyle = o.optEnum("dockChromeStyle", d.dockChromeStyle),
-            navOpacityPercent = o.optInt("navOpacityPercent", d.navOpacityPercent).coerceIn(35, 100),
-            navCompactMode = o.optBoolean("navCompactMode", d.navCompactMode),
-            navIconFrameShape = o.optEnum("navIconFrameShape", d.navIconFrameShape),
-            resumeShelfStyle = o.optEnum("resumeShelfStyle", d.resumeShelfStyle),
-            carouselPreset = o.optEnum("carouselPreset", d.carouselPreset),
-            glowMultiplier = o.optDouble("glowMultiplier", d.glowMultiplier.toDouble()).toFloat().coerceIn(0f, 2f),
-            radiusMultiplier = o.optDouble("radiusMultiplier", d.radiusMultiplier.toDouble()).toFloat().coerceIn(0.5f, 1.8f),
-            blurMultiplier = o.optDouble("blurMultiplier", d.blurMultiplier.toDouble()).toFloat().coerceIn(0f, 2f),
-            cardRoundnessDp = o.optInt("cardRoundnessDp", d.cardRoundnessDp).coerceIn(0, 32),
-            immersiveFullscreen = o.optBoolean("immersiveFullscreen", d.immersiveFullscreen),
-            posterPreset = o.optEnum("posterPreset", d.posterPreset),
-            showPosterTitles = o.optBoolean("showPosterTitles", d.showPosterTitles),
-            showRatingBadge = o.optBoolean("showRatingBadge", d.showRatingBadge),
-            showProviderBadge = o.optBoolean("showProviderBadge", d.showProviderBadge),
-            posterGlow = o.optBoolean("posterGlow", d.posterGlow),
-            highlightedCarousel = o.optBoolean("highlightedCarousel", d.highlightedCarousel),
-            detailTabOrder = o.optStringList("detailTabOrder", d.detailTabOrder),
-            hiddenDetailSections = o.optStringList("hiddenDetailSections", emptyList()).toSet(),
-            detailBackdropBrightness = o.optInt("detailBackdropBrightness", d.detailBackdropBrightness).coerceIn(22, 100),
-            detailOled = o.optBoolean("detailOled", d.detailOled),
-            detailBackdropPlayTrailer = o.optBoolean("detailBackdropPlayTrailer", d.detailBackdropPlayTrailer),
-            playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
-            playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
-            playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),
-            playerDoubleTapJumpSec = o.optInt("playerDoubleTapJumpSec", d.playerDoubleTapJumpSec).coerceIn(5, 30),
-            playerBurstJumpSec = o.optInt("playerBurstJumpSec", d.playerBurstJumpSec).coerceIn(30, 120),
-            playerEdgeSwipe = o.optBoolean("playerEdgeSwipe", d.playerEdgeSwipe),
-            readerGapSpacing = o.optBoolean("readerGapSpacing", d.readerGapSpacing),
-            readerKeepAwake = o.optBoolean("readerKeepAwake", d.readerKeepAwake),
-            readerAutoCruise = o.optBoolean("readerAutoCruise", d.readerAutoCruise),
-            readerCruiseSpeed = o.optDouble("readerCruiseSpeed", d.readerCruiseSpeed.toDouble()).toFloat().coerceIn(0.3f, 3.0f),
-            novelTheme = o.optEnum("novelTheme", d.novelTheme),
-            novelFont = o.optEnum("novelFont", d.novelFont),
-            novelFontSizeSp = o.optDouble("novelFontSizeSp", d.novelFontSizeSp.toDouble()).toFloat().coerceIn(11f, 32f),
-            novelLineLeading = o.optDouble("novelLineLeading", d.novelLineLeading.toDouble()).toFloat().coerceIn(1.1f, 2.4f),
-            novelLetterSpacing = o.optDouble("novelLetterSpacing", d.novelLetterSpacing.toDouble()).toFloat().coerceIn(-0.5f, 4f),
-            novelParagraphGapDp = o.optDouble("novelParagraphGapDp", d.novelParagraphGapDp.toDouble()).toFloat().coerceIn(4f, 40f),
-            liveFpsOverlay = o.optBoolean("liveFpsOverlay", d.liveFpsOverlay),
-            preferredRefreshHz = o.optInt("preferredRefreshHz", d.preferredRefreshHz),
-            netUaProfile = o.optEnum("netUaProfile", d.netUaProfile),
-            netCustomUa = o.optString("netCustomUa", d.netCustomUa),
-            netDohEnabled = o.optBoolean("netDohEnabled", d.netDohEnabled),
-            netDohProvider = o.optEnum("netDohProvider", d.netDohProvider),
-            netCustomDohUrl = o.optString("netCustomDohUrl", d.netCustomDohUrl),
-            netProxyEnabled = o.optBoolean("netProxyEnabled", d.netProxyEnabled),
-            netProxyProtocol = o.optEnum("netProxyProtocol", d.netProxyProtocol),
-            netProxyHost = o.optString("netProxyHost", d.netProxyHost),
-            netProxyPort = o.optInt("netProxyPort", d.netProxyPort).coerceIn(1, 65535),
-            netProxyUser = o.optString("netProxyUser", d.netProxyUser),
-            netProxyPass = o.optString("netProxyPass", d.netProxyPass),
-            dlParallelLimit = o.optInt("dlParallelLimit", d.dlParallelLimit).coerceIn(1, 10),
-            dlHlsLanes = o.optInt("dlHlsLanes", d.dlHlsLanes).coerceIn(1, 16),
-            dlFileSplitStreams = o.optInt("dlFileSplitStreams", d.dlFileSplitStreams).coerceIn(1, 16),
-        )
-    }
-
-    private fun parseSnapshots(raw: String): List<StudioSnapshot> = runCatching {
-        val arr = JSONArray(raw)
-        (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            StudioSnapshot(
-                id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
-                name = o.optString("name", "Saved Build"),
-                savedAtMs = o.optLong("savedAtMs", System.currentTimeMillis()),
-                configJson = o.optString("configJson", ""),
-            )
-        }.filter { it.configJson.isNotBlank() }
-    }.getOrDefault(emptyList())
-
-    private fun persist(cfg: HikariCustomConfig) {
-        configFile?.let { runCatching { it.writeText(exportJson(cfg)) } }
-    }
-
-    private fun persistSnapshots(list: List<StudioSnapshot>) {
-        snapshotsFile?.let { f ->
-            runCatching {
-                val arr = JSONArray()
-                list.forEach { s ->
-                    arr.put(JSONObject().apply {
-                        put("id", s.id)
-                        put("name", s.name)
-                        put("savedAtMs", s.savedAtMs)
-                        put("configJson", s.configJson)
-                    })
-                }
-                f.writeText(arr.toString())
-            }
-        }
-    }
-}
+        put("novelParagraphGapDp", cfg.nov

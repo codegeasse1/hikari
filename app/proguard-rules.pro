@@ -240,6 +240,13 @@
 # every gear tap died before the dialog fragment was even queued.
 -keep class androidx.compose.** { *; }
 -keep interface androidx.compose.** { *; }
+-keep class androidx.compose.runtime.SnapshotMutableStateImpl { *; }
+-keep class androidx.compose.runtime.ParcelableSnapshotMutableState { *; }
+-keep class androidx.compose.runtime.SnapshotMutationPolicy { *; }
+-keep class * implements androidx.compose.runtime.SnapshotMutationPolicy { *; }
+-keep class androidx.compose.runtime.StructuralEqualityPolicy { *; }
+-keep class androidx.compose.runtime.ReferentialEqualityPolicy { *; }
+-keep class androidx.compose.runtime.NeverEqualPolicy { *; }
 -dontwarn androidx.compose.**
 
 # ---------------------------------------------------------------------------

@@ -250,14 +250,17 @@ object SkyStreamPluginManager {
      *  uninstall that removed nothing. */
     suspend fun uninstall(context: Context, sourceUrl: String): Int {
         val store = HikariApp.instance.store
+        val wanted = com.hikari.app.data.SourceUrls.matchKeys(sourceUrl)
+        fun matches(cfg: ProviderConfig): Boolean =
+            cfg.type == ProviderType.SKYSTREAM &&
+                (cfg.extra == sourceUrl ||
+                    (cfg.extra != null && com.hikari.app.data.SourceUrls.matchKeys(cfg.extra).any { it in wanted }))
         val all = store.providers()
-        val mine = all.filter { it.type == ProviderType.SKYSTREAM && it.extra == sourceUrl }
+        val mine = all.filter(::matches)
         if (mine.isEmpty()) return 0
         // Locked read-modify-write: see [AppStore.updateProviders]. Rebuilding
         // from the snapshot read above would drop anything installed meanwhile.
-        store.updateProviders { list ->
-            list.filterNot { it.type == ProviderType.SKYSTREAM && it.extra == sourceUrl }
-        }
+        store.updateProviders { list -> list.filterNot(::matches) }
         HikariApp.instance.providers.refresh()
         withContext(Dispatchers.IO) {
             val keep = store.providers().filter { it.type == ProviderType.SKYSTREAM }

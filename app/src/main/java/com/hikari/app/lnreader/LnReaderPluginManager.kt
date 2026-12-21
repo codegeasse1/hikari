@@ -281,19 +281,15 @@ object LnReaderPluginManager {
      */
     suspend fun uninstall(context: Context, pluginUrl: String): Int {
         val store = HikariApp.instance.store
-        val mine = store.providers().filter {
-            it.type == ProviderType.MANGA &&
-                LnReaderProvider.isLnReaderId(it.id) &&
-                it.extra == pluginUrl
-        }
+        val wanted = com.hikari.app.data.SourceUrls.matchKeys(pluginUrl)
+        fun matches(cfg: ProviderConfig): Boolean =
+            cfg.type == ProviderType.MANGA &&
+                LnReaderProvider.isLnReaderId(cfg.id) &&
+                (cfg.extra == pluginUrl ||
+                    (cfg.extra != null && com.hikari.app.data.SourceUrls.matchKeys(cfg.extra).any { it in wanted }))
+        val mine = store.providers().filter(::matches)
         if (mine.isEmpty()) return 0
-        store.updateProviders { list ->
-            list.filterNot {
-                it.type == ProviderType.MANGA &&
-                    LnReaderProvider.isLnReaderId(it.id) &&
-                    it.extra == pluginUrl
-            }
-        }
+        store.updateProviders { list -> list.filterNot(::matches) }
         HikariApp.instance.providers.refresh()
         withContext(Dispatchers.IO) {
             val keep = store.providers()

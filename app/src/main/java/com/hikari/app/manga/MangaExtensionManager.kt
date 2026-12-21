@@ -604,11 +604,15 @@ object MangaExtensionManager {
     /** Removes every MANGA provider that came from [sourceUrl] plus its file. */
     suspend fun uninstall(context: Context, sourceUrl: String): Int {
         val store = HikariApp.instance.store
-        val mine = store.providers().filter { it.type == ProviderType.MANGA && !com.hikari.app.sora.SoraMangaProvider.isSoraMangaProviderId(it.id) && it.extra == sourceUrl }
+        val wanted = com.hikari.app.data.SourceUrls.matchKeys(sourceUrl)
+        fun matches(cfg: ProviderConfig): Boolean =
+            cfg.type == ProviderType.MANGA &&
+                !com.hikari.app.sora.SoraMangaProvider.isSoraMangaProviderId(cfg.id) &&
+                (cfg.extra == sourceUrl ||
+                    (cfg.extra != null && com.hikari.app.data.SourceUrls.matchKeys(cfg.extra).any { it in wanted }))
+        val mine = store.providers().filter(::matches)
         if (mine.isEmpty()) return 0
-        store.updateProviders { list ->
-            list.filterNot { it.type == ProviderType.MANGA && !com.hikari.app.sora.SoraMangaProvider.isSoraMangaProviderId(it.id) && it.extra == sourceUrl }
-        }
+        store.updateProviders { list -> list.filterNot(::matches) }
         HikariApp.instance.providers.refresh()
         withContext(Dispatchers.IO) {
             val keep = store.providers().filter { it.type == ProviderType.MANGA }.map { it.url }.toSet()
