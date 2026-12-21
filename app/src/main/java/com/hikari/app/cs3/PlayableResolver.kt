@@ -148,10 +148,15 @@ object YouTubePlayables {
                     )
                 }
                 if (out.isEmpty()) {
+                    // KizaKu 3-tier YouTube fallback: InnerTube 4-client → Piped 2-host
+                    val fb = com.hikari.app.net.HikariTrailerStreamResolver.resolveAsStreamSources(ytId)
+                    if (fb.isNotEmpty()) {
+                        Logs.log(TAG, "$ytId → fallback resolved ${fb.size} format(s) via InnerTube/Piped")
+                        return@withContext fb
+                    }
                     Logs.log(
                         TAG,
-                        "no muxed format for $ytId (only video-only renditions, which need a " +
-                            "separate audio track this player cannot attach)",
+                        "no muxed format for $ytId (NewPipe + InnerTube + Piped returned none)",
                     )
                 } else {
                     Logs.log(TAG, "$ytId → ${out.size} playable format(s): " + out.joinToString(", ") { it.name })
@@ -159,8 +164,10 @@ object YouTubePlayables {
                 out
             }
         } catch (t: Throwable) {
-            Logs.log(TAG, "✗ $ytId: ${t.javaClass.simpleName}: ${t.message}")
-            emptyList()
+            Logs.log(TAG, "✗ $ytId: ${t.javaClass.simpleName}: ${t.message} — trying InnerTube/Piped fallback")
+            runCatching {
+                com.hikari.app.net.HikariTrailerStreamResolver.resolveAsStreamSources(ytId)
+            }.getOrDefault(emptyList())
         }
     }
 }

@@ -5174,12 +5174,29 @@ fun DetailScreen(
                         ),
                 ) {
                     item(key = "hero") {
-                        val heroTrailerKey = extras?.trailers?.firstOrNull()?.youtubeKey?.takeIf { it.isNotBlank() }
-                        if (detailStudioCfg.detailBackdropPlayTrailer && heroTrailerKey != null) {
+                        val heroTrailerKeys = remember(extras?.trailers) {
+                            extras?.trailers.orEmpty()
+                                .map { it.youtubeKey }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .take(3)
+                        }
+                        if (detailStudioCfg.studioHubEnabled &&
+                            detailStudioCfg.detailBackdropPlayTrailer &&
+                            heroTrailerKeys.isNotEmpty()
+                        ) {
                             com.hikari.app.customization.DetailBackdropTrailerPlayer(
-                                youtubeKey = heroTrailerKey,
-                                heightDp = if (detailStudioCfg.detailStyle == com.hikari.app.customization.DetailPageStyle.CLASSIC) 230 else 300,
+                                youtubeKeys = heroTrailerKeys,
+                                heightDp = when (detailStudioCfg.detailStyle) {
+                                    com.hikari.app.customization.DetailPageStyle.CLASSIC,
+                                    com.hikari.app.customization.DetailPageStyle.POSTER -> 230
+                                    com.hikari.app.customization.DetailPageStyle.TALL -> 340
+                                    else -> 300
+                                },
                                 onBack = { nav.popBackStack() },
+                                backdropContent = {
+                                    Box(Modifier.premiumParallax(detailList)) { heroBlock() }
+                                },
                             )
                         } else {
                             Box(Modifier.premiumParallax(detailList)) { heroBlock() }

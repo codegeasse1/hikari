@@ -44,23 +44,27 @@ object PlayerHttp {
             // OkHttp client made ExoPlayer lose that session and produced a
             // black/no-video player even though the source was resolved.
             .addInterceptor { chain -> CloudflareVerifier.intercept(chain) }
+            // Unmask disguised HLS playlists (.txt/.jpg/.png carrying #EXTM3U)
+            // and fake-header MPEG-TS segments + auto-heal 403/401/416 CDN headers
+            // across ALL extensions (CloudStream, Nuvio, Sora, Anymex, SkyStream, Vega, Zangetsu, Universal).
+            .addInterceptor(com.hikari.app.universal.DisguisedHlsMediaInterceptor())
             .dns(DohDns)
             // Give up on a dead host quickly: failover to the next server must
             // not be gated on a long TCP timeout.
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             // Many aggregator links bounce https → http (HubCloud et al.).
             .followSslRedirects(true)
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .dispatcher(
                 Dispatcher().apply {
-                    // Leave headroom so background probes never queue active
+                    // Leave generous headroom so background probes never queue active
                     // ExoPlayer video/audio/seek segment requests.
-                    maxRequests = 40
-                    maxRequestsPerHost = 10
+                    maxRequests = 48
+                    maxRequestsPerHost = 12
                 }
             )
             .build()

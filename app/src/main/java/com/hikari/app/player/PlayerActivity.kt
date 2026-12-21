@@ -16222,6 +16222,7 @@ class PlayerActivity : ComponentActivity() {
         torrentJob?.cancel()
         torrentJob = null
         if (index != currentIndex) {
+            sources.getOrNull(index)?.url?.let { com.hikari.app.net.ServerHealthTracker.recordStart(it) }
             headerVariant = 0
             uaVariant = 0
             stallHeaderWalks = 0
@@ -21141,7 +21142,10 @@ class PlayerActivity : ComponentActivity() {
         engineOverrideOnce = null
         runCatching {
             val u = sources.getOrNull(currentIndex)?.url.orEmpty()
-            if (u.isNotBlank()) com.hikari.app.net.HeaderLadder.learn(u, ladderStepForVariants())
+            if (u.isNotBlank()) {
+                com.hikari.app.net.HeaderLadder.learn(u, ladderStepForVariants())
+                com.hikari.app.net.ServerHealthTracker.recordFirstFrame(u)
+            }
         }
         inPlaceSeekRecoveries = 0
         applySubtitlePosition(subtitlePosition)
@@ -22517,8 +22521,12 @@ class PlayerActivity : ComponentActivity() {
         // happens. Without this the failover walked the list in arrival order,
         // one full probe + prepare + error cycle at a time, which is what "60
         // servers found and it never plays" was.
+        // Prefer highest health-score verified server in the same provider, then across all providers
+        // (KizaKu ServerHealthTracker: skips recently stalling/quarantined hosts automatically).
         val curProv = provOf(currentIndex)
         if (curProv.isNotBlank()) {
+            var bestIdx = -1
+            var bestScore = Int.MIN_VALUE
             for (i in sources.indices) {
                 if (!untried(i)) continue
                 val s = sources[i]
@@ -22526,17 +22534,27 @@ class PlayerActivity : ComponentActivity() {
                 if (StreamProbe.isArchive(s.url) || StreamProbe.knownChallenge(s.url)) continue
                 val h = mirrorHostOf(s.url)
                 if (h.isNotBlank() && h in deadHosts) continue
-                if (s.probeVerified()) return i
+                if (s.probeVerified()) {
+                    val sc = com.hikari.app.net.ServerHealthTracker.score(s.url)
+                    if (sc > bestScore) { bestScore = sc; bestIdx = i }
+                }
             }
+            if (bestIdx >= 0) return bestIdx
         }
+        var bestVerifiedIdx = -1
+        var bestVerifiedScore = Int.MIN_VALUE
         for (i in sources.indices) {
             if (!untried(i)) continue
             val s = sources[i]
             if (StreamProbe.isArchive(s.url) || StreamProbe.knownChallenge(s.url)) continue
             val h = mirrorHostOf(s.url)
             if (h.isNotBlank() && h in deadHosts) continue
-            if (s.probeVerified()) return i
+            if (s.probeVerified()) {
+                val sc = com.hikari.app.net.ServerHealthTracker.score(s.url)
+                if (sc > bestVerifiedScore) { bestVerifiedScore = sc; bestVerifiedIdx = i }
+            }
         }
+        if (bestVerifiedIdx >= 0) return bestVerifiedIdx
         var fallback = -1
         for (i in sources.indices) {
             if (!untried(i)) continue
@@ -22568,7 +22586,10 @@ class PlayerActivity : ComponentActivity() {
         // This server is abandoned: remember it so ordering prefers the rest.
         runCatching {
             val cur = sources.getOrNull(currentIndex)
-            if (cur != null) com.hikari.app.data.ServerMemory.failed(cur.providerId, cur.name, cur.url)
+            if (cur != null) {
+                com.hikari.app.data.ServerMemory.failed(cur.providerId, cur.name, cur.url)
+                com.hikari.app.net.ServerHealthTracker.recordFatalError(cur.url)
+            }
         }
         val nextIndex = nextUntriedIndex()
         if (nextIndex >= 0) {
