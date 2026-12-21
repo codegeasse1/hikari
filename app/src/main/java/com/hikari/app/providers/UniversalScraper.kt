@@ -881,7 +881,24 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         val chapter = episode ?: return emptyList()
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
         val site = universalSite()
-        val html = chapterHtml(chapterUrl, site)
+        var html = chapterHtml(chapterUrl, site)
+        if (html.isBlank() || (html.length < 25_000 && !html.contains("<img", ignoreCase = true))) {
+            // Retry once via WebView DOM render — prevents unhydrated 8KB SPA shells (e.g. comix.li ch44)
+            val retryRendered = runCatching {
+                UniversalDeps.webViewSniffer.renderDomHtml(
+                    targetUrl = chapterUrl,
+                    referer = site.baseUrl,
+                    customHeaders = site.customHeaders,
+                    timeoutMs = 35_000L,
+                    scrollRounds = 0,
+                    allowImages = true,
+                    awaitReaderImages = true,
+                )
+            }.getOrNull()
+            if (!retryRendered?.html.isNullOrBlank() && retryRendered!!.html.length > html.length) {
+                html = retryRendered.html
+            }
+        }
         if (html.isBlank()) {
             Logs.log("Universal", "manga pages: empty chapter html $chapterUrl")
             return emptyList()

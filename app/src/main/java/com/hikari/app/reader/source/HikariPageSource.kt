@@ -46,11 +46,39 @@ class HikariPageSource(
             target
         }
 
+    private fun sanitizeHeader(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val code = ch.code
+            if (code in 0x20..0x7E) sb.append(ch)
+            else if (code != 0x0A && code != 0x0D) {
+                for (b in ch.toString().toByteArray(Charsets.UTF_8)) {
+                    sb.append('%')
+                    sb.append("0123456789ABCDEF"[(b.toInt() ushr 4) and 0xF])
+                    sb.append("0123456789ABCDEF"[b.toInt() and 0xF])
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     /** The fallback for a source with no `HttpSource` behind it: the URL and the
-     *  headers the source itself gave us, through the app's own client. */
+     *  headers the source itself gave us, through the app's own client (with
+     *  non-ASCII header sanitization + one quick retry on slow CDNs). */
     private fun downloadPlain(page: MangaSource.PageDescriptor, target: File): File {
         target.parentFile?.mkdirs()
-        val ok = Http.downloadTo(page.imageUrl, target, headers[page.imageUrl].orEmpty())
+        val rawHdr = headers[page.imageUrl].orEmpty()
+        val safeHdr = rawHdr.mapValues { (_, v) -> sanitizeHeader(v) }
+        var ok = Http.downloadTo(page.imageUrl, target, safeHdr)
+        if (!ok) {
+            target.delete()
+            // Retry once with pageUrl as Referer in case the first CDN edge timed out or rejected
+            val retryHdr = LinkedHashMap<String, String>(safeHdr)
+            if (page.pageUrl.startsWith("http", true)) {
+                retryHdr["Referer"] = sanitizeHeader(page.pageUrl)
+            }
+            ok = Http.downloadTo(page.imageUrl, target, retryHdr)
+        }
         if (!ok) {
             target.delete()
             throw IOException("Couldn't fetch the page image (${page.imageUrl.take(80)})")

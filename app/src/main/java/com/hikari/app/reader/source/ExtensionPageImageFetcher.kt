@@ -156,11 +156,33 @@ private object ExtensionCoverLoader {
         }
     }
 
+    /** Percent-encodes non-ASCII / control characters (e.g. curly apostrophe 0x2019 in
+     *  ManhuaTop URLs) so OkHttp header validation never throws IllegalArgumentException. */
+    private fun sanitizeHeaderValue(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val code = ch.code
+            if (code in 0x20..0x7E) {
+                sb.append(ch)
+            } else if (code != 0x0A && code != 0x0D) {
+                val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+                for (b in bytes) {
+                    sb.append('%')
+                    sb.append("0123456789ABCDEF"[(b.toInt() ushr 4) and 0xF])
+                    sb.append("0123456789ABCDEF"[b.toInt() and 0xF])
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     private fun headersOf(source: HttpSource, direct: Boolean): okhttp3.Headers {
         val builder = source.headers.newBuilder()
         val base = baseUrlOf(source)
         if (builder.get("Referer").isNullOrBlank() && base.isNotBlank()) {
-            builder.set("Referer", base.trimEnd('/') + "/")
+            builder.set("Referer", sanitizeHeaderValue(base.trimEnd('/') + "/"))
+        } else {
+            builder.get("Referer")?.let { builder.set("Referer", sanitizeHeaderValue(it)) }
         }
         if (builder.get("Accept").isNullOrBlank()) {
             builder.set("Accept", IMAGE_ACCEPT)
@@ -338,7 +360,11 @@ private object ExtensionCoverLoader {
                 if (v.isNotBlank()) headers[name] = v
             }
         }
-        if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) headers["Referer"] = referer
+        if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) headers["Referer"] = sanitizeHeaderValue(referer)
+        else {
+            val rk = headers.keys.first { it.equals("Referer", ignoreCase = true) }
+            headers[rk] = sanitizeHeaderValue(headers[rk].orEmpty())
+        }
         if (headers.keys.none { it.equals("Accept", ignoreCase = true) }) headers["Accept"] = IMAGE_ACCEPT
         headers["Cache-Control"] = "no-store"
         val response = try {

@@ -1280,8 +1280,10 @@ class UniversalWebViewSniffer constructor(
             var fallbackHtml = ""
             var bestCards = -1
             val harvestedImages = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-            val adImageRegex = Regex("(logo|avatar|icon|banner|sponsor|promo|advert|gotaku|favicon|emoji|badge|doubleclick|googlesyndication)", RegexOption.IGNORE_CASE)
+            val adImageRegex = Regex("(logo|avatar|icon|banner|sponsor|promo|advert|gotaku|favicon|emoji|badge|doubleclick|googlesyndication|tracker|analytics)", RegexOption.IGNORE_CASE)
             val pageImgExtRegex = Regex("""\.(jpe?g|png|webp|avif)(\?|#|$)""", RegexOption.IGNORE_CASE)
+            val pageImgCdnRegex = Regex("""/(chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|media|storage|img|images?)/""", RegexOption.IGNORE_CASE)
+            val nonImageExtRegex = Regex("""\.(js|mjs|css|json|html?|svg|woff2?|ttf|eot|ico|mp4|webm|m3u8)(\?|#|$)""", RegexOption.IGNORE_CASE)
             var webView: WebView? = null
 
             try {
@@ -1306,8 +1308,9 @@ class UniversalWebViewSniffer constructor(
                                 val reqUrl = request?.url?.toString() ?: return null
                                 if (UniversalAdBlocker.isAdOrTrackerUrl(reqUrl)) return emptyWebResponse()
                                 val path = runCatching { Uri.parse(reqUrl).path.orEmpty().lowercase() }.getOrDefault("")
-                                if (awaitReaderImages && pageImgExtRegex.containsMatchIn(reqUrl) && !adImageRegex.containsMatchIn(reqUrl)) {
-                                    if (!reqUrl.contains("/assets/", true) && !reqUrl.contains("/static/", true)) {
+                                if (awaitReaderImages && !adImageRegex.containsMatchIn(reqUrl) && !nonImageExtRegex.containsMatchIn(reqUrl)) {
+                                    val looksLikePage = pageImgExtRegex.containsMatchIn(reqUrl) || pageImgCdnRegex.containsMatchIn(reqUrl)
+                                    if (looksLikePage && !reqUrl.contains("/assets/", true) && !reqUrl.contains("/static/", true)) {
                                         harvestedImages.add(reqUrl)
                                     }
                                 }
@@ -1433,31 +1436,36 @@ class UniversalWebViewSniffer constructor(
                                     bestHtml = snap2.html
                                 }
                             }
+                            // Continuously harvest visible reader images into window.__hikariHarvested
+                            // so virtualised readers (e.g. comix.li) never lose top pages when scrolling.
+                            runCatching {
+                                evaluateJsValue(
+                                    webView,
+                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});window.__hikariHarvested=Array.from(s);return s.length;})()",
+                                )
+                            }
                             if (count > 0 && !changed) stable++ else stable = 0
                             lastCount = count
                             val scrollRes = evaluateJsValue(webView, SCROLL_AND_PROMOTE_JS)
                             val atBottom = scrollRes?.contains("scrolled:0") == true
-                            // Keep walking the scroll container until it is at
-                            // the bottom and no new page images appeared for a
-                            // few polls (a slow chapter API / lazy image node
-                            // can still add pages while already at the bottom).
-                            if (atBottom && stable >= 4 && count >= 1) {
+                            // Exit early once bottom reached OR once page count has stabilized long enough
+                            if ((atBottom && stable >= 4 && count >= 1) || (stable >= 10 && maxCount >= 2)) {
                                 polls++
                                 break
                             }
                             polls++
-                            delay(if (count < 1) 300L else 180L)
+                            delay(if (count < 1) 250L else 150L)
                         }
                         // Final snapshot after the last scroll step.
                         val lastSnap = evaluateDomSnapshot(webView)
                         if (lastSnap != null && lastSnap.html.length > bestHtml.length) {
                             bestHtml = lastSnap.html
                         }
-                        // Also harvest any live <img> URLs currently in DOM before virtualised unmount
+                        // Drain both persistent virtualised harvest Set + any live <img> URLs
                         runCatching {
                             val liveJson = evaluateJsValue(
                                 webView,
-                                "(function(){var a=[];document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||'';if(u.indexOf('http')===0)a.push(u);});return JSON.stringify(a);})()",
+                                "(function(){var s=new Set(window.__hikariHarvested||[]);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||'';if(u.indexOf('http')===0){var cn=(i.className||'')+'';if(/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn)||(i.naturalWidth>=240&&i.naturalHeight>=240))s.add(u);}});return JSON.stringify(Array.from(s));})()",
                             )
                             if (!liveJson.isNullOrBlank() && liveJson != "null") {
                                 val unq = JSONObject("{\"v\":$liveJson}").optString("v", "")
@@ -1465,7 +1473,7 @@ class UniversalWebViewSniffer constructor(
                                     val arr = org.json.JSONArray(unq)
                                     for (idx in 0 until arr.length()) {
                                         val u = arr.optString(idx)
-                                        if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && pageImgExtRegex.containsMatchIn(u)) {
+                                        if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
                                             harvestedImages.add(u)
                                         }
                                     }

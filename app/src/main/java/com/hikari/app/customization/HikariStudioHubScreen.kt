@@ -604,6 +604,106 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
             }
         }
 
+        StudioCard("Episode UI (6 Layouts)", "Change how episodes look right from Studio Hub") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EpisodeUiPreset.entries.forEach { preset ->
+                    val sel = cfg.episodeUiPreset == preset
+                    StudioPreviewChoiceTile(
+                        title = preset.label,
+                        subtitle = "",
+                        selected = sel,
+                        modifier = Modifier.width(88.dp),
+                        preview = {
+                            Column(
+                                Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF0A0D14)).padding(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                val hi = if (sel) accent else Color.White.copy(alpha = 0.4f)
+                                when (preset) {
+                                    EpisodeUiPreset.LIST -> repeat(2) {
+                                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.width(18.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                            Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.45f)))
+                                        }
+                                    }
+                                    EpisodeUiPreset.GRID_3 -> repeat(2) {
+                                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.45f))) }
+                                        }
+                                    }
+                                    EpisodeUiPreset.BIG_CAROUSEL -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(Modifier.weight(1.4f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.55f)))
+                                        Box(Modifier.weight(0.5f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.2f)))
+                                    }
+                                    EpisodeUiPreset.COMPACT_NUM -> repeat(2) {
+                                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            repeat(5) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.45f))) }
+                                        }
+                                    }
+                                    EpisodeUiPreset.MINIMAL_TEXT -> repeat(3) {
+                                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.5f)))
+                                    }
+                                    EpisodeUiPreset.CINEMA_WIDE -> Box(Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)).background(Brush.verticalGradient(listOf(hi.copy(alpha = 0.6f), hi.copy(alpha = 0.15f)))))
+                                }
+                            }
+                        },
+                    ) {
+                        HikariCustomStore.update { it.copy(episodeUiPreset = preset) }
+                        if (app != null) scope.launch { runCatching { app.store.setEpisodeViewMode(preset.legacyMode) } }
+                    }
+                }
+            }
+        }
+
+        StudioCard("Episode Range Bar (1–30, 31–60…)", "5 different styles + configurable block size") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EpisodeRangeUiStyle.entries.forEach { rs ->
+                    val sel = cfg.episodeRangeUiStyle == rs
+                    StudioPreviewChoiceTile(
+                        title = rs.label,
+                        subtitle = "",
+                        selected = sel,
+                        modifier = Modifier.width(88.dp),
+                        preview = {
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.35f)
+                            Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF0A0D14)).padding(4.dp), contentAlignment = Alignment.Center) {
+                                when (rs) {
+                                    EpisodeRangeUiStyle.DROPDOWN -> Box(Modifier.width(42.dp).height(12.dp).clip(RoundedCornerShape(4.dp)).border(1.dp, hi, RoundedCornerShape(4.dp)))
+                                    EpisodeRangeUiStyle.CHIPS_SOLID -> Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(Modifier.size(18.dp, 12.dp).clip(RoundedCornerShape(3.dp)).background(hi))
+                                        Box(Modifier.size(18.dp, 12.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.2f)))
+                                    }
+                                    EpisodeRangeUiStyle.OUTLINED_PILLS -> Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(Modifier.size(18.dp, 12.dp).clip(RoundedCornerShape(50)).border(1.dp, hi, RoundedCornerShape(50)))
+                                        Box(Modifier.size(18.dp, 12.dp).clip(RoundedCornerShape(50)).border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50)))
+                                    }
+                                    EpisodeRangeUiStyle.SEGMENTED_BAR -> Row(Modifier.clip(RoundedCornerShape(4.dp))) {
+                                        Box(Modifier.size(18.dp, 12.dp).background(hi))
+                                        Box(Modifier.size(18.dp, 12.dp).background(Color.White.copy(alpha = 0.2f)))
+                                    }
+                                    EpisodeRangeUiStyle.MINIMAL_TEXT -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Box(Modifier.width(24.dp).height(4.dp).background(hi.copy(alpha = 0.6f)))
+                                        Box(Modifier.width(20.dp).height(2.dp).background(hi))
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        HikariCustomStore.update { it.copy(episodeRangeUiStyle = rs) }
+                        if (app != null) scope.launch { runCatching { app.store.setEpisodeRangeStyle(rs.legacyStyle) } }
+                    }
+                }
+            }
+            Text("Episodes Per Range Block", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(15, 20, 30, 50, 100).forEach { sz ->
+                    StudioChip("$sz", cfg.episodeRangeBlockSize == sz, Modifier.weight(1f)) {
+                        HikariCustomStore.update { it.copy(episodeRangeBlockSize = sz) }
+                    }
+                }
+            }
+        }
+
         StudioCard("Detail Tab Order", "Episodes leads by default when detected") {
             cfg.detailTabOrder.forEachIndexed { idx, tab ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

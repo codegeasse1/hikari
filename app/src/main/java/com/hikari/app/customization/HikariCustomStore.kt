@@ -46,6 +46,23 @@ enum class DetailPageStyle(val label: String, val subtitle: String) {
     PLAIN("No art", "No header art — the page starts at the title"),
 }
 
+enum class EpisodeUiPreset(val label: String, val subtitle: String, val legacyMode: Int) {
+    LIST("List", "Thumbnail row with title & duration", 0),
+    GRID_3("Poster Grid", "3-column episode thumbnail grid", 1),
+    BIG_CAROUSEL("Big Rail", "Large horizontal scrolling cards", 2),
+    COMPACT_NUM("Compact", "Dense numbered rows for long series", 0),
+    MINIMAL_TEXT("Minimal", "Clean text-only rows with dividers", 0),
+    CINEMA_WIDE("Cinema Wide", "Full-width 16:9 episode banners", 2),
+}
+
+enum class EpisodeRangeUiStyle(val label: String, val subtitle: String, val legacyStyle: Int) {
+    DROPDOWN("Dropdown", "Single button opening range menu", 0),
+    CHIPS_SOLID("Solid Chips", "Accent-filled scrollable range chips", 1),
+    OUTLINED_PILLS("Outlined Pills", "Rounded pills with accent border", 1),
+    SEGMENTED_BAR("Segmented", "Connected capsule strip", 1),
+    MINIMAL_TEXT("Minimal Text", "Clean underlined range numbers", 1),
+}
+
 enum class TvHomeLayoutStyle(val label: String, val subtitle: String) {
     MODERN("Modern View", "Ambient hero backdrop & sleek focus rails"),
     CLASSIC("Classic View", "Billboard header & expand-on-focus cards"),
@@ -279,6 +296,9 @@ data class HikariCustomConfig(
     val detailBackdropBrightness: Int = 78,
     val detailOled: Boolean = false,
     val detailBackdropPlayTrailer: Boolean = false,
+    val episodeUiPreset: EpisodeUiPreset = EpisodeUiPreset.LIST,
+    val episodeRangeUiStyle: EpisodeRangeUiStyle = EpisodeRangeUiStyle.CHIPS_SOLID,
+    val episodeRangeBlockSize: Int = 30,
 
     // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
@@ -461,6 +481,9 @@ object HikariCustomStore {
         detailBackdropBrightness = 100,
         detailOled = false,
         detailBackdropPlayTrailer = false,
+        episodeUiPreset = EpisodeUiPreset.LIST,
+        episodeRangeUiStyle = EpisodeRangeUiStyle.DROPDOWN,
+        episodeRangeBlockSize = 30,
         playerHoldBoostEnabled = false,
         playerEdgeSwipe = true,
         readerGapSpacing = false,
@@ -730,6 +753,9 @@ object HikariCustomStore {
         put("detailBackdropBrightness", cfg.detailBackdropBrightness)
         put("detailOled", cfg.detailOled)
         put("detailBackdropPlayTrailer", cfg.detailBackdropPlayTrailer)
+        put("episodeUiPreset", cfg.episodeUiPreset.name)
+        put("episodeRangeUiStyle", cfg.episodeRangeUiStyle.name)
+        put("episodeRangeBlockSize", cfg.episodeRangeBlockSize)
         put("playerCustomAccentHex", cfg.playerCustomAccentHex)
         put("playerHoldBoostEnabled", cfg.playerHoldBoostEnabled)
         put("playerHoldBoostSpeed", cfg.playerHoldBoostSpeed.toDouble())
@@ -852,6 +878,9 @@ object HikariCustomStore {
             detailBackdropBrightness = o.optInt("detailBackdropBrightness", d.detailBackdropBrightness).coerceIn(22, 100),
             detailOled = o.optBoolean("detailOled", d.detailOled),
             detailBackdropPlayTrailer = o.optBoolean("detailBackdropPlayTrailer", d.detailBackdropPlayTrailer),
+            episodeUiPreset = o.optEnum("episodeUiPreset", d.episodeUiPreset),
+            episodeRangeUiStyle = o.optEnum("episodeRangeUiStyle", d.episodeRangeUiStyle),
+            episodeRangeBlockSize = o.optInt("episodeRangeBlockSize", d.episodeRangeBlockSize).coerceIn(10, 200),
             playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
             playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
             playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),

@@ -98,7 +98,21 @@ object WebtoonPageCache {
                     dir.mkdirs()
                     val tmp = File(dir, "$key.tmp")
                     tmp.delete()
-                    source.downloadPageImage(desc, tmp)
+                    var lastErr: Throwable? = null
+                    for (attempt in 0 until 2) {
+                        try {
+                            source.downloadPageImage(desc, tmp)
+                            lastErr = null
+                            break
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Throwable) {
+                            lastErr = e
+                            tmp.delete()
+                            if (attempt == 0) kotlinx.coroutines.delay(350L)
+                        }
+                    }
+                    if (lastErr != null) throw lastErr
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(tmp.absolutePath, opts)
                     if (opts.outWidth <= 0 || opts.outHeight <= 0) {

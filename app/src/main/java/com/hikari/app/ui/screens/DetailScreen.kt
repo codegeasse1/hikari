@@ -2149,6 +2149,7 @@ fun DetailScreen(
     // The default comes from Settings → App Layout → Episode UI (-1 = Auto:
     // grid on TV, list on phones). The header button cycles the same three
     // and writes back, so the choice sticks across titles.
+    val customCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
     val episodeViewPrefFlow = remember { detailApp.store.episodeViewModeFlow() }
     val episodeViewPref by episodeViewPrefFlow.collectAsState(initial = -1)
     val tvEpPrefFlow = remember { detailApp.store.tvEpisodeViewModeFlow() }
@@ -2163,11 +2164,33 @@ fun DetailScreen(
         }
         if (episodeViewMode != mapped) episodeViewMode = mapped
     }
-    val episodePosterStyle = episodeViewMode != 0
-    val episodeBigStyle = episodeViewMode == 2
+    val activeEpPreset = if (customCfg.studioHubEnabled) {
+        customCfg.episodeUiPreset
+    } else {
+        when (episodeViewMode) {
+            1 -> com.hikari.app.customization.EpisodeUiPreset.GRID_3
+            2 -> com.hikari.app.customization.EpisodeUiPreset.BIG_CAROUSEL
+            else -> com.hikari.app.customization.EpisodeUiPreset.LIST
+        }
+    }
+    val episodePosterStyle = activeEpPreset == com.hikari.app.customization.EpisodeUiPreset.GRID_3
+    val episodeBigStyle = activeEpPreset == com.hikari.app.customization.EpisodeUiPreset.BIG_CAROUSEL
     val episodeGlassFlow = remember { detailApp.store.episodeGlassFlow() }
     val episodeGlass by episodeGlassFlow.collectAsState(initial = false)
     fun cycleEpisodeView() {
+        if (customCfg.studioHubEnabled) {
+            val all = com.hikari.app.customization.EpisodeUiPreset.entries
+            val nextPreset = all[(all.indexOf(customCfg.episodeUiPreset) + 1) % all.size]
+            com.hikari.app.customization.HikariCustomStore.update { it.copy(episodeUiPreset = nextPreset) }
+            episodeViewMode = nextPreset.legacyMode
+            scope.launch {
+                runCatching {
+                    if (isTvLayout) detailApp.store.setTvEpisodeViewMode(nextPreset.legacyMode)
+                    else detailApp.store.setEpisodeViewMode(nextPreset.legacyMode)
+                }
+            }
+            return
+        }
         val next = (episodeViewMode + 1) % 3
         episodeViewMode = next
         scope.launch {
@@ -2296,9 +2319,19 @@ fun DetailScreen(
         }
     }
     val rangeStyle by remember { app.store.episodeRangeStyleFlow() }.collectAsState(initial = 0)
-    val epPageSize = 30
-    // Every range block is 30 episodes: horizontal chips, the dropdown and
-    // TV all page the same way, so blocks stay comparable across styles.
+    val activeRangeUiStyle = if (customCfg.studioHubEnabled) {
+        customCfg.episodeRangeUiStyle
+    } else {
+        if (rangeStyle == 1) com.hikari.app.customization.EpisodeRangeUiStyle.CHIPS_SOLID
+        else com.hikari.app.customization.EpisodeRangeUiStyle.DROPDOWN
+    }
+    val epPageSize = if (customCfg.studioHubEnabled) {
+        customCfg.episodeRangeBlockSize.coerceIn(10, 200)
+    } else {
+        30
+    }
+    // Every range block uses the configured size (default 30): horizontal chips,
+    // dropdown, segmented bar, and TV all page the same way.
     val rangeBlock = epPageSize
     var rangeStart by remember(activeSeason, epsNewestFirst) { mutableStateOf(0) }
     val ranges = remember(orderedEps, rangeBlock) {
@@ -2379,7 +2412,7 @@ fun DetailScreen(
     var markSheet by remember { mutableStateOf(false) }
     // Premium phone detail: the yellow reference's Details / Cast / Production /
     // Trailer pills. TV keeps its own stacked layout.
-    val customCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    // (customCfg is collected earlier so episode & range presets stay in scope.)
     var showFullCast by remember { mutableStateOf(false) }
     val hasEpisodesTab = m?.type == MediaType.SERIES || !episodes.isNullOrEmpty()
     // Purely derived initial tab (replaces rememberSaveable + LaunchedEffect setValue
@@ -4812,69 +4845,20 @@ fun DetailScreen(
                                     }
                                 }
                                 if (ranges.isNotEmpty()) {
-                                    if (rangeStyle == 1 && !isTvLayout) {
-                                        // Reference-style horizontal range chips (phone only):
-                                        // dark boxes, the active block red.
-                                        // Weight, not full width (see the phone header).
-                                        Row(
-                                            Modifier
-                                                .weight(1f)
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            ranges.forEach { start ->
-                                                val end = (start + rangeBlock).coerceAtMost(shownEps.size)
-                                                val selected = start == safeStart
-                                                Box(
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(
-                                                            if (selected) Color(0xFFD32F2F)
-                                                            else MaterialTheme.colorScheme.surfaceVariant
-                                                        )
-                                                        .clickable { rangeStart = start }
-                                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        "${start + 1}–$end",
-                                                        maxLines = 1,
-                                                        color = if (selected) Color.White
-                                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { rangeExpanded = true },
-                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
-                                            modifier = Modifier.tvPress(previewPass = true, onClick = { rangeExpanded = true })
-                                        ) {
-                                            val end = (safeStart + rangeBlock).coerceAtMost(shownEps.size)
-                                            Text("${safeStart + 1}–$end", maxLines = 1)
-                                        }
-                                        DropdownMenu(
-                                            expanded = rangeExpanded,
-                                            onDismissRequest = { rangeExpanded = false }
-                                        ) {
-                                            ranges.forEach { start ->
-                                                val end = (start + rangeBlock).coerceAtMost(shownEps.size)
-                                                DropdownMenuItem(
-                                                    modifier = Modifier.tvPress(previewPass = true, onClick = { rangeStart = start; rangeExpanded = false }),
-                                                    text = { Text("${start + 1}–$end") },
-                                                    onClick = {
-                                                        rangeStart = start
-                                                        rangeExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                    }
+                                    EpisodeRangeBar(
+                                        ranges = ranges,
+                                        rangeBlock = rangeBlock,
+                                        totalEps = shownEps.size,
+                                        safeStart = safeStart,
+                                        style = if (isTvLayout && !customCfg.studioHubEnabled) {
+                                            com.hikari.app.customization.EpisodeRangeUiStyle.DROPDOWN
+                                        } else activeRangeUiStyle,
+                                        expanded = rangeExpanded,
+                                        onExpandedChange = { rangeExpanded = it },
+                                        onPick = { rangeStart = it },
+                                        compact = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
                             if (pageEps.isEmpty()) {
@@ -6125,71 +6109,18 @@ fun DetailScreen(
                                 // Episode page picker — only needed once a single
                                 // season exceeds 30 episodes (e.g. 600-ep donghua).
                                 if (ranges.isNotEmpty()) {
-                                    if (rangeStyle == 1 && !isTvLayout) {
-                                        // Weight, not full width: a fillMaxWidth strip inside
-                                        // this outer Row steals the whole row and squeezes
-                                        // the "Episodes (N)" title to zero width (the title
-                                        // then wraps ~13 invisible lines tall — the black
-                                        // gap above and below the chips).
-                                        Row(
-                                            Modifier
-                                                .weight(1f)
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            ranges.forEach { start ->
-                                                val end = (start + rangeBlock).coerceAtMost(shownEps.size)
-                                                val selected = start == safeStart
-                                                Box(
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(
-                                                            if (selected) Color(0xFFD32F2F)
-                                                            else MaterialTheme.colorScheme.surfaceVariant
-                                                        )
-                                                        .clickable { rangeStart = start }
-                                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        "${start + 1}–$end",
-                                                        maxLines = 1,
-                                                        color = if (selected) Color.White
-                                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { rangeExpanded = true },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            modifier = Modifier.tvPress(previewPass = true, onClick = { rangeExpanded = true })
-                                        ) {
-                                            val end = (safeStart + rangeBlock).coerceAtMost(shownEps.size)
-                                            Text("${safeStart + 1}–$end", maxLines = 1)
-                                        }
-                                        DropdownMenu(
-                                            expanded = rangeExpanded,
-                                            onDismissRequest = { rangeExpanded = false }
-                                        ) {
-                                            ranges.forEach { start ->
-                                                val end = (start + rangeBlock).coerceAtMost(shownEps.size)
-                                                DropdownMenuItem(
-                                                    modifier = Modifier.tvPress(previewPass = true, onClick = { rangeStart = start; rangeExpanded = false }),
-                                                    text = { Text("${start + 1}–$end") },
-                                                    onClick = {
-                                                        rangeStart = start
-                                                        rangeExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                    }
+                                    EpisodeRangeBar(
+                                        ranges = ranges,
+                                        rangeBlock = rangeBlock,
+                                        totalEps = shownEps.size,
+                                        safeStart = safeStart,
+                                        style = activeRangeUiStyle,
+                                        expanded = rangeExpanded,
+                                        onExpandedChange = { rangeExpanded = it },
+                                        onPick = { rangeStart = it },
+                                        compact = false,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
                         }
@@ -6277,56 +6208,27 @@ fun DetailScreen(
                         val pageSameArt = pageEps
                             .mapNotNull { it.image?.trim().takeIf { s -> !s.isNullOrBlank() } }
                             .toSet().size <= 1
-                        if (episodeBigStyle) {
-                            // Phone big cards ride a horizontal rail (TV
-                            // already does): one LazyColumn item holding one
-                            // LazyRow of fixed-width cards. The list rows and
-                            // poster grid below are untouched.
-                            item(key = "ep-big-rail") {
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    itemsIndexed(
-                                        pageEps,
-                                        key = { _, ep -> "ep-big-" + ep.season + "-" + ep.number + "-" + ep.id }
-                                    ) { _, ep ->
-                                        EpisodeBigCard(
-                                            ep = ep,
-                                            fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
-                                            tmdbStill = tvEpStills[ep.season to ep.number],
-                                            tmdbFirst = pageSameArt,
-                                            onClick = { tryPlay(ep) },
-                                            onDownload = { tryDownload(ep) },
-                                            modifier = Modifier.width(300.dp),
-                                            sizeScale = tvEpisodeScale,
-                                            glass = episodeGlass,
-                                            hideSpoilers = antiSpoiler && !isEpSeen(ep),
-                                            watchState = epWatchState(ep),
-                                            onMarkEpisode = { w -> writeMark(ep, w) },
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (episodePosterStyle) {
-                            pageEps.chunked(3).forEachIndexed { rowIndex, row ->
-                                item(key = "ep-poster-$rowIndex") {
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 5.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        when (activeEpPreset) {
+                            com.hikari.app.customization.EpisodeUiPreset.BIG_CAROUSEL -> {
+                                // Phone big cards ride a horizontal rail (TV already does).
+                                item(key = "ep-big-rail") {
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        row.forEach { ep ->
-                                            EpisodePosterCard(
+                                        itemsIndexed(
+                                            pageEps,
+                                            key = { _, ep -> "ep-big-" + ep.season + "-" + ep.number + "-" + ep.id }
+                                        ) { _, ep ->
+                                            EpisodeBigCard(
                                                 ep = ep,
                                                 fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
                                                 tmdbStill = tvEpStills[ep.season to ep.number],
                                                 tmdbFirst = pageSameArt,
                                                 onClick = { tryPlay(ep) },
                                                 onDownload = { tryDownload(ep) },
-                                                modifier = Modifier.weight(1f),
+                                                modifier = Modifier.width(300.dp),
                                                 sizeScale = tvEpisodeScale,
                                                 glass = episodeGlass,
                                                 hideSpoilers = antiSpoiler && !isEpSeen(ep),
@@ -6334,29 +6236,111 @@ fun DetailScreen(
                                                 onMarkEpisode = { w -> writeMark(ep, w) },
                                             )
                                         }
-                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
-                        } else {
-                            pageEps.forEachIndexed { index, ep ->
-                                item(key = "ep-$index") {
-                                    com.hikari.app.ui.premium.PremiumItem {
-                                    EpisodeRow(
-                                        ep,
-                                        fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
-                                        tmdbStill = tvEpStills[ep.season to ep.number],
-                                        tmdbRating = tvEpMeta[ep.season to ep.number]?.third,
-                                        tmdbOverview = tvEpMeta[ep.season to ep.number]?.second,
-                                        tmdbFirst = pageSameArt,
-                                        onClick = { tryPlay(ep) },
-                                        onDownload = { tryDownload(ep) },
-                                        sizeScale = tvEpisodeScale,
-                                        glass = episodeGlass,
-                                        hideSpoilers = antiSpoiler && !isEpSeen(ep),
-                                        watchState = epWatchState(ep),
-                                        onMarkEpisode = { w -> writeMark(ep, w) },
-                                    )
+                            com.hikari.app.customization.EpisodeUiPreset.GRID_3 -> {
+                                pageEps.chunked(3).forEachIndexed { rowIndex, row ->
+                                    item(key = "ep-poster-$rowIndex") {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            row.forEach { ep ->
+                                                EpisodePosterCard(
+                                                    ep = ep,
+                                                    fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
+                                                    tmdbStill = tvEpStills[ep.season to ep.number],
+                                                    tmdbFirst = pageSameArt,
+                                                    onClick = { tryPlay(ep) },
+                                                    onDownload = { tryDownload(ep) },
+                                                    modifier = Modifier.weight(1f),
+                                                    sizeScale = tvEpisodeScale,
+                                                    glass = episodeGlass,
+                                                    hideSpoilers = antiSpoiler && !isEpSeen(ep),
+                                                    watchState = epWatchState(ep),
+                                                    onMarkEpisode = { w -> writeMark(ep, w) },
+                                                )
+                                            }
+                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.EpisodeUiPreset.COMPACT_NUM -> {
+                                pageEps.forEachIndexed { index, ep ->
+                                    item(key = "ep-compact-$index") {
+                                        com.hikari.app.ui.premium.PremiumItem {
+                                            EpisodeCompactRow(
+                                                ep = ep,
+                                                tmdbRating = tvEpMeta[ep.season to ep.number]?.third,
+                                                onClick = { tryPlay(ep) },
+                                                onDownload = { tryDownload(ep) },
+                                                hideSpoilers = antiSpoiler && !isEpSeen(ep),
+                                                watchState = epWatchState(ep),
+                                                onMarkEpisode = { w -> writeMark(ep, w) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.EpisodeUiPreset.MINIMAL_TEXT -> {
+                                pageEps.forEachIndexed { index, ep ->
+                                    item(key = "ep-minimal-$index") {
+                                        com.hikari.app.ui.premium.PremiumItem {
+                                            EpisodeMinimalRow(
+                                                ep = ep,
+                                                onClick = { tryPlay(ep) },
+                                                onDownload = { tryDownload(ep) },
+                                                hideSpoilers = antiSpoiler && !isEpSeen(ep),
+                                                watchState = epWatchState(ep),
+                                                showDivider = index < pageEps.lastIndex,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.EpisodeUiPreset.CINEMA_WIDE -> {
+                                pageEps.forEachIndexed { index, ep ->
+                                    item(key = "ep-cinema-$index") {
+                                        com.hikari.app.ui.premium.PremiumItem {
+                                            EpisodeCinemaWideCard(
+                                                ep = ep,
+                                                fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
+                                                tmdbStill = tvEpStills[ep.season to ep.number],
+                                                tmdbOverview = tvEpMeta[ep.season to ep.number]?.second,
+                                                tmdbFirst = pageSameArt,
+                                                onClick = { tryPlay(ep) },
+                                                onDownload = { tryDownload(ep) },
+                                                hideSpoilers = antiSpoiler && !isEpSeen(ep),
+                                                watchState = epWatchState(ep),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.EpisodeUiPreset.LIST -> {
+                                pageEps.forEachIndexed { index, ep ->
+                                    item(key = "ep-$index") {
+                                        com.hikari.app.ui.premium.PremiumItem {
+                                        EpisodeRow(
+                                            ep,
+                                            fallbackImage = m?.backdropUrl ?: m?.posterUrl ?: posterUrl,
+                                            tmdbStill = tvEpStills[ep.season to ep.number],
+                                            tmdbRating = tvEpMeta[ep.season to ep.number]?.third,
+                                            tmdbOverview = tvEpMeta[ep.season to ep.number]?.second,
+                                            tmdbFirst = pageSameArt,
+                                            onClick = { tryPlay(ep) },
+                                            onDownload = { tryDownload(ep) },
+                                            sizeScale = tvEpisodeScale,
+                                            glass = episodeGlass,
+                                            hideSpoilers = antiSpoiler && !isEpSeen(ep),
+                                            watchState = epWatchState(ep),
+                                            onMarkEpisode = { w -> writeMark(ep, w) },
+                                        )
+                                        }
                                     }
                                 }
                             }
@@ -6658,8 +6642,9 @@ fun DetailScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
             Spacer(Modifier.height(8.dp))
+            val sheetCinema = rememberPosterStyle().isCinema(isTvLayout)
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(if (sheetCinema) 2 else 3),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -6668,6 +6653,7 @@ fun DetailScreen(
                 gridItems(sheetItems.distinctBy { it.uniqueId }, key = { it.uniqueId }) { item ->
                     ShelfCell(
                         item = item,
+                        tv = isTvLayout,
                         onClick = { shelfSheet = null; openShelfItem(item) },
                         onSearchHere = {
                             shelfSheet = null
@@ -8387,6 +8373,432 @@ private fun logoIsLight(bitmap: android.graphics.Bitmap): Boolean {
     return (total / count) >= 120.0
 }
 
+/** Studio Hub Episode Range Bar (1–30, 31–60…) supporting all 5 styles. */
+@Composable
+private fun EpisodeRangeBar(
+    ranges: List<Int>,
+    rangeBlock: Int,
+    totalEps: Int,
+    safeStart: Int,
+    style: com.hikari.app.customization.EpisodeRangeUiStyle,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onPick: (Int) -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val hPad = if (compact) 10.dp else 14.dp
+    val vPad = if (compact) 5.dp else 8.dp
+    when (style) {
+        com.hikari.app.customization.EpisodeRangeUiStyle.CHIPS_SOLID -> {
+            Row(
+                modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ranges.forEach { start ->
+                    val end = (start + rangeBlock).coerceAtMost(totalEps)
+                    val selected = start == safeStart
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) accent else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onPick(start) }
+                            .padding(horizontal = hPad, vertical = vPad),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${start + 1}–$end",
+                            maxLines = 1,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.EpisodeRangeUiStyle.OUTLINED_PILLS -> {
+            Row(
+                modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ranges.forEach { start ->
+                    val end = (start + rangeBlock).coerceAtMost(totalEps)
+                    val selected = start == safeStart
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(50),
+                            )
+                            .clickable { onPick(start) }
+                            .padding(horizontal = hPad, vertical = vPad),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${start + 1}–$end",
+                            maxLines = 1,
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.EpisodeRangeUiStyle.SEGMENTED_BAR -> {
+            Row(
+                modifier
+                    .horizontalScroll(rememberScrollState())
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ranges.forEach { start ->
+                    val end = (start + rangeBlock).coerceAtMost(totalEps)
+                    val selected = start == safeStart
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) accent else Color.Transparent)
+                            .clickable { onPick(start) }
+                            .padding(horizontal = hPad, vertical = vPad),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${start + 1}–$end",
+                            maxLines = 1,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.EpisodeRangeUiStyle.MINIMAL_TEXT -> {
+            Row(
+                modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ranges.forEach { start ->
+                    val end = (start + rangeBlock).coerceAtMost(totalEps)
+                    val selected = start == safeStart
+                    Column(
+                        Modifier
+                            .clickable { onPick(start) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "${start + 1}–$end",
+                            maxLines = 1,
+                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            Modifier
+                                .width(28.dp)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (selected) accent else Color.Transparent)
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.EpisodeRangeUiStyle.DROPDOWN -> {
+            Box {
+                OutlinedButton(
+                    onClick = { onExpandedChange(true) },
+                    contentPadding = PaddingValues(
+                        horizontal = if (compact) 9.dp else 12.dp,
+                        vertical = if (compact) 3.dp else 4.dp,
+                    ),
+                    modifier = Modifier.tvPress(previewPass = true, onClick = { onExpandedChange(true) })
+                ) {
+                    val end = (safeStart + rangeBlock).coerceAtMost(totalEps)
+                    Text("${safeStart + 1}–$end", maxLines = 1)
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { onExpandedChange(false) }
+                ) {
+                    ranges.forEach { start ->
+                        val end = (start + rangeBlock).coerceAtMost(totalEps)
+                        DropdownMenuItem(
+                            modifier = Modifier.tvPress(previewPass = true, onClick = { onPick(start); onExpandedChange(false) }),
+                            text = { Text("${start + 1}–$end") },
+                            onClick = {
+                                onPick(start)
+                                onExpandedChange(false)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Dense numbered episode row for long series (100+ episodes). */
+@Composable
+private fun EpisodeCompactRow(
+    ep: Episode,
+    tmdbRating: Double? = null,
+    onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    hideSpoilers: Boolean = false,
+    watchState: Int = 0,
+    onMarkEpisode: ((watched: Boolean) -> Unit)? = null,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val titleText = if (hideSpoilers) "${tr("Episode")} ${ep.number}" else (ep.name?.takeIf { it.isNotBlank() } ?: "${tr("Episode")} ${ep.number}")
+    val meta = buildList {
+        ep.runtime?.takeIf { it > 0 }?.let { add("${it}m") }
+        (ep.rating ?: tmdbRating)?.takeIf { it > 0.0 }?.let { add("★ %.1f".format(it)) }
+        if (!hideSpoilers) ep.released?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }.joinToString(" · ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (watchState == 2) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (watchState == 1) accent else MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "${ep.number}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (watchState == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                titleText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (watchState == 1 || watchState == 2) {
+            EpisodeWatchBadge(watchState = watchState, sizeScale = 0.9f)
+            Spacer(Modifier.width(4.dp))
+        }
+        if (onDownload != null) {
+            IconButton(onClick = onDownload, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Download, contentDescription = tr("Download"), modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Clean text-only episode row with hairline divider. */
+@Composable
+private fun EpisodeMinimalRow(
+    ep: Episode,
+    onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    hideSpoilers: Boolean = false,
+    watchState: Int = 0,
+    showDivider: Boolean = true,
+) {
+    val label = if (hideSpoilers) "${tr("Episode")} ${ep.number}" else "${ep.number}. ${ep.name?.takeIf { it.isNotBlank() } ?: "${tr("Episode")} ${ep.number}"}"
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (watchState == 1) FontWeight.Bold else FontWeight.Normal,
+                color = when (watchState) {
+                    1 -> MaterialTheme.colorScheme.primary
+                    2 -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            ep.runtime?.takeIf { it > 0 }?.let {
+                Text(
+                    "${it}m",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+            if (onDownload != null) {
+                IconButton(onClick = onDownload, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Download, contentDescription = tr("Download"), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (showDivider) {
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+        }
+    }
+}
+
+/** Full-width 16:9 cinema episode banner card. */
+@Composable
+private fun EpisodeCinemaWideCard(
+    ep: Episode,
+    fallbackImage: String? = null,
+    tmdbStill: String? = null,
+    tmdbOverview: String? = null,
+    tmdbFirst: Boolean = false,
+    onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    hideSpoilers: Boolean = false,
+    watchState: Int = 0,
+) {
+    val providerArt = ep.image?.takeIf { it.isNotBlank() }
+    val tmdbArt = tmdbStill?.takeIf { it.isNotBlank() }
+    val thumb = PosterLoader.model(
+        if (tmdbFirst) tmdbArt ?: providerArt ?: fallbackImage
+        else providerArt ?: tmdbArt ?: fallbackImage
+    )
+    val titleText = if (hideSpoilers) "${tr("Episode")} ${ep.number}" else (ep.name?.takeIf { it.isNotBlank() } ?: "${tr("Episode")} ${ep.number}")
+    val overviewText = if (hideSpoilers) null else (ep.overview?.takeIf { it.isNotBlank() } ?: tmdbOverview?.takeIf { it.isNotBlank() })
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(Color(0xFF14171D))
+        ) {
+            if (thumb != null) {
+                AsyncImage(
+                    model = thumb,
+                    contentDescription = titleText,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    "S%02d E%02d".format(ep.season, ep.number),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+            if (onDownload != null) {
+                IconButton(
+                    onClick = onDownload,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = tr("Download"), tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (watchState == 1 || watchState == 2) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+                    EpisodeWatchBadge(watchState = watchState, sizeScale = 0.95f)
+                }
+            }
+        }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                titleText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (overviewText != null) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    overviewText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 /** A horizontal "Related"/"Similar"/"Recommended" shelf of poster cells under
  *  the detail page's episode list (the Nuvio detail page's Related/Similar
  *  tabs, inline). */
@@ -8404,6 +8816,9 @@ private fun ShelfRow(
      *  poor); phone gets Show All into the bottom-sheet grid. */
     tv: Boolean = false,
 ) {
+    val shelfStyle = rememberPosterStyle()
+    val cinemaShelf = shelfStyle.isCinema(tv)
+    val shelfRowHeight = if (cinemaShelf) 172.dp else 218.dp
     if (tv) {
         val rowState = remember { LazyListState() }
         Column(
@@ -8415,7 +8830,7 @@ private fun ShelfRow(
             Spacer(Modifier.height(10.dp))
             LazyRow(
                 state = rowState,
-                modifier = Modifier.fillMaxWidth().height(218.dp),
+                modifier = Modifier.fillMaxWidth().height(shelfRowHeight),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // The shelf arrives from an extension; a repeated title would repeat
@@ -8424,6 +8839,7 @@ private fun ShelfRow(
                 items(shelf.distinctBy { it.uniqueId }, key = { it.uniqueId }) { item ->
                     ShelfCell(
                         item = item,
+                        tv = tv,
                         onClick = { onClick(item) },
                         onSearchHere = { onSearchHere(item) },
                         onGlobalSearch = { onGlobalSearch(item) },
@@ -8473,7 +8889,7 @@ private fun ShelfRow(
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.height(218.dp),
+            modifier = Modifier.height(shelfRowHeight),
         ) {
             // The shelf arrives from an extension; a repeated title would repeat
             // its Lazy key, which Compose treats as a crash rather than a
@@ -8481,6 +8897,7 @@ private fun ShelfRow(
             items(shelf.distinctBy { it.uniqueId }, key = { it.uniqueId }) { item ->
                 ShelfCell(
                     item = item,
+                    tv = tv,
                     onClick = { onClick(item) },
                     onSearchHere = { onSearchHere(item) },
                     onGlobalSearch = { onGlobalSearch(item) },
@@ -8496,16 +8913,21 @@ private fun ShelfCell(
     onClick: () -> Unit,
     onSearchHere: () -> Unit,
     onGlobalSearch: () -> Unit,
+    tv: Boolean = false,
 ) {
     val style = rememberPosterStyle()
+    val cinema = style.isCinema(tv)
     val badge = rememberPosterScore(item, style)
     var menuOpen by remember(item.uniqueId) { mutableStateOf(false) }
     // Fixed cell height: a title that wraps to two lines (or a late artwork
     // load) used to make the whole Related/Similar row grow, which reads as
     // the row "moving up and down" while the detail page scrolls.
-    Column(Modifier.width(112.dp).height(214.dp)) {
+    val cellWidth = if (cinema) 204.dp else 112.dp
+    val cellHeight = if (cinema) 168.dp else 214.dp
+    val artModel = if (cinema) (Artwork.tvHeroModel(item).first ?: Artwork.model(item)) else Artwork.model(item)
+    Column(Modifier.width(cellWidth).height(cellHeight)) {
         PosterArt(
-            model = Artwork.model(item),
+            model = artModel,
             contentDescription = item.title,
             style = style,
             rating = item.rating,
@@ -8518,7 +8940,7 @@ private fun ShelfCell(
             badgeAlignment = Alignment.BottomStart,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .aspectRatio(if (cinema) 16f / 9f else 2f / 3f)
                 .clickable { onClick() },
         ) {
             Box(

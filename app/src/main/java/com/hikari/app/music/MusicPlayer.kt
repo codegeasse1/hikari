@@ -86,7 +86,14 @@ object MusicPlayer {
             // code for CONNECT: 403", log 204) must not sit in the audio
             // path. Other resolvers keep their own clients.
             .proxy(java.net.Proxy.NO_PROXY)
-            .connectTimeout(12, TimeUnit.SECONDS)
+            .connectionPool(okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    maxRequests = 48
+                    maxRequestsPerHost = 16
+                },
+            )
+            .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .dns(com.hikari.app.net.DohDns)
             .build()
@@ -110,6 +117,12 @@ object MusicPlayer {
                 MusicApi.markPlayed(finishedId)
             }
             recordedPlayId = null
+            // Pre-warm the next song in queue for zero-delay skips.
+            val q = _state.value.queue
+            val nextIdx = (exo?.currentMediaItemIndex ?: -1) + 1
+            if (nextIdx in q.indices) {
+                runCatching { MusicApi.prefetchUpcoming(q[nextIdx].id) }
+            }
             publish()
             maybeMoreRadio()
         }
@@ -164,7 +177,7 @@ object MusicPlayer {
         val sources = DataSource.Factory { MusicDataSource(baseFactory.createDataSource()) }
         val mediaFactory = DefaultMediaSourceFactory(sources)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 800, 1_500)
+            .setBufferDurationsMs(15_000, 60_000, 350, 800)
             .setBackBuffer(15_000, true)
             .build()
         val builder = ExoPlayer.Builder(app)
@@ -453,6 +466,10 @@ object MusicPlayer {
         p.setMediaItems(songs.map { item(it) }, first, 0L)
         p.prepare()
         p.play()
+        // Pre-warm the second song while the first starts buffering.
+        if (first + 1 in songs.indices) {
+            runCatching { MusicApi.prefetchUpcoming(songs[first + 1].id) }
+        }
         publish()
         if (asRadio) loadRadio(songs[first])
     }

@@ -1481,7 +1481,7 @@ fun MangaReaderScreen(
     }
 }
 
-private const val WEBTOON_BATCH = 8
+private const val WEBTOON_BATCH = 12
 
 private const val WEBTOON_MEM_HORIZON_AHEAD_MIN = 6
 private const val WEBTOON_MEM_HORIZON_AHEAD_MAX = 12

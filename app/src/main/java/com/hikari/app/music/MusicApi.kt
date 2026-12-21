@@ -1399,7 +1399,7 @@ object MusicApi {
     // mirrors in ~14 s instead of holding the player on Loading for 22 s
     // (the stall watchdog then no longer needs to kill the lookup).
     private const val TV_LOOKUP_MS = 14_000L
-    private const val NEWPIPE_HEAD_START_MS = 2_000L
+    private const val NEWPIPE_HEAD_START_MS = 400L
 
     private class Hit(
         val url: String?,
@@ -1471,7 +1471,7 @@ object MusicApi {
     /** Per-song per-client cooldown (VxMusic CLIENT_COOLDOWN_MS): a client that just failed is skipped for 60 s. */
     private val clientCooldownUntil = ConcurrentHashMap<String, Long>()
     private const val CLIENT_COOLDOWN_MS = 60_000L
-    private const val HEDGE_STAGGER_MS = 300L
+    private const val HEDGE_STAGGER_MS = 60L
 
     /**
      * VxMusic-style hedged YouTube lookup: InnerTubeX + NewPipe + the direct
@@ -1481,6 +1481,15 @@ object MusicApi {
      */
     /** YouTube race prefetch: started when a resolve begins so it runs DURING the Qobuz/Jio searches instead of only after they miss (log 204: serial stages made cold songs wait tens of seconds while other apps play instantly). */
     private val ytPrefetch = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Hit?>>()
+
+    /** Silently pre-warms the next queued song's stream URL in the background for instant skips. */
+    fun prefetchUpcoming(id: String?) {
+        if (id.isNullOrBlank()) return
+        val now = System.currentTimeMillis()
+        streamCache[id]?.let { if (it.expires > now + 30_000L) return }
+        if (ytPrefetch.containsKey(id)) return
+        startYtPrefetch(id, 0)
+    }
 
     private fun startYtPrefetch(id: String, attempt: Int) {
         val future = java.util.concurrent.CompletableFuture<Hit?>()
