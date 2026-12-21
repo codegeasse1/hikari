@@ -313,7 +313,7 @@ internal class ServerStreamsPage(
                     }
                 }
             }
-            runCatching { loadImage(thumb, artModel) }
+            artModel?.let { runCatching { loadImage(thumb, it) } }
             bar.addView(thumb, LinearLayout.LayoutParams(dp(38f), dp(52f)).apply { marginEnd = dp(10f) })
         }
         val titleCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -350,7 +350,7 @@ internal class ServerStreamsPage(
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(0xFF0A0D12.toInt())
         }
-        if (artModel != null) runCatching { loadImage(bgImg, artModel) }
+        artModel?.let { runCatching { loadImage(bgImg, it) } }
         root.addView(bgImg, FrameLayout.LayoutParams(-1, -1))
         root.addView(View(activity).apply {
             background = GradientDrawable(
@@ -417,7 +417,7 @@ internal class ServerStreamsPage(
             scaleType = ImageView.ScaleType.CENTER_CROP
             alpha = 0.22f
         }
-        if (artModel != null) runCatching { loadImage(bgImg, artModel) }
+        artModel?.let { runCatching { loadImage(bgImg, it) } }
         root.addView(bgImg, FrameLayout.LayoutParams(-1, dp(220f)))
         root.addView(View(activity).apply {
             background = GradientDrawable(

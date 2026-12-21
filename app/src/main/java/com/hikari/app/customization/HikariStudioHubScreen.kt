@@ -1458,12 +1458,12 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
     val scope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
 
-    SectionCard("Server Page Orientation", "Applies to Classic & all redesigned server screens") {
+    StudioCard("Server Page Orientation", "Applies to Classic & all redesigned server screens") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ServerPageOrientation.entries.forEach { orient ->
                 val sel = cfg.serverPageOrientation == orient
                 val hi = if (sel) accent else Color.White.copy(alpha = 0.25f)
-                PreviewOptionCard(
+                StudioPreviewChoiceTile(
                     title = orient.label,
                     subtitle = orient.subtitle,
                     selected = sel,
@@ -1503,7 +1503,7 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
 
     Spacer(Modifier.height(14.dp))
 
-    SectionCard("Server Page UI (7 Layouts)", "Distinct structural designs — not color swaps") {
+    StudioCard("Server Page UI (7 Layouts)", "Distinct structural designs — not color swaps") {
         val presets = ServerPageUiPreset.entries
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             presets.chunked(2).forEach { pair ->
@@ -1511,7 +1511,7 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
                     pair.forEach { preset ->
                         val sel = cfg.serverPageUiPreset == preset
                         val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
-                        PreviewOptionCard(
+                        StudioPreviewChoiceTile(
                             title = preset.label,
                             subtitle = preset.subtitle,
                             selected = sel,
