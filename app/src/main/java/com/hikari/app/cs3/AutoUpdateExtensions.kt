@@ -21,7 +21,7 @@ object AutoUpdateExtensions {
     /** True when silent updates are allowed right now (switch on, and on an
      *  unmetered Wi-Fi network when the Wi-Fi-only rule is set). */
     suspend fun allowed(app: HikariApp, store: AppStore): Boolean {
-        val enabled = runCatching { store.autoUpdateExtensions() }.getOrDefault(true)
+        val enabled = runCatching { store.autoUpdateExtensions() }.getOrDefault(false)
         if (!enabled) return false
         val wifiOnly = runCatching { store.autoUpdateWifiOnly() }.getOrDefault(false)
         if (wifiOnly) return isUnmeteredWifi(app)

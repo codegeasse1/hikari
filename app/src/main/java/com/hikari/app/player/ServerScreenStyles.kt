@@ -1,20 +1,41 @@
 package com.hikari.app.player
 
 /**
- * Which look the server list page uses (Settings -> Customize -> Server screen
- * style). CLASSIC is the page the app always had and stays the default;
- * STREAMS is the hero banner + extension chips + live per-extension list.
+ * Which look the server list page uses (Studio Hub → Server Pages, or
+ * Settings → Customize → Server screen style).
+ *
+ * Includes the 2 original styles plus 5 genuinely distinct redesigned layouts.
  */
 object ServerScreenStyles {
 
     const val CLASSIC = "classic"
     const val STREAMS = "streams"
+    const val THEATER_DOCK = "theater_dock"
+    const val TIMELINE_RAIL = "timeline_rail"
+    const val MATRIX_TILES = "matrix_tiles"
+    const val EDITORIAL_SHEET = "editorial_sheet"
+    const val SPLIT_CONSOLE = "split_console"
+
+    val ALL = listOf(
+        CLASSIC,
+        STREAMS,
+        THEATER_DOCK,
+        TIMELINE_RAIL,
+        MATRIX_TILES,
+        EDITORIAL_SHEET,
+        SPLIT_CONSOLE,
+    )
 
     @Volatile
     private var current: String = CLASSIC
 
     fun namespace(raw: String?): String = when (raw?.trim()?.lowercase()) {
         STREAMS -> STREAMS
+        THEATER_DOCK, "theater", "dock" -> THEATER_DOCK
+        TIMELINE_RAIL, "timeline", "rail" -> TIMELINE_RAIL
+        MATRIX_TILES, "matrix", "tiles", "grid" -> MATRIX_TILES
+        EDITORIAL_SHEET, "editorial", "magazine" -> EDITORIAL_SHEET
+        SPLIT_CONSOLE, "split", "console" -> SPLIT_CONSOLE
         else -> CLASSIC
     }
 
@@ -24,5 +45,8 @@ object ServerScreenStyles {
 
     fun current(): String = current
 
-    fun isStreams(): Boolean = current == STREAMS
+    /** True when using the original "Streams list" page or any of the 5 new redesigned layouts. */
+    fun isStreams(): Boolean = current != CLASSIC
+
+    fun isCustomPage(): Boolean = current != CLASSIC
 }

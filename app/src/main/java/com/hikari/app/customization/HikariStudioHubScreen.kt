@@ -119,6 +119,7 @@ private enum class StudioTab(
     DOCK("dock", "Navigation Dock", "Tabs & bar style", Icons.Filled.Dashboard),
     POSTERS("posters", "Posters", "Ratio, corners & glow", Icons.Filled.AutoAwesome),
     PLAYER("player", "Player", "Accent & gestures", Icons.Filled.PlayArrow),
+    SERVER("server", "Server Pages", "7 UIs & orientation", Icons.Filled.ViewCarousel),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -133,6 +134,7 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "dock" -> StudioTab.DOCK
     "posters" -> StudioTab.POSTERS
     "player" -> StudioTab.PLAYER
+    "server", "servers" -> StudioTab.SERVER
     "reader" -> StudioTab.READER
     "system" -> StudioTab.SYSTEM
     "vault", "icons" -> StudioTab.VAULT
@@ -353,6 +355,7 @@ fun HikariStudioHubScreen(
                 StudioTab.DOCK -> item { DockAndMotionSection(cfg) }
                 StudioTab.POSTERS -> item { PosterShowcaseSection(cfg) }
                 StudioTab.PLAYER -> item { PlayerSection(cfg) }
+                StudioTab.SERVER -> item { ServerPagesSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -1447,6 +1450,158 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 9. Reading (ALL real Hikari Manga ReaderSettings + Studio Quick + Live Novel)
 // ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ServerPagesSection(cfg: HikariCustomConfig) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+
+    SectionCard("Server Page Orientation", "Applies to Classic & all redesigned server screens") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ServerPageOrientation.entries.forEach { orient ->
+                val sel = cfg.serverPageOrientation == orient
+                val hi = if (sel) accent else Color.White.copy(alpha = 0.25f)
+                PreviewOptionCard(
+                    title = orient.label,
+                    subtitle = orient.subtitle,
+                    selected = sel,
+                    modifier = Modifier.weight(1f),
+                    preview = {
+                        Box(
+                            Modifier.fillMaxWidth().height(54.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0E1218))
+                                .border(1.dp, hi.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (orient == ServerPageOrientation.HORIZONTAL) {
+                                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.weight(0.42f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.38f)))
+                                    Column(Modifier.weight(0.58f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.25f))) }
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.width(34.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.45f)))
+                                    repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.25f))) }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    HikariCustomStore.update { it.copy(serverPageOrientation = orient) }
+                    com.hikari.app.player.ServerLayouts.setCurrent(orient.key)
+                    if (app != null) scope.launch { runCatching { app.store.setServerLayout(orient.key) } }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    SectionCard("Server Page UI (7 Layouts)", "Distinct structural designs — not color swaps") {
+        val presets = ServerPageUiPreset.entries
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            presets.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { preset ->
+                        val sel = cfg.serverPageUiPreset == preset
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
+                        PreviewOptionCard(
+                            title = preset.label,
+                            subtitle = preset.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(
+                                    Modifier.fillMaxWidth().height(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0C1016))
+                                        .border(1.dp, hi.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    when (preset) {
+                                        ServerPageUiPreset.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.35f))) }
+                                            }
+                                            repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.22f))) }
+                                        }
+                                        ServerPageUiPreset.STREAMS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(20.dp).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(hi.copy(alpha = 0.5f), Color.Transparent))))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.width(18.dp).height(6.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.85f else 0.25f))) }
+                                            }
+                                            repeat(2) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.24f))) }
+                                        }
+                                        ServerPageUiPreset.THEATER_DOCK -> Box(Modifier.fillMaxSize()) {
+                                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(hi.copy(alpha = 0.32f), Color(0xFF0A0D12)))))
+                                            Column(
+                                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp)
+                                                    .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                                    .background(Color(0xFF1A202C))
+                                                    .padding(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                            ) {
+                                                Box(Modifier.width(20.dp).height(2.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.6f)))
+                                                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = if (it == 0) 0.55f else 0.25f))) }
+                                                }
+                                            }
+                                        }
+                                        ServerPageUiPreset.TIMELINE_RAIL -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Column(Modifier.width(10.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                                                repeat(3) { Box(Modifier.size(6.dp).clip(CircleShape).background(if (it == 0) hi else hi.copy(alpha = 0.35f))) }
+                                            }
+                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.25f))) }
+                                            }
+                                        }
+                                        ServerPageUiPreset.MATRIX_TILES -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    repeat(3) { c -> Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = if (c == 0) 0.45f else 0.22f))) }
+                                                }
+                                            }
+                                        }
+                                        ServerPageUiPreset.EDITORIAL_SHEET -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.width(56.dp).height(10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.6f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(hi.copy(alpha = 0.3f)))
+                                            repeat(3) { idx ->
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(10.dp, 6.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (idx == 0) 0.8f else 0.3f)))
+                                                    Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.22f)))
+                                                }
+                                            }
+                                        }
+                                        ServerPageUiPreset.SPLIT_CONSOLE -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Column(Modifier.weight(0.32f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(Color(0xFF151B24)).padding(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.7f else 0.25f))) }
+                                            }
+                                            Column(Modifier.weight(0.68f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.24f))) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            HikariCustomStore.update { it.copy(serverPageUiPreset = preset) }
+                            com.hikari.app.player.ServerScreenStyles.setCurrent(preset.key)
+                            if (app != null) scope.launch { runCatching { app.store.setServerScreenStyle(preset.key) } }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ReadingStudioSection(cfg: HikariCustomConfig) {

@@ -65,8 +65,34 @@ object MpvHttpProxy {
         val manifestCache = ConcurrentHashMap<String, CachedManifest>()
     }
 
-    private const val MANIFEST_CACHE_TTL_MS = 25_000L
+    private const val MANIFEST_CACHE_TTL_MS = 4_000L
     private const val MANIFEST_CACHE_MAX = 64
+
+    private fun sanitizeHeaderValue(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val code = ch.code
+            if (code in 0x20..0x7E) sb.append(ch)
+            else if (code != 0x0A && code != 0x0D) {
+                for (b in ch.toString().toByteArray(StandardCharsets.UTF_8)) {
+                    sb.append('%')
+                    sb.append("0123456789ABCDEF"[(b.toInt() ushr 4) and 0xF])
+                    sb.append("0123456789ABCDEF"[b.toInt() and 0xF])
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun isLikelyStaticVodM3u8(text: String, url: String): Boolean {
+        val hasVolatileToken = url.contains("token=", true) ||
+            url.contains("exp=", true) ||
+            url.contains("expires=", true) ||
+            url.contains("sig=", true)
+        if (hasVolatileToken) return false
+        return text.contains("#EXT-X-ENDLIST", ignoreCase = true) ||
+            text.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
+    }
 
     private val sessions = ConcurrentHashMap<String, Session>()
     private val serverLock = Any()
@@ -127,9 +153,16 @@ object MpvHttpProxy {
     fun cancelSegments(sessionId: String?) {
         if (sessionId.isNullOrBlank()) return
         val s = sessions[sessionId] ?: return
-        for (call in s.segmentCalls) {
+        val snapshot = s.segmentCalls.toList()
+        for (call in snapshot) {
             runCatching { call.cancel() }
         }
+    }
+
+    /** Clears cached manifests so a seek reload always fetches fresh segment URLs. */
+    fun clearManifestCache(sessionId: String?) {
+        if (sessionId.isNullOrBlank()) return
+        sessions[sessionId]?.manifestCache?.clear()
     }
 
     private fun ensureStarted(): Int? {
@@ -241,10 +274,10 @@ object MpvHttpProxy {
                     lower == "range" || lower == "if-range" || lower == "accept-encoding"
                 ) continue
                 if (lower == "user-agent") hasUa = true
-                runCatching { reqBuilder.header(k, v) }
+                runCatching { reqBuilder.header(k, sanitizeHeaderValue(v)) }
             }
             if (!hasUa && session.userAgent.isNotBlank()) {
-                runCatching { reqBuilder.header("User-Agent", session.userAgent) }
+                runCatching { reqBuilder.header("User-Agent", sanitizeHeaderValue(session.userAgent)) }
             }
             if (!rangeHeader.isNullOrBlank()) {
                 reqBuilder.header("Range", rangeHeader)
@@ -252,11 +285,9 @@ object MpvHttpProxy {
             if (!ifRangeHeader.isNullOrBlank()) {
                 reqBuilder.header("If-Range", ifRangeHeader)
             }
-            // Request raw bytes when byte-ranges or media segments are fetched so
-            // Content-Length and Content-Range remain exact.
-            if (!rangeHeader.isNullOrBlank() || kind == Kind.SEGMENT || kind == Kind.GENERIC) {
-                reqBuilder.header("Accept-Encoding", "identity")
-            }
+            // Always request uncompressed raw bytes so Content-Length,
+            // Content-Range, and manifest sniffing remain exact.
+            reqBuilder.header("Accept-Encoding", "identity")
 
             val call = session.client.newCall(reqBuilder.build())
             session.inFlight.add(call)
@@ -366,14 +397,16 @@ object MpvHttpProxy {
                             session.lastManifestUrl = finalUrl
                             val rewritten = rewriteM3u8(cleaned, finalUrl, session.id)
                             val outBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
-                            if (session.manifestCache.size >= MANIFEST_CACHE_MAX) {
-                                session.manifestCache.clear()
+                            if (isLikelyStaticVodM3u8(cleaned, finalUrl)) {
+                                if (session.manifestCache.size >= MANIFEST_CACHE_MAX) {
+                                    session.manifestCache.clear()
+                                }
+                                session.manifestCache[upstreamUrl] = CachedManifest(
+                                    outBytes,
+                                    "application/vnd.apple.mpegurl",
+                                    System.currentTimeMillis(),
+                                )
                             }
-                            session.manifestCache[upstreamUrl] = CachedManifest(
-                                outBytes,
-                                "application/vnd.apple.mpegurl",
-                                System.currentTimeMillis(),
-                            )
                             writeHeaders(
                                 output,
                                 200,
@@ -430,8 +463,13 @@ object MpvHttpProxy {
                             "application/octet-stream"
                         } else ctHeader
                         val outLen = contentLength?.let { (it - skip).coerceAtLeast(0L) }
+                        // Never return HTTP 206 without a valid Content-Range header:
+                        // stripping disguised image-prefix bytes shifts offsets, so reply 200 OK.
+                        val outCode = if (skip > 0 && code == 206) 200 else code
+                        val outMsg = if (outCode != code) "OK" else msg
                         val outRange = if (skip == 0) contentRange else null
-                        writeHeaders(output, code, msg, outCt, outLen, acceptRanges, outRange)
+                        val outAcceptRanges = if (skip > 0) null else acceptRanges
+                        writeHeaders(output, outCode, outMsg, outCt, outLen, outAcceptRanges, outRange)
                         if (head.size > skip) {
                             output.write(head, skip, head.size - skip)
                         }

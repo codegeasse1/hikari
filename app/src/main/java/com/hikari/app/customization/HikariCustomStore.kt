@@ -63,6 +63,21 @@ enum class EpisodeRangeUiStyle(val label: String, val subtitle: String, val lega
     MINIMAL_TEXT("Minimal Text", "Clean underlined range numbers", 1),
 }
 
+enum class ServerPageUiPreset(val key: String, val label: String, val subtitle: String) {
+    CLASSIC("classic", "Classic", "Default Hikari server chooser"),
+    STREAMS("streams", "Streams", "Hero banner, chips & grouped list"),
+    THEATER_DOCK("theater_dock", "Theater Dock", "Full backdrop + bottom dock sheet"),
+    TIMELINE_RAIL("timeline_rail", "Timeline Rail", "Vertical spine & live status dots"),
+    MATRIX_TILES("matrix_tiles", "Matrix Tiles", "Multi-column grid of quality tiles"),
+    EDITORIAL_SHEET("editorial_sheet", "Editorial", "Magazine header & numbered rows"),
+    SPLIT_CONSOLE("split_console", "Split Console", "Side extension rail + live list"),
+}
+
+enum class ServerPageOrientation(val key: String, val label: String, val subtitle: String) {
+    HORIZONTAL("horizontal", "Horizontal", "Wide full-bleed landscape layout"),
+    VERTICAL("vertical", "Vertical", "Compact portrait stacked layout"),
+}
+
 enum class TvHomeLayoutStyle(val label: String, val subtitle: String) {
     MODERN("Modern View", "Ambient hero backdrop & sleek focus rails"),
     CLASSIC("Classic View", "Billboard header & expand-on-focus cards"),
@@ -299,6 +314,8 @@ data class HikariCustomConfig(
     val episodeUiPreset: EpisodeUiPreset = EpisodeUiPreset.LIST,
     val episodeRangeUiStyle: EpisodeRangeUiStyle = EpisodeRangeUiStyle.CHIPS_SOLID,
     val episodeRangeBlockSize: Int = 30,
+    val serverPageUiPreset: ServerPageUiPreset = ServerPageUiPreset.CLASSIC,
+    val serverPageOrientation: ServerPageOrientation = ServerPageOrientation.HORIZONTAL,
 
     // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
@@ -484,6 +501,8 @@ object HikariCustomStore {
         episodeUiPreset = EpisodeUiPreset.LIST,
         episodeRangeUiStyle = EpisodeRangeUiStyle.DROPDOWN,
         episodeRangeBlockSize = 30,
+        serverPageUiPreset = ServerPageUiPreset.CLASSIC,
+        serverPageOrientation = ServerPageOrientation.HORIZONTAL,
         playerHoldBoostEnabled = false,
         playerEdgeSwipe = true,
         readerGapSpacing = false,
@@ -756,6 +775,8 @@ object HikariCustomStore {
         put("episodeUiPreset", cfg.episodeUiPreset.name)
         put("episodeRangeUiStyle", cfg.episodeRangeUiStyle.name)
         put("episodeRangeBlockSize", cfg.episodeRangeBlockSize)
+        put("serverPageUiPreset", cfg.serverPageUiPreset.name)
+        put("serverPageOrientation", cfg.serverPageOrientation.name)
         put("playerCustomAccentHex", cfg.playerCustomAccentHex)
         put("playerHoldBoostEnabled", cfg.playerHoldBoostEnabled)
         put("playerHoldBoostSpeed", cfg.playerHoldBoostSpeed.toDouble())
@@ -881,6 +902,8 @@ object HikariCustomStore {
             episodeUiPreset = o.optEnum("episodeUiPreset", d.episodeUiPreset),
             episodeRangeUiStyle = o.optEnum("episodeRangeUiStyle", d.episodeRangeUiStyle),
             episodeRangeBlockSize = o.optInt("episodeRangeBlockSize", d.episodeRangeBlockSize).coerceIn(10, 200),
+            serverPageUiPreset = o.optEnum("serverPageUiPreset", d.serverPageUiPreset),
+            serverPageOrientation = o.optEnum("serverPageOrientation", d.serverPageOrientation),
             playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
             playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
             playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),

@@ -742,6 +742,11 @@ class PlayerActivity : ComponentActivity() {
     /** The shift-to-Best prompt was already answered for the current source. */
     private var decoderShiftPromptShown: Boolean = false
 
+    /** Manual "Try MPV" prompt already shown for the current URL (never auto-switches). */
+    private var manualMpvOfferShown: Boolean = false
+    private var trackDiagLoggedUrl: String? = null
+    private var codecSummaryLogged: Boolean = false
+
     /** True while the current build must forbid software decoders outright. */
     private fun decoderForbidsSoftware(): Boolean = decoderMode == "hw" || hwOnlyDecode
 
@@ -7376,11 +7381,22 @@ class PlayerActivity : ComponentActivity() {
         if (qualityMode == "original") {
             b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             b.setMaxVideoBitrate(Int.MAX_VALUE)
+            b.setPreferredVideoMimeTypes()
         } else {
             val cap = DeviceDecode.hardwareCapability()
             if (cap != null) b.setMaxVideoSize(cap.maxWidth, cap.maxHeight)
             else b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             b.setMaxVideoBitrate(Int.MAX_VALUE)
+            // Prefer hardware-accelerated codecs (e.g. H.264/HEVC on MediaTek devices
+            // without AV1 hardware decode) so CPU-only 4K AV1 never beats HW H.264/HEVC.
+            val mimeOrder = DeviceDecode.preferredVideoMimeOrder()
+            if (mimeOrder.isNotEmpty()) {
+                b.setPreferredVideoMimeTypes(*mimeOrder.toTypedArray())
+            }
+            if (!codecSummaryLogged) {
+                codecSummaryLogged = true
+                com.hikari.app.data.Logs.log("Player", "hw codec caps: ${DeviceDecode.summary()}")
+            }
         }
         runCatching { p.trackSelectionParameters = b.build() }
     }
@@ -11151,7 +11167,18 @@ class PlayerActivity : ComponentActivity() {
         // On TV every server chooser (start, download, and the in-player
         // reopen from the Source button) uses the TV page: backdrop, title
         // block, provider chips and a glass list on the right.
-        if (com.hikari.app.player.ServerScreenStyles.isStreams() ||
+        val customCfg = com.hikari.app.customization.HikariCustomStore.config.value
+        val activeServerStyle = if (customCfg.studioHubEnabled) {
+            customCfg.serverPageUiPreset.key
+        } else {
+            com.hikari.app.player.ServerScreenStyles.current()
+        }
+        val activeVertical = if (customCfg.studioHubEnabled) {
+            customCfg.serverPageOrientation == com.hikari.app.customization.ServerPageOrientation.VERTICAL
+        } else {
+            com.hikari.app.player.ServerLayouts.isVertical()
+        }
+        if (com.hikari.app.player.ServerScreenStyles.namespace(activeServerStyle) != com.hikari.app.player.ServerScreenStyles.CLASSIC ||
             com.hikari.app.tv.TvMode.isTv
         ) {
             showServerChooserStreams(startMode, forDownload, forceHorizontal)
@@ -11163,7 +11190,7 @@ class PlayerActivity : ComponentActivity() {
         // in-player mid-playback reopen (the Source pill) is always the
         // horizontal page — it never consults the setting.
         val startVerticalSheet = startMode && !forceHorizontal &&
-            com.hikari.app.player.ServerLayouts.isVertical() &&
+            activeVertical &&
             !com.hikari.app.tv.TvMode.isTv && !playerTvRemote()
         if (startMode) {
             // Present the start chooser at most once per Activity: the live
@@ -12852,6 +12879,17 @@ class PlayerActivity : ComponentActivity() {
             PosterLoader.model(intent?.getStringExtra("titleLogo")?.takeIf { it.isNotBlank() })
         } else null
         val tvMetaLine = intent?.getStringExtra("serverMeta").orEmpty()
+        val cfgForServerPage = com.hikari.app.customization.HikariCustomStore.config.value
+        val pageStyleKey = if (cfgForServerPage.studioHubEnabled) {
+            cfgForServerPage.serverPageUiPreset.key
+        } else {
+            com.hikari.app.player.ServerScreenStyles.current()
+        }
+        val pageVertical = if (cfgForServerPage.studioHubEnabled) {
+            cfgForServerPage.serverPageOrientation == com.hikari.app.customization.ServerPageOrientation.VERTICAL
+        } else {
+            com.hikari.app.player.ServerLayouts.isVertical()
+        }
         val page = ServerStreamsPage(
             activity = this,
             episodeLabel = epLabel,
@@ -12885,6 +12923,8 @@ class PlayerActivity : ComponentActivity() {
             onLongPick = onLongPick,
             logoModel = tvTitleLogo,
             metaLine = tvMetaLine,
+            uiStyle = pageStyleKey,
+            verticalMode = pageVertical,
         )
         pageRef = page
 
@@ -17373,6 +17413,7 @@ class PlayerActivity : ComponentActivity() {
         // [maybePromptDecoderShift]): a No on the last server must not mute
         // the next one.
         decoderShiftPromptShown = false
+        manualMpvOfferShown = false
         // ...and its decoder is unknown until the new renderer reports it, and
         // a different URL earns a fresh software-decode escape attempt (see
         // [maybeEscapeSoftwareDecode]) — the same URL keeps the armed flag so
@@ -17820,6 +17861,20 @@ class PlayerActivity : ComponentActivity() {
                     val pos = posMs()
                     val audioProgressing = pos != noVideoLastPosition
                     noVideoLastPosition = pos
+                    val curUrl = sources.getOrNull(index)?.url.orEmpty()
+                    if (noVideoPolls >= 1 && curUrl.isNotBlank() && curUrl != trackDiagLoggedUrl) {
+                        trackDiagLoggedUrl = curUrl
+                        logTracksDiagnostic("no-video-track", currentTracksObj())
+                    }
+                    // Manual MPV offer ONLY (never auto-switches): after audio runs
+                    // with no decodable video track for ~6s on ExoPlayer, offer a
+                    // one-tap switch to MPV for this stream while keeping Exo default.
+                    if (!useMpv() && !manualMpvOfferShown && audioProgressing &&
+                        now - noVideoSince >= 6_000L && !isFinishing && !isDestroyed
+                    ) {
+                        manualMpvOfferShown = true
+                        offerManualMpvSwitch(index)
+                    }
                     if (noVideoPolls < 3 ||
                         (audioProgressing && now - noVideoSince < 60_000L)
                     ) {
@@ -21023,6 +21078,70 @@ class PlayerActivity : ComponentActivity() {
      * audio-over-black class is then answerable from the log (codec the
      * device cannot draw + who tried) instead of a guess.
      */
+    private fun logTracksDiagnostic(reason: String, tracks: Tracks) {
+        runCatching {
+            val summary = if (tracks.groups.isEmpty()) {
+                "empty"
+            } else {
+                tracks.groups.joinToString(" | ") { g ->
+                    val typeName = when (g.type) {
+                        C.TRACK_TYPE_VIDEO -> "video"
+                        C.TRACK_TYPE_AUDIO -> "audio"
+                        C.TRACK_TYPE_TEXT -> "text"
+                        else -> "t${g.type}"
+                    }
+                    val fmts = (0 until g.length).joinToString(",") { i ->
+                        val f = g.getTrackFormat(i)
+                        val sup = g.isTrackSupported(i)
+                        val sel = g.isTrackSelected(i)
+                        "${f.sampleMimeType ?: "?"}/${f.codecs ?: "?"} ${f.width}x${f.height} sup=$sup sel=$sel"
+                    }
+                    "$typeName[$fmts]"
+                }
+            }
+            com.hikari.app.data.Logs.log(
+                "Player",
+                "tracks-diag ($reason) decoder=${videoDecoderName ?: "?"} engine=$engineMode: $summary",
+            )
+        }
+    }
+
+    /** Non-automatic manual prompt when ExoPlayer plays audio without a video track. */
+    private fun offerManualMpvSwitch(index: Int) {
+        if (isFinishing || isDestroyed || useMpv()) return
+        val name = sources.getOrNull(index)?.name ?: "?"
+        runOnUiThread {
+            if (isFinishing || isDestroyed || useMpv()) return@runOnUiThread
+            showGlassMenu(
+                I18n.t("No video track detected"),
+                listOf(
+                    GlassOption(
+                        label = I18n.t("Try MPV for this video"),
+                        sub = I18n.t("ExoPlayer stays your default engine"),
+                        iconRes = R.drawable.ic_settings,
+                        marker = RowMarker.ICON,
+                        selected = false,
+                    ),
+                    GlassOption(
+                        label = I18n.t("Keep ExoPlayer"),
+                        sub = I18n.t("Continue audio-only on $name"),
+                        iconRes = R.drawable.ic_settings,
+                        marker = RowMarker.ICON,
+                        selected = true,
+                    ),
+                ),
+                hint = I18n.t("ExoPlayer found no decodable video track (decoder=?)."),
+                iconRes = R.drawable.ic_settings,
+            ) { which ->
+                if (which == 0) {
+                    engineOverrideOnce = "mpv"
+                    com.hikari.app.data.Logs.log("Player", "manual Try MPV chosen for \"$name\"")
+                    engineHotSwap()
+                }
+            }
+        }
+    }
+
     private fun logVideoFormat(tracks: Tracks) {
         val url = sources.getOrNull(currentIndex)?.url.orEmpty()
         if (url.isBlank() || url == lastFormatLogUrl) return
@@ -21619,6 +21738,11 @@ class PlayerActivity : ComponentActivity() {
                     val pos = posMs()
                     val audioProgressing = pos != noVideoLastPosition
                     noVideoLastPosition = pos
+                    val curUrl = sources.getOrNull(currentIndex)?.url.orEmpty()
+                    if (noVideoPolls >= 1 && curUrl.isNotBlank() && curUrl != trackDiagLoggedUrl) {
+                        trackDiagLoggedUrl = curUrl
+                        logTracksDiagnostic("mpv-no-video-track", currentTracksObj())
+                    }
                     if (noVideoPolls < 3 ||
                         (audioProgressing && now - noVideoSince < 60_000L)
                     ) {

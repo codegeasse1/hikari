@@ -4024,12 +4024,16 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     // extensions had no silent updater, which is why 205 rows still said
     // "Update" with the switch on. This runs the exact manual pipeline once
     // per visit when the switch is on.
-    val extStore = (activity.application as com.hikari.app.HikariApp).store
+    val extApp = activity.application as com.hikari.app.HikariApp
+    val extStore = extApp.store
+    // Start FALSE so frame-1 composition never triggers auto-update before DataStore emits.
     val autoUpdateOn by remember { extStore.autoUpdateExtensionsFlow() }
-        .collectAsState(initial = true)
+        .collectAsState(initial = false)
     var autoUpdateRan by remember { mutableStateOf(false) }
     LaunchedEffect(autoUpdateOn, outdatedItems) {
         if (!autoUpdateOn || outdatedItems.isEmpty() || autoUpdateRan) return@LaunchedEffect
+        // Double-check live DataStore value + Wi-Fi-only rule before touching the network.
+        if (!com.hikari.app.cs3.AutoUpdateExtensions.allowed(extApp, extStore)) return@LaunchedEffect
         autoUpdateRan = true
         vm.updatePlugins(outdatedItems.map { (kind, p) -> p to kind })
     }

@@ -343,8 +343,11 @@ class MpvEngine(private val appCtx: Context) {
         opt("sub-ass-override", "strip")
         opt("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0")
         opt("tls-verify", "no")
-        opt("network-timeout", "20")
-        opt("hr-seek", "no")
+        opt("network-timeout", "25")
+        opt("vd-lavc-threads", "0")
+        opt("vd-lavc-fast", "yes")
+        opt("framedrop", "vo")
+        opt("hr-seek", "default")
         opt("hr-seek-framedrop", "yes")
         opt("demuxer-seekable-cache", "auto")
         opt("demuxer-lavf-hacks", "yes")
@@ -352,11 +355,11 @@ class MpvEngine(private val appCtx: Context) {
         opt("audio-fallback-to-null", "yes")
         opt("cache", "yes")
         opt("cache-pause", "yes")
-        opt("cache-pause-wait", "0.05")
-        opt("cache-secs", "25")
-        opt("demuxer-readahead-secs", "16")
-        opt("demuxer-max-bytes", "48MiB")
-        opt("demuxer-max-back-bytes", "16MiB")
+        opt("cache-pause-wait", "0.75")
+        opt("cache-secs", "40")
+        opt("demuxer-readahead-secs", "24")
+        opt("demuxer-max-bytes", "64MiB")
+        opt("demuxer-max-back-bytes", "24MiB")
         opt("volume-max", if (params.volumeBoostOn) "200" else "100")
         opt("volume", ((params.volume01.coerceIn(0f, 1f)) * 100f).toInt().coerceIn(0, 200).toString())
         opt("speed", params.speed.toString())
@@ -515,16 +518,19 @@ class MpvEngine(private val appCtx: Context) {
         mpvCalls.execute {
             runCatching {
                 runCatching { MPVLib.setPropertyString("start", "none") }
-                // Always keep force-seekable enabled so libmpv never blocks seeks
-                // on HLS/DASH streams whose playlist omits VOD/duration hints.
-                MPVLib.setPropertyString("force-seekable", "yes")
+                // Only force-seekable on known VOD/progressive streams so live
+                // playlists don't hang inside seeking=true forever.
+                MPVLib.setPropertyString(
+                    "force-seekable",
+                    if (params.isM3u8 || params.isMpd) "no" else "yes",
+                )
                 MPVLib.setPropertyString(
                     "demuxer-seekable-cache",
-                    if (params.isM3u8 || params.isMpd) "no" else "auto",
+                    if (params.isM3u8 || params.isMpd) "auto" else "yes",
                 )
                 MPVLib.setPropertyString(
                     "stream-lavf-o",
-                    "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2",
+                    "reconnect=1,reconnect_streamed=1,reconnect_at_eof=0,reconnect_delay_max=3",
                 )
                 if (proxySessionId != null) {
                     runCatching { MPVLib.command(arrayOf("del", "http-header-fields")) }
@@ -609,13 +615,13 @@ class MpvEngine(private val appCtx: Context) {
         if (!created || destroyed) return
         val targetMs = ms.coerceAtLeast(0L)
         val gen = ++seekGen
-        val farJump = kotlin.math.abs(targetMs - state.posMs) > 25_000L
+        val farJump = kotlin.math.abs(targetMs - state.posMs) > 45_000L
         lastSeekTargetMs = targetMs
         state = state.copy(posMs = targetMs, buffering = true)
         post { listener?.onBuffering(true) }
         if (farJump) {
-            // Immediately abort older in-flight upstream segments so the
-            // target timestamp never waits behind stale downloads.
+            // Only abort stale segments on very large jumps so normal skips
+            // never interrupt FFmpeg mid-read and stall paused-for-cache.
             MpvHttpProxy.cancelSegments(proxySessionId)
         }
         mpvCalls.execute {
@@ -694,11 +700,17 @@ class MpvEngine(private val appCtx: Context) {
 
     private fun reloadSeekOnMpvThread(gen: Long, targetMs: Long, nextAttempt: Int) {
         if (destroyed || !created || gen != seekGen || !wantPlaying || pausedByFocusLoss) return
-        if (nextAttempt > 2) return
-        // First reload keeps hardware decode (fast cleanly-reset proxy + start=<sec>);
-        // only drop to software decode + mute embedded muxed subtitles on attempt #2.
+        if (nextAttempt > 3) {
+            Logs.log("MpvEngine", "seek recovery exhausted after 3 attempts at ${targetMs / 1000}s — releasing buffering spinner")
+            state = state.copy(buffering = false)
+            post { listener?.onBuffering(false) }
+            return
+        }
+        // Attempt 1: clean reload keeping hwdec + fresh manifest (bypass cache).
+        // Attempt 2: switch to software decoding (avoids MediaTek mediacodec-copy seek flush deadlocks).
+        // Attempt 3: clean reload without start= property, then explicit seek after start.
         val curHw = MPVLib.getPropertyString("hwdec-current").orEmpty()
-        if (nextAttempt >= 2) {
+        if (nextAttempt == 2) {
             if (!hwFallbackUsed && curHw.isNotEmpty() && curHw != "no") {
                 hwFallbackUsed = true
                 Logs.log("MpvEngine", "seek wedged after reload with hwdec=$curHw; retrying at ${targetMs / 1000}s on sw")
@@ -706,28 +718,33 @@ class MpvEngine(private val appCtx: Context) {
             } else {
                 Logs.log("MpvEngine", "seek stalled again; clean reload #2 at ${targetMs / 1000}s")
             }
-            // Embedded HLS WebVTT playlists can wedge FFmpeg demuxer seeks far ahead.
+        } else if (nextAttempt == 3) {
+            Logs.log("MpvEngine", "seek recovery #3 (no start= prop, mute muxed subs) at ${targetMs / 1000}s")
             runCatching { MPVLib.setPropertyString("sid", "no") }
         } else {
             Logs.log("MpvEngine", "seek stalled; clean stream reload at ${targetMs / 1000}s")
         }
         val url = lastPlayUrl
         if (url.isNotBlank()) {
+            MpvHttpProxy.clearManifestCache(proxySessionId)
             MpvHttpProxy.cancelSegments(proxySessionId)
             loaded = false
             pendingStartMs = targetMs
             val secStr = String.format(Locale.US, "%.3f", targetMs / 1000.0)
             runCatching {
-                MPVLib.setPropertyString("start", secStr)
+                MPVLib.setPropertyString("start", if (nextAttempt == 3) "none" else secStr)
                 MPVLib.setPropertyBoolean("pause", false)
                 MPVLib.command(arrayOf("loadfile", url, "replace"))
+                if (nextAttempt == 3) {
+                    MPVLib.command(arrayOf("seek", secStr, "absolute+keyframes"))
+                }
             }
             state = state.copy(posMs = targetMs, buffering = true, playing = true)
             post {
                 listener?.onPlayingChanged(true)
                 listener?.onBuffering(true)
             }
-            if (nextAttempt < 2) {
+            if (nextAttempt < 3) {
                 scheduleSeekWatchdog(gen, targetMs, reloadAttempt = nextAttempt)
             }
             return
@@ -1091,7 +1108,7 @@ class MpvEngine(private val appCtx: Context) {
     private fun hwdecFor(mode: String): String = when (mode) {
         "hw" -> "mediacodec-copy,mediacodec"
         "sw" -> "no"
-        else -> "mediacodec-copy,mediacodec"
+        else -> "mediacodec-copy,auto-safe"
     }
 
     /**
