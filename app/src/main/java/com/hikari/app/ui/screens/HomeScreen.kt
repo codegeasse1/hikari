@@ -1402,6 +1402,7 @@ fun HomeScreen(nav: NavHostController) {
         val activeHomeTpl = if (!tvHome && homeStudioCfg.studioHubEnabled) {
             homeStudioCfg.homeUiTemplate
         } else com.hikari.app.customization.HomeUiTemplate.CLASSIC
+        val tplProviderLabel = selectedName ?: tr("All")
         val feedContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             if (!tvHome && activeHomeTpl != com.hikari.app.customization.HomeUiTemplate.CLASSIC) {
                 val openMedia: (MediaItem) -> Unit = { item ->
@@ -1429,8 +1430,6 @@ fun HomeScreen(nav: NavHostController) {
                     if (cid != null) Routes.safeNavigate(nav, Routes.collectionGrid(cid))
                     else Routes.safeNavigate(nav, Routes.catalog(row.providerId, row.catalogId, row.title, row.providerName, row.type, row.rawType))
                 }
-                val tplProviderLabel = selectedName ?: tr("All")
-
                 // ── Unique Top Bar per full-page Home template ──
                 item(key = "home-tpl-topbar") {
                     HomeTemplateTopBar(
