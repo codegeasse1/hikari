@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,10 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
     val mangaRev = rememberMangaRevision()
     val hasMangaProgress = remember(mangaRev) { com.hikari.app.manga.MangaStore.progress().isNotEmpty() }
 
+    val msHistCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val msHistTpl = if (msHistCfg.studioHubEnabled && !com.hikari.app.tv.TvMode.current()) {
+        msHistCfg.myStuffUiTemplate
+    } else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
     LazyColumn(
         // History position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("history"),
@@ -172,10 +177,6 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
                     }
                 }
             }
-            val msHistCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
-            val msHistTpl = if (msHistCfg.studioHubEnabled && !com.hikari.app.tv.TvMode.current()) {
-                msHistCfg.myStuffUiTemplate
-            } else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
             val openHist: (HistoryEntry) -> Unit = { h ->
                 Routes.safeNavigate(
                     nav,
