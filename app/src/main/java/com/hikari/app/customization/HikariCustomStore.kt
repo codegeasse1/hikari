@@ -54,6 +54,42 @@ enum class DetailUiTemplate(val label: String, val subtitle: String) {
     COMPACT_STUDIO("Compact Studio", "Play + episodes visible above the fold"),
 }
 
+enum class DetailBackdropMode(val label: String, val subtitle: String) {
+    TEMPLATE_DEFAULT("Layout default", "Use the selected detail layout's backdrop"),
+    WIDE("Wide banner", "16:9 TMDB backdrop fading into the page"),
+    SIDE("Art + poster", "Wide backdrop with poster beside it"),
+    TALL("Tall cinematic", "Tall 3:4 artwork across the top"),
+    POSTER("Poster only", "Centered poster over blurred backdrop"),
+    PLAIN("No art", "Start directly at the title"),
+}
+
+enum class MangaUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Manga", "Default browse list & grid"),
+    SHELF_DECK("Shelf Deck", "Featured horizontal decks & pills"),
+    COVER_GRID("Cover Wall", "Dense 2/3-col cover cards"),
+    EDITORIAL_MAG("Editorial", "Masthead & hairline chapter index"),
+    GLASS_CARDS("Glass Studio", "Frosted elevated extension cards"),
+    COMPACT_INDEX("Compact Index", "High-density minimal list rows"),
+}
+
+enum class TelegramUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Telegram", "Default channel & file lists"),
+    CHANNEL_GRID("Channel Grid", "2-column visual channel cards"),
+    FEED_STREAM("Feed Stream", "Wide editorial media cards"),
+    COMPACT_INBOX("Compact Inbox", "Dense messaging-style rows"),
+    MEDIA_MOSAIC("Media Mosaic", "Poster-focused tile browser"),
+    GLASS_VAULT("Glass Vault", "Frosted layered channel deck"),
+}
+
+enum class MyStuffUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic My Stuff", "Default tabs & library grid"),
+    WALL_POSTERS("Poster Wall", "Tight 3-col visual wall"),
+    DASHBOARD_CARDS("Dashboard", "Summary stats + horizontal shelves"),
+    EDITORIAL_SHELF("Editorial", "Numbered hairline collection rows"),
+    COMPACT_LEDGER("Compact Ledger", "Fast high-density list view"),
+    GLASS_HUB("Glass Hub", "Frosted rounded cards & pills"),
+}
+
 enum class DetailPageStyle(val label: String, val subtitle: String) {
     MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
@@ -126,10 +162,13 @@ enum class TonalHarmonyMode(val label: String) {
 }
 
 enum class NavBarStylePreset(val label: String, val subtitle: String) {
-    AURA_GLASS("Aura Glass", "Floating frosted pill dock"),
-    DYNAMIC_CAPSULE("Dynamic Capsule", "Active tab expands into labeled capsule"),
-    EDGE_DOCK("Edge Dock", "Full-width anchored edge-to-edge bar"),
-    HIKARI("Hikari", "Classic balanced pill dock"),
+    HIKARI("Floating Dock", "Balanced pill dock with slim active indicator"),
+    AURA_GLASS("Prism Lens", "Sliding translucent glass rim over active tab"),
+    DYNAMIC_CAPSULE("Expand Capsule", "Active tab smoothly widens with pill label"),
+    EDGE_DOCK("Notch Tray", "Full-width bottom tray with top glowing notch"),
+    ORBIT_ORB("Orbit Orb", "Raised floating circular orb above slim bar"),
+    AURORA_CREST("Aurora Crest", "Animated Bezier wave glow curving above tab"),
+    SPLIT_DOCK("Split Dual Pill", "Main tabs pill + detached action pill"),
 }
 
 enum class DockChromeStyle(val label: String, val subtitle: String) {
@@ -271,6 +310,10 @@ data class HikariCustomConfig(
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
     val homeUiTemplate: HomeUiTemplate = HomeUiTemplate.CLASSIC,
     val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
+    val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
+    val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
+    val telegramUiTemplate: TelegramUiTemplate = TelegramUiTemplate.CLASSIC,
+    val myStuffUiTemplate: MyStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
     val heroHeaderHeightDp: Int = 520,
     val liquidGlassUi: Boolean = false,
     val tvHomeLayout: TvHomeLayoutStyle = TvHomeLayoutStyle.MODERN,
@@ -473,6 +516,10 @@ object HikariCustomStore {
         detailStyle = DetailPageStyle.WIDE,
         homeUiTemplate = HomeUiTemplate.CLASSIC,
         detailUiTemplate = DetailUiTemplate.CLASSIC,
+        detailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
+        mangaUiTemplate = MangaUiTemplate.CLASSIC,
+        telegramUiTemplate = TelegramUiTemplate.CLASSIC,
+        myStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
         heroHeaderHeightDp = 520,
         liquidGlassUi = false,
         tvHomeLayout = TvHomeLayoutStyle.MODERN,
@@ -737,6 +784,10 @@ object HikariCustomStore {
         put("detailStyle", cfg.detailStyle.name)
         put("homeUiTemplate", cfg.homeUiTemplate.name)
         put("detailUiTemplate", cfg.detailUiTemplate.name)
+        put("detailBackdropMode", cfg.detailBackdropMode.name)
+        put("mangaUiTemplate", cfg.mangaUiTemplate.name)
+        put("telegramUiTemplate", cfg.telegramUiTemplate.name)
+        put("myStuffUiTemplate", cfg.myStuffUiTemplate.name)
         put("heroHeaderHeightDp", cfg.heroHeaderHeightDp)
         put("liquidGlassUi", cfg.liquidGlassUi)
         put("tvHomeLayout", cfg.tvHomeLayout.name)
@@ -878,6 +929,10 @@ object HikariCustomStore {
             detailStyle = o.optEnum("detailStyle", d.detailStyle),
             homeUiTemplate = o.optEnum("homeUiTemplate", d.homeUiTemplate),
             detailUiTemplate = o.optEnum("detailUiTemplate", d.detailUiTemplate),
+            detailBackdropMode = o.optEnum("detailBackdropMode", d.detailBackdropMode),
+            mangaUiTemplate = o.optEnum("mangaUiTemplate", d.mangaUiTemplate),
+            telegramUiTemplate = o.optEnum("telegramUiTemplate", d.telegramUiTemplate),
+            myStuffUiTemplate = o.optEnum("myStuffUiTemplate", d.myStuffUiTemplate),
             heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
             liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
             tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),

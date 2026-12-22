@@ -580,6 +580,19 @@ private fun AppBottomBar(
     }
     val effectiveHidden = hidden + customDockCfg.navHiddenTabs
     val tabs = orderedBottomTabs.filter { it.route !in effectiveHidden }.ifEmpty { orderedBottomTabs }
+    if (customDockCfg.studioHubEnabled) {
+        StudioCustomNavBar(
+            tabs = tabs,
+            currentRoute = currentRoute,
+            preset = customDockCfg.navBarPreset,
+            dockCfg = customDockCfg,
+            expanded = expanded,
+            showLabels = showLabels,
+            onNavigate = onNavigate,
+            modifier = modifier,
+        )
+        return
+    }
     val glass = rememberGlassTokens()
     val style = NavStyles.normalize(navStyle)
     val animatedShrunk = (style == NavStyles.ANIMATED && !expanded) || style == NavStyles.COMPACT

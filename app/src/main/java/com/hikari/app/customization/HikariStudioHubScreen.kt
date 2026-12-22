@@ -42,7 +42,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Panorama
 import androidx.compose.material.icons.filled.PlayArrow
@@ -119,7 +124,10 @@ private enum class StudioTab(
     DOCK("dock", "Navigation Dock", "Tabs & bar style", Icons.Filled.Dashboard),
     POSTERS("posters", "Posters", "Ratio, corners & glow", Icons.Filled.AutoAwesome),
     PLAYER("player", "Player", "Accent & gestures", Icons.Filled.PlayArrow),
-    SERVER("server", "Server Pages", "7 UIs & orientation", Icons.Filled.ViewCarousel),
+    SERVER("server", "Server Pages", "7 UIs & orientation", Icons.Filled.Layers),
+    MANGA("manga", "Manga UI", "Browse, catalog & detail", Icons.Filled.MenuBook),
+    TELEGRAM("telegram", "Telegram UI", "6 channel & feed UIs", Icons.Filled.Send),
+    MY_STUFF("mystuff", "My Stuff UI", "6 library & hub UIs", Icons.Filled.Favorite),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -135,6 +143,9 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "posters" -> StudioTab.POSTERS
     "player" -> StudioTab.PLAYER
     "server", "servers" -> StudioTab.SERVER
+    "manga" -> StudioTab.MANGA
+    "telegram", "tg" -> StudioTab.TELEGRAM
+    "mystuff", "my_stuff", "library" -> StudioTab.MY_STUFF
     "reader" -> StudioTab.READER
     "system" -> StudioTab.SYSTEM
     "vault", "icons" -> StudioTab.VAULT
@@ -197,19 +208,16 @@ fun HikariStudioHubScreen(
             }
         }
 
-        // Prominent Master ON / OFF Switch Card right at the top
+        // Prominent Master ON / OFF Switch Card right at the top (AMOLED premium design)
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(
-                    if (hubOn) accent.copy(alpha = 0.16f)
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                )
+                .background(Color(0xFF050507))
                 .border(
-                    width = if (hubOn) 1.5.dp else 1.dp,
-                    color = if (hubOn) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.1f),
+                    width = 1.dp,
+                    color = if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
                     shape = RoundedCornerShape(18.dp),
                 )
                 .clickable {
@@ -226,20 +234,25 @@ fun HikariStudioHubScreen(
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (hubOn) accent else MaterialTheme.colorScheme.surfaceVariant),
+                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
+                    .border(
+                        1.dp,
+                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                        RoundedCornerShape(12.dp),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Filled.AutoAwesome,
+                    Icons.Filled.Tune,
                     contentDescription = null,
-                    tint = if (hubOn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (hubOn) Color.White else Color(0xFF71717A),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -249,12 +262,13 @@ fun HikariStudioHubScreen(
                     if (hubOn) "Studio Hub Enabled" else "Studio Hub Disabled",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
+                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
                 )
                 Text(
                     if (hubOn) "Tap to temporarily revert to stock Hikari"
                     else "All saved settings are kept — toggle ON to re-apply",
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color(0xFF8E8E93),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -270,6 +284,14 @@ fun HikariStudioHubScreen(
                     }
                     runCatching { DohDns.invalidate() }
                 },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Color(0xFF27272A),
+                    checkedBorderColor = Color.White.copy(alpha = 0.28f),
+                    uncheckedThumbColor = Color(0xFF71717A),
+                    uncheckedTrackColor = Color(0xFF111114),
+                    uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
+                ),
             )
         }
 
@@ -356,6 +378,9 @@ fun HikariStudioHubScreen(
                 StudioTab.POSTERS -> item { PosterShowcaseSection(cfg) }
                 StudioTab.PLAYER -> item { PlayerSection(cfg) }
                 StudioTab.SERVER -> item { ServerPagesSection(cfg) }
+                StudioTab.MANGA -> item { MangaUiSection(cfg) }
+                StudioTab.TELEGRAM -> item { TelegramUiSection(cfg) }
+                StudioTab.MY_STUFF -> item { MyStuffUiSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -385,14 +410,14 @@ private fun HomeAndHeroSection(cfg: HikariCustomConfig) {
     val showRating by (ratingFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     val metaFlow = remember(app) { app?.store?.heroMetaFlow() }
 
-    StudioCard("Home Screen Layout", "Choose a complete full-page Home screen layout") {
+    SectionCard("Home Screen Layout", "Choose a complete full-page Home screen layout") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeUiTemplate.entries.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { tpl ->
                         val sel = cfg.homeUiTemplate == tpl
                         val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
-                        StudioPreviewChoiceTile(
+                        PreviewOptionCard(
                             title = tpl.label,
                             subtitle = tpl.subtitle,
                             selected = sel,
@@ -595,14 +620,14 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
     val logoSizeFlow = remember(app) { app?.store?.detailLogoSizeFlow() }
     val logoSize by (logoSizeFlow?.collectAsState(initial = 100) ?: remember { mutableStateOf(100) })
 
-    StudioCard("Detail Screen Layout", "Choose a complete full-page Detail screen layout") {
+    SectionCard("Detail Screen Layout", "Choose a complete full-page Detail screen layout") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DetailUiTemplate.entries.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { tpl ->
                         val sel = cfg.detailUiTemplate == tpl
                         val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
-                        StudioPreviewChoiceTile(
+                        PreviewOptionCard(
                             title = tpl.label,
                             subtitle = tpl.subtitle,
                             selected = sel,
@@ -673,6 +698,48 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
                         ) {
                             HikariCustomStore.update { it.copy(detailUiTemplate = tpl) }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    SectionCard("Backdrop Style Override", "Override the selected layout's backdrop (uses real TMDB art)") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetailBackdropMode.entries.forEach { mode ->
+                val sel = cfg.detailBackdropMode == mode
+                StudioRadioCard(
+                    title = mode.label,
+                    subtitle = mode.subtitle,
+                    selected = sel,
+                    preview = {
+                        DetailHeaderNativeMiniPreview(
+                            key = when (mode) {
+                                DetailBackdropMode.TEMPLATE_DEFAULT -> DetailHeroStyles.WIDE
+                                DetailBackdropMode.WIDE -> DetailHeroStyles.WIDE
+                                DetailBackdropMode.SIDE -> DetailHeroStyles.SIDE
+                                DetailBackdropMode.TALL -> DetailHeroStyles.TALL
+                                DetailBackdropMode.POSTER -> DetailHeroStyles.POSTER
+                                DetailBackdropMode.PLAIN -> DetailHeroStyles.PLAIN
+                            },
+                            accent = accent,
+                            selected = sel,
+                        )
+                    },
+                ) {
+                    HikariCustomStore.update { it.copy(detailBackdropMode = mode) }
+                    if (mode != DetailBackdropMode.TEMPLATE_DEFAULT) {
+                        val mapped = when (mode) {
+                            DetailBackdropMode.WIDE -> DetailHeroStyles.WIDE
+                            DetailBackdropMode.SIDE -> DetailHeroStyles.SIDE
+                            DetailBackdropMode.TALL -> DetailHeroStyles.TALL
+                            DetailBackdropMode.POSTER -> DetailHeroStyles.POSTER
+                            DetailBackdropMode.PLAIN -> DetailHeroStyles.PLAIN
+                            else -> DetailHeroStyles.WIDE
+                        }
+                        scope.launch { app?.store?.setDetailHero(mapped) }
                     }
                 }
             }
@@ -1285,7 +1352,26 @@ private fun ChromaBackdropSection(cfg: HikariCustomConfig) {
 @Composable
 private fun DockAndMotionSection(cfg: HikariCustomConfig) {
     val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
+    // Live two-way sync with normal Settings -> App Layout -> Taskbar & My Stuff
+    val labelsFlow = remember(app) { app?.store?.tabLabelsFlow() }
+    val showTabLabels by (labelsFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val mangaFlow = remember(app) { app?.store?.mangaTabFlow() }
+    val mangaOn by (mangaFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val iptvFlow = remember(app) { app?.store?.iptvTabFlow() }
+    val iptvOn by (iptvFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val statsFlow = remember(app) { app?.store?.statsTabFlow() }
+    val statsOn by (statsFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val tgFlow = remember(app) { app?.store?.telegramTabFlow() }
+    val tgOn by (tgFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val msLibFlow = remember(app) { app?.store?.myStuffSectionFlow("library") }
+    val msLibOn by (msLibFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val msHistFlow = remember(app) { app?.store?.myStuffSectionFlow("history") }
+    val msHistOn by (msHistFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val msDlFlow = remember(app) { app?.store?.myStuffSectionFlow("downloads") }
+    val msDlOn by (msDlFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioCard("Navigation Dock", "Applies live to BOTH Normal & Premium bottom bar!") {
             val prevEdge = cfg.navBarPreset == NavBarStylePreset.EDGE_DOCK || cfg.dockChromeStyle == DockChromeStyle.CLASSIC_RAIL
@@ -1390,6 +1476,9 @@ private fun DockAndMotionSection(cfg: HikariCustomConfig) {
                     }
                 }
             }
+            StudioToggleRow("Show Text on Taskbar Buttons", "Synced live with Settings → Taskbar buttons", showTabLabels) { v ->
+                scope.launch { app?.store?.setTabLabels(v) }
+            }
             StudioToggleRow("Compact Icon-Only Mode", "Shrink dock height and hide tab labels", cfg.navCompactMode) { v ->
                 HikariCustomStore.update { it.copy(navCompactMode = v) }
             }
@@ -1406,7 +1495,14 @@ private fun DockAndMotionSection(cfg: HikariCustomConfig) {
                 HikariCustomStore.update { it.copy(navBarScale = v) }
             }
             cfg.navTabOrder.forEachIndexed { idx, route ->
-                val hidden = route in cfg.navHiddenTabs
+                val storeHidden = when (route) {
+                    "manga" -> !mangaOn
+                    "iptv" -> !iptvOn
+                    "stats" -> !statsOn
+                    "telegram" -> !tgOn
+                    else -> false
+                }
+                val hidden = storeHidden || (route in cfg.navHiddenTabs)
                 val isLocked = route == "home" || route == "settings"
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(route.replace("-", " ").replaceFirstChar { it.uppercase() }, Modifier.weight(1f), fontSize = 13.sp,
@@ -1422,11 +1518,29 @@ private fun DockAndMotionSection(cfg: HikariCustomConfig) {
                         HikariCustomStore.update { it.copy(navTabOrder = list) }
                     }) { Icon(Icons.Filled.ArrowDownward, "Down", Modifier.size(18.dp)) }
                     IconButton(enabled = !isLocked, onClick = {
+                        val nextShow = hidden
+                        when (route) {
+                            "manga" -> scope.launch { app?.store?.setMangaTab(nextShow) }
+                            "iptv" -> scope.launch { app?.store?.setIptvTab(nextShow) }
+                            "stats" -> scope.launch { app?.store?.setStatsTab(nextShow) }
+                            "telegram" -> scope.launch { app?.store?.setTelegramTab(nextShow) }
+                        }
                         val next = cfg.navHiddenTabs.toMutableSet()
-                        if (hidden) next.remove(route) else next.add(route)
+                        if (nextShow) next.remove(route) else next.add(route)
                         HikariCustomStore.update { it.copy(navHiddenTabs = next) }
                     }) { Icon(if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "Toggle", Modifier.size(18.dp)) }
                 }
+            }
+        }
+        StudioCard("My Stuff Sections", "Synced live with Settings → My Stuff") {
+            StudioToggleRow("Library Tab", "Show saved Library inside My Stuff", msLibOn) { v ->
+                scope.launch { app?.store?.setMyStuffSection("library", v) }
+            }
+            StudioToggleRow("History Tab", "Show Watch History inside My Stuff", msHistOn) { v ->
+                scope.launch { app?.store?.setMyStuffSection("history", v) }
+            }
+            StudioToggleRow("Downloads Tab", "Show Offline Downloads inside My Stuff", msDlOn) { v ->
+                scope.launch { app?.store?.setMyStuffSection("downloads", v) }
             }
         }
         StudioCard("Immersive & Carousel Preset", "Hide system bars or pick carousel style") {
@@ -1632,12 +1746,12 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
     val scope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
 
-    StudioCard("Server Page Orientation", "Applies to Classic & all redesigned server screens") {
+    SectionCard("Server Page Orientation", "Applies to Classic & all redesigned server screens") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ServerPageOrientation.entries.forEach { orient ->
                 val sel = cfg.serverPageOrientation == orient
                 val hi = if (sel) accent else Color.White.copy(alpha = 0.25f)
-                StudioPreviewChoiceTile(
+                PreviewOptionCard(
                     title = orient.label,
                     subtitle = orient.subtitle,
                     selected = sel,
@@ -1677,7 +1791,7 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
 
     Spacer(Modifier.height(14.dp))
 
-    StudioCard("Server Page UI (7 Layouts)", "Distinct structural designs — not color swaps") {
+    SectionCard("Server Page UI (7 Layouts)", "Distinct structural designs — not color swaps") {
         val presets = ServerPageUiPreset.entries
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             presets.chunked(2).forEach { pair ->
@@ -1685,7 +1799,7 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
                     pair.forEach { preset ->
                         val sel = cfg.serverPageUiPreset == preset
                         val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
-                        StudioPreviewChoiceTile(
+                        PreviewOptionCard(
                             title = preset.label,
                             subtitle = preset.subtitle,
                             selected = sel,
@@ -2395,29 +2509,78 @@ private fun SettingsStyleMiniPreview(style: TvSettingsStyle, accent: Color, sele
 
 @Composable
 private fun NavBarStyleMiniPreview(preset: NavBarStylePreset, accent: Color, selected: Boolean) {
-    val hi = if (selected) accent else Color.White.copy(alpha = 0.35f)
-    val isEdge = preset == NavBarStylePreset.EDGE_DOCK
+    val hi = if (selected) accent else Color.White.copy(alpha = 0.42f)
     Box(
-        Modifier.size(width = 68.dp, height = 30.dp).clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF0A0D14)),
-        contentAlignment = Alignment.Center,
+        Modifier.size(width = 76.dp, height = 34.dp).clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0A0D14))
+            .padding(horizontal = if (preset == NavBarStylePreset.EDGE_DOCK) 0.dp else 4.dp, vertical = 4.dp),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Row(
-            Modifier.fillMaxWidth(if (isEdge) 1f else 0.88f)
-                .height(16.dp)
-                .clip(if (isEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(50))
-                .background(if (preset == NavBarStylePreset.AURA_GLASS) Color.White.copy(alpha = 0.14f) else Color(0xFF1A1F2C))
-                .border(0.5.dp, hi.copy(alpha = 0.45f), if (isEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(50))
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (preset == NavBarStylePreset.DYNAMIC_CAPSULE) {
-                Box(Modifier.size(16.dp, 8.dp).clip(RoundedCornerShape(50)).background(hi))
-            } else {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(hi))
+        when (preset) {
+            NavBarStylePreset.HIKARI -> Row(
+                Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(50)).background(Color(0xFF1A1F2C)).padding(horizontal = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(hi))
+                    Box(Modifier.width(8.dp).height(1.5.dp).background(hi))
+                }
+                repeat(3) { Box(Modifier.size(4.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
             }
-            repeat(3) { Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.4f))) }
+            NavBarStylePreset.AURA_GLASS -> Row(
+                Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f)).border(0.8.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50)).padding(horizontal = 3.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(14.dp, 12.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.35f)).border(0.8.dp, hi, RoundedCornerShape(50)))
+                repeat(3) { Box(Modifier.size(4.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+            }
+            NavBarStylePreset.DYNAMIC_CAPSULE -> Row(
+                Modifier.fillMaxWidth().height(17.dp).clip(RoundedCornerShape(50)).background(Color(0xFF1A1F2C)).padding(horizontal = 3.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(20.dp, 10.dp).clip(RoundedCornerShape(50)).background(hi))
+                repeat(3) { Box(Modifier.size(4.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+            }
+            NavBarStylePreset.EDGE_DOCK -> Column(Modifier.fillMaxWidth().background(Color(0xFF161B26))) {
+                Box(Modifier.fillMaxWidth().height(2.dp).padding(start = 6.dp)) {
+                    Box(Modifier.width(14.dp).height(2.dp).background(hi))
+                }
+                Row(Modifier.fillMaxWidth().height(15.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(hi))
+                    repeat(3) { Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+                }
+            }
+            NavBarStylePreset.ORBIT_ORB -> Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.BottomCenter) {
+                Row(
+                    Modifier.fillMaxWidth().height(15.dp).clip(RoundedCornerShape(50)).background(Color(0xFF1A1F2C)).padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(Modifier.size(10.dp))
+                    repeat(3) { Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+                }
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(start = 7.dp).size(13.dp).clip(CircleShape).background(hi).border(1.5.dp, Color(0xFF0A0D14), CircleShape),
+                )
+            }
+            NavBarStylePreset.AURORA_CREST -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(4.dp).clip(CircleShape).background(hi))
+                Box(Modifier.fillMaxWidth().height(15.dp).clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 6.dp, bottomEnd = 6.dp)).background(Color(0xFF1A1F2C)).border(0.8.dp, hi.copy(alpha = 0.5f), RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 6.dp, bottomEnd = 6.dp))) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(hi))
+                        repeat(3) { Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+                    }
+                }
+            }
+            NavBarStylePreset.SPLIT_DOCK -> Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color(0xFF1A1F2C)).padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(8.dp, 8.dp).clip(CircleShape).background(hi))
+                    repeat(2) { Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f))) }
+                }
+                Box(Modifier.size(16.dp).clip(CircleShape).background(Color(0xFF1A1F2C)).border(0.8.dp, hi, CircleShape))
+            }
         }
     }
 }
@@ -2502,6 +2665,218 @@ private fun ReaderFitMiniPreview(fit: ReaderFit, accent: Color, selected: Boolea
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared Studio UI primitives
 // ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun SectionCard(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    StudioCard(title = title, subtitle = subtitle, content = content)
+}
+
+@Composable
+private fun PreviewOptionCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    preview: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        preview()
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (subtitle.isNotBlank()) {
+            Text(
+                subtitle,
+                fontSize = 10.sp,
+                lineHeight = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MangaUiSection(cfg: HikariCustomConfig) {
+    val accent = MaterialTheme.colorScheme.primary
+    SectionCard("Manga UI (Browse, Catalog & Detail)", "Applies across extensions list, Popular/Latest catalog & chapters") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MangaUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.mangaUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                        PreviewOptionCard(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0C1016)).padding(5.dp)) {
+                                    when (tpl) {
+                                        MangaUiTemplate.COVER_GRID -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.45f))) }
+                                        }
+                                        MangaUiTemplate.SHELF_DECK -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.55f))) }
+                                            }
+                                            Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.25f)))
+                                        }
+                                        MangaUiTemplate.EDITORIAL_MAG -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(3) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(10.dp, 12.dp).background(hi.copy(alpha = 0.7f)))
+                                                    Box(Modifier.weight(1f).height(4.dp).background(hi.copy(alpha = 0.32f)))
+                                                }
+                                            }
+                                        }
+                                        MangaUiTemplate.GLASS_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(8.dp)).background(hi.copy(alpha = 0.2f)).border(0.8.dp, hi.copy(alpha = 0.6f), RoundedCornerShape(8.dp))) }
+                                        }
+                                        MangaUiTemplate.COMPACT_INDEX -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.28f))) }
+                                        }
+                                        MangaUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.55f)))
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Box(Modifier.fillMaxWidth(0.7f).height(4.dp).background(hi.copy(alpha = 0.5f)))
+                                                        Box(Modifier.fillMaxWidth(0.45f).height(4.dp).background(hi.copy(alpha = 0.25f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) { HikariCustomStore.update { it.copy(mangaUiTemplate = tpl) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelegramUiSection(cfg: HikariCustomConfig) {
+    val accent = MaterialTheme.colorScheme.primary
+    SectionCard("Telegram UI (6 Layouts)", "Transforms chats & public channel lists") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TelegramUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.telegramUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                        PreviewOptionCard(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0C1016)).padding(5.dp)) {
+                                    when (tpl) {
+                                        TelegramUiTemplate.CHANNEL_GRID,
+                                        TelegramUiTemplate.MEDIA_MOSAIC -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(if (tpl == TelegramUiTemplate.MEDIA_MOSAIC) 3.dp else 10.dp)).background(hi.copy(alpha = 0.38f))) }
+                                        }
+                                        TelegramUiTemplate.FEED_STREAM -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().weight(1.3f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.45f)))
+                                            Box(Modifier.fillMaxWidth(0.75f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.65f)))
+                                        }
+                                        TelegramUiTemplate.COMPACT_INBOX -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).background(hi.copy(alpha = 0.25f))) }
+                                        }
+                                        TelegramUiTemplate.GLASS_VAULT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp)).background(hi.copy(alpha = 0.22f)).border(0.8.dp, hi.copy(alpha = 0.6f), RoundedCornerShape(10.dp))) }
+                                        }
+                                        TelegramUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(3) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(10.dp).clip(CircleShape).background(hi.copy(alpha = 0.6f)))
+                                                    Box(Modifier.weight(1f).height(4.dp).background(hi.copy(alpha = 0.32f)))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) { HikariCustomStore.update { it.copy(telegramUiTemplate = tpl) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyStuffUiSection(cfg: HikariCustomConfig) {
+    val accent = MaterialTheme.colorScheme.primary
+    SectionCard("My Stuff UI (6 Layouts)", "Library, History & Downloads tab chrome") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MyStuffUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.myStuffUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                        PreviewOptionCard(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0C1016)).padding(5.dp)) {
+                                    when (tpl) {
+                                        MyStuffUiTemplate.DASHBOARD_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.48f))) }
+                                            }
+                                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.2f)))
+                                        }
+                                        MyStuffUiTemplate.WALL_POSTERS -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.45f))) }
+                                        }
+                                        MyStuffUiTemplate.EDITORIAL_SHELF -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.width(34.dp).height(6.dp).background(hi.copy(alpha = 0.8f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(hi.copy(alpha = 0.35f)))
+                                            Box(Modifier.fillMaxWidth().weight(1f).background(hi.copy(alpha = 0.2f)))
+                                        }
+                                        MyStuffUiTemplate.COMPACT_LEDGER -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(Modifier.fillMaxWidth(0.7f).height(6.dp).background(hi.copy(alpha = 0.45f)))
+                                            repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).background(hi.copy(alpha = 0.22f))) }
+                                        }
+                                        MyStuffUiTemplate.GLASS_HUB -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.25f)).border(0.8.dp, hi, RoundedCornerShape(50)))
+                                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(8.dp)).background(hi.copy(alpha = 0.16f)))
+                                        }
+                                        MyStuffUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.4f)))
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.25f))) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) { HikariCustomStore.update { it.copy(myStuffUiTemplate = tpl) } }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun StudioCard(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {

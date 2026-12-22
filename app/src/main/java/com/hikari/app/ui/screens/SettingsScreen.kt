@@ -63,7 +63,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChromeReaderMode
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Panorama
@@ -1192,98 +1197,135 @@ fun SettingsScreen(nav: NavHostController) {
                 SettingsFolder.STUDIO_HUB -> {
                     item {
                         val savedStudio by com.hikari.app.customization.HikariCustomStore.savedConfig.collectAsState()
-                        val hubAccent = MaterialTheme.colorScheme.primary
-                        SettingsCard {
-                            Row(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        val hubOn = savedStudio.studioHubEnabled
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF050507))
+                                .border(
+                                    1.dp,
+                                    if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(18.dp),
+                                )
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
+                                    .border(
+                                        1.dp,
+                                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(13.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(hubAccent.copy(alpha = if (savedStudio.studioHubEnabled) 0.2f else 0.08f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = if (savedStudio.studioHubEnabled) hubAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        tr("Enable Studio Hub"),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        tr(
-                                            if (savedStudio.studioHubEnabled) "ON — all Studio Hub customizations active"
-                                            else "OFF — restored stock Hikari (settings kept)",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = savedStudio.studioHubEnabled,
-                                    onCheckedChange = { on ->
-                                        com.hikari.app.customization.HikariCustomStore.setStudioHubEnabled(on)
-                                        (context as? android.app.Activity)?.let { act ->
-                                            com.hikari.app.customization.applyRefreshRateHint(act, if (on) savedStudio.preferredRefreshHz else 0)
-                                            com.hikari.app.customization.applyImmersiveFullscreen(act, if (on) savedStudio.immersiveFullscreen else false)
-                                        }
-                                        runCatching { com.hikari.app.net.DohDns.invalidate() }
-                                    },
+                                Icon(
+                                    Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    tint = if (hubOn) Color.White else Color(0xFF71717A),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr("Enable Studio Hub"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
+                                )
+                                Text(
+                                    tr(
+                                        if (hubOn) "ON — all Studio Hub customizations active"
+                                        else "OFF — restored stock Hikari (settings kept)",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E8E93),
+                                )
+                            }
+                            Switch(
+                                checked = hubOn,
+                                onCheckedChange = { on ->
+                                    com.hikari.app.customization.HikariCustomStore.setStudioHubEnabled(on)
+                                    (context as? android.app.Activity)?.let { act ->
+                                        com.hikari.app.customization.applyRefreshRateHint(act, if (on) savedStudio.preferredRefreshHz else 0)
+                                        com.hikari.app.customization.applyImmersiveFullscreen(act, if (on) savedStudio.immersiveFullscreen else false)
+                                    }
+                                    runCatching { com.hikari.app.net.DohDns.invalidate() }
+                                },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF27272A),
+                                    checkedBorderColor = Color.White.copy(alpha = 0.28f),
+                                    uncheckedThumbColor = Color(0xFF71717A),
+                                    uncheckedTrackColor = Color(0xFF111114),
+                                    uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
+                                ),
+                            )
                         }
                     }
                     item {
-                        SettingsCard {
-                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                val studioFolders = listOf(
-                                    Triple("home", "Home & Hero", "All 6 Featured banners, size, height & toggles"),
-                                    Triple("detail", "Details Header", "All 5 Details headers, logo, trailer & tabs"),
-                                    Triple("tv", "TV & Display", "3 TV layouts, cards, settings style & OLED"),
-                                    Triple("editor", "UI Editor & Builds", "Freehand drag canvas & 6 one-tap builds"),
-                                    Triple("chroma", "Chroma & Glass", "Accent hex, harmony, liquid glass & grain"),
-                                    Triple("dock", "Navigation Dock", "Reorder/hide tabs, bar styles & shapes"),
-                                    Triple("posters", "Posters", "Corner rounding, ratio, glow, blur & badges"),
-                                    Triple("player", "Player", "Accent color, edge swipe & speed boost"),
-                                    Triple("reader", "Reading", "All Manga reader settings & Novel live theme"),
-                                    Triple("system", "System & Net", "FPS, refresh rate, UA, DoH, proxy & downloads"),
-                                    Triple("vault", "Icons & Backup", "All 13 launcher icons, snapshots & JSON"),
-                                )
-                                studioFolders.forEachIndexed { idx, (key, title, sub) ->
-                                    Row(
+                        data class StudioFolderEntry(
+                            val key: String,
+                            val title: String,
+                            val sub: String,
+                            val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            val color: Color,
+                        )
+                        val studioFolders = listOf(
+                            StudioFolderEntry("home", "Home & Hero", "Full-page layouts, banners & size", Icons.Filled.ViewCarousel, Color(0xFFFF9800)),
+                            StudioFolderEntry("detail", "Details Header", "Layouts, backdrop modes, trailer & tabs", Icons.Filled.Panorama, Color(0xFFE91E63)),
+                            StudioFolderEntry("tv", "TV & Display", "TV layouts, cards, settings style & OLED", Icons.Filled.Tv, Color(0xFF00BCD4)),
+                            StudioFolderEntry("editor", "UI Editor & Builds", "Drag canvas & one-tap theme builds", Icons.Filled.Tune, Color(0xFF9C27B0)),
+                            StudioFolderEntry("chroma", "Chroma & Glass", "Accent hex, harmony, glass & grain", Icons.Filled.Palette, Color(0xFFD946EF)),
+                            StudioFolderEntry("dock", "Navigation Dock", "7 bar UIs, labels, My Stuff & tab toggles", Icons.Filled.Dashboard, Color(0xFF6366F1)),
+                            StudioFolderEntry("posters", "Posters", "Corner rounding, ratio, glow & badges", Icons.Filled.AutoAwesome, Color(0xFFFACC15)),
+                            StudioFolderEntry("player", "Player", "Accent, auto sub-sync, swipe & boost", Icons.Filled.PlayArrow, Color(0xFF10B981)),
+                            StudioFolderEntry("server", "Server Pages", "7 server chooser layouts & orientation", Icons.Filled.Layers, Color(0xFF38BDF8)),
+                            StudioFolderEntry("manga", "Manga UI", "Browse, catalog & chapter layouts", Icons.Filled.MenuBook, Color(0xFF14B8A6)),
+                            StudioFolderEntry("telegram", "Telegram UI", "Channel, feed & vault layouts", Icons.Filled.Send, Color(0xFF0EA5E9)),
+                            StudioFolderEntry("mystuff", "My Stuff UI", "Library, history & download layouts", Icons.Filled.Favorite, Color(0xFFF43F5E)),
+                            StudioFolderEntry("reader", "Reading", "Manga reader settings & Novel theme", Icons.Filled.ChromeReaderMode, Color(0xFF2DD4BF)),
+                            StudioFolderEntry("system", "System & Net", "FPS, refresh rate, DoH & proxy", Icons.Filled.Public, Color(0xFF3B82F6)),
+                            StudioFolderEntry("vault", "Icons & Backup", "Launcher icons, snapshots & JSON", Icons.Filled.Apps, Color(0xFFFB923C)),
+                        )
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            studioFolders.forEach { entry ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                        .border(1.dp, entry.color.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                                        .clickable { Routes.safeNavigate(nav, Routes.customStudio(entry.key)) }
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
                                         Modifier
-                                            .fillMaxWidth()
-                                            .clickable { Routes.safeNavigate(nav, Routes.customStudio(key)) }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(entry.color.copy(alpha = 0.16f))
+                                            .border(1.dp, entry.color.copy(alpha = 0.32f), RoundedCornerShape(14.dp)),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(tr(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                            Text(tr(sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Icon(entry.icon, contentDescription = null, tint = entry.color, modifier = Modifier.size(21.dp))
                                     }
-                                    if (idx < studioFolders.lastIndex) {
-                                        androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tr(entry.title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(tr(entry.sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = entry.color.copy(alpha = 0.75f))
                                 }
                             }
                         }

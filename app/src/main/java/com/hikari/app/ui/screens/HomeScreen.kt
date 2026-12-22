@@ -687,6 +687,7 @@ private fun HomeTplContinueBar(
     entries: List<com.hikari.app.data.HistoryEntry>,
     compact: Boolean,
     onClick: (com.hikari.app.data.HistoryEntry) -> Unit,
+    onRemove: (com.hikari.app.data.HistoryEntry) -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
@@ -705,7 +706,7 @@ private fun HomeTplContinueBar(
                 val frac = if (h.durationMs > 0L) (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 if (compact) {
                     Row(
-                        Modifier.width(178.dp).clip(RoundedCornerShape(10.dp))
+                        Modifier.width(190.dp).clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                             .clickable { onClick(h) }
                             .padding(6.dp),
@@ -723,12 +724,28 @@ private fun HomeTplContinueBar(
                                 Box(Modifier.fillMaxWidth(frac.coerceAtLeast(0.08f)).fillMaxHeight().background(accent))
                             }
                         }
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.52f))
+                                .clickable { onRemove(h) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = tr("Remove"), tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
                     }
                 } else {
-                    Column(Modifier.width(148.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).clickable { onClick(h) }) {
+                    Column(Modifier.width(156.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).clickable { onClick(h) }) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF141820))) {
                             if (!h.posterUrl.isNullOrBlank()) {
                                 AsyncImage(model = h.posterUrl, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .clickable { onRemove(h) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = tr("Remove"), tint = Color.White, modifier = Modifier.size(13.dp))
                             }
                             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceAtLeast(0.08f)).height(3.dp).background(accent))
                         }
@@ -1425,6 +1442,9 @@ fun HomeScreen(nav: NavHostController) {
                         Routes.detail(h.providerId, h.type, h.mediaId, h.title, h.posterUrl, "", episodeId = h.episodeId, startPositionMs = h.positionMs),
                     )
                 }
+                val removeHistory: (com.hikari.app.data.HistoryEntry) -> Unit = { h ->
+                    scope.launch { runCatching { app.store.removeHistory(h.uniqueKey) } }
+                }
                 val openRowAll: (CatalogRow) -> Unit = { row ->
                     val cid = if (row.key.startsWith("coll|")) selectedCollection?.id ?: row.key.split('|').getOrNull(1) else null
                     if (cid != null) Routes.safeNavigate(nav, Routes.collectionGrid(cid))
@@ -1456,7 +1476,7 @@ fun HomeScreen(nav: NavHostController) {
                         }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "mag-cw") {
-                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory)
+                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory, onRemove = removeHistory)
                             }
                         }
                         uniqueRows.forEachIndexed { rIdx, row ->
@@ -1495,7 +1515,7 @@ fun HomeScreen(nav: NavHostController) {
                         }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "wall-cw") {
-                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
                             }
                         }
                         uniqueRows.forEachIndexed { rIdx, row ->
@@ -1553,7 +1573,7 @@ fun HomeScreen(nav: NavHostController) {
                         }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "hub-cw") {
-                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory)
+                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory, onRemove = removeHistory)
                             }
                         }
                         uniqueRows.drop(1).forEachIndexed { rIdx, row ->
@@ -1574,7 +1594,7 @@ fun HomeScreen(nav: NavHostController) {
                         }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "spot-cw") {
-                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
                             }
                         }
                         uniqueRows.forEachIndexed { rIdx, row ->
@@ -1605,7 +1625,7 @@ fun HomeScreen(nav: NavHostController) {
                     com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> {
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "min-cw") {
-                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
                             }
                         }
                         uniqueRows.forEachIndexed { rIdx, row ->

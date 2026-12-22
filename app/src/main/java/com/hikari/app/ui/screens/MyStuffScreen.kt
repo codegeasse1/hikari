@@ -1,6 +1,10 @@
 package com.hikari.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -159,12 +163,138 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
             }
     }
 
+    val msStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val msTpl = if (msStudioCfg.studioHubEnabled) msStudioCfg.myStuffUiTemplate
+        else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
     Column(Modifier.fillMaxSize()) {
-        // One section left means the strip is a single pill: hide it rather than
-        // draw a lone button that does nothing but take a row of the screen.
-        if (strip.size > 1) {
-            MyStuffStrip(strip, section) { picked ->
-                section = picked
+        // Dashboard / Editorial / Glass Hub show a distinct structural header strip above tabs
+        when (msTpl) {
+            com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
+                val accent = MaterialTheme.colorScheme.primary
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        Triple(MyStuff.LIBRARY, tr("Library"), Icons.Filled.Favorite),
+                        Triple(MyStuff.HISTORY, tr("History"), Icons.Filled.History),
+                        Triple(MyStuff.DOWNLOADS, tr("Downloads"), Icons.Filled.Download),
+                    ).filter { it.first in strip }.forEach { (id, lbl, ic) ->
+                        val active = section == id
+                        Column(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, if (active) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                                .clickable { section = id }
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(ic, null, tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Text(lbl, fontSize = 11.sp, fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold, color = if (active) accent else MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(tr("COLLECTION").uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 1.4.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
+                        strip.forEach { id ->
+                            val active = section == id
+                            val lbl = when (id) {
+                                MyStuff.HISTORY -> tr("History")
+                                MyStuff.DOWNLOADS -> tr("Downloads")
+                                else -> tr("Library")
+                            }
+                            Column(Modifier.clickable { section = id }, horizontalAlignment = Alignment.Start) {
+                                Text(lbl, style = if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall, fontWeight = if (active) FontWeight.Black else FontWeight.Medium, color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(3.dp))
+                                Box(Modifier.width(if (active) 28.dp else 0.dp).height(2.5.dp).background(MaterialTheme.colorScheme.primary))
+                            }
+                        }
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                }
+            }
+            com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    strip.forEach { id ->
+                        val active = section == id
+                        val lbl = when (id) {
+                            MyStuff.HISTORY -> tr("History")
+                            MyStuff.DOWNLOADS -> tr("Downloads")
+                            else -> tr("Library")
+                        }
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .clickable { section = id }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(lbl.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    }
+                }
+            }
+            com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    strip.forEach { id ->
+                        val active = section == id
+                        val lbl = when (id) {
+                            MyStuff.HISTORY -> tr("History")
+                            MyStuff.DOWNLOADS -> tr("Downloads")
+                            else -> tr("Library")
+                        }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable { section = id }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) { Text(lbl, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            }
+            com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> {
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                        .padding(4.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        strip.forEach { id ->
+                            val active = section == id
+                            val lbl = when (id) {
+                                MyStuff.HISTORY -> tr("History")
+                                MyStuff.DOWNLOADS -> tr("Downloads")
+                                else -> tr("Library")
+                            }
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
+                                    .border(if (active) 1.dp else 0.dp, if (active) Color.White.copy(alpha = 0.3f) else Color.Transparent, RoundedCornerShape(20.dp))
+                                    .clickable { section = id }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(lbl, fontSize = 12.sp, fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium, color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                        }
+                    }
+                }
+            }
+            else -> {
+                if (strip.size > 1) {
+                    MyStuffStrip(strip, section) { picked ->
+                        section = picked
+                    }
+                }
             }
         }
         if (tvPager) {
@@ -187,10 +317,26 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
  *  and the direct draw (TV, which has no pager). */
 @Composable
 private fun MyStuffPage(nav: NavHostController, name: String?) {
-    when (name) {
-        MyStuff.HISTORY -> HistoryScreen(nav, embedded = true)
-        MyStuff.DOWNLOADS -> DownloadsScreen(nav, embedded = true)
-        else -> LibraryScreen(nav, embedded = true)
+    val cfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val tpl = if (cfg.studioHubEnabled) cfg.myStuffUiTemplate else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
+    val frameMod = when (tpl) {
+        com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB ->
+            Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+        com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS ->
+            Modifier.fillMaxSize().padding(horizontal = 6.dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        else -> Modifier.fillMaxSize()
+    }
+    Box(frameMod) {
+        when (name) {
+            MyStuff.HISTORY -> HistoryScreen(nav, embedded = true)
+            MyStuff.DOWNLOADS -> DownloadsScreen(nav, embedded = true)
+            else -> LibraryScreen(nav, embedded = true)
+        }
     }
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -116,7 +117,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 private fun genreMatches(itemGenres: List<String>, tag: String): Boolean {
@@ -399,41 +399,18 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
         // user scrolls, and the spinner only owns the screen while NOTHING
         // has arrived yet.
         enginesLeft = targets.size
-        val sem = kotlinx.coroutines.sync.Semaphore(6)
-        val mergedLock = Any()
-        val mergedMap = LinkedHashMap<String, MediaItem>(128)
-        var dirty = false
-        val pendingDone = java.util.concurrent.atomic.AtomicInteger(targets.size)
         coroutineScope {
-            // Batch UI state updates every ~250ms instead of recomposing the grid 116 times
-            val flusher = launch {
-                while (isActive) {
-                    delay(250L)
-                    if (dirty) {
-                        val snapshot = synchronized(mergedLock) {
-                            dirty = false
-                            mergedMap.values.toList()
-                        }
-                        results = snapshot
-                    }
-                    val left = pendingDone.get()
-                    if (enginesLeft != left) enginesLeft = left
-                    if (left <= 0) break
-                }
-            }
             targets.forEach { p ->
-                launch(Dispatchers.IO) {
+                launch {
                     try {
                         val keyword = typed.ifBlank { tag }
-                        val found = sem.withPermit {
-                            withTimeoutOrNull(22_000L) {
-                                runCatching {
-                                    if (tag.isNotBlank()) {
-                                        (p as? com.hikari.app.manga.MangaProvider)?.searchByGenre(tag, 1)
-                                            ?: p.search(keyword, 1)
-                                    } else p.search(typed, 1)
-                                }.getOrNull()
-                            }
+                        val found = withTimeoutOrNull(25_000L) {
+                            runCatching {
+                                if (tag.isNotBlank()) {
+                                    (p as? com.hikari.app.manga.MangaProvider)?.searchByGenre(tag, 1)
+                                        ?: p.search(keyword, 1)
+                                } else p.search(typed, 1)
+                            }.getOrNull()
                         }
                         if (found == null) {
                             val id = p.config.id
@@ -446,28 +423,23 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         val kept = if (tag.isNotBlank()) found.filter { genreMatches(it.genres, tag) }
                         else found
                         if (kept.isNotEmpty()) {
-                            synchronized(mergedLock) {
-                                for (item in kept) {
-                                    if (mergedMap.putIfAbsent(item.uniqueId, item) == null) {
-                                        dirty = true
-                                    }
-                                }
-                            }
+                            results = (results + kept).distinctBy { it.uniqueId }
                             searchVm.nextPage[p.config.id] = 2
                             searchVm.pageFails[p.config.id] = 0
                         } else {
                             searchVm.pagesDone[p.config.id] = true
                         }
                     } finally {
-                        pendingDone.decrementAndGet()
+                        // A restarted query cancels these children: their
+                        // finally must not eat the new run's own count.
+                        if (isActive) {
+                            enginesLeft--
+                            if (enginesLeft <= 0) searching = false
+                        }
                     }
                 }
             }
-            flusher.join()
         }
-        val finalSnapshot = synchronized(mergedLock) { mergedMap.values.toList() }
-        if (finalSnapshot.isNotEmpty() || results.isEmpty()) results = finalSnapshot
-        enginesLeft = 0
         searching = false
     }
 
@@ -491,7 +463,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     }
 
     val mangaQueryActive = typed.isNotBlank() || genreTag.isNotBlank()
-    val mangaGridKeys = remember(mangaQueryActive, searching, visibleResults, results.isEmpty(), progress.size, shownEngines, packs, expandedPacks) { buildList {
+    val mangaGridKeys = buildList {
         add("manga-header")
         if (mangaQueryActive) {
             add("manga-engines")
@@ -520,8 +492,11 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 }
             }
         }
-    } }
+    }
 
+    val studioMangaCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val mangaTpl = if (studioMangaCfg.studioHubEnabled) studioMangaCfg.mangaUiTemplate
+        else com.hikari.app.customization.MangaUiTemplate.CLASSIC
     val mangaGridState = com.hikari.app.ui.components.keptGridState(
         "manga:$mangaTab|$typed|$genreTag|$enginePick",
         itemKeys = mangaGridKeys,
@@ -1077,9 +1052,92 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 )
             }
         } else {
+            val flatEngines = shownEngines
+            if (mangaTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK && flatEngines.isNotEmpty()) {
+                item(key = "manga-tpl-featured-deck", span = { GridItemSpan(maxLineSpan) }) {
+                    val accent = MaterialTheme.colorScheme.primary
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("FEATURED ENGINES"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = accent, letterSpacing = 1.sp)
+                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(flatEngines.take(10), key = { "deck-${it.config.id}" }) { eng ->
+                                val ct = when {
+                                    com.hikari.app.providers.UniversalScraper.isUniversalNovel(eng.config) -> "novel"
+                                    com.hikari.app.providers.UniversalScraper.isUniversalManga(eng.config) -> "manga"
+                                    eng.config.type == com.hikari.app.data.ProviderType.UNIVERSAL -> ""
+                                    else -> "manga"
+                                }
+                                Column(
+                                    Modifier.width(102.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceContainerHigh)))
+                                        .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                        .clickable { openCatalog(nav, eng.config.id, eng.config.name, "popular", tr("Popular"), ct) }
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    MangaIcon(eng.config, size = 46.dp)
+                                    Text(eng.config.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Box(Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text(tr("Open"), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (mangaTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID) {
+                items(flatEngines.chunked(2), key = { "grid2-" + it.first().config.id }, span = { GridItemSpan(maxLineSpan) }) { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { p ->
+                            val ct = when {
+                                com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config) -> "novel"
+                                com.hikari.app.providers.UniversalScraper.isUniversalManga(p.config) -> "manga"
+                                p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL -> ""
+                                else -> "manga"
+                            }
+                            val accent = MaterialTheme.colorScheme.primary
+                            val popLbl = tr("Popular")
+                            val latLbl = tr("Latest")
+                            Column(
+                                Modifier.weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                                    .clickable { openCatalog(nav, p.config.id, p.config.name, "popular", popLbl, ct) }
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MangaIcon(p.config, size = 50.dp)
+                                Text(p.config.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(p))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.2f))
+                                            .clickable { openCatalog(nav, p.config.id, p.config.name, "popular", popLbl, ct) }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text(popLbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1) }
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { openCatalog(nav, p.config.id, p.config.name, "latest", latLbl, ct) }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text(latLbl, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
+            var engRowIdx = 0
             packs.forEach { g ->
                 if (g.size <= 1) {
                     val p = g[0]
+                    val thisIdx = engRowIdx++
                     item(key = "eng-" + p.config.id, span = { GridItemSpan(maxLineSpan) }) {
                         EngineRow(
                             engine = p,
@@ -1096,6 +1154,8 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                     runCatching { app.store.setPinnedMangaEngines(next) }
                                 }
                             },
+                            template = mangaTpl,
+                            index = thisIdx,
                         )
                     }
                 } else {
@@ -1129,10 +1189,12 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                         runCatching { app.store.setPinnedMangaEngines(next) }
                                     }
                                 },
+                                template = mangaTpl,
                             )
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1221,6 +1283,8 @@ private fun EngineRow(
     revealPin: Boolean,
     onRevealPin: () -> Unit,
     onTogglePin: () -> Unit,
+    template: com.hikari.app.customization.MangaUiTemplate = com.hikari.app.customization.MangaUiTemplate.CLASSIC,
+    index: Int = 0,
 ) {
     val providerId = engine.config.id
     val name = engine.config.name
@@ -1232,10 +1296,101 @@ private fun EngineRow(
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Read here (a composable position) — `tr` cannot be called from inside a
-    // click lambda, and this label is needed by one.
     val popularLabel = tr("Popular")
     val latestLabel = tr("Latest")
+    if (template == com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG) {
+        val accent = MaterialTheme.colorScheme.primary
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("%02d".format(index + 1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = accent.copy(alpha = 0.85f))
+                MangaIcon(engine.config, size = 34.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${com.hikari.app.ui.SourceLangs.codeOf(engine).uppercase()}  ·  $popularLabel  ·  $latestLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    latestLabel.uppercase(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                        openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType)
+                    }.padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+        }
+        return
+    }
+    if (template == com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX) {
+        val accent = MaterialTheme.colorScheme.primary
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (pinned) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f))
+                .clickable { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MangaIcon(engine.config, size = 28.dp)
+            Text(name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(engine))
+            Box(
+                Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.18f))
+                    .clickable { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) { Text("P", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent) }
+            Box(
+                Modifier.clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType) }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) { Text("L", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }
+        return
+    }
+    if (template == com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS) {
+        val accent = MaterialTheme.colorScheme.primary
+        val gShape = RoundedCornerShape(22.dp)
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(gShape)
+                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
+                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), accent.copy(alpha = 0.2f))), gShape)
+                .clickable { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.08f)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+                MangaIcon(engine.config, size = 34.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(engine), modifier = Modifier.padding(start = 6.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EngineAction(popularLabel, primaryAccent = true) { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
+                    EngineAction(latestLabel, primaryAccent = false) { openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType) }
+                }
+            }
+        }
+        return
+    }
+    // Read here (a composable position) — `tr` cannot be called from inside a
+    // click lambda, and this label is needed by one.
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
     val cardShape = RoundedCornerShape(if (prem) 18.dp else 14.dp)

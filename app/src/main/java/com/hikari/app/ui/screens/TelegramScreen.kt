@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.hikari.app.HikariApp
 import com.hikari.app.i18n.tr
@@ -816,6 +817,9 @@ private fun TelegramMyChats(
     onQuery: (String) -> Unit,
     onOpenChat: (Long, String) -> Unit,
 ) {
+    val tgStudioCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val tgTpl = if (tgStudioCfg.studioHubEnabled) tgStudioCfg.telegramUiTemplate
+        else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
     var archivedScope by rememberSaveable { mutableStateOf(false) }
     val archivedCount = remember(chatList) { chatList.count { it.archived } }
     val scopedChats = remember(visibleChats, archivedScope) {
@@ -883,15 +887,114 @@ private fun TelegramMyChats(
                             )
                         }
                     }
+                    if (tgTpl == com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID ||
+                        tgTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC
+                    ) {
+                        items(scopedChats.chunked(2), key = { "chatg-" + it.first().id }) { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { chat ->
+                                    val accent = MaterialTheme.colorScheme.primary
+                                    val shape = if (tgTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC) RoundedCornerShape(10.dp) else RoundedCornerShape(20.dp)
+                                    Column(
+                                        Modifier.weight(1f)
+                                            .clip(shape)
+                                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceContainerHigh)))
+                                            .border(1.dp, accent.copy(alpha = 0.22f), shape)
+                                            .clickable { onOpenChat(chat.id, chat.title) }
+                                            .padding(14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(Modifier.size(48.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                                            Text(chat.title.take(1).uppercase().ifBlank { "T" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = accent)
+                                        }
+                                        Text(chat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (chat.unread > 0) accent else MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                            Text(
+                                                if (chat.unread > 0) "${chat.unread} new" else chat.kind.name.lowercase().replaceFirstChar { it.uppercase() },
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (chat.unread > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
                     items(scopedChats, key = { "chat-" + it.id }) { chat ->
-                        TelegramChatRow(
-                            title = chat.title,
-                            kind = chat.kind,
-                            unread = chat.unread,
-                            archived = chat.archived,
-                            photoFileId = chat.photoFileId,
-                            onOpen = { onOpenChat(chat.id, chat.title) },
-                        )
+                        when (tgTpl) {
+                            com.hikari.app.customization.TelegramUiTemplate.FEED_STREAM -> {
+                                val accent = MaterialTheme.colorScheme.primary
+                                Column(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                                        .clickable { onOpenChat(chat.id, chat.title) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.2f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                            Text(chat.kind.name, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                                        }
+                                        if (chat.unread > 0) Text("${chat.unread} unread", fontSize = 10.sp, color = accent, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            com.hikari.app.customization.TelegramUiTemplate.COMPACT_INBOX -> {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { onOpenChat(chat.id, chat.title) }.padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                                            Text(chat.title.take(1).uppercase().ifBlank { "T" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text(chat.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        if (chat.unread > 0) {
+                                            Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                                Text("${chat.unread}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                            }
+                                        }
+                                    }
+                                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                }
+                            }
+                            com.hikari.app.customization.TelegramUiTemplate.GLASS_VAULT -> {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
+                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                                        .clickable { onOpenChat(chat.id, chat.title) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                        Text(chat.title.take(1).uppercase().ifBlank { "T" }, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(chat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(chat.kind.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (chat.unread > 0) Text("${chat.unread}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            else -> TelegramChatRow(
+                                title = chat.title,
+                                kind = chat.kind,
+                                unread = chat.unread,
+                                archived = chat.archived,
+                                photoFileId = chat.photoFileId,
+                                onOpen = { onOpenChat(chat.id, chat.title) },
+                            )
+                        }
+                    }
                     }
                 } else {
                     item(key = "telegram-chats-loading") {
@@ -949,6 +1052,37 @@ private fun TelegramAddedChannels(
                 )
             }
         } else {
+            val tgAddedCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val tgAddedTpl = if (tgAddedCfg.studioHubEnabled) tgAddedCfg.telegramUiTemplate
+                else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
+            if (tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID ||
+                tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC
+            ) {
+                items(channels.chunked(2), key = { "chgrid-" + it.first().first }) { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { (name, title) ->
+                            val accent = MaterialTheme.colorScheme.primary
+                            val shape = if (tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC) RoundedCornerShape(10.dp) else RoundedCornerShape(20.dp)
+                            Column(
+                                Modifier.weight(1f).clip(shape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, accent.copy(alpha = 0.2f), shape)
+                                    .clickable { onOpenChannel(name) }
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(Modifier.size(44.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Send, null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                                Text(title.ifBlank { name }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("@$name", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
             items(channels, key = { "channel-" + it.first }) { (name, title) ->
                 TelegramChannelRow(
                     title = title.ifBlank { name },
@@ -956,6 +1090,7 @@ private fun TelegramAddedChannels(
                     onOpen = { onOpenChannel(name) },
                     onRemove = { onRemoveChannel(name) },
                 )
+            }
             }
         }
         item(key = "telegram-note") {

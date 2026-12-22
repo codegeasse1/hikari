@@ -2093,14 +2093,21 @@ fun DetailScreen(
         // the living-room layout users expect). TALL was full-width art only.
         if (com.hikari.app.tv.TvMode.current() && tvDetailBig) DetailHeroStyles.SIDE
         else if (!detailStudioCfg.studioHubEnabled) detailHeroStyle
-        else when (detailStudioCfg.detailStyle) {
-            com.hikari.app.customization.DetailPageStyle.WIDE -> DetailHeroStyles.WIDE
-            com.hikari.app.customization.DetailPageStyle.SIDE -> DetailHeroStyles.SIDE
-            com.hikari.app.customization.DetailPageStyle.TALL -> DetailHeroStyles.TALL
-            com.hikari.app.customization.DetailPageStyle.POSTER -> DetailHeroStyles.POSTER
-            com.hikari.app.customization.DetailPageStyle.PLAIN -> DetailHeroStyles.PLAIN
-            com.hikari.app.customization.DetailPageStyle.CLASSIC -> DetailHeroStyles.POSTER
-            com.hikari.app.customization.DetailPageStyle.MODERN -> detailHeroStyle.ifBlank { DetailHeroStyles.WIDE }
+        else when (detailStudioCfg.detailBackdropMode) {
+            com.hikari.app.customization.DetailBackdropMode.WIDE -> DetailHeroStyles.WIDE
+            com.hikari.app.customization.DetailBackdropMode.SIDE -> DetailHeroStyles.SIDE
+            com.hikari.app.customization.DetailBackdropMode.TALL -> DetailHeroStyles.TALL
+            com.hikari.app.customization.DetailBackdropMode.POSTER -> DetailHeroStyles.POSTER
+            com.hikari.app.customization.DetailBackdropMode.PLAIN -> DetailHeroStyles.PLAIN
+            com.hikari.app.customization.DetailBackdropMode.TEMPLATE_DEFAULT -> when (detailStudioCfg.detailStyle) {
+                com.hikari.app.customization.DetailPageStyle.WIDE -> DetailHeroStyles.WIDE
+                com.hikari.app.customization.DetailPageStyle.SIDE -> DetailHeroStyles.SIDE
+                com.hikari.app.customization.DetailPageStyle.TALL -> DetailHeroStyles.TALL
+                com.hikari.app.customization.DetailPageStyle.POSTER -> DetailHeroStyles.POSTER
+                com.hikari.app.customization.DetailPageStyle.PLAIN -> DetailHeroStyles.PLAIN
+                com.hikari.app.customization.DetailPageStyle.CLASSIC -> DetailHeroStyles.POSTER
+                com.hikari.app.customization.DetailPageStyle.MODERN -> detailHeroStyle.ifBlank { DetailHeroStyles.WIDE }
+            }
         }
     // How big the title LOGO is drawn (Settings → App Layout → Details header →
     // Title logo size), in percent of the size it has always been drawn at.
@@ -5170,7 +5177,31 @@ fun DetailScreen(
                         }
                         if (activeDetailTpl != com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
                             val tplPoster = m?.posterUrl ?: posterUrl
-                            val tplBackdrop = m?.backdropUrl ?: tplPoster
+                            val tplTmdbArts = rememberHeaderTmdbArts(m)
+                            var tplTmdbDead by remember(m?.uniqueId) { mutableStateOf(false) }
+                            var tplHeroDead by remember(m?.uniqueId) { mutableStateOf(false) }
+                            var tplTmdbIdx by remember(m?.uniqueId) { mutableStateOf(0) }
+                            LaunchedEffect(m?.uniqueId) {
+                                m?.let { runCatching { Artwork.prefetchHero(it) } }
+                            }
+                            LaunchedEffect(m?.uniqueId, tplTmdbArts.size, tplTmdbDead) {
+                                if (tplTmdbArts.size > 1) {
+                                    while (true) {
+                                        delay(8_000L)
+                                        if (!tplTmdbDead && tplTmdbArts.size > 1) {
+                                            tplTmdbIdx = (tplTmdbIdx + 1) % tplTmdbArts.size
+                                        }
+                                    }
+                                }
+                            }
+                            val tplTmdbUrl = tplTmdbArts.getOrNull(tplTmdbIdx)
+                            val tplResolvedBackdropModel: Any? = if (!tplTmdbDead && !tplTmdbUrl.isNullOrBlank()) {
+                                PosterLoader.heroModel(tplTmdbUrl, allowCellPlaceholder = false)
+                            } else {
+                                m?.let { Artwork.heroModel(it, skipExtensionBackdrop = tplHeroDead).first }
+                                    ?: PosterLoader.heroModel(m?.backdropUrl ?: tplPoster)
+                            }
+                            val tplBackdrop = tplTmdbUrl ?: m?.backdropUrl ?: tplPoster
                             val tplTitle = m?.title ?: title
                             val tplMetaLine = listOfNotNull(
                                 (extras?.details?.year ?: m?.year)?.toString(),
@@ -5179,23 +5210,61 @@ fun DetailScreen(
                                 m?.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(it) },
                             ).joinToString(" · ")
                             val tplGenres = (m?.genres.orEmpty().ifEmpty { extras?.details?.genres.orEmpty() }).take(4)
+                            val explicitBackdropOverride =
+                                detailStudioCfg.detailBackdropMode != com.hikari.app.customization.DetailBackdropMode.TEMPLATE_DEFAULT
                             val tplHeaderContent: @Composable () -> Unit = {
-                                DetailUiTemplateHeader(
-                                    template = activeDetailTpl,
-                                    title = tplTitle,
-                                    posterUrl = tplPoster,
-                                    backdropUrl = tplBackdrop,
-                                    metaLine = tplMetaLine,
-                                    overview = displayOverview,
-                                    genres = tplGenres,
-                                    actionLabel = detailActionLabel,
-                                    isSaved = isSaved,
-                                    onBack = { nav.popBackStack() },
-                                    onPlay = { tryPlay(detailBtnEp) },
-                                    onDownload = { openDlChoice() },
-                                    onLibrary = openLibrary,
-                                    brightnessPct = detailStudioCfg.detailBackdropBrightness,
-                                )
+                                if (explicitBackdropOverride) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Box(Modifier.fillMaxWidth().onSizeChanged { headerPx = it.height }) {
+                                            Hero(m, tplPoster, onBack = { nav.popBackStack() }, style = heroStyle)
+                                        }
+                                        DetailUiTemplateHeader(
+                                            template = activeDetailTpl,
+                                            title = tplTitle,
+                                            posterUrl = tplPoster,
+                                            backdropUrl = tplBackdrop,
+                                            backdropModel = tplResolvedBackdropModel,
+                                            showHeroArt = false,
+                                            metaLine = tplMetaLine,
+                                            overview = displayOverview,
+                                            genres = tplGenres,
+                                            actionLabel = detailActionLabel,
+                                            isSaved = isSaved,
+                                            onBack = { nav.popBackStack() },
+                                            onPlay = { tryPlay(detailBtnEp) },
+                                            onDownload = { openDlChoice() },
+                                            onLibrary = openLibrary,
+                                            brightnessPct = detailStudioCfg.detailBackdropBrightness,
+                                            onBackdropError = {
+                                                if (!tplTmdbDead && !tplTmdbUrl.isNullOrBlank()) tplTmdbDead = true
+                                                else tplHeroDead = true
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    DetailUiTemplateHeader(
+                                        template = activeDetailTpl,
+                                        title = tplTitle,
+                                        posterUrl = tplPoster,
+                                        backdropUrl = tplBackdrop,
+                                        backdropModel = tplResolvedBackdropModel,
+                                        showHeroArt = true,
+                                        metaLine = tplMetaLine,
+                                        overview = displayOverview,
+                                        genres = tplGenres,
+                                        actionLabel = detailActionLabel,
+                                        isSaved = isSaved,
+                                        onBack = { nav.popBackStack() },
+                                        onPlay = { tryPlay(detailBtnEp) },
+                                        onDownload = { openDlChoice() },
+                                        onLibrary = openLibrary,
+                                        brightnessPct = detailStudioCfg.detailBackdropBrightness,
+                                        onBackdropError = {
+                                            if (!tplTmdbDead && !tplTmdbUrl.isNullOrBlank()) tplTmdbDead = true
+                                            else tplHeroDead = true
+                                        },
+                                    )
+                                }
                             }
                             if (detailStudioCfg.studioHubEnabled &&
                                 detailStudioCfg.detailBackdropPlayTrailer &&
@@ -8436,6 +8505,8 @@ private fun DetailUiTemplateHeader(
     title: String,
     posterUrl: String?,
     backdropUrl: String?,
+    backdropModel: Any? = null,
+    showHeroArt: Boolean = true,
     metaLine: String,
     overview: String?,
     genres: List<String>,
@@ -8446,12 +8517,13 @@ private fun DetailUiTemplateHeader(
     onDownload: () -> Unit,
     onLibrary: () -> Unit,
     brightnessPct: Int,
+    onBackdropError: () -> Unit = {},
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val bg = MaterialTheme.colorScheme.background
     val dim = (1f - (brightnessPct / 100f)).coerceIn(0f, 0.72f)
-    val artBack = PosterLoader.model(backdropUrl ?: posterUrl)
-    val artPoster = PosterLoader.model(posterUrl ?: backdropUrl)
+    val artBack = backdropModel ?: PosterLoader.model(backdropUrl ?: posterUrl)
+    val artPoster = PosterLoader.heroModel(posterUrl ?: backdropUrl)
 
     @Composable
     fun BackPill(modifier: Modifier = Modifier) {
@@ -8515,12 +8587,59 @@ private fun DetailUiTemplateHeader(
         }
     }
 
+    if (!showHeroArt) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                title,
+                style = when (template) {
+                    com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER -> MaterialTheme.typography.headlineLarge
+                    com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> MaterialTheme.typography.titleLarge
+                    else -> MaterialTheme.typography.headlineSmall
+                },
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (metaLine.isNotBlank()) {
+                Text(metaLine, style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.SemiBold)
+            }
+            if (genres.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    genres.forEach { g ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(g, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            ActionBar()
+            if (!overview.isNullOrBlank()) {
+                Text(
+                    overview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
+    }
+
     when (template) {
         com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> {
             Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(340.dp).background(Color(0xFF0A0D12))) {
                     if (artBack != null) {
-                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, onError = { onBackdropError() }, modifier = Modifier.fillMaxSize())
                     }
                     if (dim > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, bg))))
@@ -8547,7 +8666,7 @@ private fun DetailUiTemplateHeader(
             Column(Modifier.fillMaxWidth().background(bg)) {
                 Box(Modifier.fillMaxWidth().background(Color(0xFF0C1016))) {
                     if (artBack != null) {
-                        AsyncImage(model = artBack, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        AsyncImage(model = artBack, contentDescription = null, contentScale = ContentScale.Crop, onError = { onBackdropError() }, modifier = Modifier.matchParentSize())
                     }
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), bg.copy(alpha = 0.94f), bg))))
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
@@ -8592,7 +8711,7 @@ private fun DetailUiTemplateHeader(
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 if (artBack != null) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF141820))) {
-                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, onError = { onBackdropError() }, modifier = Modifier.fillMaxSize())
                     }
                 }
                 ActionBar()
@@ -8605,7 +8724,7 @@ private fun DetailUiTemplateHeader(
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(290.dp).background(Color(0xFF0A0D12))) {
                     if (artBack != null) {
-                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, onError = { onBackdropError() }, modifier = Modifier.fillMaxSize())
                     }
                     if (dim > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
                     BackPill(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp))

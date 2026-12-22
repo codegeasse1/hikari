@@ -18,6 +18,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,14 +28,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,16 +59,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavBackStackEntry
@@ -154,6 +163,28 @@ fun PremiumBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val dockCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    if (dockCfg.studioHubEnabled) {
+        val orderedTabs = remember(dockCfg.navTabOrder) {
+            val byRoute = BottomTabs.associateBy { it.route }
+            buildList {
+                for (r in dockCfg.navTabOrder) byRoute[r]?.let { add(it) }
+                for (t in BottomTabs) if (none { it.route == t.route }) add(t)
+            }
+        }
+        val effectiveHidden = hidden + dockCfg.navHiddenTabs
+        val tabs = orderedTabs.filter { it.route !in effectiveHidden }.ifEmpty { orderedTabs }
+        StudioCustomNavBar(
+            tabs = tabs,
+            currentRoute = currentRoute,
+            preset = dockCfg.navBarPreset,
+            dockCfg = dockCfg,
+            expanded = expanded,
+            showLabels = showLabels,
+            onNavigate = onNavigate,
+            modifier = modifier,
+        )
+        return
+    }
     val orderedBottomTabs = remember(dockCfg.navTabOrder) {
         val byRoute = BottomTabs.associateBy { it.route }
         buildList {
@@ -382,6 +413,476 @@ fun PremiumBottomBar(
                                 .clip(CircleShape)
                                 .background(tint.copy(alpha = 0.85f))
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Seven genuinely distinct, original Navigation Bar UIs shared by both Normal
+ * and Premium navigation shells when Studio Hub is enabled:
+ * - [NavBarStylePreset.HIKARI]: Balanced floating dock + slim active bar
+ * - [NavBarStylePreset.AURA_GLASS]: Sliding translucent prism glass lens
+ * - [NavBarStylePreset.DYNAMIC_CAPSULE]: Active tab expands horizontally with label
+ * - [NavBarStylePreset.EDGE_DOCK]: Full-width bottom tray with top glowing notch
+ * - [NavBarStylePreset.ORBIT_ORB]: Slim pill with raised floating circular orb
+ * - [NavBarStylePreset.AURORA_CREST]: Bezier wave crest curving softly behind active tab
+ * - [NavBarStylePreset.SPLIT_DOCK]: Main tabs pill + detached trailing action pod
+ */
+@Composable
+internal fun StudioCustomNavBar(
+    tabs: List<BottomTab>,
+    currentRoute: String?,
+    preset: com.hikari.app.customization.NavBarStylePreset,
+    dockCfg: com.hikari.app.customization.HikariCustomConfig,
+    expanded: Boolean,
+    showLabels: Boolean,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pal = rememberPremiumPalette()
+    val haptic = LocalHapticFeedback.current
+    val accent = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val activeInk = com.hikari.app.ui.theme.inkOn(accent)
+    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val isCompact = dockCfg.navCompactMode || !expanded
+    val scale = dockCfg.navBarScale.coerceIn(0.8f, 1.2f)
+    val effAlpha = (dockCfg.navOpacityPercent / 100f).coerceIn(0.35f, 1f).let {
+        if (dockCfg.navTranslucent) (it * 0.88f).coerceIn(0.40f, 0.96f) else 0.98f
+    }
+    val baseBg = (if (dockCfg.pureBlackSurfaces) Color.Black else pal.dockBg).copy(alpha = effAlpha)
+    val itemShape = com.hikari.app.customization.navFrameShapeOf(dockCfg.navIconFrameShape)
+    val showFrame = dockCfg.navIconFrameShape != com.hikari.app.customization.NavIconFrameShape.NONE
+    val effectivePreset = if (dockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL &&
+        preset == com.hikari.app.customization.NavBarStylePreset.HIKARI
+    ) com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK else preset
+    val bottomMargin = if (effectivePreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK) 0.dp
+        else dockCfg.navBottomMarginDp.coerceIn(0, 36).dp
+    val showText = showLabels && !isCompact
+    val barHeight = ((if (isCompact) 48f else 60f) * scale.coerceIn(0.84f, 1.16f)).dp
+
+    fun tapTab(route: String) {
+        if (route != currentRoute) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onNavigate(route)
+        }
+    }
+
+    when (effectivePreset) {
+        // 1. Floating Dock — clean equal-width pill with crisp bottom active dash
+        com.hikari.app.customization.NavBarStylePreset.HIKARI -> {
+            val pillShape = RoundedCornerShape(28.dp)
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = if (isCompact) 28.dp else 14.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth(scale.coerceAtMost(1f))
+                        .height(barHeight)
+                        .shadow(if (pal.isAmoled) 6.dp else 12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
+                        .clip(pillShape)
+                        .background(baseBg)
+                        .border(0.9.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))), pillShape)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val selected = idx == selectedIndex
+                        val tint by animateColorAsState(if (selected) accent else muted, tween(180), label = "hkTint")
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().clip(itemShape)
+                                .background(if (selected && showFrame) accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (isCompact) 20.dp else 21.dp))
+                            if (showText) {
+                                Text(tr(tab.label), fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 1.dp))
+                            }
+                            Spacer(Modifier.height(if (showText) 2.dp else 4.dp))
+                            Box(
+                                Modifier.width(if (selected) 16.dp else 0.dp).height(2.5.dp)
+                                    .clip(RoundedCornerShape(50)).background(if (selected) accent else Color.Transparent),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Prism Lens — sliding translucent glass lens behind active icon
+        com.hikari.app.customization.NavBarStylePreset.AURA_GLASS -> {
+            val pillShape = RoundedCornerShape(30.dp)
+            val lensPos by animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f),
+                label = "prismIdx",
+            )
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = if (isCompact) 26.dp else 12.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.Center,
+            ) {
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth(scale.coerceAtMost(1f))
+                        .height(barHeight)
+                        .shadow(14.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
+                        .clip(pillShape)
+                        .background(Brush.verticalGradient(listOf(baseBg.copy(alpha = (effAlpha + 0.06f).coerceAtMost(0.98f)), baseBg)))
+                        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), accent.copy(alpha = 0.16f))), pillShape)
+                        .padding(5.dp),
+                ) {
+                    val count = tabs.size.coerceAtLeast(1)
+                    val slotW = maxWidth / count
+                    val density = LocalDensity.current
+                    val slotPx = with(density) { slotW.toPx() }
+                    Box(
+                        Modifier
+                            .offset { IntOffset((lensPos * slotPx).roundToInt(), 0) }
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .clip(if (showFrame) itemShape else RoundedCornerShape(24.dp))
+                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.14f))))
+                            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), accent.copy(alpha = 0.25f))), if (showFrame) itemShape else RoundedCornerShape(24.dp)),
+                    )
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        tabs.forEachIndexed { idx, tab ->
+                            val selected = idx == selectedIndex
+                            val tint by animateColorAsState(if (selected) Color.White else muted, tween(180), label = "prismTint")
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight()
+                                    .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) 22.dp else 20.dp))
+                                if (showText) {
+                                    Text(tr(tab.label), fontSize = 8.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = tint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Expand Capsule — active tab smoothly widens into accent pill with label
+        com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE -> {
+            val pillShape = RoundedCornerShape(28.dp)
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = if (isCompact) 28.dp else 12.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth(scale.coerceAtMost(1f))
+                        .height(barHeight)
+                        .shadow(14.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.18f))
+                        .clip(pillShape)
+                        .background(baseBg)
+                        .border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val selected = idx == selectedIndex
+                        val w by animateFloatAsState(
+                            targetValue = if (selected && !isCompact) (if (tabs.size <= 6) 2.5f else 2.15f) else 1f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+                            label = "capW",
+                        )
+                        Box(
+                            Modifier.weight(w).fillMaxHeight()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(if (selected) accent else Color.Transparent)
+                                .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                Icon(tab.icon, tr(tab.label), tint = if (selected) activeInk else muted, modifier = Modifier.size(20.dp))
+                                AnimatedVisibility(visible = selected && !isCompact, enter = fadeIn(tween(180)) + expandHorizontally(), exit = fadeOut(tween(80)) + shrinkHorizontally()) {
+                                    Text(tr(tab.label), color = activeInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 5.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Notch Tray — full-width bottom rail with glowing top notch bar
+        com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK -> {
+            val notchPos by animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                label = "notchIdx",
+            )
+            Column(
+                modifier.fillMaxWidth().background(baseBg).windowInsetsPadding(WindowInsets.navigationBars),
+            ) {
+                BoxWithConstraints(Modifier.fillMaxWidth().height(3.dp)) {
+                    val count = tabs.size.coerceAtLeast(1)
+                    val slotW = maxWidth / count
+                    val notchW = (slotW * 0.56f).coerceIn(22.dp, 54.dp)
+                    val density = LocalDensity.current
+                    val slotPx = with(density) { slotW.toPx() }
+                    val offsetPx = with(density) { ((slotW - notchW) / 2f).toPx() }
+                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
+                    Box(
+                        Modifier
+                            .offset { IntOffset((notchPos * slotPx + offsetPx).roundToInt(), 0) }
+                            .width(notchW)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), accent, accent.copy(alpha = 0.7f)))),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(barHeight).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val selected = idx == selectedIndex
+                        val tint by animateColorAsState(if (selected) accent else muted, tween(160), label = "edgeTint")
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .background(
+                                    if (selected) Brush.verticalGradient(listOf(accent.copy(alpha = 0.14f), Color.Transparent))
+                                    else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)),
+                                )
+                                .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(21.dp))
+                            if (showText) {
+                                Text(tr(tab.label), fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 2.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Orbit Orb — slim pill dock with elevated floating circular orb for active tab
+        com.hikari.app.customization.NavBarStylePreset.ORBIT_ORB -> {
+            val pillShape = RoundedCornerShape(24.dp)
+            val orbPos by animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
+                label = "orbIdx",
+            )
+            val orbSize = 48.dp
+            val slimHeight = (barHeight - 4.dp).coerceAtLeast(46.dp)
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = if (isCompact) 26.dp else 12.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                BoxWithConstraints(
+                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(slimHeight + 18.dp),
+                ) {
+                    val count = tabs.size.coerceAtLeast(1)
+                    val slotW = maxWidth / count
+                    val density = LocalDensity.current
+                    val slotPx = with(density) { slotW.toPx() }
+                    val orbCenterOff = with(density) { ((slotW - orbSize) / 2f).toPx() }
+                    // Base slim bar
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(slimHeight)
+                            .shadow(12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.16f))
+                            .clip(pillShape)
+                            .background(baseBg)
+                            .border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape),
+                    )
+                    // Raised floating orb
+                    val activeTab = tabs.getOrNull(selectedIndex)
+                    if (activeTab != null) {
+                        Box(
+                            Modifier
+                                .offset { IntOffset((orbPos * slotPx + orbCenterOff).roundToInt(), 0) }
+                                .size(orbSize)
+                                .shadow(14.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.55f))
+                                .clip(CircleShape)
+                                .background(Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.85f))))
+                                .border(2.5.dp, if (dockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.background, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(activeTab.icon, tr(activeTab.label), tint = activeInk, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    // Interactive slot row
+                    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(slimHeight), verticalAlignment = Alignment.CenterVertically) {
+                        tabs.forEachIndexed { idx, tab ->
+                            val selected = idx == selectedIndex
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight()
+                                    .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = if (selected && showText) Arrangement.Bottom else Arrangement.Center,
+                            ) {
+                                if (!selected) {
+                                    Icon(tab.icon, tr(tab.label), tint = muted, modifier = Modifier.size(20.dp))
+                                }
+                                if (showText) {
+                                    Text(
+                                        tr(tab.label),
+                                        fontSize = 8.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else muted,
+                                        modifier = Modifier.padding(top = if (selected) 0.dp else 1.dp, bottom = if (selected) 5.dp else 0.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Aurora Crest — custom Canvas Bezier wave curving smoothly behind active tab
+        com.hikari.app.customization.NavBarStylePreset.AURORA_CREST -> {
+            val wavePos by animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = 320f),
+                label = "waveIdx",
+            )
+            val crestH = 14.dp
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = if (isCompact) 18.dp else 8.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box(Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight + crestH)) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val topY = crestH.toPx()
+                        val count = tabs.size.coerceAtLeast(1)
+                        val slotW = w / count
+                        val cx = (wavePos + 0.5f) * slotW
+                        val spread = (slotW * 0.85f).coerceIn(48f, 110f)
+                        val corner = 24.dp.toPx()
+                        val path = Path().apply {
+                            moveTo(0f, topY + corner)
+                            quadraticTo(0f, topY, corner, topY)
+                            val leftStart = (cx - spread).coerceAtLeast(corner)
+                            val rightEnd = (cx + spread).coerceAtMost(w - corner)
+                            lineTo(leftStart, topY)
+                            cubicTo(cx - spread * 0.45f, topY, cx - spread * 0.35f, 2f, cx, 2f)
+                            cubicTo(cx + spread * 0.35f, 2f, cx + spread * 0.45f, topY, rightEnd, topY)
+                            lineTo(w - corner, topY)
+                            quadraticTo(w, topY, w, topY + corner)
+                            lineTo(w, h - corner)
+                            quadraticTo(w, h, w - corner, h)
+                            lineTo(corner, h)
+                            quadraticTo(0f, h, 0f, h - corner)
+                            close()
+                        }
+                        drawPath(path, color = baseBg)
+                        drawPath(
+                            path,
+                            brush = Brush.horizontalGradient(
+                                listOf(Color.White.copy(alpha = 0.08f), accent.copy(alpha = 0.72f), Color.White.copy(alpha = 0.08f)),
+                                startX = (cx - spread).coerceAtLeast(0f),
+                                endX = (cx + spread).coerceAtMost(w),
+                            ),
+                            style = Stroke(width = 1.6.dp.toPx()),
+                        )
+                        drawCircle(color = accent, radius = 3.2.dp.toPx(), center = Offset(cx, 7.dp.toPx()))
+                    }
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(barHeight).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.forEachIndexed { idx, tab ->
+                            val selected = idx == selectedIndex
+                            val lift by animateDpAsState(if (selected) (-6).dp else 0.dp, spring(dampingRatio = 0.6f, stiffness = 380f), label = "waveLift")
+                            val tint by animateColorAsState(if (selected) accent else muted, tween(180), label = "waveTint")
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().offset(y = lift)
+                                    .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) 23.dp else 20.dp))
+                                if (showText) {
+                                    Text(tr(tab.label), fontSize = 8.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 1.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Split Dual Pill — main tabs in left pill + trailing tab in detached circular pod
+        com.hikari.app.customization.NavBarStylePreset.SPLIT_DOCK -> {
+            val mainTabs = if (tabs.size >= 3) tabs.dropLast(1) else tabs
+            val trailingTab = if (tabs.size >= 3) tabs.last() else null
+            val pillShape = RoundedCornerShape(30.dp)
+            Box(
+                modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 12.dp, vertical = bottomMargin),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .shadow(12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
+                            .clip(pillShape)
+                            .background(baseBg)
+                            .border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        mainTabs.forEach { tab ->
+                            val selected = tab.route == currentRoute
+                            val tint by animateColorAsState(if (selected) activeInk else muted, tween(180), label = "splitTint")
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(if (selected) accent else Color.Transparent)
+                                    .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(19.dp))
+                                if (showText) {
+                                    Text(tr(tab.label), fontSize = 8.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint)
+                                }
+                            }
+                        }
+                    }
+                    if (trailingTab != null) {
+                        val trailSelected = trailingTab.route == currentRoute
+                        Box(
+                            Modifier.size(barHeight)
+                                .shadow(12.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
+                                .clip(CircleShape)
+                                .background(if (trailSelected) accent else baseBg)
+                                .border(1.dp, if (trailSelected) accent else Color.White.copy(alpha = 0.22f), CircleShape)
+                                .clickable(interactionSource = remember(trailingTab.route) { MutableInteractionSource() }, indication = null) { tapTab(trailingTab.route) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(trailingTab.icon, tr(trailingTab.label), tint = if (trailSelected) activeInk else accent, modifier = Modifier.size(22.dp))
+                        }
                     }
                 }
             }

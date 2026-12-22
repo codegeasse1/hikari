@@ -17,6 +17,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -718,19 +720,122 @@ fun CatalogScreen(
             val style = rememberPosterStyle().let {
                 if (iptvCinema) it.copy(posterType = PosterTypes.CINEMA) else it
             }
+            val studioCfgCat = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val mangaCatTpl = if (rawType == "manga" && !isTvCatalog && studioCfgCat.studioHubEnabled) {
+                studioCfgCat.mangaUiTemplate
+            } else com.hikari.app.customization.MangaUiTemplate.CLASSIC
+            val effColumns = when (mangaCatTpl) {
+                com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> 1
+                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 3
+                com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> 4
+                com.hikari.app.customization.MangaUiTemplate.SHELF_DECK,
+                com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS -> 2
+                else -> columns
+            }
+            val effHSpace = when (mangaCatTpl) {
+                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 4.dp
+                com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> 6.dp
+                else -> if (isTvCatalog) 14.dp else 12.dp
+            }
+            val effVSpace = when (mangaCatTpl) {
+                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 6.dp
+                com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> 8.dp
+                com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> 0.dp
+                else -> if (isTvCatalog) 20.dp else 18.dp
+            }
             LazyVerticalGrid(
-                columns = if (tvCardMin != null) GridCells.Adaptive(tvCardMin) else GridCells.Fixed(columns),
+                columns = if (tvCardMin != null && mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.CLASSIC) GridCells.Adaptive(tvCardMin) else GridCells.Fixed(effColumns),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    horizontal = if (com.hikari.app.tv.TvMode.current()) 20.dp else 16.dp,
+                    horizontal = when {
+                        mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 6.dp
+                        com.hikari.app.tv.TvMode.current() -> 20.dp
+                        else -> 16.dp
+                    },
                     vertical = 12.dp
                 ),
-                horizontalArrangement = Arrangement.spacedBy(if (isTvCatalog) 14.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isTvCatalog) 20.dp else 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(effHSpace),
+                verticalArrangement = Arrangement.spacedBy(effVSpace),
             ) {
                 items(uniqueItems, key = { it.uniqueId }) { item ->
-                    if (isTvCatalog) {
+                    if (mangaCatTpl != com.hikari.app.customization.MangaUiTemplate.CLASSIC) {
+                        val openManga = {
+                            Routes.safeNavigate(
+                                nav,
+                                Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl),
+                            )
+                        }
+                        val accent = MaterialTheme.colorScheme.primary
+                        when (mangaCatTpl) {
+                            com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> {
+                                Column(Modifier.fillMaxWidth().clickable(onClick = openManga)) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                            coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            val metaSub = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+                                            if (metaSub.isNotBlank()) Text(metaSub, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                                }
+                            }
+                            com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> {
+                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = openManga)) {
+                                    coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                                    Text(item.title, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp))
+                                }
+                            }
+                            com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> {
+                                Column(Modifier.fillMaxWidth().clickable(onClick = openManga), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                        coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Text(item.title, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                            com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> {
+                                Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(18.dp)).clickable(onClick = openManga)) {
+                                    coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                                    Column(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        item.rating?.takeIf { it > 0.0 }?.let {
+                                            Box(Modifier.clip(RoundedCornerShape(50)).background(accent).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                                Text("★ %.1f".format(it), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                            }
+                                        }
+                                        Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS -> {
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                                        .clickable(onClick = openManga)
+                                        .padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                        coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                                }
+                            }
+                            else -> Unit
+                        }
+                    } else if (isTvCatalog) {
                         if (style.isCinema(true)) {
                             com.hikari.app.tv.TvCinemaCard(item = item, onClick = {
                                 Routes.safeNavigate(

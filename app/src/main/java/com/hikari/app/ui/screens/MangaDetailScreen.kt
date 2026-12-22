@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.hikari.app.HikariApp
@@ -279,6 +280,8 @@ fun MangaDetailScreen(
                         }
                     }
                 }
+                }
+                }
             }
         }
         val extTitle = title
@@ -465,6 +468,9 @@ fun MangaDetailScreen(
             }
         }
 
+        val studioMangaDetailCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+        val mangaDetailTpl = if (studioMangaDetailCfg.studioHubEnabled) studioMangaDetailCfg.mangaUiTemplate
+            else com.hikari.app.customization.MangaUiTemplate.CLASSIC
         LazyColumn(
             // Chapter list position held per title (see ScrollKeeper): Back
             // from a chapter lands where the list was.
@@ -481,6 +487,92 @@ fun MangaDetailScreen(
             ),
         ) {
             item(key = "detail-hero") {
+                val heroTitle = meta?.title?.takeIf { it.isNotBlank() } ?: title
+                val heroSource = app.providers.byId(providerId)?.config?.name.orEmpty()
+                val heroStatus = meta?.let { MangaMark.statusLabel(it) }
+                val heroFacts = listOfNotNull(heroStatus, "${chapters.size} " + tr("chapters")).joinToString("  ·  ")
+                val accentColor = MaterialTheme.colorScheme.primary
+                val toggleFollowClick = {
+                    val rec = recordFor(meta, providerId, mangaUrl, title, detailPoster)
+                    followed = MangaStore.toggleFollow(rec)
+                }
+                when (mangaDetailTpl) {
+                    com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.width(168.dp).aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.5.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+                            ) {
+                                AsyncImage(model = PosterLoader.coverModel(detailPoster, providerId), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Text(heroTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(heroSource, heroFacts).filter { it.isNotBlank() }.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium, color = accentColor)
+                            PremiumActionPill(label = if (followed) tr("Following") else tr("Follow"), icon = if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, primary = followed, onClick = toggleFollowClick)
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(heroSource.ifBlank { "MANGA" }.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = accentColor, letterSpacing = 1.2.sp)
+                            Text(heroTitle, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(Modifier.width(72.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                    AsyncImage(model = PosterLoader.coverModel(detailPoster, providerId), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(heroFacts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    FilledTonalButton(onClick = toggleFollowClick) {
+                                        Icon(if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (followed) tr("Following") else tr("Follow"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS,
+                    com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f))
+                                .border(1.dp, if (mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK) accentColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                                .padding(14.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Box(Modifier.width(102.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                    AsyncImage(model = PosterLoader.coverModel(detailPoster, providerId), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(heroTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    if (heroSource.isNotBlank()) Text(heroSource, style = MaterialTheme.typography.labelSmall, color = accentColor, fontWeight = FontWeight.Bold)
+                                    Text(heroFacts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    PremiumActionPill(label = if (followed) tr("Following") else tr("Follow"), icon = if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, primary = followed, onClick = toggleFollowClick, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp))
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(54.dp, 76.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                AsyncImage(model = PosterLoader.coverModel(detailPoster, providerId), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(heroTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(heroSource, heroFacts).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            IconButton(onClick = toggleFollowClick) {
+                                Icon(if (followed) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, tr("Follow"), tint = if (followed) accentColor else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    else -> {
                 Row {
                     Box(
                         Modifier
@@ -1370,18 +1462,44 @@ private fun ChapterRow(
     var markHl by remember { mutableStateOf(-1) }
     val premChapter = isPremiumUi()
     val palChapter = if (premChapter) rememberPremiumPalette() else null
-    val chShape = RoundedCornerShape(14.dp)
+    val chTplCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val chTpl = if (chTplCfg.studioHubEnabled) chTplCfg.mangaUiTemplate
+        else com.hikari.app.customization.MangaUiTemplate.CLASSIC
+    val chShape = when (chTpl) {
+        com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> RoundedCornerShape(50)
+        com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS -> RoundedCornerShape(20.dp)
+        com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> RoundedCornerShape(8.dp)
+        else -> RoundedCornerShape(14.dp)
+    }
     Box(
         Modifier
             .fillMaxWidth()
             .then(
-                if (premChapter && palChapter != null) {
-                    Modifier
+                when {
+                    chTpl == com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> Modifier.padding(vertical = 1.dp)
+                    chTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> Modifier
                         .padding(vertical = 3.dp)
                         .clip(chShape)
-                        .background(palChapter.cardBrush)
-                        .border(1.dp, if (isCurrent) SolidColor(palChapter.accentRim) else palChapter.rimBrush, chShape)
-                } else Modifier
+                        .background(if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), chShape)
+                    chTpl == com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS -> Modifier
+                        .padding(vertical = 3.dp)
+                        .clip(chShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                        .border(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.16f), chShape)
+                    chTpl == com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> Modifier
+                        .padding(vertical = 1.dp)
+                        .clip(chShape)
+                        .background(if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+                    premChapter && palChapter != null -> {
+                        Modifier
+                            .padding(vertical = 3.dp)
+                            .clip(chShape)
+                            .background(palChapter.cardBrush)
+                            .border(1.dp, if (isCurrent) SolidColor(palChapter.accentRim) else palChapter.rimBrush, chShape)
+                    }
+                    else -> Modifier
+                }
             )
     ) {
     Row(
