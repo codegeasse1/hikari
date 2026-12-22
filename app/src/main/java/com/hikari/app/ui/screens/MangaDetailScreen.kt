@@ -281,8 +281,6 @@ fun MangaDetailScreen(
                         }
                     }
                 }
-                }
-                }
             }
         }
         val extTitle = title
@@ -666,6 +664,8 @@ fun MangaDetailScreen(
                         }
                     }
                 }
+            }
+            }
             }
 
             if (chapters.isNotEmpty()) {
