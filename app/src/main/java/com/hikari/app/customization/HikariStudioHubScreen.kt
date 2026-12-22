@@ -739,7 +739,7 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
                             DetailBackdropMode.PLAIN -> DetailHeroStyles.PLAIN
                             else -> DetailHeroStyles.WIDE
                         }
-                        scope.launch { app?.store?.setDetailHero(mapped) }
+                        scope.launch { app?.store?.setDetailHeroStyle(mapped) }
                     }
                 }
             }

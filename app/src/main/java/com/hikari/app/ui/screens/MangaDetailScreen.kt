@@ -280,8 +280,6 @@ fun MangaDetailScreen(
                         }
                     }
                 }
-                }
-                }
             }
         }
         val extTitle = title

@@ -1056,6 +1056,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             if (mangaTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK && flatEngines.isNotEmpty()) {
                 item(key = "manga-tpl-featured-deck", span = { GridItemSpan(maxLineSpan) }) {
                     val accent = MaterialTheme.colorScheme.primary
+                    val popularLabel = tr("Popular")
                     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(tr("FEATURED ENGINES"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = accent, letterSpacing = 1.sp)
                         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1071,7 +1072,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceContainerHigh)))
                                         .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                                        .clickable { openCatalog(nav, eng.config.id, eng.config.name, "popular", tr("Popular"), ct) }
+                                        .clickable { openCatalog(nav, eng.config.id, eng.config.name, "popular", popularLabel, ct) }
                                         .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
