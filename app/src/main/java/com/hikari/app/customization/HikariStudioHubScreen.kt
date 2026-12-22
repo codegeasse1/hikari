@@ -748,32 +748,7 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
 
     Spacer(Modifier.height(14.dp))
 
-    val allNative = listOf(
-        DetailPageStyle.WIDE to DetailHeroStyles.WIDE,
-        DetailPageStyle.SIDE to DetailHeroStyles.SIDE,
-        DetailPageStyle.TALL to DetailHeroStyles.TALL,
-        DetailPageStyle.POSTER to DetailHeroStyles.POSTER,
-        DetailPageStyle.PLAIN to DetailHeroStyles.PLAIN,
-    )
-
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StudioCard("Details Header (All 5 Styles)", "Synced live with Settings → App Layout → Details header") {
-            allNative.forEach { (studioStyle, nativeKey) ->
-                val selected = cfg.detailStyle == studioStyle ||
-                    (cfg.detailStyle == DetailPageStyle.MODERN && studioStyle == DetailPageStyle.WIDE) ||
-                    (cfg.detailStyle == DetailPageStyle.CLASSIC && studioStyle == DetailPageStyle.POSTER)
-                StudioRadioCard(
-                    title = DetailHeroStyles.label(nativeKey),
-                    subtitle = DetailHeroStyles.description(nativeKey),
-                    selected = selected,
-                    preview = { DetailHeaderNativeMiniPreview(nativeKey, accent, selected) },
-                ) {
-                    HikariCustomStore.update { it.copy(detailStyle = studioStyle) }
-                    if (app != null) scope.launch { runCatching { app.store.setDetailHeroStyle(nativeKey) } }
-                }
-            }
-        }
-
         StudioCard("Title Artwork & Backdrop Trailer", "Every native Details header control + trailer video") {
             StudioToggleRow(
                 "Title artwork",

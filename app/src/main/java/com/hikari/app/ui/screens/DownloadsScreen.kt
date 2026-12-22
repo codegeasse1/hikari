@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -76,14 +78,23 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
     // run inside LazyColumn's content lambda or groupBy {} below.
     val blankTitle = tr("Video")
 
+    val msDlCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val msDlTpl = if (msDlCfg.studioHubEnabled && !com.hikari.app.tv.TvMode.current()) {
+        msDlCfg.myStuffUiTemplate
+    } else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
+    val contentMod = when (msDlTpl) {
+        com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> Modifier.fillMaxSize().padding(horizontal = 4.dp)
+        com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> Modifier.fillMaxSize()
+        else -> Modifier.fillMaxSize()
+    }
     LazyColumn(
         // Downloads position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("downloads"),
-        modifier = Modifier.fillMaxSize(),
+        modifier = contentMod,
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 16.dp,
+            start = if (msDlTpl == com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER) 10.dp else 16.dp,
+            end = if (msDlTpl == com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER) 10.dp else 16.dp,
+            top = 12.dp,
             // Clear of the floating taskbar (0 when there is no bar).
             bottom = LocalTaskbarInset.current + 16.dp,
         )
@@ -195,6 +206,84 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
     // Television rows read white/muted on the black page (desktop language).
     val tvDl = com.hikari.app.tv.TvMode.current()
     val premDl = !tvDl && isPremiumUi()
+    val dlCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val dlTpl = if (dlCfg.studioHubEnabled && !tvDl) dlCfg.myStuffUiTemplate
+        else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
+    if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val poster = PosterLoader.model(t.poster)
+                if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp, 60.dp).clip(RoundedCornerShape(6.dp)))
+                Column(Modifier.weight(1f)) {
+                    Text(t.episodeLabel.ifBlank { t.title }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.status.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = tr("Delete"), modifier = Modifier.size(18.dp)) }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+        }
+        return
+    }
+    if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val poster = PosterLoader.model(t.poster)
+            if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(30.dp, 40.dp).clip(RoundedCornerShape(4.dp)))
+            Text(t.episodeLabel.ifBlank { t.title }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(t.status.name.take(4), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) { Icon(Icons.Filled.Delete, contentDescription = tr("Delete"), modifier = Modifier.size(16.dp)) }
+        }
+        return
+    }
+    if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB) {
+        val accent = MaterialTheme.colorScheme.primary
+        Box(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(22.dp))
+                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
+                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
+                .padding(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val poster = PosterLoader.model(t.poster)
+                if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
+                Column(Modifier.weight(1f)) {
+                    Text(t.episodeLabel.ifBlank { t.title }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.status.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 11.sp, color = accent, fontWeight = FontWeight.SemiBold)
+                }
+                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = tr("Delete")) }
+            }
+        }
+        return
+    }
+    if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS ||
+        dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS
+    ) {
+        val accent = MaterialTheme.colorScheme.primary
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 18.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 18.dp))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val poster = PosterLoader.model(t.poster)
+            if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 56.dp else 74.dp, 54.dp).clip(RoundedCornerShape(8.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(t.episodeLabel.ifBlank { t.title }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text(t.status.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = accent)
+                }
+            }
+            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = tr("Delete")) }
+        }
+        return
+    }
     val content: @Composable () -> Unit = {
         Row(
             Modifier

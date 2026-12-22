@@ -2,7 +2,11 @@ package com.hikari.app.ui.screens
 import com.hikari.app.i18n.tr
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -168,27 +172,109 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
                     }
                 }
             }
-            items(shownEntries, key = { it.uniqueKey }) { h ->
-                HistoryRow(
-                    h = h,
-                    onClick = {
-                        Routes.safeNavigate(
-                            nav,
-                            Routes.detail(
-                                providerId = h.providerId,
-                                type = h.type,
-                                mediaId = h.mediaId,
-                                title = h.title,
-                                posterUrl = h.posterUrl,
-                                episodeId = h.episodeId,
-                                startPositionMs = h.positionMs,
-                            )
-                        )
-                    },
-                    // Deletes this one entry (a single movie, or one episode of
-                    // a series) without touching the rest of the history.
-                    onDelete = { scope.launch { app.store.removeHistory(h.uniqueKey) } },
+            val msHistCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val msHistTpl = if (msHistCfg.studioHubEnabled && !com.hikari.app.tv.TvMode.current()) {
+                msHistCfg.myStuffUiTemplate
+            } else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
+            val openHist: (HistoryEntry) -> Unit = { h ->
+                Routes.safeNavigate(
+                    nav,
+                    Routes.detail(
+                        providerId = h.providerId,
+                        type = h.type,
+                        mediaId = h.mediaId,
+                        title = h.title,
+                        posterUrl = h.posterUrl,
+                        episodeId = h.episodeId,
+                        startPositionMs = h.positionMs,
+                    )
                 )
+            }
+            if (msHistTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) {
+                items(shownEntries.chunked(3), key = { "hp3-" + it.first().uniqueKey }) { trio ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        trio.forEach { h ->
+                            val poster = com.hikari.app.ui.PosterLoader.coverModel(h.posterUrl, h.providerId)
+                            Box(Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { openHist(h) }) {
+                                if (poster != null) AsyncImage(model = poster, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                                Text(h.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                            }
+                        }
+                        repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+            items(shownEntries, key = { it.uniqueKey }) { h ->
+                val accent = MaterialTheme.colorScheme.primary
+                val poster = com.hikari.app.ui.PosterLoader.coverModel(h.posterUrl, h.providerId)
+                when (msHistTpl) {
+                    com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> {
+                        Column(Modifier.fillMaxWidth().clickable { openHist(h) }) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(46.dp, 64.dp).clip(RoundedCornerShape(6.dp)))
+                                Column(Modifier.weight(1f)) {
+                                    Text(h.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (h.episodeName.isNotBlank()) Text(h.episodeName, fontSize = 11.sp, color = accent, maxLines = 1)
+                                }
+                                Text("›", fontSize = 20.sp, color = accent)
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
+                                .clickable { openHist(h) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(32.dp, 42.dp).clip(RoundedCornerShape(5.dp)))
+                            Text(h.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            if (h.episodeName.isNotBlank()) Text(h.episodeName.take(12), fontSize = 9.5.sp, color = accent, maxLines = 1)
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 5.dp).height(106.dp).clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+                                .clickable { openHist(h) },
+                        ) {
+                            if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.88f), Color.Black.copy(alpha = 0.35f)))))
+                            Column(Modifier.align(Alignment.CenterStart).padding(14.dp)) {
+                                Text(h.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (h.episodeName.isNotBlank()) Text(h.episodeName, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(22.dp))
+                                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
+                                .clickable { openHist(h) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (poster != null) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp, 54.dp).clip(RoundedCornerShape(14.dp)))
+                            Column(Modifier.weight(1f)) {
+                                Text(h.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (h.episodeName.isNotBlank()) Text(h.episodeName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                    }
+                    else -> HistoryRow(
+                        h = h,
+                        onClick = { openHist(h) },
+                        onDelete = { scope.launch { app.store.removeHistory(h.uniqueKey) } },
+                    )
+                }
+            }
             }
         }
         item { Spacer(Modifier.height(24.dp)) }

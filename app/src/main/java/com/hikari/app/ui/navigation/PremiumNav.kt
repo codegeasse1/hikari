@@ -629,12 +629,13 @@ internal fun StudioCustomNavBar(
             }
         }
 
-        // 3. Expand Capsule — ONLY expanded preset: stays wide with icon + label pill
+        // 3. Expand Capsule — active tab expands to show FULL label when Show Text is ON,
+        // and stays a compact icon-only pill when Show Text is OFF.
         com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE -> {
             val pillShape = RoundedCornerShape(28.dp)
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = compactHPad, vertical = bottomMargin),
+                    .padding(horizontal = if (isCompact) 24.dp else 8.dp, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -646,14 +647,20 @@ internal fun StudioCustomNavBar(
                         .background(baseBg)
                         .border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
                         .navSlide()
-                        .padding(if (isCompact) 4.dp else 6.dp),
+                        .padding(if (isCompact) 4.dp else 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     tabs.forEachIndexed { idx, tab ->
                         val selected = idx == activeIndex
+                        val fullLabel = tr(tab.label)
+                        val capsuleWeight = when {
+                            !selected || isCompact -> 1f
+                            !showText -> 1.55f
+                            else -> (1.9f + fullLabel.length * 0.25f).coerceIn(2.6f, 4.3f)
+                        }
                         val w by animateFloatAsState(
-                            targetValue = if (selected && !isCompact) (if (tabs.size <= 6) 2.5f else 2.15f) else 1f,
+                            targetValue = capsuleWeight,
                             animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
                             label = "capW",
                         )
@@ -664,10 +671,32 @@ internal fun StudioCustomNavBar(
                                 .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                Icon(tab.icon, tr(tab.label), tint = if (selected) activeInk else muted, modifier = Modifier.size(iconSize))
-                                AnimatedVisibility(visible = selected && !isCompact, enter = fadeIn(tween(180)) + expandHorizontally(), exit = fadeOut(tween(80)) + shrinkHorizontally()) {
-                                    Text(tr(tab.label), color = activeInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 5.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = if (selected && showText) 6.dp else 2.dp),
+                            ) {
+                                Icon(
+                                    tab.icon,
+                                    fullLabel,
+                                    tint = if (selected) activeInk else muted,
+                                    modifier = Modifier.size(if (tabs.size >= 8) (iconSize - 2.dp).coerceAtLeast(16.dp) else iconSize),
+                                )
+                                AnimatedVisibility(
+                                    visible = selected && showText,
+                                    enter = fadeIn(tween(180)) + expandHorizontally(),
+                                    exit = fadeOut(tween(80)) + shrinkHorizontally(),
+                                ) {
+                                    Text(
+                                        fullLabel,
+                                        color = activeInk,
+                                        fontSize = if (tabs.size >= 8) 9.5.sp else 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Visible,
+                                        modifier = Modifier.padding(start = 4.dp),
+                                    )
                                 }
                             }
                         }

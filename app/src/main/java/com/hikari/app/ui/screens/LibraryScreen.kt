@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -205,22 +207,39 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
     }
 
     val visibleSaved = rememberVisibleItems(shown)
+    val msLibCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val msLibTpl = if (msLibCfg.studioHubEnabled && !com.hikari.app.tv.TvMode.current()) {
+        msLibCfg.myStuffUiTemplate
+    } else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
+    val libCols = when (msLibTpl) {
+        com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF,
+        com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> GridCells.Fixed(1)
+        com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> GridCells.Fixed(3)
+        com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS,
+        com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> GridCells.Fixed(2)
+        else -> GridCells.Adaptive(minSize = TvUi.gridMinFor(104))
+    }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = TvUi.gridMinFor(104)),
+        columns = libCols,
         // Library position held per category (see ScrollKeeper).
-        state = com.hikari.app.ui.components.keptGridState("library:$activeTab:$activeCategory:$activeType"),
+        state = com.hikari.app.ui.components.keptGridState("library:$activeTab:$activeCategory:$activeType:${msLibTpl.name}"),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 16.dp,
-            // Clear of the floating taskbar (LocalTaskbarInset is 0 on a page
-            // with no bar).
+            start = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 6.dp else 14.dp,
+            end = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 6.dp else 14.dp,
+            top = 12.dp,
             bottom = LocalTaskbarInset.current + 16.dp,
         ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 5.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(
+            when (msLibTpl) {
+                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> 6.dp
+                com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> 0.dp
+                com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> 6.dp
+                else -> 14.dp
+            }
+        ),
     ) {
         item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 2.dp)) {
@@ -368,57 +387,183 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                                 Routes.trackerShelf(trackerSource, shelf.key, shelf.title, activeType.orEmpty()),
                             )
                         }
-                        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-                            PremiumSectionHeader(
-                                title = shelf.title,
-                                count = shelf.items.size,
-                                modifier = Modifier.padding(top = 6.dp),
-                                trailing = {
-                                    PremiumActionPill(
-                                        label = tr("Show all"),
-                                        onClick = showAll,
-                                        primary = false,
-                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                                    )
-                                },
-                            )
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    shelf.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    shelf.items.size.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                TextButton(onClick = showAll) { Text(tr("Show all")) }
-                            }
-                        }
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(214.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(shelf.items.take(12), key = { it.uniqueId }) { item ->
-                                TrackerLibraryCard(item = item, onClick = { openTrackerItem(nav, item) })
-                            }
-                            if (shelf.items.size > 12) {
-                                item(key = "${shelf.key}-showall") {
-                                    ShowAllTile(
-                                        remaining = shelf.items.size - 12,
-                                        onClick = {
-                                            Routes.safeNavigate(
-                                                nav,
-                                                Routes.trackerShelf(trackerSource, shelf.key, shelf.title, activeType.orEmpty()),
+                        val accent = MaterialTheme.colorScheme.primary
+                        val shelfHeaderBlock: @Composable () -> Unit = {
+                            when (msLibTpl) {
+                                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> Row(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(shelf.title.uppercase(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, letterSpacing = 1.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                                    Text("${shelf.items.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.clickable(onClick = showAll).padding(horizontal = 6.dp))
+                                    Text(tr("ALL ›").uppercase(), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = showAll))
+                                }
+                                com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                                        Text(shelf.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f), maxLines = 1)
+                                        Text("${shelf.items.size} · ${tr("Show all")}", style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = showAll))
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                                }
+                                com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(shelf.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                                    Box(Modifier.clip(RoundedCornerShape(50)).background(accent).clickable(onClick = showAll).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                        Text("${shelf.items.size} · ${tr("All")}", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onPrimary)
+                                    }
+                                }
+                                com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(shelf.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("${shelf.items.size} ›", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.clickable(onClick = showAll))
+                                }
+                                com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> Row(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(shelf.title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = accent, letterSpacing = 0.8.sp, modifier = Modifier.weight(1f))
+                                    Text("${shelf.items.size} · ${tr("All")}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = showAll))
+                                }
+                                else -> if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                                    PremiumSectionHeader(
+                                        title = shelf.title,
+                                        count = shelf.items.size,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                        trailing = {
+                                            PremiumActionPill(
+                                                label = tr("Show all"),
+                                                onClick = showAll,
+                                                primary = false,
+                                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                                             )
                                         },
                                     )
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(shelf.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(shelf.items.size.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Spacer(Modifier.width(4.dp))
+                                        TextButton(onClick = showAll) { Text(tr("Show all")) }
+                                    }
+                                }
+                            }
+                        }
+                        shelfHeaderBlock()
+                        when (msLibTpl) {
+                            com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> {
+                                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    shelf.items.take(9).chunked(3).forEach { rowItems ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            rowItems.forEach { item ->
+                                                Box(
+                                                    Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(8.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                        .clickable { openTrackerItem(nav, item) },
+                                                ) {
+                                                    PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                                                    Text(item.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> {
+                                Column(Modifier.fillMaxWidth()) {
+                                    shelf.items.take(6).forEachIndexed { idx, item ->
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable { openTrackerItem(nav, item) }.padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text("%02d".format(idx + 1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = accent.copy(alpha = 0.8f))
+                                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.size(44.dp, 62.dp).clip(RoundedCornerShape(6.dp)))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                item.year?.let { Text("$it", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                            }
+                                            Text("›", fontSize = 20.sp, color = accent)
+                                        }
+                                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> {
+                                Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    shelf.items.take(8).forEach { item ->
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
+                                                .clickable { openTrackerItem(nav, item) }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.size(32.dp, 44.dp).clip(RoundedCornerShape(5.dp)))
+                                            Text(item.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            item.rating?.takeIf { it > 0.0 }?.let { Text("★ %.1f".format(it), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent) }
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
+                                LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(shelf.items.take(12), key = { it.uniqueId }) { item ->
+                                        Box(
+                                            Modifier.width(176.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(16.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                                                .clickable { openTrackerItem(nav, item) },
+                                        ) {
+                                            PosterArt(model = Artwork.backdropModel(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                                            Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> {
+                                LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(shelf.items.take(12), key = { it.uniqueId }) { item ->
+                                        Column(
+                                            Modifier.width(120.dp).clip(RoundedCornerShape(20.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
+                                                .clickable { openTrackerItem(nav, item) }
+                                                .padding(6.dp),
+                                        ) {
+                                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(14.dp)))
+                                            Text(item.title, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, start = 2.dp, end = 2.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            else -> LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(214.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(shelf.items.take(12), key = { it.uniqueId }) { item ->
+                                    TrackerLibraryCard(item = item, onClick = { openTrackerItem(nav, item) })
+                                }
+                                if (shelf.items.size > 12) {
+                                    item(key = "${shelf.key}-showall") {
+                                        ShowAllTile(
+                                            remaining = shelf.items.size - 12,
+                                            onClick = {
+                                                Routes.safeNavigate(
+                                                    nav,
+                                                    Routes.trackerShelf(trackerSource, shelf.key, shelf.title, activeType.orEmpty()),
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -535,26 +680,83 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             }
         } else {
             items(visibleSaved, key = { it.uniqueId }) { item ->
-                LibraryCard(
-                    item = item,
-                    style = style,
-                    categories = categories.filter { it.id in filed[item.uniqueId].orEmpty() },
-                    onClick = {
-                        Routes.safeNavigate(
-                            nav,
-                            Routes.detail(
-                                providerId = item.providerId,
-                                type = item.type,
-                                mediaId = item.id,
-                                title = item.title,
-                                posterUrl = item.posterUrl,
-                                rawType = item.rawType,
-                            )
+                val openSaved = {
+                    Routes.safeNavigate(
+                        nav,
+                        Routes.detail(
+                            providerId = item.providerId,
+                            type = item.type,
+                            mediaId = item.id,
+                            title = item.title,
+                            posterUrl = item.posterUrl,
+                            rawType = item.rawType,
                         )
-                    },
-                    onMove = { moving = item },
-                    onRemove = { scope.launch { app.store.removeFavorite(item.uniqueId) } },
-                )
+                    )
+                }
+                val accent = MaterialTheme.colorScheme.primary
+                when (msLibTpl) {
+                    com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> {
+                        Box(Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(8.dp)).clickable(onClick = openSaved)) {
+                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                            Text(item.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> {
+                        Column(Modifier.fillMaxWidth().clickable(onClick = openSaved)) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.size(48.dp, 68.dp).clip(RoundedCornerShape(6.dp)))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(item.type.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 11.sp, color = accent, fontWeight = FontWeight.SemiBold)
+                                }
+                                Text("›", fontSize = 20.sp, color = accent)
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
+                                .clickable(onClick = openSaved)
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.size(34.dp, 46.dp).clip(RoundedCornerShape(5.dp)))
+                            Text(item.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(item.type.name.take(3), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent)
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(16.dp)).border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(16.dp)).clickable(onClick = openSaved)) {
+                            PosterArt(model = Artwork.backdropModel(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+                            Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
+                        }
+                    }
+                    com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
+                                .clickable(onClick = openSaved)
+                                .padding(6.dp),
+                        ) {
+                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(14.dp)))
+                            Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, start = 4.dp, end = 4.dp))
+                        }
+                    }
+                    else -> LibraryCard(
+                        item = item,
+                        style = style,
+                        categories = categories.filter { it.id in filed[item.uniqueId].orEmpty() },
+                        onClick = openSaved,
+                        onMove = { moving = item },
+                        onRemove = { scope.launch { app.store.removeFavorite(item.uniqueId) } },
+                    )
+                }
             }
         }
     }

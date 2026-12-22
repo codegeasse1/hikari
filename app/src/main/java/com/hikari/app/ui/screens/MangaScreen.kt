@@ -1056,7 +1056,6 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             if (mangaTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK && flatEngines.isNotEmpty()) {
                 item(key = "manga-tpl-featured-deck", span = { GridItemSpan(maxLineSpan) }) {
                     val accent = MaterialTheme.colorScheme.primary
-                    val popularLabel = tr("Popular")
                     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(tr("FEATURED ENGINES"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = accent, letterSpacing = 1.sp)
                         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1067,6 +1066,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                     eng.config.type == com.hikari.app.data.ProviderType.UNIVERSAL -> ""
                                     else -> "manga"
                                 }
+                                val popularLabel = tr("Popular")
                                 Column(
                                     Modifier.width(102.dp)
                                         .clip(RoundedCornerShape(18.dp))
@@ -1077,7 +1077,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    MangaIcon(eng.config, size = 46.dp)
+                                    Box(Modifier.fillMaxWidth()) {
+                                        Box(Modifier.align(Alignment.Center)) { MangaIcon(eng.config, size = 46.dp) }
+                                        EngineWebButton(eng, size = 24.dp, iconSize = 13.dp, modifier = Modifier.align(Alignment.TopEnd))
+                                    }
                                     Text(eng.config.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Box(Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
                                         Text(tr("Open"), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent)
@@ -1111,7 +1114,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                MangaIcon(p.config, size = 50.dp)
+                                Box(Modifier.fillMaxWidth()) {
+                                    Box(Modifier.align(Alignment.Center)) { MangaIcon(p.config, size = 50.dp) }
+                                    EngineWebButton(p, size = 28.dp, iconSize = 15.dp, modifier = Modifier.align(Alignment.TopEnd))
+                                }
                                 Text(p.config.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(p))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1329,6 +1335,7 @@ private fun EngineRow(
                         openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType)
                     }.padding(horizontal = 6.dp, vertical = 4.dp),
                 )
+                EngineWebButton(engine, size = 30.dp, iconSize = 16.dp)
             }
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
         }
@@ -1358,6 +1365,7 @@ private fun EngineRow(
                     .clickable { openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType) }
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             ) { Text("L", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+            EngineWebButton(engine, size = 26.dp, iconSize = 14.dp)
         }
         return
     }
@@ -1387,6 +1395,7 @@ private fun EngineRow(
                     EngineAction(latestLabel, primaryAccent = false) { openCatalog(nav, providerId, name, "latest", latestLabel, catalogRawType) }
                 }
             }
+            EngineWebButton(engine, size = 36.dp, iconSize = 18.dp)
         }
         return
     }
@@ -1575,6 +1584,77 @@ private fun EngineRow(
                 }
             }
         }
+    }
+}
+
+/** Reusable WebView / Browser globe button shown on EVERY Manga UI template. */
+@Composable
+private fun EngineWebButton(
+    engine: ContentProvider,
+    size: androidx.compose.ui.unit.Dp = 34.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 17.dp,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var siteAsk by remember { mutableStateOf<SiteAsk?>(null) }
+    val providerId = engine.config.id
+    val name = engine.config.name
+    siteAsk?.let { ask ->
+        SiteOpenDialog(
+            ask = ask,
+            onWebView = { a ->
+                context.startActivity(
+                    Intent(context, com.hikari.app.web.WebViewActivity::class.java).apply {
+                        putExtra("url", a.site)
+                        putExtra("title", a.host ?: a.title)
+                        putExtra("providerId", a.providerId)
+                        putExtra("autoCloseWhenCloudflarePassed", false)
+                        if (a.host != null) putExtra("verifyHost", a.host)
+                    }
+                )
+            },
+            onBrowser = { a ->
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(a.site)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            },
+            onClose = { siteAsk = null },
+        )
+    }
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
+            .clickable {
+                scope.launch {
+                    val site = withContext(Dispatchers.IO) { runCatching { webUrlChain(engine) }.getOrNull() }
+                    if (site.isNullOrBlank()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            I18n.t("Couldn't determine this extension's site"),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        val host = runCatching { java.net.URI(site).host?.lowercase() }.getOrNull()
+                        siteAsk = SiteAsk(site, host, name, providerId)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Public,
+            contentDescription = tr("Open the site to pass its Cloudflare check"),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 
