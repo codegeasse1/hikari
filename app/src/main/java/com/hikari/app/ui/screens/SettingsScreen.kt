@@ -317,7 +317,7 @@ private enum class SettingsFolder(
         "studio_hub",
         "Studio Hub",
         "Master switch, all headers, banners, icons & looks",
-        Icons.Filled.AutoAwesome,
+        Icons.Filled.Tune,
     ),
     // An empty folder for now: a home for the app's personal customizations.
     CUSTOMIZE(
@@ -1335,34 +1335,56 @@ fun SettingsScreen(nav: NavHostController) {
                     item {
                         val tvSetStyle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
                         val savedStudio by com.hikari.app.customization.HikariCustomStore.savedConfig.collectAsState()
-                        SettingsCard(top = if (tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp) {
-                            Row(
+                        val hubOn = savedStudio.studioHubEnabled
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF050507))
+                                .border(
+                                    1.dp,
+                                    if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(18.dp),
+                                )
+                                .clickable { Routes.safeNavigate(nav, Routes.customStudio("home")) }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
                                 Modifier
-                                    .fillMaxWidth()
-                                    .clickable { Routes.safeNavigate(nav, Routes.customStudio("home")) }
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
+                                    .border(
+                                        1.dp,
+                                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(13.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(13.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(tr("Open Studio Hub"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        tr(if (savedStudio.studioHubEnabled) "Active · All folders, previews & master switch" else "Disabled · Tap to open & enable"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(
+                                    Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    tint = if (hubOn) Color.White else Color(0xFF71717A),
+                                    modifier = Modifier.size(21.dp),
+                                )
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr("Open Studio Hub"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
+                                )
+                                Text(
+                                    tr(if (hubOn) "Active · All folders, previews & master switch" else "Disabled · Tap to open & enable"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E8E93),
+                                )
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f))
                         }
                     }
                     item {
@@ -2507,22 +2529,47 @@ private fun PremiumGroupedFolderRow(
     destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val isStudioHub = folder == SettingsFolder.STUDIO_HUB
     Row(
         Modifier
             .fillMaxWidth()
+            .then(
+                if (isStudioHub) Modifier.background(Color(0xFF050507)) else Modifier,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingsThemeTile(folder.icon, folder.key, 44.dp)
+        if (isStudioHub) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(Color(0xFF141418))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(13.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        } else {
+            SettingsThemeTile(folder.icon, folder.key, 44.dp)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 tr(folder.title),
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (destructive) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (isStudioHub) FontWeight.Bold else FontWeight.SemiBold,
+                color = when {
+                    destructive -> MaterialTheme.colorScheme.error
+                    isStudioHub -> Color.White
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2531,7 +2578,7 @@ private fun PremiumGroupedFolderRow(
                 Text(
                     tr(folder.subtitle),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isStudioHub) Color(0xFF8E8E93) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -448,6 +448,11 @@ internal fun StudioCustomNavBar(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val activeInk = com.hikari.app.ui.theme.inkOn(accent)
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    var hoverIdx by remember { mutableStateOf<Int?>(null) }
+    val activeIndex = hoverIdx ?: selectedIndex
+    val tabsNow by rememberUpdatedState(tabs)
+    val selectedNow by rememberUpdatedState(selectedIndex)
+    val navigateNow by rememberUpdatedState(onNavigate)
     val isCompact = dockCfg.navCompactMode || !expanded
     val scale = dockCfg.navBarScale.coerceIn(0.8f, 1.2f)
     val effAlpha = (dockCfg.navOpacityPercent / 100f).coerceIn(0.35f, 1f).let {
@@ -461,8 +466,57 @@ internal fun StudioCustomNavBar(
     ) com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK else preset
     val bottomMargin = if (effectivePreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK) 0.dp
         else dockCfg.navBottomMarginDp.coerceIn(0, 36).dp
+    // Only Expand Capsule keeps its wide labeled capsule open when expanded;
+    // all bars collapse compact on scroll-down (!expanded) and expand smoothly on scroll-up.
     val showText = showLabels && !isCompact
-    val barHeight = ((if (isCompact) 48f else 60f) * scale.coerceIn(0.84f, 1.16f)).dp
+    val barHeight by animateDpAsState(
+        targetValue = ((if (isCompact) 44f else 60f) * scale.coerceIn(0.84f, 1.16f)).dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "studioBarH",
+    )
+    val compactHPad by animateDpAsState(
+        targetValue = when {
+            effectivePreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK -> 0.dp
+            isCompact -> 32.dp
+            effectivePreset == com.hikari.app.customization.NavBarStylePreset.AURORA_CREST -> 8.dp
+            else -> 12.dp
+        },
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "studioBarPad",
+    )
+    val iconSize by animateDpAsState(
+        targetValue = if (isCompact) 18.dp else 21.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "studioIconSz",
+    )
+
+    fun Modifier.navSlide(): Modifier = this.pointerInput(tabs.size) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val count = tabsNow.size.coerceAtLeast(1)
+            val slotPx = (size.width / count.toFloat()).coerceAtLeast(1f)
+            var dragged = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                if (!dragged && (change.position - down.position).getDistance() > slop) dragged = true
+                if (dragged) {
+                    val idx = (change.position.x / slotPx).toInt().coerceIn(0, count - 1)
+                    if (hoverIdx != idx) {
+                        hoverIdx = idx
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            }
+            val target = hoverIdx
+            hoverIdx = null
+            if (dragged && target != null && target != selectedNow) {
+                navigateNow(tabsNow[target].route)
+            }
+        }
+    }
 
     fun tapTab(route: String) {
         if (route != currentRoute) {
@@ -477,7 +531,7 @@ internal fun StudioCustomNavBar(
             val pillShape = RoundedCornerShape(28.dp)
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 28.dp else 14.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -488,11 +542,12 @@ internal fun StudioCustomNavBar(
                         .clip(pillShape)
                         .background(baseBg)
                         .border(0.9.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))), pillShape)
+                        .navSlide()
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     tabs.forEachIndexed { idx, tab ->
-                        val selected = idx == selectedIndex
+                        val selected = idx == activeIndex
                         val tint by animateColorAsState(if (selected) accent else muted, tween(180), label = "hkTint")
                         Column(
                             Modifier.weight(1f).fillMaxHeight().clip(itemShape)
@@ -501,11 +556,11 @@ internal fun StudioCustomNavBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (isCompact) 20.dp else 21.dp))
+                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(iconSize))
                             if (showText) {
                                 Text(tr(tab.label), fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 1.dp))
                             }
-                            Spacer(Modifier.height(if (showText) 2.dp else 4.dp))
+                            Spacer(Modifier.height(if (showText) 2.dp else 3.dp))
                             Box(
                                 Modifier.width(if (selected) 16.dp else 0.dp).height(2.5.dp)
                                     .clip(RoundedCornerShape(50)).background(if (selected) accent else Color.Transparent),
@@ -520,13 +575,13 @@ internal fun StudioCustomNavBar(
         com.hikari.app.customization.NavBarStylePreset.AURA_GLASS -> {
             val pillShape = RoundedCornerShape(30.dp)
             val lensPos by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
+                targetValue = activeIndex.toFloat(),
                 animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f),
                 label = "prismIdx",
             )
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 26.dp else 12.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 BoxWithConstraints(
@@ -537,6 +592,7 @@ internal fun StudioCustomNavBar(
                         .clip(pillShape)
                         .background(Brush.verticalGradient(listOf(baseBg.copy(alpha = (effAlpha + 0.06f).coerceAtMost(0.98f)), baseBg)))
                         .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), accent.copy(alpha = 0.16f))), pillShape)
+                        .navSlide()
                         .padding(5.dp),
                 ) {
                     val count = tabs.size.coerceAtLeast(1)
@@ -554,7 +610,7 @@ internal fun StudioCustomNavBar(
                     )
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         tabs.forEachIndexed { idx, tab ->
-                            val selected = idx == selectedIndex
+                            val selected = idx == activeIndex
                             val tint by animateColorAsState(if (selected) Color.White else muted, tween(180), label = "prismTint")
                             Column(
                                 Modifier.weight(1f).fillMaxHeight()
@@ -562,7 +618,7 @@ internal fun StudioCustomNavBar(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) 22.dp else 20.dp))
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) iconSize + 1.dp else iconSize - 1.dp))
                                 if (showText) {
                                     Text(tr(tab.label), fontSize = 8.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = tint)
                                 }
@@ -573,12 +629,12 @@ internal fun StudioCustomNavBar(
             }
         }
 
-        // 3. Expand Capsule — active tab smoothly widens into accent pill with label
+        // 3. Expand Capsule — ONLY expanded preset: stays wide with icon + label pill
         com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE -> {
             val pillShape = RoundedCornerShape(28.dp)
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 28.dp else 12.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -589,12 +645,13 @@ internal fun StudioCustomNavBar(
                         .clip(pillShape)
                         .background(baseBg)
                         .border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
-                        .padding(6.dp),
+                        .navSlide()
+                        .padding(if (isCompact) 4.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     tabs.forEachIndexed { idx, tab ->
-                        val selected = idx == selectedIndex
+                        val selected = idx == activeIndex
                         val w by animateFloatAsState(
                             targetValue = if (selected && !isCompact) (if (tabs.size <= 6) 2.5f else 2.15f) else 1f,
                             animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
@@ -608,7 +665,7 @@ internal fun StudioCustomNavBar(
                             contentAlignment = Alignment.Center,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                Icon(tab.icon, tr(tab.label), tint = if (selected) activeInk else muted, modifier = Modifier.size(20.dp))
+                                Icon(tab.icon, tr(tab.label), tint = if (selected) activeInk else muted, modifier = Modifier.size(iconSize))
                                 AnimatedVisibility(visible = selected && !isCompact, enter = fadeIn(tween(180)) + expandHorizontally(), exit = fadeOut(tween(80)) + shrinkHorizontally()) {
                                     Text(tr(tab.label), color = activeInk, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 5.dp))
                                 }
@@ -622,7 +679,7 @@ internal fun StudioCustomNavBar(
         // 4. Notch Tray — full-width bottom rail with glowing top notch bar
         com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK -> {
             val notchPos by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
+                targetValue = activeIndex.toFloat(),
                 animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
                 label = "notchIdx",
             )
@@ -647,11 +704,11 @@ internal fun StudioCustomNavBar(
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().height(barHeight).padding(horizontal = 4.dp),
+                    Modifier.fillMaxWidth().height(barHeight).navSlide().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     tabs.forEachIndexed { idx, tab ->
-                        val selected = idx == selectedIndex
+                        val selected = idx == activeIndex
                         val tint by animateColorAsState(if (selected) accent else muted, tween(160), label = "edgeTint")
                         Column(
                             Modifier.weight(1f).fillMaxHeight()
@@ -663,7 +720,7 @@ internal fun StudioCustomNavBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(21.dp))
+                            Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(iconSize))
                             if (showText) {
                                 Text(tr(tab.label), fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 2.dp))
                             }
@@ -677,26 +734,25 @@ internal fun StudioCustomNavBar(
         com.hikari.app.customization.NavBarStylePreset.ORBIT_ORB -> {
             val pillShape = RoundedCornerShape(24.dp)
             val orbPos by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
+                targetValue = activeIndex.toFloat(),
                 animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
                 label = "orbIdx",
             )
-            val orbSize = 48.dp
-            val slimHeight = (barHeight - 4.dp).coerceAtLeast(46.dp)
+            val orbSize by animateDpAsState(if (isCompact) 38.dp else 48.dp, spring(dampingRatio = 0.72f, stiffness = 360f), label = "orbSz")
+            val slimHeight = (barHeight - 4.dp).coerceAtLeast(42.dp)
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 26.dp else 12.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 BoxWithConstraints(
-                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(slimHeight + 18.dp),
+                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(slimHeight + if (isCompact) 12.dp else 18.dp).navSlide(),
                 ) {
                     val count = tabs.size.coerceAtLeast(1)
                     val slotW = maxWidth / count
                     val density = LocalDensity.current
                     val slotPx = with(density) { slotW.toPx() }
                     val orbCenterOff = with(density) { ((slotW - orbSize) / 2f).toPx() }
-                    // Base slim bar
                     Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(slimHeight)
                             .shadow(12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.16f))
@@ -704,8 +760,7 @@ internal fun StudioCustomNavBar(
                             .background(baseBg)
                             .border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape),
                     )
-                    // Raised floating orb
-                    val activeTab = tabs.getOrNull(selectedIndex)
+                    val activeTab = tabs.getOrNull(activeIndex)
                     if (activeTab != null) {
                         Box(
                             Modifier
@@ -717,13 +772,12 @@ internal fun StudioCustomNavBar(
                                 .border(2.5.dp, if (dockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.background, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(activeTab.icon, tr(activeTab.label), tint = activeInk, modifier = Modifier.size(22.dp))
+                            Icon(activeTab.icon, tr(activeTab.label), tint = activeInk, modifier = Modifier.size(iconSize))
                         }
                     }
-                    // Interactive slot row
                     Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(slimHeight), verticalAlignment = Alignment.CenterVertically) {
                         tabs.forEachIndexed { idx, tab ->
-                            val selected = idx == selectedIndex
+                            val selected = idx == activeIndex
                             Column(
                                 Modifier.weight(1f).fillMaxHeight()
                                     .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
@@ -731,7 +785,7 @@ internal fun StudioCustomNavBar(
                                 verticalArrangement = if (selected && showText) Arrangement.Bottom else Arrangement.Center,
                             ) {
                                 if (!selected) {
-                                    Icon(tab.icon, tr(tab.label), tint = muted, modifier = Modifier.size(20.dp))
+                                    Icon(tab.icon, tr(tab.label), tint = muted, modifier = Modifier.size(iconSize - 1.dp))
                                 }
                                 if (showText) {
                                     Text(
@@ -755,17 +809,17 @@ internal fun StudioCustomNavBar(
         // 6. Aurora Crest — custom Canvas Bezier wave curving smoothly behind active tab
         com.hikari.app.customization.NavBarStylePreset.AURORA_CREST -> {
             val wavePos by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
+                targetValue = activeIndex.toFloat(),
                 animationSpec = spring(dampingRatio = 0.7f, stiffness = 320f),
                 label = "waveIdx",
             )
-            val crestH = 14.dp
+            val crestH by animateDpAsState(if (isCompact) 9.dp else 14.dp, spring(dampingRatio = 0.72f, stiffness = 360f), label = "crestH")
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 18.dp else 8.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                Box(Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight + crestH)) {
+                Box(Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight + crestH).navSlide()) {
                     Canvas(Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
@@ -808,8 +862,8 @@ internal fun StudioCustomNavBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         tabs.forEachIndexed { idx, tab ->
-                            val selected = idx == selectedIndex
-                            val lift by animateDpAsState(if (selected) (-6).dp else 0.dp, spring(dampingRatio = 0.6f, stiffness = 380f), label = "waveLift")
+                            val selected = idx == activeIndex
+                            val lift by animateDpAsState(if (selected) (if (isCompact) (-3).dp else (-6).dp) else 0.dp, spring(dampingRatio = 0.6f, stiffness = 380f), label = "waveLift")
                             val tint by animateColorAsState(if (selected) accent else muted, tween(180), label = "waveTint")
                             Column(
                                 Modifier.weight(1f).fillMaxHeight().offset(y = lift)
@@ -817,7 +871,7 @@ internal fun StudioCustomNavBar(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) 23.dp else 20.dp))
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(if (selected) iconSize + 2.dp else iconSize - 1.dp))
                                 if (showText) {
                                     Text(tr(tab.label), fontSize = 8.5.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 1.dp))
                                 }
@@ -833,15 +887,16 @@ internal fun StudioCustomNavBar(
             val mainTabs = if (tabs.size >= 3) tabs.dropLast(1) else tabs
             val trailingTab = if (tabs.size >= 3) tabs.last() else null
             val pillShape = RoundedCornerShape(30.dp)
+            val activeRoute = tabs.getOrNull(activeIndex)?.route ?: currentRoute
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 12.dp, vertical = bottomMargin),
+                    .padding(horizontal = compactHPad, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
-                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight),
+                    Modifier.fillMaxWidth(scale.coerceAtMost(1f)).height(barHeight).navSlide(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp),
                 ) {
                     Row(
                         Modifier.weight(1f).fillMaxHeight()
@@ -853,17 +908,17 @@ internal fun StudioCustomNavBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         mainTabs.forEach { tab ->
-                            val selected = tab.route == currentRoute
+                            val selected = tab.route == activeRoute
                             val tint by animateColorAsState(if (selected) activeInk else muted, tween(180), label = "splitTint")
                             Column(
-                                Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp)
+                                Modifier.weight(1f).fillMaxHeight().padding(vertical = if (isCompact) 4.dp else 6.dp)
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(if (selected) accent else Color.Transparent)
                                     .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(19.dp))
+                                Icon(tab.icon, tr(tab.label), tint = tint, modifier = Modifier.size(iconSize - 1.dp))
                                 if (showText) {
                                     Text(tr(tab.label), fontSize = 8.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint)
                                 }
@@ -871,7 +926,7 @@ internal fun StudioCustomNavBar(
                         }
                     }
                     if (trailingTab != null) {
-                        val trailSelected = trailingTab.route == currentRoute
+                        val trailSelected = trailingTab.route == activeRoute
                         Box(
                             Modifier.size(barHeight)
                                 .shadow(12.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
@@ -881,7 +936,7 @@ internal fun StudioCustomNavBar(
                                 .clickable(interactionSource = remember(trailingTab.route) { MutableInteractionSource() }, indication = null) { tapTab(trailingTab.route) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(trailingTab.icon, tr(trailingTab.label), tint = if (trailSelected) activeInk else accent, modifier = Modifier.size(22.dp))
+                            Icon(trailingTab.icon, tr(trailingTab.label), tint = if (trailSelected) activeInk else accent, modifier = Modifier.size(iconSize + 1.dp))
                         }
                     }
                 }

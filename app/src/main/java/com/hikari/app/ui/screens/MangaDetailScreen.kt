@@ -281,6 +281,8 @@ fun MangaDetailScreen(
                         }
                     }
                 }
+                }
+                }
             }
         }
         val extTitle = title
@@ -665,8 +667,6 @@ fun MangaDetailScreen(
                     }
                 }
             }
-            }
-            }
 
             if (chapters.isNotEmpty()) {
                 item(key = "detail-start") {
@@ -769,32 +769,128 @@ fun MangaDetailScreen(
             }
 
             item(key = "detail-tabs") {
-                if (premManga) {
-                    PremiumSegmentedBar(
-                        labels = listOf(tr("Chapters"), tr("Comments")),
-                        selectedIndex = tab,
-                        onSelect = { tab = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp),
-                    )
-                } else {
-                    TabRow(
-                        selectedTabIndex = tab,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp),
-                    ) {
-                        Tab(
-                            selected = tab == 0,
-                            onClick = { tab = 0 },
-                            text = { Text(tr("Chapters")) },
+                val accent = MaterialTheme.colorScheme.primary
+                when (mangaDetailTpl) {
+                    com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> {
+                        Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
+                                    val sel = tab == idx
+                                    Column(Modifier.clickable { tab = idx }) {
+                                        Text(
+                                            lbl.uppercase(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (sel) FontWeight.Black else FontWeight.Medium,
+                                            letterSpacing = 1.sp,
+                                            color = if (sel) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Box(Modifier.width(if (sel) 36.dp else 0.dp).height(2.5.dp).background(accent))
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> {
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
+                                val sel = tab == idx
+                                Box(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                        .background(if (sel) accent else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable { tab = idx }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(lbl, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS -> {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 14.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
+                                val sel = tab == idx
+                                Box(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                                        .background(if (sel) accent.copy(alpha = 0.26f) else Color.Transparent)
+                                        .border(if (sel) 1.dp else 0.dp, if (sel) Color.White.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(20.dp))
+                                        .clickable { tab = idx }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(lbl, fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 12.5.sp, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> {
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
+                                val sel = tab == idx
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(6.dp))
+                                        .background(if (sel) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                        .clickable { tab = idx }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(lbl, fontSize = 11.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> {
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
+                                val sel = tab == idx
+                                Box(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(50))
+                                        .background(if (sel) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .border(1.dp, if (sel) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                        .clickable { tab = idx }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(lbl, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (sel) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    else -> if (premManga) {
+                        PremiumSegmentedBar(
+                            labels = listOf(tr("Chapters"), tr("Comments")),
+                            selectedIndex = tab,
+                            onSelect = { tab = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
                         )
-                        Tab(
-                            selected = tab == 1,
-                            onClick = { tab = 1 },
-                            text = { Text(tr("Comments")) },
-                        )
+                    } else {
+                        TabRow(
+                            selectedTabIndex = tab,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                        ) {
+                            Tab(
+                                selected = tab == 0,
+                                onClick = { tab = 0 },
+                                text = { Text(tr("Chapters")) },
+                            )
+                            Tab(
+                                selected = tab == 1,
+                                onClick = { tab = 1 },
+                                text = { Text(tr("Comments")) },
+                            )
+                        }
                     }
                 }
             }
@@ -934,9 +1030,80 @@ fun MangaDetailScreen(
                 }
             }
 
+            if (mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID ||
+                mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX
+            ) {
+                val isCompactCh = mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX
+                items(shown.chunked(2).size, key = { row -> "chpair-$row-" + shown[row * 2].url }) { row ->
+                    val pair = shown.drop(row * 2).take(2)
+                    Row(Modifier.fillMaxWidth().padding(vertical = if (isCompactCh) 3.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (isCompactCh) 6.dp else 10.dp)) {
+                        pair.forEach { chapter ->
+                            val isCurr = progress?.chapterUrl == chapter.url
+                            val doneRead = readMarks[chapter.url]?.finished == true
+                            val accent = MaterialTheme.colorScheme.primary
+                            Column(
+                                Modifier.weight(1f)
+                                    .clip(RoundedCornerShape(if (isCompactCh) 10.dp else 16.dp))
+                                    .background(
+                                        when {
+                                            isCurr -> accent.copy(alpha = 0.2f)
+                                            doneRead -> MaterialTheme.colorScheme.surfaceContainerLow
+                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    )
+                                    .border(1.dp, if (isCurr) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(if (isCompactCh) 10.dp else 16.dp))
+                                    .clickable { openChapter(nav, providerId, mangaUrl, title, detailPoster, chapter) }
+                                    .padding(horizontal = if (isCompactCh) 10.dp else 12.dp, vertical = if (isCompactCh) 8.dp else 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    chapter.label,
+                                    style = if (isCompactCh) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isCurr) FontWeight.ExtraBold else FontWeight.Bold,
+                                    color = when {
+                                        isCurr -> accent
+                                        doneRead -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val sub = progress?.takeIf { it.chapterUrl == chapter.url }?.pageLabel
+                                    ?: fmtDate(chapter.dateUpload).takeIf { it.isNotBlank() }
+                                    ?: if (doneRead) tr("Read") else tr("Tap to read")
+                                Text(sub, fontSize = 10.sp, color = if (isCurr) accent else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
             items(shown.size, key = { i -> "ch-" + shown[i].url + "#" + i }) { i ->
                 val chapter = shown[i]
                 val dl = MangaOffline.stateFor(key, chapter.url)
+                if (mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG) {
+                    Column(Modifier.fillMaxWidth().clickable { openChapter(nav, providerId, mangaUrl, title, detailPoster, chapter) }) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                "%02d".format(i + 1),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = if (progress?.chapterUrl == chapter.url) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(chapter.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val sub = listOfNotNull(progress?.takeIf { it.chapterUrl == chapter.url }?.pageLabel, fmtDate(chapter.dateUpload).takeIf { it.isNotBlank() }).joinToString(" · ")
+                                if (sub.isNotBlank()) Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            Text("→", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    }
+                } else {
                 ChapterRow(
                     chapter = chapter,
                     isCurrent = progress?.chapterUrl == chapter.url,
@@ -962,6 +1129,8 @@ fun MangaDetailScreen(
                         else MangaStore.markChapterStarted(key, chapter.url)
                     },
                 )
+                }
+            }
             }
 
             if (chapters.size > 24) {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
@@ -622,11 +623,11 @@ private fun TelegramHome(
         if (shown != null && shown != section) onSection(shown)
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -905,9 +906,7 @@ private fun TelegramMyChats(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Box(Modifier.size(48.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
-                                            Text(chat.title.take(1).uppercase().ifBlank { "T" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = accent)
-                                        }
+                                        TelegramChatAvatar(chat.photoFileId, chat.title, 48.dp, CircleShape)
                                         Text(chat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Box(Modifier.clip(RoundedCornerShape(50)).background(if (chat.unread > 0) accent else MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 2.dp)) {
                                             Text(
@@ -935,13 +934,18 @@ private fun TelegramMyChats(
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.2f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                                            Text(chat.kind.name, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TelegramChatAvatar(chat.photoFileId, chat.title, 42.dp, RoundedCornerShape(12.dp))
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.2f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                                    Text(chat.kind.name, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                                                }
+                                                if (chat.unread > 0) Text("${chat.unread} unread", fontSize = 10.sp, color = accent, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
-                                        if (chat.unread > 0) Text("${chat.unread} unread", fontSize = 10.sp, color = accent, fontWeight = FontWeight.Bold)
                                     }
-                                    Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             com.hikari.app.customization.TelegramUiTemplate.COMPACT_INBOX -> {
@@ -951,9 +955,7 @@ private fun TelegramMyChats(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                            Text(chat.title.take(1).uppercase().ifBlank { "T" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                        }
+                                        TelegramChatAvatar(chat.photoFileId, chat.title, 34.dp, CircleShape)
                                         Text(chat.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         if (chat.unread > 0) {
                                             Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 7.dp, vertical = 2.dp)) {
@@ -975,9 +977,7 @@ private fun TelegramMyChats(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                                        Text(chat.title.take(1).uppercase().ifBlank { "T" }, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                                    }
+                                    TelegramChatAvatar(chat.photoFileId, chat.title, 44.dp, RoundedCornerShape(14.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(chat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(chat.kind.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1027,9 +1027,6 @@ private fun TelegramAddedChannels(
     onAddChannel: () -> Unit,
     hint: String,
 ) {
-    val tgAddedCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
-    val tgAddedTpl = if (tgAddedCfg.studioHubEnabled) tgAddedCfg.telegramUiTemplate
-        else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
     LazyColumn(
         // Added-channels position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("tgAdded"),
@@ -1055,6 +1052,9 @@ private fun TelegramAddedChannels(
                 )
             }
         } else {
+            val tgAddedCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+            val tgAddedTpl = if (tgAddedCfg.studioHubEnabled) tgAddedCfg.telegramUiTemplate
+                else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
             if (tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID ||
                 tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC
             ) {
@@ -2129,6 +2129,46 @@ private fun searchInLabel(m: Td.SearchIn): String = when (m) {
     Td.SearchIn.BOTH -> "Both"
 }
 
+/** Real channel/group avatar photo (loads Td.thumbPath on IO) with clean initial fallback. */
+@Composable
+private fun TelegramChatAvatar(
+    photoFileId: Int,
+    title: String,
+    size: androidx.compose.ui.unit.Dp,
+    shape: androidx.compose.ui.graphics.Shape,
+) {
+    var photoPath by remember(photoFileId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(photoFileId) {
+        if (photoFileId != 0) {
+            photoPath = withContext(Dispatchers.IO) { Td.thumbPath(photoFileId) }
+        }
+    }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.size(size).clip(shape)
+            .background(accent.copy(alpha = 0.18f))
+            .border(1.dp, accent.copy(alpha = 0.30f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val path = photoPath
+        if (path != null) {
+            AsyncImage(
+                model = File(path),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                title.firstOrNull()?.uppercase() ?: "T",
+                fontWeight = FontWeight.Black,
+                fontSize = (size.value * 0.38f).sp,
+                color = accent,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChatVideoCollection(
     videos: List<Td.ChatVideo>,
@@ -2137,30 +2177,142 @@ private fun ChatVideoCollection(
     keeperKey: String,
     footer: (LazyGridScope.() -> Unit)? = null,
 ) {
-    LazyVerticalGrid(
-        columns = when (view) {
+    val tgCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val tgTpl = if (tgCfg.studioHubEnabled) tgCfg.telegramUiTemplate
+        else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
+    val accent = MaterialTheme.colorScheme.primary
+    val effColumns = when (tgTpl) {
+        com.hikari.app.customization.TelegramUiTemplate.FEED_STREAM,
+        com.hikari.app.customization.TelegramUiTemplate.COMPACT_INBOX -> GridCells.Fixed(1)
+        com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC -> GridCells.Fixed(3)
+        com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID,
+        com.hikari.app.customization.TelegramUiTemplate.GLASS_VAULT -> GridCells.Fixed(2)
+        else -> when (view) {
             TgView.LIST -> GridCells.Fixed(1)
             TgView.TILE -> GridCells.Adaptive(168.dp)
             TgView.POSTER -> GridCells.Adaptive(112.dp)
-        },
-        // Position held per chat (see ScrollKeeper): Back from a video lands
-        // where the grid was.
+        }
+    }
+    LazyVerticalGrid(
+        columns = effColumns,
         state = com.hikari.app.ui.components.keptGridState(keeperKey),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
-            top = 4.dp,
+            start = if (tgTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC) 6.dp else 12.dp,
+            end = if (tgTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC) 6.dp else 12.dp,
+            top = 6.dp,
             bottom = LocalTaskbarInset.current + 16.dp,
         ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tgTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC) 4.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(
+            when (tgTpl) {
+                com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC -> 4.dp
+                com.hikari.app.customization.TelegramUiTemplate.COMPACT_INBOX -> 0.dp
+                else -> 12.dp
+            }
+        ),
     ) {
         items(videos, key = { it.chatId.toString() + "/" + it.messageId }) { video ->
-            when (view) {
-                TgView.LIST -> TdVideoRow(video) { onPlay(video) }
-                TgView.TILE -> TdVideoTile(video) { onPlay(video) }
-                TgView.POSTER -> TdVideoPoster(video) { onPlay(video) }
+            when (tgTpl) {
+                com.hikari.app.customization.TelegramUiTemplate.FEED_STREAM -> {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                            .clickable { onPlay(video) },
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))) {
+                            TdVideoThumb(video, Modifier.fillMaxSize())
+                            duration(video.duration)?.let { d ->
+                                Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.78f)).padding(horizontal = 7.dp, vertical = 3.dp)) {
+                                    Text(d, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
+                            }
+                            Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(accent.copy(alpha = 0.88f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(video.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            VideoMeta(video)
+                        }
+                    }
+                }
+                com.hikari.app.customization.TelegramUiTemplate.COMPACT_INBOX -> {
+                    Column(Modifier.fillMaxWidth().clickable { onPlay(video) }) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TdVideoThumb(video, Modifier.size(72.dp, 44.dp).clip(RoundedCornerShape(8.dp)))
+                            Column(Modifier.weight(1f)) {
+                                Text(video.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val meta = listOfNotNull(duration(video.duration), sizeLabel(video.size)).joinToString(" · ")
+                                if (meta.isNotBlank()) Text(meta, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            Icon(Icons.Filled.PlayArrow, null, tint = accent, modifier = Modifier.size(20.dp))
+                        }
+                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    }
+                }
+                com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC -> {
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).clickable { onPlay(video) }) {
+                        TdVideoThumb(video, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                        duration(video.duration)?.let { d ->
+                            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                                Text(d, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        Text(video.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                    }
+                }
+                com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID -> {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                            .clickable { onPlay(video) }
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(12.dp))) {
+                            TdVideoThumb(video, Modifier.fillMaxSize())
+                            duration(video.duration)?.let { d ->
+                                Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).clip(RoundedCornerShape(50)).background(accent).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                    Text(d, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onPrimary)
+                                }
+                            }
+                        }
+                        Text(video.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                com.hikari.app.customization.TelegramUiTemplate.GLASS_VAULT -> {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                            .clickable { onPlay(video) }
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(15.dp)).border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp))) {
+                            TdVideoThumb(video, Modifier.fillMaxSize())
+                            Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Text(video.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val meta = listOfNotNull(duration(video.duration), sizeLabel(video.size)).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                Text(meta, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                else -> when (view) {
+                    TgView.LIST -> TdVideoRow(video) { onPlay(video) }
+                    TgView.TILE -> TdVideoTile(video) { onPlay(video) }
+                    TgView.POSTER -> TdVideoPoster(video) { onPlay(video) }
+                }
             }
         }
         footer?.invoke(this)

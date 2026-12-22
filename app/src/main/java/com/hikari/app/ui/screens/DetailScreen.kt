@@ -1974,6 +1974,18 @@ private object AutoResumeGuard {
     }
 }
 
+/**
+ * Explicitly passes [structuralEqualityPolicy] instead of relying on Kotlin's
+ * synthetic `mutableStateOf$default(value, null, 2, null)` bridge — prevents
+ * R8 full-mode / Compose runtime `SnapshotMutationPolicy.equivalent` NPE on
+ * a null policy inside `SnapshotMutableStateImpl.setValue`.
+ */
+private fun <T> safeStateOf(initial: T): androidx.compose.runtime.MutableState<T> =
+    androidx.compose.runtime.mutableStateOf(
+        initial,
+        androidx.compose.runtime.structuralEqualityPolicy(),
+    )
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(
@@ -2021,11 +2033,12 @@ fun DetailScreen(
     val livePid = activeProviderId.ifBlank { providerId }
     val isVegaPage = livePid.startsWith("vega|")
     val isIptvPage = remember(livePid) { com.hikari.app.data.IptvMark.isIptvProvider(livePid) }
-    var iptvSiblings by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val iptvSiblingsState = remember(livePid, mediaId) { MutableStateFlow<List<MediaItem>>(emptyList()) }
+    val iptvSiblings by iptvSiblingsState.collectAsState()
     LaunchedEffect(livePid, mediaId, isIptvPage) {
-        iptvSiblings = emptyList()
+        iptvSiblingsState.value = emptyList()
         if (!isIptvPage) return@LaunchedEffect
-        iptvSiblings = withContext(Dispatchers.IO) {
+        iptvSiblingsState.value = withContext(Dispatchers.IO) {
             runCatching {
                 val prov = providers.firstOrNull { it.config.id == livePid }
                     as? IptvProvider ?: return@runCatching emptyList()
@@ -2058,12 +2071,13 @@ fun DetailScreen(
     // Tracker-known state for this title (status + watched/read count): the
     // library's memory first, a direct per-title read when it never sat in
     // the shelves. Powers the badge below and the watched-till marks.
-    var trackerEntry by remember(providerId, type, mediaId) {
-        mutableStateOf<com.hikari.app.data.TrackerLibraryRepository.EntryState?>(null)
+    val trackerEntryState = remember(providerId, type, mediaId) {
+        MutableStateFlow<com.hikari.app.data.TrackerLibraryRepository.EntryState?>(null)
     }
+    val trackerEntry by trackerEntryState.collectAsState()
     LaunchedEffect(providerId, type, mediaId, m?.uniqueId) {
         val item = m ?: MediaItem(providerId, mediaId, title, type, posterUrl, rawType = rawType)
-        trackerEntry = withContext(Dispatchers.IO) {
+        trackerEntryState.value = withContext(Dispatchers.IO) {
             runCatching {
                 com.hikari.app.data.TrackerLibraryRepository.entryStateFor(item)
                     ?: com.hikari.app.data.TrackerLibraryRepository.remoteEntry(detailApp, item)
@@ -2125,29 +2139,29 @@ fun DetailScreen(
         }
     }
 
-    var showSheet by remember { mutableStateOf(false) }
+    var showSheet by remember { safeStateOf(false) }
     // Full-grid sheet for a Related/Similar/Recommended row: title + items.
-    var shelfSheet by remember { mutableStateOf<Pair<String, List<MediaItem>>?>(null) }
-    var nuvioReportOpen by remember { mutableStateOf(false) }
+    var shelfSheet by remember { safeStateOf<Pair<String, List<MediaItem>>?>(null) }
+    var nuvioReportOpen by remember { safeStateOf(false) }
     // The rating the user tapped in the score strip, or null when no
     // explanation dialog is up. Set by DetailsBlock, cleared by the dialog.
-    var ratingInfo by remember { mutableStateOf<TitleRating?>(null) }
-    var showLoadingBanner by remember { mutableStateOf(false) }
-    var selectedEp by remember { mutableStateOf<Episode?>(null) }
+    var ratingInfo by remember { safeStateOf<TitleRating?>(null) }
+    var showLoadingBanner by remember { safeStateOf(false) }
+    var selectedEp by remember { safeStateOf<Episode?>(null) }
     // Resume position for the current play session — applied when the user
     // picks a server from the sheet too, not just on the auto-launched one.
-    var pendingStartPos by remember { mutableStateOf(0L) }
-    var resumeHint by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    var streams by remember { mutableStateOf<List<StreamSource>>(emptyList()) }
-    var loadingStreams by remember { mutableStateOf(false) }
+    var pendingStartPos by remember { safeStateOf(0L) }
+    var resumeHint by remember { safeStateOf<Pair<Long, Long>?>(null) }
+    var streams by remember { safeStateOf<List<StreamSource>>(emptyList()) }
+    var loadingStreams by remember { safeStateOf(false) }
     /** Live-update session handed to the player: while playback runs, the
      *  ongoing multi-provider search keeps appending servers to it. */
-    var sessionId by remember { mutableStateOf("") }
-    var selectedSeason by rememberSaveable { mutableStateOf<Int?>(null) }
-    var seasonExpanded by remember { mutableStateOf(false) }
-    var rangeExpanded by remember { mutableStateOf(false) }
-    var epsNewestFirst by rememberSaveable { mutableStateOf(false) }
-    var antiSpoiler by rememberSaveable { mutableStateOf(false) }
+    var sessionId by remember { safeStateOf("") }
+    var selectedSeason by rememberSaveable { safeStateOf<Int?>(null) }
+    var seasonExpanded by remember { safeStateOf(false) }
+    var rangeExpanded by remember { safeStateOf(false) }
+    var epsNewestFirst by rememberSaveable { safeStateOf(false) }
+    var antiSpoiler by rememberSaveable { safeStateOf(false) }
     // Episode presentation can be switched without leaving the detail page.
     // List mode keeps the compact existing rows; poster mode uses the episode
     // artwork like the TV reference layout.
@@ -2161,7 +2175,8 @@ fun DetailScreen(
     val episodeViewPref by episodeViewPrefFlow.collectAsState(initial = -1)
     val tvEpPrefFlow = remember { detailApp.store.tvEpisodeViewModeFlow() }
     val tvEpPref by tvEpPrefFlow.collectAsState(initial = -1)
-    var episodeViewMode by rememberSaveable(isTvLayout) { mutableStateOf(if (isTvLayout) 1 else 0) }
+    val episodeViewState = remember(isTvLayout) { MutableStateFlow(if (isTvLayout) 1 else 0) }
+    val episodeViewMode by episodeViewState.collectAsState()
     LaunchedEffect(episodeViewPref, tvEpPref, isTvLayout) {
         val mapped = if (isTvLayout) {
             if (tvEpPref >= 0) tvEpPref
@@ -2169,7 +2184,7 @@ fun DetailScreen(
         } else {
             if (episodeViewPref < 0) 0 else episodeViewPref
         }
-        if (episodeViewMode != mapped) episodeViewMode = mapped
+        if (episodeViewState.value != mapped) episodeViewState.value = mapped
     }
     val activeEpPreset = if (customCfg.studioHubEnabled) {
         customCfg.episodeUiPreset
@@ -2189,7 +2204,7 @@ fun DetailScreen(
             val all = com.hikari.app.customization.EpisodeUiPreset.entries
             val nextPreset = all[(all.indexOf(customCfg.episodeUiPreset) + 1) % all.size]
             com.hikari.app.customization.HikariCustomStore.update { it.copy(episodeUiPreset = nextPreset) }
-            episodeViewMode = nextPreset.legacyMode
+            episodeViewState.value = nextPreset.legacyMode
             scope.launch {
                 runCatching {
                     if (isTvLayout) detailApp.store.setTvEpisodeViewMode(nextPreset.legacyMode)
@@ -2198,8 +2213,8 @@ fun DetailScreen(
             }
             return
         }
-        val next = (episodeViewMode + 1) % 3
-        episodeViewMode = next
+        val next = (episodeViewState.value + 1) % 3
+        episodeViewState.value = next
         scope.launch {
             runCatching {
                 if (isTvLayout) detailApp.store.setTvEpisodeViewMode(next)
@@ -2215,7 +2230,7 @@ fun DetailScreen(
     // and the page loads straight away; any other extension needs its own id
     // for the title, so the same lookup its search does runs in the background
     // and the match is opened — still without the Search tab.
-    var shelfOpening by remember { mutableStateOf<String?>(null) }
+    var shelfOpening by remember { safeStateOf<String?>(null) }
     fun openShelfItem(item: MediaItem) {
         val origin = providers.firstOrNull { it.config.id == livePid }
         // A recommendation that came from the CS3 plugin itself is already one
@@ -2340,7 +2355,7 @@ fun DetailScreen(
     // Every range block uses the configured size (default 30): horizontal chips,
     // dropdown, segmented bar, and TV all page the same way.
     val rangeBlock = epPageSize
-    var rangeStart by remember(activeSeason, epsNewestFirst) { mutableStateOf(0) }
+    var rangeStart by remember(activeSeason, epsNewestFirst) { safeStateOf(0) }
     val ranges = remember(orderedEps, rangeBlock) {
         if (orderedEps.size <= rangeBlock) emptyList()
         else (0 until orderedEps.size step rangeBlock).toList()
@@ -2374,7 +2389,8 @@ fun DetailScreen(
         .collectAsState(initial = true)
     val loadingLogoPercent by remember { app.store.loadingLogoSizeFlow() }
         .collectAsState(initial = 100)
-    var heroLogo by remember { mutableStateOf<String?>(null) }
+    val heroLogoState = remember(providerId, mediaId) { MutableStateFlow<String?>(null) }
+    val heroLogo by heroLogoState.collectAsState()
     // Effective wordmark: null when the title-artwork toggle is OFF, so every
     // draw site below (header, pinned overlay, text fallback) falls back to
     // plain text without touching the fetch.
@@ -2382,11 +2398,11 @@ fun DetailScreen(
     val askServerFlow = remember { app.store.askServerOnPlayFlow() }
     val askServerOnPlay by askServerFlow.collectAsState(initial = false)
     val playScopeAskOn by remember { app.store.playScopeAskFlow() }.collectAsState(initial = false)
-    var scopeAskShow by remember { mutableStateOf(false) }
-    var scopeAskPending by remember { mutableStateOf<Triple<Episode?, Long, Boolean>?>(null) }
-    var scopeAskArmed by remember { mutableStateOf(false) }
-    var lastSearchNarrowed by remember { mutableStateOf(false) }
-    var pendingNarrowTo by remember { mutableStateOf<String?>(null) }
+    var scopeAskShow by remember { safeStateOf(false) }
+    var scopeAskPending by remember { safeStateOf<Triple<Episode?, Long, Boolean>?>(null) }
+    var scopeAskArmed by remember { safeStateOf(false) }
+    var lastSearchNarrowed by remember { safeStateOf(false) }
+    var pendingNarrowTo by remember { safeStateOf<String?>(null) }
     // Servers the player must know about before it starts. 1 = "as soon as the
     // first server is found" (the default).
     val startAfterServers = if (playWaitServers) playMinServers else 1
@@ -2413,14 +2429,14 @@ fun DetailScreen(
     val categories by categoriesFlow.collectAsState(initial = LibraryCategory.DEFAULTS)
     val filingsFlow = remember { app.store.favoriteCategoriesFlow() }
     val filings by filingsFlow.collectAsState(initial = emptyMap())
-    var librarySheet by remember { mutableStateOf(false) }
+    var librarySheet by remember { safeStateOf(false) }
     // The mark sheet (the check button beside Play) — see the block below the
     // library picker.
-    var markSheet by remember { mutableStateOf(false) }
+    var markSheet by remember { safeStateOf(false) }
     // Premium phone detail: the yellow reference's Details / Cast / Production /
     // Trailer pills. TV keeps its own stacked layout.
     // (customCfg is collected earlier so episode & range presets stay in scope.)
-    var showFullCast by remember { mutableStateOf(false) }
+    var showFullCast by remember { safeStateOf(false) }
     val hasEpisodesTab = m?.type == MediaType.SERIES || !episodes.isNullOrEmpty()
     // Purely derived initial tab (replaces rememberSaveable + LaunchedEffect setValue
     // which triggered SnapshotMutableStateImpl.policy NPE on Detail screen launch).
@@ -2442,10 +2458,10 @@ fun DetailScreen(
             } ?: "episodes"
         }
     }
-    var pickedDetailTab by remember(providerId, mediaId) { mutableStateOf<String?>(null) }
+    var pickedDetailTab by remember(providerId, mediaId) { safeStateOf<String?>(null) }
     val detailTab = pickedDetailTab ?: preferredTab
 
-    var playerLaunched by remember { mutableStateOf(false) }
+    var playerLaunched by remember { safeStateOf(false) }
     val playerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -3183,7 +3199,7 @@ fun DetailScreen(
                 com.hikari.app.providers.UniversalScraper.isImageMode(it.config)
         } == true
     }
-    var readingScraper by remember { mutableStateOf(false) }
+    var readingScraper by remember { safeStateOf(false) }
     val openScraperReader: (Episode?) -> Unit = { ep ->
         app.appScope.launch {
             readingScraper = true
@@ -3280,7 +3296,7 @@ fun DetailScreen(
     // anyway, and the player resolves episode 1 behind its own title card
     // (see firstEpisodeOrNull) — so hold-play on a series always plays.
     // Unaired picks toast and stop here, like a manual tap.
-    var autoplayFired by remember(autoplay) { mutableStateOf(false) }
+    var autoplayFired by remember(autoplay) { safeStateOf(false) }
     LaunchedEffect(autoplay, episodesLoaded, detailBtnEp) {
         if (!autoplay || autoplayFired) return@LaunchedEffect
         if (episodesLoaded) {
@@ -3330,50 +3346,50 @@ fun DetailScreen(
         else -> emptySet()
     }
     val openLibrary: () -> Unit = { librarySheet = true }
-    var showDlChoice by remember { mutableStateOf(false) }
-    var showDlSelect by remember { mutableStateOf(false) }
-    var showDlServer by remember { mutableStateOf(false) }
+    var showDlChoice by remember { safeStateOf(false) }
+    var showDlSelect by remember { safeStateOf(false) }
+    var showDlServer by remember { safeStateOf(false) }
     // Destination asked once per batch (in-app or phone), with the picked
     // server stashed while it is open — see confirmDlServer below.
-    var showDlDest by remember { mutableStateOf(false) }
-    var dlPendingSrv by remember { mutableStateOf<StreamSource?>(null) }
+    var showDlDest by remember { safeStateOf(false) }
+    var dlPendingSrv by remember { safeStateOf<StreamSource?>(null) }
     // Quality asked once per batch (see askBatchQuality): the picked server's
     // own variants, with the destination stashed alongside while open.
-    var showDlQuality by remember { mutableStateOf(false) }
-    var dlQualityOpts by remember { mutableStateOf(listOf<Pair<Int, Long>>()) }
-    var dlPendingKind by remember { mutableStateOf(com.hikari.app.download.DownloadKind.OFFLINE) }
-    var showDlAudio by remember { mutableStateOf(false) }
-    var dlAudioOpts by remember { mutableStateOf(listOf<String>()) }
-    var dlPendingH by remember { mutableStateOf(0) }
-    var dlPendingBw by remember { mutableStateOf(0L) }
-    var dlAudioClaimed by remember { mutableStateOf(false) }
-    var dlQualityClaimed by remember { mutableStateOf(false) }
-    var dlChecked by remember { mutableStateOf(setOf<String>()) }
-   var dlTargets by remember { mutableStateOf(listOf<Episode>()) }
-    var dlServers by remember { mutableStateOf(listOf<StreamSource>()) }
+    var showDlQuality by remember { safeStateOf(false) }
+    var dlQualityOpts by remember { safeStateOf(listOf<Pair<Int, Long>>()) }
+    var dlPendingKind by remember { safeStateOf(com.hikari.app.download.DownloadKind.OFFLINE) }
+    var showDlAudio by remember { safeStateOf(false) }
+    var dlAudioOpts by remember { safeStateOf(listOf<String>()) }
+    var dlPendingH by remember { safeStateOf(0) }
+    var dlPendingBw by remember { safeStateOf(0L) }
+    var dlAudioClaimed by remember { safeStateOf(false) }
+    var dlQualityClaimed by remember { safeStateOf(false) }
+    var dlChecked by remember { safeStateOf(setOf<String>()) }
+   var dlTargets by remember { safeStateOf(listOf<Episode>()) }
+    var dlServers by remember { safeStateOf(listOf<StreamSource>()) }
     val dlCache = remember { mutableStateMapOf<String, List<StreamSource>>() }
     fun dlEpKey(ep: Episode): String = ep.id.ifBlank { "s" + ep.season + "e" + ep.number }
     fun normDlName(n: String): String = n.lowercase().trim().substringBefore("|").trim().replace(Regex("\\s*\\(\\d+\\)\\s*$"), "").trim()
-    var dlBusy by remember { mutableStateOf(false) }
-    var dlSearching by remember { mutableStateOf(false) }
-    var dlLookupJob by remember { mutableStateOf<Job?>(null) }
-    var dlGen by remember { mutableStateOf(0) }
-    var dlMsg by remember { mutableStateOf<String?>(null) }
-    var dlOriginOnly by remember { mutableStateOf(false) }
+    var dlBusy by remember { safeStateOf(false) }
+    var dlSearching by remember { safeStateOf(false) }
+    var dlLookupJob by remember { safeStateOf<Job?>(null) }
+    var dlGen by remember { safeStateOf(0) }
+    var dlMsg by remember { safeStateOf<String?>(null) }
+    var dlOriginOnly by remember { safeStateOf(false) }
     // Smart batch picker state. [dlSwept] = episodes whose server lookup has
     // finished (so "no server" can be told apart from "not checked yet"),
     // [dlPickAudio]/[dlPickHeight] = the audio / resolution the user filtered
     // the picker by ("" / 0 = any), [dlOnlyFull] = hide servers that are
     // missing some of the selected episodes, [dlAutoFill] = Auto mode: an
     // episode the picked server lacks may come from any other server.
-    var dlSwept by remember { mutableStateOf(setOf<String>()) }
-    var dlPickAudio by remember { mutableStateOf("") }
-    var dlPickHeight by remember { mutableStateOf(0) }
-    var dlOnlyFull by remember { mutableStateOf(true) }
-    var dlAutoFill by remember { mutableStateOf(false) }
+    var dlSwept by remember { safeStateOf(setOf<String>()) }
+    var dlPickAudio by remember { safeStateOf("") }
+    var dlPickHeight by remember { safeStateOf(0) }
+    var dlOnlyFull by remember { safeStateOf(true) }
+    var dlAutoFill by remember { safeStateOf(false) }
     // Episodes waiting on the scope question (see showDlScope below).
-    var dlScopePending by remember { mutableStateOf(listOf<Episode>()) }
-    var showDlScope by remember { mutableStateOf(false) }
+    var dlScopePending by remember { safeStateOf(listOf<Episode>()) }
+    var showDlScope by remember { safeStateOf(false) }
     val batchItem = m ?: savedItem
     val tvEpStills = remember { mutableStateMapOf<Pair<Int, Int>, String>() }
     // Per-episode TMDB title/overview/rating fallback for rows whose
@@ -3384,7 +3400,7 @@ fun DetailScreen(
     // backdrops (plural) rotate behind the page; provider art only when
     // TMDB has nothing, and never flashing before TMDB lands.
     val tvBgUrls = remember { mutableStateListOf<String>() }
-    var tvBgIndex by remember { mutableStateOf(0) }
+    var tvBgIndex by remember { safeStateOf(0) }
     // Episode stills feed every layout now, not just TV: the phone rows
     // never got them, which is why every row showed the same poster art.
     // Display only (keyed by season+number with a position fallback) —
@@ -4512,7 +4528,7 @@ fun DetailScreen(
         )
     }
 
-    var resumeHandled by rememberSaveable { mutableStateOf(false) }
+    var resumeHandled by rememberSaveable { safeStateOf(false) }
     LaunchedEffect(meta, episodes, episodeId, startPositionMs, historyForTitle) {
         if (resumeHandled) return@LaunchedEffect
         if (episodeId.isBlank() && startPositionMs <= 0L) return@LaunchedEffect
@@ -4552,8 +4568,8 @@ fun DetailScreen(
     // The wordmark STATE itself is declared far above (next to the loading
     // cover's settings), because the Play intent has to carry it; this is the
     // one place that fetches it.
-    var headerPx by remember { mutableStateOf(0) }
-    var logoSizePx by remember { mutableStateOf(0) }
+    var headerPx by remember { safeStateOf(0) }
+    var logoSizePx by remember { safeStateOf(0) }
     if (isTvLayout) {
         val dk = "detail:$providerId|$mediaId"
         val ds = com.hikari.app.ui.components.ScrollKeeper.load(dk)
@@ -4564,7 +4580,7 @@ fun DetailScreen(
     val detailList = com.hikari.app.ui.components.keptListState("detail:$providerId|$mediaId")
     LaunchedEffect(m?.uniqueId, tmdbSectionsOk, addonLogo) {
         val item = m ?: return@LaunchedEffect
-        heroLogo = (if (tmdbSectionsOk) runCatching { TmdbMeta.logo(item) }.getOrNull() else null)
+        heroLogoState.value = (if (tmdbSectionsOk) runCatching { TmdbMeta.logo(item) }.getOrNull() else null)
             ?: addonLogo
     }
     val tvHeroImage = m?.let { if (isTvLayout) Artwork.tvHeroModel(it) else Artwork.heroModel(it) }
@@ -5058,7 +5074,7 @@ fun DetailScreen(
                         }
                     }
                     if (!displayOverview.isNullOrBlank()) {
-                        var tvOverviewFull by remember(displayOverview) { mutableStateOf(false) }
+                        var tvOverviewFull by remember(displayOverview) { safeStateOf(false) }
                         Text(
                             displayOverview!!,
                             fontSize = 12.5.sp * tvText,
@@ -5178,9 +5194,9 @@ fun DetailScreen(
                         if (activeDetailTpl != com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
                             val tplPoster = m?.posterUrl ?: posterUrl
                             val tplTmdbArts = rememberHeaderTmdbArts(m)
-                            var tplTmdbDead by remember(m?.uniqueId) { mutableStateOf(false) }
-                            var tplHeroDead by remember(m?.uniqueId) { mutableStateOf(false) }
-                            var tplTmdbIdx by remember(m?.uniqueId) { mutableStateOf(0) }
+                            var tplTmdbDead by remember(m?.uniqueId) { safeStateOf(false) }
+                            var tplHeroDead by remember(m?.uniqueId) { safeStateOf(false) }
+                            var tplTmdbIdx by remember(m?.uniqueId) { safeStateOf(0) }
                             LaunchedEffect(m?.uniqueId) {
                                 m?.let { runCatching { Artwork.prefetchHero(it) } }
                             }
@@ -5562,7 +5578,7 @@ fun DetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 m!!.genres.take(4).forEach { g ->
-                                    var tagOpen by remember { mutableStateOf(false) }
+                                    var tagOpen by remember { safeStateOf(false) }
                                     Box {
                                         Row(
                                             Modifier
@@ -5618,7 +5634,7 @@ fun DetailScreen(
                             }
                         }
                         if (!displayOverview.isNullOrBlank()) {
-                            var expanded by remember { mutableStateOf(false) }
+                            var expanded by remember { safeStateOf(false) }
                             Text(
                                 displayOverview,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -7163,7 +7179,7 @@ private fun VegaOptionPicker(
     onPick: (Int) -> Unit,
 ) {
     if (options.size <= 1) return
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { safeStateOf(false) }
     val at = selected.coerceIn(0, options.lastIndex)
     Box(
         Modifier
@@ -7915,7 +7931,7 @@ object DetailHeroStyles {
  *  model — the single backdrop_path is often null while /images has art. */
 @Composable
 private fun rememberHeaderTmdbArts(item: MediaItem?): List<String> {
-    var urls by remember(item?.uniqueId) { mutableStateOf(emptyList<String>()) }
+    var urls by remember(item?.uniqueId) { safeStateOf(emptyList<String>()) }
     LaunchedEffect(item?.uniqueId) {
         urls = emptyList()
         val it = item ?: return@LaunchedEffect
@@ -7936,7 +7952,7 @@ private fun Hero(
     onBack: () -> Unit,
     style: String = DetailHeroStyles.WIDE,
 ) {
-    var heroBackdropDead by remember(meta?.uniqueId) { mutableStateOf(false) }
+    var heroBackdropDead by remember(meta?.uniqueId) { safeStateOf(false) }
     // The hero is on screen now: resolve its art on the priority lane so it
     // lands before first paint instead of popping in half a second later.
     LaunchedEffect(meta?.uniqueId) {
@@ -7944,13 +7960,13 @@ private fun Hero(
     }
     // The plural TMDB backdrops first (what TV's banner shows): a dead
     // override falls back to the normal model below, never black.
-    var tmdbHeaderDead by remember(meta?.uniqueId) { mutableStateOf(false) }
+    var tmdbHeaderDead by remember(meta?.uniqueId) { safeStateOf(false) }
     // Phone rotates through the same plural list TV's banner rotates. The
     // rotation used to turn every 2s — every turn crossfades a full-screen
     // image, which kept the GPU busy (and dropped scroll frames) while just
     // sitting on the page. 8s keeps the living-backdrop feel for free.
     val tmdbHeaders = rememberHeaderTmdbArts(meta)
-    var tmdbHeaderIndex by remember(meta?.uniqueId) { mutableStateOf(0) }
+    var tmdbHeaderIndex by remember(meta?.uniqueId) { safeStateOf(0) }
     LaunchedEffect(meta?.uniqueId, tmdbHeaders.size, tmdbHeaderDead) {
         if (tmdbHeaders.size > 1) {
             while (true) {
@@ -8385,8 +8401,8 @@ private fun CompanyLogoTile(
     }
     val key = validLogoUrl.orEmpty().ifBlank { "name|" + name }
     val memory = remember(key) { CompanyLogoCache.get(key) }
-    var art by remember(key) { mutableStateOf(memory?.first) }
-    var light by remember(key) { mutableStateOf(memory?.second) }
+    var art by remember(key) { safeStateOf(memory?.first) }
+    var light by remember(key) { safeStateOf(memory?.second) }
 
     LaunchedEffect(key) {
         if (art != null || validLogoUrl.isNullOrBlank()) return@LaunchedEffect
@@ -9350,7 +9366,7 @@ private fun ShelfCell(
     val activeTpl = if (!tv && cellCfg.studioHubEnabled) cellCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val cinema = style.isCinema(tv) || activeTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER
     val badge = rememberPosterScore(item, style)
-    var menuOpen by remember(item.uniqueId) { mutableStateOf(false) }
+    var menuOpen by remember(item.uniqueId) { safeStateOf(false) }
     val cellWidth = when (activeTpl) {
         com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> 212.dp
         com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 84.dp
@@ -10338,8 +10354,8 @@ private fun EpisodePosterCard(
     val palEp = if (premEp) rememberPremiumPalette() else null
     val epCard = if (tvEp) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerCard)
     else RoundedCornerShape(if (premEp) 14.dp else 10.dp)
-    var markOpen by remember { mutableStateOf(false) }
-    var markHl by remember { mutableStateOf(-1) }
+    var markOpen by remember { safeStateOf(false) }
+    var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premEp) {
             val shape = RoundedCornerShape(16.dp)
@@ -10568,8 +10584,8 @@ private fun EpisodeBigCard(
     val tokens = rememberGlassTokens()
     val premBig = !com.hikari.app.tv.TvMode.current() && isPremiumUi()
     val palBig = if (premBig) rememberPremiumPalette() else null
-    var markOpen by remember { mutableStateOf(false) }
-    var markHl by remember { mutableStateOf(-1) }
+    var markOpen by remember { safeStateOf(false) }
+    var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premBig) {
             val shape = RoundedCornerShape(18.dp)
@@ -10858,8 +10874,8 @@ private fun EpisodeRow(
     val tvRow = com.hikari.app.tv.TvMode.current()
     val premRow = !tvRow && isPremiumUi()
     val palRow = if (premRow) rememberPremiumPalette() else null
-    var markOpen by remember { mutableStateOf(false) }
-    var markHl by remember { mutableStateOf(-1) }
+    var markOpen by remember { safeStateOf(false) }
+    var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premRow) {
             val shape = RoundedCornerShape(18.dp)
