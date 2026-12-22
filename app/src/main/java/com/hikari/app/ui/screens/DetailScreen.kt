@@ -5147,6 +5147,9 @@ fun DetailScreen(
                 }
             }
             else -> {
+                val activeDetailTpl = if (!isTvLayout && detailStudioCfg.studioHubEnabled) {
+                    detailStudioCfg.detailUiTemplate
+                } else com.hikari.app.customization.DetailUiTemplate.CLASSIC
                 LazyColumn(
                     state = detailList,
                     modifier = Modifier
@@ -5165,7 +5168,53 @@ fun DetailScreen(
                                 .distinct()
                                 .take(3)
                         }
-                        if (detailStudioCfg.studioHubEnabled &&
+                        if (activeDetailTpl != com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
+                            val tplPoster = m?.posterUrl ?: posterUrl
+                            val tplBackdrop = m?.backdropUrl ?: tplPoster
+                            val tplTitle = m?.title ?: title
+                            val tplMetaLine = listOfNotNull(
+                                (extras?.details?.year ?: m?.year)?.toString(),
+                                extras?.details?.runtimeMinutes?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+                                m?.type?.name?.lowercase()?.replaceFirstChar { it.uppercase() },
+                                m?.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(it) },
+                            ).joinToString(" · ")
+                            val tplGenres = (m?.genres.orEmpty().ifEmpty { extras?.details?.genres.orEmpty() }).take(4)
+                            val tplHeaderContent: @Composable () -> Unit = {
+                                DetailUiTemplateHeader(
+                                    template = activeDetailTpl,
+                                    title = tplTitle,
+                                    posterUrl = tplPoster,
+                                    backdropUrl = tplBackdrop,
+                                    metaLine = tplMetaLine,
+                                    overview = displayOverview,
+                                    genres = tplGenres,
+                                    actionLabel = detailActionLabel,
+                                    isSaved = isSaved,
+                                    onBack = { nav.popBackStack() },
+                                    onPlay = { tryPlay(detailBtnEp) },
+                                    onDownload = { openDlChoice() },
+                                    onLibrary = openLibrary,
+                                    brightnessPct = detailStudioCfg.detailBackdropBrightness,
+                                )
+                            }
+                            if (detailStudioCfg.studioHubEnabled &&
+                                detailStudioCfg.detailBackdropPlayTrailer &&
+                                heroTrailerKeys.isNotEmpty()
+                            ) {
+                                com.hikari.app.customization.DetailBackdropTrailerPlayer(
+                                    youtubeKeys = heroTrailerKeys,
+                                    heightDp = when (activeDetailTpl) {
+                                        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> 360
+                                        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 170
+                                        else -> 280
+                                    },
+                                    onBack = { nav.popBackStack() },
+                                    backdropContent = tplHeaderContent,
+                                )
+                            } else {
+                                tplHeaderContent()
+                            }
+                        } else if (detailStudioCfg.studioHubEnabled &&
                             detailStudioCfg.detailBackdropPlayTrailer &&
                             heroTrailerKeys.isNotEmpty()
                         ) {
@@ -5405,7 +5454,7 @@ fun DetailScreen(
                             Spacer(Modifier.height(40.dp))
                         }
                     }
-                    if (!isTvLayout) {
+                    if (!isTvLayout && activeDetailTpl == com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
                     item {
                         com.hikari.app.ui.premium.PremiumItem {
                     Column(
@@ -5520,7 +5569,7 @@ fun DetailScreen(
                 val isSeries = detailIsSeries
                 val btnEp = detailBtnEp
                 val actionLabel = detailActionLabel
-                if (!isTvLayout) {
+                if (!isTvLayout && activeDetailTpl == com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
                 item {
                     com.hikari.app.ui.premium.PremiumItem {
                     LaunchedEffect(Unit) {
@@ -8051,12 +8100,12 @@ private fun Hero(
             if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                 Box(
                     Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.TopStart)
                         .statusBarsPadding()
                         .padding(14.dp)
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.48f))
+                        .background(Color.Black.copy(alpha = 0.56f))
                         .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                         .premiumPressScale()
                         .clickable(onClick = onBack),
@@ -8070,7 +8119,7 @@ private fun Hero(
                     )
                 }
             } else {
-                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(4.dp)) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = tr("Back"),
@@ -8373,7 +8422,226 @@ private fun logoIsLight(bitmap: android.graphics.Bitmap): Boolean {
     return (total / count) >= 120.0
 }
 
-/** Studio Hub Episode Range Bar (1–30, 31–60…) supporting all 5 styles. */
+/** Five genuinely distinct full-page Detail UI header/metadata/action designs (Studio Hub). */
+@Composable
+private fun DetailUiTemplateHeader(
+    template: com.hikari.app.customization.DetailUiTemplate,
+    title: String,
+    posterUrl: String?,
+    backdropUrl: String?,
+    metaLine: String,
+    overview: String?,
+    genres: List<String>,
+    actionLabel: String,
+    isSaved: Boolean,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onLibrary: () -> Unit,
+    brightnessPct: Int,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val bg = MaterialTheme.colorScheme.background
+    val dim = (1f - (brightnessPct / 100f)).coerceIn(0f, 0.72f)
+    val artBack = PosterLoader.model(backdropUrl ?: posterUrl)
+    val artPoster = PosterLoader.model(posterUrl ?: backdropUrl)
+
+    @Composable
+    fun BackPill(modifier: Modifier = Modifier) {
+        Box(
+            modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.54f))
+                .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"), tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+    }
+
+    @Composable
+    fun ActionBar(fullWidthPlay: Boolean = true) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .then(if (fullWidthPlay) Modifier.weight(1f) else Modifier)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent)
+                    .clickable(onClick = onPlay)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(actionLabel, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                    .clickable(onClick = onDownload),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = tr("Download"), tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape)
+                    .background(if (isSaved) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                    .clickable(onClick = onLibrary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = tr("Library"),
+                    tint = if (isSaved) accent else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+
+    when (template) {
+        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(340.dp).background(Color(0xFF0A0D12))) {
+                    if (artBack != null) {
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    if (dim > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, bg))))
+                    BackPill(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp))
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (metaLine.isNotBlank()) {
+                            Text(metaLine, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.82f), modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionBar()
+                    if (!overview.isNullOrBlank()) {
+                        Text(overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT -> {
+            Column(Modifier.fillMaxWidth().background(bg)) {
+                Box(Modifier.fillMaxWidth().background(Color(0xFF0C1016))) {
+                    if (artBack != null) {
+                        AsyncImage(model = artBack, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    }
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), bg.copy(alpha = 0.94f), bg))))
+                    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
+                        BackPill()
+                        Spacer(Modifier.height(14.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
+                            Box(Modifier.width(116.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1E24)).border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))) {
+                                if (artPoster != null) {
+                                    AsyncImage(model = artPoster, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                if (metaLine.isNotBlank()) Text(metaLine, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.SemiBold)
+                                if (genres.isNotEmpty()) {
+                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        genres.forEach { g ->
+                                            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                                Text(g, fontSize = 10.sp, color = Color.White, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        ActionBar()
+                        if (!overview.isNullOrBlank()) {
+                            Text(overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER -> {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BackPill()
+                    Text(metaLine.ifBlank { "FEATURE" }.uppercase(), style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+                Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                if (artBack != null) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF141820))) {
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                }
+                ActionBar()
+                if (!overview.isNullOrBlank()) {
+                    Text(overview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET -> {
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(290.dp).background(Color(0xFF0A0D12))) {
+                    if (artBack != null) {
+                        AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    if (dim > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+                    BackPill(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp))
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 210.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (metaLine.isNotBlank()) Text(metaLine, style = MaterialTheme.typography.labelMedium, color = accent)
+                    ActionBar()
+                    if (!overview.isNullOrBlank()) {
+                        Text(overview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BackPill()
+                    Box(Modifier.size(46.dp, 64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+                        if (artPoster != null) AsyncImage(model = artPoster, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (metaLine.isNotBlank()) Text(metaLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+                ActionBar()
+            }
+        }
+        else -> Unit
+    }
+}
+
+/** Episode range bar */
 @Composable
 private fun EpisodeRangeBar(
     ranges: List<Int>,

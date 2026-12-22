@@ -431,10 +431,21 @@ private fun NativeTrailerExoLayer(
     val latestOnError by rememberUpdatedState(onError)
 
     val exo = remember(stream.videoUrl, stream.audioUrl) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            volume = if (muted) 0f else 1f
-            playWhenReady = true
+        val fastLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 12_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 450,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_200,
+            )
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(fastLoadControl)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ALL
+                volume = if (muted) 0f else 1f
+                playWhenReady = true
             val dsFactory = OkHttpDataSource.Factory(PlayerHttp.client).apply {
                 setUserAgent(stream.userAgent)
                 if (stream.headers.isNotEmpty()) setDefaultRequestProperties(stream.headers)
@@ -471,6 +482,12 @@ private fun NativeTrailerExoLayer(
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (playing) latestOnPlaying(true)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    // Ensure continuous loop instead of stopping after a short bumper/clip.
+                    runCatching { exo.seekTo(0L); exo.play() }
+                }
             }
             override fun onPlayerError(error: PlaybackException) {
                 latestOnError("${PlaybackException.getErrorCodeName(error.errorCode)}: ${error.message}")

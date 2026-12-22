@@ -855,26 +855,30 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         chapterUrl: String,
         site: com.hikari.app.universal.UniversalScraperSite,
     ): String {
+        // Fast path: try lightweight HTTP first. If static HTML already contains
+        // real chapter page images (>= 3), skip the slow headless WebView completely!
+        val fastHtml = runCatching { Http.getString(chapterUrl, site.customHeaders) }.getOrNull().orEmpty()
+        if (fastHtml.length > 4_000) {
+            val fastDoc = runCatching { Jsoup.parse(fastHtml, chapterUrl) }.getOrNull()
+            val fastImgCount = fastDoc?.select(".reading-content img, #chapter-content img, .chapter-content img, .rpage-page img, .page-break img, .read-content img")?.size ?: 0
+            if (fastImgCount >= 3) {
+                Logs.log("Universal", "manga fast HTTP hit ($fastImgCount imgs) — skipped WebView for ${chapterUrl.take(70)}")
+                return fastHtml
+            }
+        }
         val rendered = runCatching {
             UniversalDeps.webViewSniffer.renderDomHtml(
                 targetUrl = chapterUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                // Chapter page images lazy-load on scroll (below-fold pages
-                // stay placeholders until approached) and the reader
-                // mounts from JS after the shell: allow real images, wait
-                // until reader <img> elements actually exist, and scroll
-                // through the whole chapter so every page enters the DOM.
-                timeoutMs = 30_000L,
-                // The reader wait below owns scrolling/polling; the generic
-                // pre-scroll rounds would only burn the same time budget.
+                timeoutMs = 24_000L,
                 scrollRounds = 0,
                 allowImages = true,
                 awaitReaderImages = true
             )
         }.getOrNull()
         if (!rendered?.html.isNullOrBlank()) return rendered!!.html
-        return Http.getString(chapterUrl) ?: ""
+        return fastHtml
     }
 
     private suspend fun getMangaChapterPages(item: MediaItem, episode: Episode?): List<StreamSource> {
@@ -921,10 +925,47 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                         low.contains("gotaku") || low.contains("sponsor") || low.contains("favicon")
                 }
                 .distinct()
-            if (hUrls.size >= 2) {
-                Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${hUrls.size} image(s) via (progressive harvest)")
+            if (hUrls.isNotEmpty()) {
+                Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${hUrls.size} image(s) via (progressive/fetch harvest)")
                 val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
                 return hUrls.mapIndexed { i, u ->
+                    StreamSource(
+                        name = "Page ${i + 1}",
+                        url = u,
+                        headers = headers,
+                        pageUrl = chapterUrl,
+                        provider = config.type.groupLabel,
+                        providerId = config.id,
+                        providerName = config.name,
+                    )
+                }
+            }
+        }
+        // Fallback: parse embedded JSON image arrays in inline <script> blocks (Next.js / SPA readers like comix.li)
+        run {
+            val scriptImgRegex = Regex("""https?:\\?/\\?/[^"'\s<>\\]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+            val scriptUrls = LinkedHashSet<String>()
+            for (sc in doc.select("script")) {
+                val data = sc.data()
+                if (data.length < 40) continue
+                if (!data.contains("chapter", true) && !data.contains("pages", true) &&
+                    !data.contains("images", true) && !data.contains("__NEXT_DATA__", false)
+                ) continue
+                for (m in scriptImgRegex.findAll(data)) {
+                    val u = m.value.replace("\\/", "/").trim()
+                    val low = u.lowercase()
+                    if (low.contains("logo") || low.contains("avatar") || low.contains("banner") ||
+                        low.contains("favicon") || low.contains("thumb") || low.contains("cover") ||
+                        low.contains("sponsor") || low.contains("gotaku")
+                    ) continue
+                    if (poster.isNotBlank() && u == poster) continue
+                    scriptUrls.add(u)
+                }
+            }
+            if (scriptUrls.size >= 3) {
+                Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${scriptUrls.size} image(s) via (inline script JSON)")
+                val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
+                return scriptUrls.toList().mapIndexed { i, u ->
                     StreamSource(
                         name = "Page ${i + 1}",
                         url = u,

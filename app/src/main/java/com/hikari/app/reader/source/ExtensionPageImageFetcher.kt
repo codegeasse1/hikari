@@ -140,9 +140,17 @@ private object ExtensionCoverLoader {
     private fun coverClient(source: HttpSource): OkHttpClient =
         coverClients.getOrPut(source) {
             source.client.newBuilder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .callTimeout(25, TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .dispatcher(
+                    okhttp3.Dispatcher().apply {
+                        maxRequests = 64
+                        maxRequestsPerHost = 16
+                    }
+                )
+                .connectTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .build()
         }
 

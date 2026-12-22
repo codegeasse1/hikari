@@ -1318,6 +1318,20 @@ class UniversalWebViewSniffer constructor(
                                 return null
                             }
 
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                if (awaitReaderImages && view != null) {
+                                    // Early hook: capture chapter page image URLs straight from SPA
+                                    // fetch() / XMLHttpRequest JSON responses (e.g. comix.li) before
+                                    // virtualized DOM nodes ever mount or unmount.
+                                    runCatching {
+                                        view.evaluateJavascript(
+                                            "(function(){if(window.__hikariHooked)return;window.__hikariHooked=1;window.__hikariHarvested=window.__hikariHarvested||[];function addUrl(u){if(typeof u==='string'&&/^https?:\\/\\//i.test(u)&&!/(logo|avatar|icon|banner|sponsor|advert|gotaku|favicon|emoji|doubleclick|googlesyndication|tracker|analytics|\\.(js|css|html?|json|svg|woff2?|ttf|mp4|webm|m3u8)(\\?|#|\$))/i.test(u)){if(/\\.(jpe?g|png|webp|avif)(\\?|#|\$)|\\/(chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|media|storage|img|images?)\\//i.test(u)){window.__hikariHarvested.push(u);}}}function scanText(t){try{var m=t.match(/https?:\\\\?\\/\\\\?\\/[^\"'\\s<>\\\\]+?(?:\\.(?:jpe?g|png|webp|avif)(?:\\?[^\"'\\s<>]*)?|\\/(?:chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|img|images?)\\/[^\"'\\s<>]{6,})/ig);if(m){for(var i=0;i<m.length&&i<300;i++){addUrl(m[i].replace(/\\\\\\//g,'/'));}}}catch(e){}}var origFetch=window.fetch;if(origFetch){window.fetch=function(){return origFetch.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();if(ct.indexOf('json')>=0||ct.indexOf('text')>=0){r.clone().text().then(scanText);}}catch(e){}return r;});};}var origOpen=XMLHttpRequest.prototype.open;var origSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__hUrl=u;return origOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{if(this.responseText)scanText(this.responseText);}catch(e){}});return origSend.apply(this,arguments);};})();",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (!url.isNullOrBlank()) latestUrl = url
                                 if (!pageFinished.isCompleted) pageFinished.complete(Unit)
@@ -1436,12 +1450,13 @@ class UniversalWebViewSniffer constructor(
                                     bestHtml = snap2.html
                                 }
                             }
-                            // Continuously harvest visible reader images into window.__hikariHarvested
-                            // so virtualised readers (e.g. comix.li) never lose top pages when scrolling.
+                            // Continuously harvest visible reader images, CSS background-images,
+                            // and SPA fetch-hooked URLs into window.__hikariHarvested so virtualised
+                            // readers (e.g. comix.li) never lose pages when scrolling.
                             runCatching {
                                 evaluateJsValue(
                                     webView,
-                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});window.__hikariHarvested=Array.from(s);return s.length;})()",
+                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||i.getAttribute('data-url')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});document.querySelectorAll('[style*=\"background-image\"]').forEach(function(el){var st=el.getAttribute('style')||'';var m=st.match(/url\\([\"']?(https?:\\/\\/[^\"')]+)[\"']?\\)/i);if(m&&m[1])s.add(m[1]);});window.__hikariHarvested=Array.from(s);return s.length;})()",
                                 )
                             }
                             if (count > 0 && !changed) stable++ else stable = 0

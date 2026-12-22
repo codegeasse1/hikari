@@ -384,6 +384,93 @@ private fun HomeAndHeroSection(cfg: HikariCustomConfig) {
     val ratingFlow = remember(app) { app?.store?.heroRatingFlow() }
     val showRating by (ratingFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     val metaFlow = remember(app) { app?.store?.heroMetaFlow() }
+
+    StudioCard("Home Page UI (6 Full Redesigns)", "Completely different full-page layouts — not just hero banners") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            HomeUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.homeUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
+                        StudioPreviewChoiceTile(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(
+                                    Modifier.fillMaxWidth().height(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0C1016))
+                                        .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    when (tpl) {
+                                        HomeUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(hi.copy(alpha = 0.55f), hi.copy(alpha = 0.14f)))))
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.26f))) }
+                                            }
+                                        }
+                                        HomeUiTemplate.MAGAZINE_FEED -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.55f)))
+                                            Box(Modifier.width(58.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.7f)))
+                                            Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.24f)))
+                                        }
+                                        HomeUiTemplate.CINEMA_WALL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = if (it == 1) 0.48f else 0.26f))) }
+                                                }
+                                            }
+                                        }
+                                        HomeUiTemplate.STREAMING_HUB -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.width(22.dp).height(7.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.85f else 0.25f))) }
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                                                repeat(3) { i ->
+                                                    Row(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.Bottom) {
+                                                        Text("${i + 1}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = hi)
+                                                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.30f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        HomeUiTemplate.SPOTLIGHT_DECK -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(28.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Box(Modifier.width(20.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.65f)))
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                                                    Box(Modifier.fillMaxWidth(0.85f).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                                    Box(Modifier.fillMaxWidth(0.6f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.25f)))
+                                                    Box(Modifier.width(28.dp).height(8.dp).clip(RoundedCornerShape(50)).background(hi))
+                                                }
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.22f))) }
+                                            }
+                                        }
+                                        HomeUiTemplate.MINIMAL_INDEX -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(3) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(16.dp, 12.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.45f)))
+                                                    Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.30f)))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            HikariCustomStore.update { it.copy(homeUiTemplate = tpl) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
     val showMeta by (metaFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     var headerHeightPct by remember { mutableStateOf(HeaderPrefs.heightPercent.toFloat()) }
 
@@ -507,6 +594,92 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
     val logoOn by (logoOnFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     val logoSizeFlow = remember(app) { app?.store?.detailLogoSizeFlow() }
     val logoSize by (logoSizeFlow?.collectAsState(initial = 100) ?: remember { mutableStateOf(100) })
+
+    StudioCard("Detail Page UI (6 Full Redesigns)", "Completely different full-page detail layouts — not just headers") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DetailUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.detailUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
+                        StudioPreviewChoiceTile(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(
+                                    Modifier.fillMaxWidth().height(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0C1016))
+                                        .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    when (tpl) {
+                                        DetailUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.38f)))
+                                            Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.7f)))
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.22f))) }
+                                            }
+                                        }
+                                        DetailUiTemplate.CINEMA_THEATER -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(32.dp).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(hi.copy(alpha = 0.55f), Color.Transparent))))
+                                            Box(Modifier.width(44.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.75f)))
+                                            Box(Modifier.fillMaxWidth(0.9f).height(11.dp).clip(RoundedCornerShape(50)).background(hi))
+                                        }
+                                        DetailUiTemplate.POSTER_SPLIT -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(Modifier.width(26.dp).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.6f)))
+                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.fillMaxWidth(0.9f).height(7.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.7f)))
+                                                Box(Modifier.fillMaxWidth(0.65f).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                Spacer(Modifier.weight(1f))
+                                                Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50)).background(hi))
+                                            }
+                                        }
+                                        DetailUiTemplate.EDITORIAL_DOSSIER -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.width(52.dp).height(8.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.75f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(hi.copy(alpha = 0.35f)))
+                                            Row(Modifier.fillMaxWidth().height(14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.24f))) }
+                                            }
+                                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.20f)))
+                                        }
+                                        DetailUiTemplate.GLASS_SHEET -> Box(Modifier.fillMaxSize()) {
+                                            Box(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.38f)))
+                                            Column(
+                                                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF1A202B))
+                                                    .border(1.dp, hi.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                                    .padding(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Box(Modifier.fillMaxWidth(0.6f).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.7f)))
+                                                Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50)).background(hi))
+                                            }
+                                        }
+                                        DetailUiTemplate.COMPACT_STUDIO -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Box(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.65f)))
+                                                Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.4f)))
+                                                Box(Modifier.size(24.dp, 12.dp).clip(RoundedCornerShape(50)).background(hi))
+                                            }
+                                            repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.24f))) }
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            HikariCustomStore.update { it.copy(detailUiTemplate = tpl) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
 
     val allNative = listOf(
         DetailPageStyle.WIDE to DetailHeroStyles.WIDE,

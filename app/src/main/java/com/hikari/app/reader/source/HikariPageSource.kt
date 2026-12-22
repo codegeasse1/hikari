@@ -5,8 +5,14 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 class HikariPageSource(
     override val id: String,
@@ -15,6 +21,78 @@ class HikariPageSource(
 
     @Volatile
     var httpSource: HttpSource? = null
+
+    private val fastClients = ConcurrentHashMap<HttpSource, OkHttpClient>()
+
+    /** Clones the extension's own OkHttpClient (preserving ALL cookies, Cloudflare
+     *  clearance, auth headers & image descrambler interceptors!) while lifting
+     *  OkHttp's default 5-per-host socket cap to 16 for fast parallel chapter loading. */
+    private fun fastClientFor(ext: HttpSource): OkHttpClient =
+        fastClients.getOrPut(ext) {
+            ext.client.newBuilder()
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .dispatcher(
+                    Dispatcher().apply {
+                        maxRequests = 64
+                        maxRequestsPerHost = 16
+                    }
+                )
+                .connectTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(14, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+    private fun downloadFastViaExtension(
+        ext: HttpSource,
+        page: MangaSource.PageDescriptor,
+        target: File,
+    ): Boolean {
+        val client = fastClientFor(ext)
+        val merged = LinkedHashMap<String, String>()
+        runCatching {
+            ext.headers.toMultimap().forEach { (k, vals) ->
+                val v = vals.firstOrNull().orEmpty()
+                if (k.isNotBlank() && v.isNotBlank()) merged[k] = sanitizeHeader(v)
+            }
+        }
+        headers[page.imageUrl].orEmpty().forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) merged[k] = sanitizeHeader(v)
+        }
+        if (merged.keys.none { it.equals("Referer", ignoreCase = true) }) {
+            val ref = page.pageUrl.takeIf { it.startsWith("http", true) }
+                ?: runCatching { ext.baseUrl.trimEnd('/') + "/" }.getOrNull()
+            if (!ref.isNullOrBlank()) merged["Referer"] = sanitizeHeader(ref)
+        }
+        for (attempt in 0 until 2) {
+            val rb = Request.Builder().url(page.imageUrl)
+            merged.forEach { (k, v) ->
+                if (!k.equals("Host", true) && !k.equals("Content-Length", true)) {
+                    runCatching { rb.header(k, v) }
+                }
+            }
+            if (attempt == 1 && page.pageUrl.startsWith("http", true)) {
+                runCatching { rb.header("Referer", sanitizeHeader(page.pageUrl)) }
+            }
+            val ok = runCatching {
+                client.newCall(rb.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use false
+                    val body = resp.body ?: return@use false
+                    val ct = resp.header("Content-Type").orEmpty().lowercase()
+                    if (ct.startsWith("text/html")) return@use false
+                    target.parentFile?.mkdirs()
+                    body.byteStream().use { input ->
+                        target.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    target.length() > 16L
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+            target.delete()
+        }
+        return false
+    }
 
     override suspend fun downloadPageImage(page: MangaSource.PageDescriptor, target: File): File =
         withContext(Dispatchers.IO) {
@@ -28,6 +106,9 @@ class HikariPageSource(
             }
             val ext = httpSource
             if (ext == null) return@withContext downloadPlain(page, target)
+            // Fast path: 16-per-host pooled client preserving all extension interceptors.
+            if (downloadFastViaExtension(ext, page, target)) return@withContext target
+            // Fallback: extension's own getImage() for sources needing custom per-page request signing.
             val spage = Page(0, url = page.pageUrl, imageUrl = page.imageUrl)
             val response = ext.getImage(spage)
             val body = response.body

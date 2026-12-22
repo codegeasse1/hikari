@@ -310,12 +310,17 @@ fun MangaReaderScreen(
             loading = false
             return@LaunchedEffect
         }
-        val out = if (!offlinePre.isNullOrEmpty()) {
+        var out = if (!offlinePre.isNullOrEmpty()) {
             offlinePre.mapIndexed { i, pg ->
                 StreamSource(name = "Page ${i + 1}", url = pg.file, pageUrl = pg.pageUrl)
             }
         } else {
             fetchPages(chapter, forceRefresh = reload > 0)
+        }
+        // Never get stuck on a stale/blank cache hit: if a chapter came back empty
+        // on the first pass, retry ONCE with forceRefresh = true before reporting error.
+        if (out.isEmpty() && offlinePre.isNullOrEmpty() && reload == 0) {
+            out = fetchPages(chapter, forceRefresh = true)
         }
         // Where to start: the page saved for THIS chapter if the reader has been
         // here before, otherwise the top.
@@ -330,7 +335,17 @@ fun MangaReaderScreen(
         // stale (the viewer positions itself at creation).
         pages = out
         openPage = restored
-        if (out.isEmpty()) {
+        if (out.isNotEmpty()) {
+            // Prefetch next chapter's page list silently in the background so
+            // advancing chapters feels instant (empty results are never cached).
+            val curIdx = chapters.indexOfFirst { it.url == chapter }
+            val nextUrl = if (curIdx >= 0 && curIdx + 1 < chapters.size) chapters[curIdx + 1].url else null
+            if (!nextUrl.isNullOrBlank()) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching { fetchPages(nextUrl, forceRefresh = false) }
+                }
+            }
+        } else {
             // A CATALOG outcome ("✓ 24 titles (js)") is about the listing,
             // not the pages — showing it under "Couldn't load this chapter"
             // is what put "24 titles (js)" where the page error belongs (the
@@ -1481,7 +1496,7 @@ fun MangaReaderScreen(
     }
 }
 
-private const val WEBTOON_BATCH = 12
+private const val WEBTOON_BATCH = 16
 
 private const val WEBTOON_MEM_HORIZON_AHEAD_MIN = 6
 private const val WEBTOON_MEM_HORIZON_AHEAD_MAX = 12

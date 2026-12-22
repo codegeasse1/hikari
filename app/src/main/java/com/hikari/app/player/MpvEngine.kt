@@ -528,9 +528,14 @@ class MpvEngine(private val appCtx: Context) {
                     "demuxer-seekable-cache",
                     if (params.isM3u8 || params.isMpd) "auto" else "yes",
                 )
+                // Critical fix: NEVER run FFmpeg's internal reconnect loop in front
+                // of our local loopback MpvHttpProxy (Connection: close): it wedges
+                // demux_lavf inside seek() waiting to reconnect a finished socket.
+                // OkHttp inside MpvHttpProxy already handles retries, TLS, and DoH.
                 MPVLib.setPropertyString(
                     "stream-lavf-o",
-                    "reconnect=1,reconnect_streamed=1,reconnect_at_eof=0,reconnect_delay_max=3",
+                    if (proxySessionId != null) ""
+                    else "reconnect=1,reconnect_streamed=1,reconnect_at_eof=0,reconnect_delay_max=3",
                 )
                 if (proxySessionId != null) {
                     runCatching { MPVLib.command(arrayOf("del", "http-header-fields")) }
@@ -615,20 +620,20 @@ class MpvEngine(private val appCtx: Context) {
         if (!created || destroyed) return
         val targetMs = ms.coerceAtLeast(0L)
         val gen = ++seekGen
-        val farJump = kotlin.math.abs(targetMs - state.posMs) > 45_000L
         lastSeekTargetMs = targetMs
         state = state.copy(posMs = targetMs, buffering = true)
         post { listener?.onBuffering(true) }
-        if (farJump) {
-            // Only abort stale segments on very large jumps so normal skips
-            // never interrupt FFmpeg mid-read and stall paused-for-cache.
-            MpvHttpProxy.cancelSegments(proxySessionId)
-        }
         mpvCalls.execute {
             if (!created || destroyed || gen != seekGen) return@execute
             runCatching {
+                // Never leave eof-reached armed from a prior socket close or end-of-buffer.
+                MPVLib.setPropertyBoolean("eof-reached", false)
+                // Enable seekable once duration is known (handles HLS playlists omitting VOD tag).
+                if (state.durMs > 0L) {
+                    MPVLib.setPropertyString("force-seekable", "yes")
+                }
                 MPVLib.command(arrayOf("seek", (targetMs / 1000.0).toString(), "absolute+keyframes"))
-                if (wantPlaying && !pausedByFocusLoss && MPVLib.getPropertyBoolean("pause") == true) {
+                if (wantPlaying && !pausedByFocusLoss) {
                     MPVLib.setPropertyBoolean("pause", false)
                 }
             }
@@ -725,19 +730,27 @@ class MpvEngine(private val appCtx: Context) {
             Logs.log("MpvEngine", "seek stalled; clean stream reload at ${targetMs / 1000}s")
         }
         val url = lastPlayUrl
+        val rawUpstream = lastUrl
         if (url.isNotBlank()) {
             MpvHttpProxy.clearManifestCache(proxySessionId)
             MpvHttpProxy.cancelSegments(proxySessionId)
             loaded = false
             pendingStartMs = targetMs
             val secStr = String.format(Locale.US, "%.3f", targetMs / 1000.0)
+            // Attempt 3 bypasses MpvHttpProxy and loads the direct URL if the
+            // local loopback proxy itself stalled during seek on this host.
+            val targetUrl = if (nextAttempt == 3 && rawUpstream.isNotBlank() &&
+                MpvHttpProxy.isOwnProxyUrl(url) && rawUpstream.startsWith("http", true)
+            ) {
+                Logs.log("MpvEngine", "seek recovery #3: bypassing local proxy to direct stream at ${targetMs / 1000}s")
+                runCatching { MPVLib.setPropertyString("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_at_eof=0,reconnect_delay_max=2") }
+                rawUpstream
+            } else url
             runCatching {
+                MPVLib.setPropertyBoolean("eof-reached", false)
                 MPVLib.setPropertyString("start", if (nextAttempt == 3) "none" else secStr)
                 MPVLib.setPropertyBoolean("pause", false)
-                MPVLib.command(arrayOf("loadfile", url, "replace"))
-                if (nextAttempt == 3) {
-                    MPVLib.command(arrayOf("seek", secStr, "absolute+keyframes"))
-                }
+                MPVLib.command(arrayOf("loadfile", targetUrl, "replace"))
             }
             state = state.copy(posMs = targetMs, buffering = true, playing = true)
             post {

@@ -42,7 +42,7 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
     companion object {
         const val CATALOG_POPULAR = "popular"
         const val CATALOG_LATEST = "latest"
-        const val EXT_CALL_TIMEOUT_MS = 30_000L
+        const val EXT_CALL_TIMEOUT_MS = 18_000L
         const val WARM_SITE_TIMEOUT_MS = 15_000L
         val lastOutcome = ConcurrentHashMap<String, String>()
         fun isWallOutcome(providerId: String): Boolean {
@@ -812,7 +812,7 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             lastOutcome[config.id] = "✓ ${pages.size} page(s)"
             val seenPageUrls = HashSet<String>()
             val seenNorm = HashSet<String>()
-            val pageSem = kotlinx.coroutines.sync.Semaphore(8)
+            val pageSem = kotlinx.coroutines.sync.Semaphore(16)
             val resolvedPages = kotlinx.coroutines.coroutineScope {
                 pages.mapIndexed { i, page ->
                     async {

@@ -36,6 +36,24 @@ enum class HomeInterfaceStyle(val label: String, val subtitle: String) {
     CLASSIC("Classic", "Compact strip banner without overview text"),
 }
 
+enum class HomeUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Feed", "Default hero banner & horizontal shelves"),
+    MAGAZINE_FEED("Magazine", "Wide editorial story cards with synopsis"),
+    CINEMA_WALL("Cinema Wall", "Edge-to-edge 3-column tall poster wall"),
+    STREAMING_HUB("Streaming Hub", "Top-10 ranked carousel & pill shelves"),
+    SPOTLIGHT_DECK("Spotlight Deck", "Split hero card + quick-play poster decks"),
+    MINIMAL_INDEX("Minimal Index", "Compact hairline list rows & high density"),
+}
+
+enum class DetailUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Detail", "Default Hikari detail page layout"),
+    CINEMA_THEATER("Cinema Theater", "Centered stage & glowing full Play bar"),
+    POSTER_SPLIT("Poster Split", "Left poster + right title & action stack"),
+    EDITORIAL_DOSSIER("Editorial", "Magazine masthead, rule & dossier grid"),
+    GLASS_SHEET("Glass Sheet", "Backdrop behind floating rounded glass card"),
+    COMPACT_STUDIO("Compact Studio", "Play + episodes visible above the fold"),
+}
+
 enum class DetailPageStyle(val label: String, val subtitle: String) {
     MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
@@ -251,6 +269,8 @@ data class HikariCustomConfig(
     // 1. Interface & Layout (Phone + TV)
     val homeStyle: HomeInterfaceStyle = HomeInterfaceStyle.DEFAULT,
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
+    val homeUiTemplate: HomeUiTemplate = HomeUiTemplate.CLASSIC,
+    val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
     val heroHeaderHeightDp: Int = 520,
     val liquidGlassUi: Boolean = false,
     val tvHomeLayout: TvHomeLayoutStyle = TvHomeLayoutStyle.MODERN,
@@ -450,6 +470,8 @@ object HikariCustomStore {
         studioHubEnabled = false,
         homeStyle = HomeInterfaceStyle.DEFAULT,
         detailStyle = DetailPageStyle.WIDE,
+        homeUiTemplate = HomeUiTemplate.CLASSIC,
+        detailUiTemplate = DetailUiTemplate.CLASSIC,
         heroHeaderHeightDp = 520,
         liquidGlassUi = false,
         tvHomeLayout = TvHomeLayoutStyle.MODERN,
@@ -711,6 +733,8 @@ object HikariCustomStore {
         put("studioHubEnabled", cfg.studioHubEnabled)
         put("homeStyle", cfg.homeStyle.name)
         put("detailStyle", cfg.detailStyle.name)
+        put("homeUiTemplate", cfg.homeUiTemplate.name)
+        put("detailUiTemplate", cfg.detailUiTemplate.name)
         put("heroHeaderHeightDp", cfg.heroHeaderHeightDp)
         put("liquidGlassUi", cfg.liquidGlassUi)
         put("tvHomeLayout", cfg.tvHomeLayout.name)
@@ -849,6 +873,8 @@ object HikariCustomStore {
             studioHubEnabled = o.optBoolean("studioHubEnabled", d.studioHubEnabled),
             homeStyle = o.optEnum("homeStyle", d.homeStyle),
             detailStyle = o.optEnum("detailStyle", d.detailStyle),
+            homeUiTemplate = o.optEnum("homeUiTemplate", d.homeUiTemplate),
+            detailUiTemplate = o.optEnum("detailUiTemplate", d.detailUiTemplate),
             heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
             liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
             tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),

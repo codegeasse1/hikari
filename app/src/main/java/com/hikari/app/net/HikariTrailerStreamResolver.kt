@@ -57,17 +57,22 @@ data class ResolvedDirectStream(
 object HikariTrailerStreamResolver {
     private const val TAG = "TrailerResolver"
     private const val INNERTUBE_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
-    private const val NEGATIVE_CACHE_TTL_MS = 90_000L
+    private const val NEGATIVE_CACHE_TTL_MS = 20_000L
     private const val MAX_CACHE_ENTRIES = 120
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val racePool by lazy {
+        java.util.concurrent.Executors.newFixedThreadPool(6) { r ->
+            Thread(r, "hikari-trailer-race").apply { isDaemon = true }
+        }
+    }
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(DohDns)
-            .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(7, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -226,21 +231,59 @@ object HikariTrailerStreamResolver {
     }
 
     private fun resolveYouTubeStreamIo(videoId: String): ResolvedDirectStream? {
-        for (profile in innerTubeProfiles) {
-            val res = runCatching { fetchFromInnerTube(videoId, profile) }.getOrNull()
+        // Race ALL InnerTube clients concurrently so the fastest healthy client
+        // returns immediately (~400-900ms instead of 10-25s sequential retries).
+        val cs = java.util.concurrent.ExecutorCompletionService<ResolvedDirectStream?>(racePool)
+        val futures = innerTubeProfiles.map { profile ->
+            cs.submit {
+                runCatching { fetchFromInnerTube(videoId, profile) }.getOrNull()
+                    ?.also { res -> Logs.log(TAG, "raced yt=$videoId won=${profile.clientName} (${res.kind})") }
+            }
+        }
+        var best: ResolvedDirectStream? = null
+        val deadline = System.currentTimeMillis() + 6_500L
+        for (i in futures.indices) {
+            val left = (deadline - System.currentTimeMillis()).coerceAtLeast(150L)
+            val f = runCatching { cs.poll(left, TimeUnit.MILLISECONDS) }.getOrNull() ?: break
+            val res = runCatching { f.get() }.getOrNull()
             if (res != null) {
-                Logs.log(TAG, "resolved yt=$videoId via ${profile.clientName} (${res.kind})")
+                best = res
+                // Prefer HLS immediately (never throttled after 5-6s by YouTube CDN).
+                if (res.kind == ResolvedDirectStream.Kind.HLS) break
+                // Otherwise wait up to 450ms for an HLS winner before accepting MP4/DASH.
+                val graceEnd = System.currentTimeMillis() + 450L
+                while (System.currentTimeMillis() < graceEnd && i + 1 < futures.size) {
+                    val f2 = runCatching { cs.poll((graceEnd - System.currentTimeMillis()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }.getOrNull() ?: break
+                    val r2 = runCatching { f2.get() }.getOrNull()
+                    if (r2 != null && r2.kind == ResolvedDirectStream.Kind.HLS) {
+                        best = r2
+                        break
+                    }
+                }
+                break
+            }
+        }
+        futures.forEach { it.cancel(true) }
+        if (best != null) return best
+
+        // Race Piped fallback hosts in parallel if InnerTube yielded nothing.
+        val pipedCs = java.util.concurrent.ExecutorCompletionService<ResolvedDirectStream?>(racePool)
+        val pipedFutures = pipedFallbackHosts.map { host ->
+            pipedCs.submit {
+                runCatching { fetchFromPiped(videoId, host) }.getOrNull()
+                    ?.also { res -> Logs.log(TAG, "resolved yt=$videoId via Piped $host (${res.kind})") }
+            }
+        }
+        for (i in pipedFutures.indices) {
+            val f = runCatching { pipedCs.poll(4_500L, TimeUnit.MILLISECONDS) }.getOrNull() ?: break
+            val res = runCatching { f.get() }.getOrNull()
+            if (res != null) {
+                pipedFutures.forEach { it.cancel(true) }
                 return res
             }
         }
-        for (host in pipedFallbackHosts) {
-            val res = runCatching { fetchFromPiped(videoId, host) }.getOrNull()
-            if (res != null) {
-                Logs.log(TAG, "resolved yt=$videoId via Piped $host (${res.kind})")
-                return res
-            }
-        }
-        Logs.log(TAG, "no direct stream for yt=$videoId (all InnerTube + Piped failed)")
+        pipedFutures.forEach { it.cancel(true) }
+        Logs.log(TAG, "no direct stream for yt=$videoId (all raced InnerTube + Piped failed)")
         return null
     }
 

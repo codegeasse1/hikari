@@ -615,6 +615,208 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun HomeTplSectionHeader(title: String, subtitle: String, onShowAll: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        Text(
+            tr("Show all"),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onShowAll).padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun HomeMagazineCard(item: MediaItem, isLead: Boolean, onClick: () -> Unit, onPlay: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (isLead) 16f / 9.5f else 16f / 8.5f).background(Color(0xFF141820))) {
+            AsyncImage(
+                model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
+            Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+                val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    item.title,
+                    style = if (isLead) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.overview?.takeIf { it.isNotBlank() } ?: item.rawType?.uppercase().orEmpty().ifBlank { "FEATURED" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onPlay).padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(tr("Play"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeCinemaWallTile(item: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF141820)).clickable(onClick = onClick),
+    ) {
+        AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
+        item.rating?.takeIf { it > 0.0 }?.let { r ->
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.68f)).padding(horizontal = 5.dp, vertical = 2.dp),
+            ) {
+                Text("%.1f".format(r), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F))
+            }
+        }
+        Text(
+            item.title,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+        )
+    }
+}
+
+@Composable
+private fun HomeRankedCard(rank: Int, item: MediaItem, onClick: () -> Unit) {
+    Row(Modifier.clickable(onClick = onClick), verticalAlignment = Alignment.Bottom) {
+        Text(
+            "$rank",
+            fontSize = 46.sp,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+            modifier = Modifier.padding(end = 2.dp),
+        )
+        Box(Modifier.width(106.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF141820))) {
+            AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun HomeCompactDeckRow(items: List<MediaItem>, onClick: (MediaItem) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(items.distinctBy { it.uniqueId }, key = { "deck-${it.uniqueId}" }) { item ->
+            Column(Modifier.width(110.dp).clickable { onClick(item) }) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF141820))) {
+                    AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSpotlightSplitCard(item: MediaItem, onClick: () -> Unit, onPlay: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF141820))) {
+            AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            item.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClick = onPlay).padding(horizontal = 14.dp, vertical = 7.dp),
+                ) { Text(tr("Play"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+                ) { Text(tr("Details"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeMinimalIndexRow(item: MediaItem, showDivider: Boolean, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.width(72.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+                AsyncImage(
+                    model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(item.year?.toString(), item.rawType?.uppercase()?.takeIf { it.isNotBlank() }, item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        if (showDivider) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+    }
+}
+
+@Composable
 fun HomeScreen(nav: NavHostController) {
     val vm: HomeViewModel = viewModel()
     val rows by vm.rows.collectAsState()
@@ -1032,7 +1234,7 @@ fun HomeScreen(nav: NavHostController) {
                     heroConfig.style == com.hikari.app.ui.components.HeroStyles.IMMERSIVE2 &&
                     featured.isNotEmpty()
                 if (immersive2Full) {
-                    val cropDp = if (!homeStudioCfg.studioHubEnabled || homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
+                    val cropDp = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
                     val heroEl = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
                     val heroOffX = (((heroEl?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
                     val heroOffY = (((heroEl?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
@@ -1142,7 +1344,7 @@ fun HomeScreen(nav: NavHostController) {
                                 },
                             )
                         } else {
-                            val cropDp2 = if (!homeStudioCfg.studioHubEnabled || homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
+                            val cropDp2 = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
                             val heroEl2 = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
                             val heroOffX2 = (((heroEl2?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
                             val heroOffY2 = (((heroEl2?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
@@ -1304,6 +1506,152 @@ fun HomeScreen(nav: NavHostController) {
             if (loading && collectionFolderRows.isEmpty()) {
                 items(4) { ShimmerRow() }
             }
+            val activeHomeTpl = if (homeStudioCfg.studioHubEnabled) {
+                homeStudioCfg.homeUiTemplate
+            } else com.hikari.app.customization.HomeUiTemplate.CLASSIC
+
+            if (!tvHome && activeHomeTpl != com.hikari.app.customization.HomeUiTemplate.CLASSIC && uniqueRows.isNotEmpty()) {
+                val openMedia: (MediaItem) -> Unit = { item ->
+                    Routes.safeNavigate(
+                        nav,
+                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType),
+                    )
+                }
+                val playMedia: (MediaItem) -> Unit = { item ->
+                    Routes.safeNavigate(
+                        nav,
+                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType, autoplay = true),
+                    )
+                }
+                val openRowAll: (CatalogRow) -> Unit = { row ->
+                    val cid = if (row.key.startsWith("coll|")) selectedCollection?.id ?: row.key.split('|').getOrNull(1) else null
+                    if (cid != null) Routes.safeNavigate(nav, Routes.collectionGrid(cid))
+                    else Routes.safeNavigate(nav, Routes.catalog(row.providerId, row.catalogId, row.title, row.providerName, row.type, row.rawType))
+                }
+                when (activeHomeTpl) {
+                    com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED -> {
+                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
+                        if (lead != null) {
+                            item(key = "tpl-mag-lead") {
+                                HomeMagazineCard(lead, isLead = true, onClick = { openMedia(lead) }, onPlay = { playMedia(lead) })
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "tpl-mag-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            if (rIdx % 2 == 0) {
+                                row.items.take(3).forEachIndexed { iIdx, itm ->
+                                    item(key = "tpl-mag-card-$rIdx-$iIdx-${itm.uniqueId}") {
+                                        HomeMagazineCard(itm, isLead = false, onClick = { openMedia(itm) }, onPlay = { playMedia(itm) })
+                                    }
+                                }
+                            } else {
+                                item(key = "tpl-mag-rail-$rIdx-${row.title}") {
+                                    HomeCompactDeckRow(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL -> {
+                        val cols = 3
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "tpl-wall-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            row.items.distinctBy { it.uniqueId }.chunked(cols).forEachIndexed { cIdx, chunk ->
+                                item(key = "tpl-wall-row-$rIdx-$cIdx") {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        chunk.forEach { itm ->
+                                            HomeCinemaWallTile(itm, Modifier.weight(1f)) { openMedia(itm) }
+                                        }
+                                        repeat(cols - chunk.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.STREAMING_HUB -> {
+                        item(key = "tpl-hub-pills") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(uniqueRows.size) { idx ->
+                                    val r = uniqueRows[idx]
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                            .clickable { openRowAll(r) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(r.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        val topRow = uniqueRows.firstOrNull()
+                        if (topRow != null) {
+                            item(key = "tpl-hub-top10") {
+                                Column {
+                                    HomeTplSectionHeader("Top 10 · ${topRow.title}", topRow.providerName, onShowAll = { openRowAll(topRow) })
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        itemsIndexed(topRow.items.take(10), key = { idx, m -> "top10-$idx-${m.uniqueId}" }) { idx, m ->
+                                            HomeRankedCard(idx + 1, m) { openMedia(m) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        uniqueRows.drop(1).forEachIndexed { rIdx, row ->
+                            item(key = "tpl-hub-row-$rIdx-${row.title}") {
+                                Column {
+                                    HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                                    HomeCompactDeckRow(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> {
+                        val spot = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
+                        if (spot != null) {
+                            item(key = "tpl-spot-card") {
+                                HomeSpotlightSplitCard(spot, onClick = { openMedia(spot) }, onPlay = { playMedia(spot) })
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "tpl-spot-row-$rIdx-${row.title}") {
+                                Column {
+                                    HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                                    HomeCompactDeckRow(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> {
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "tpl-min-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            row.items.take(8).forEachIndexed { iIdx, itm ->
+                                item(key = "tpl-min-item-$rIdx-$iIdx-${itm.uniqueId}") {
+                                    HomeMinimalIndexRow(itm, showDivider = iIdx < minOf(7, row.items.lastIndex)) { openMedia(itm) }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            } else {
             uniqueRows.forEach { row ->
                 item(
                     key = row.key.ifBlank { "${row.providerName}|${row.title}" },
@@ -1362,6 +1710,7 @@ fun HomeScreen(nav: NavHostController) {
                         }
                     )
                 }
+            }
             }
             if (rows.isEmpty() && !loading && collectionFolderRows.isEmpty()) {
                 item {
