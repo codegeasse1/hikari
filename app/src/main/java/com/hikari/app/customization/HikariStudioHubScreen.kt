@@ -385,7 +385,7 @@ private fun HomeAndHeroSection(cfg: HikariCustomConfig) {
     val showRating by (ratingFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
     val metaFlow = remember(app) { app?.store?.heroMetaFlow() }
 
-    StudioCard("Home Page UI (6 Full Redesigns)", "Completely different full-page layouts — not just hero banners") {
+    StudioCard("Home Screen Layout", "Choose a complete full-page Home screen layout") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeUiTemplate.entries.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -595,7 +595,7 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
     val logoSizeFlow = remember(app) { app?.store?.detailLogoSizeFlow() }
     val logoSize by (logoSizeFlow?.collectAsState(initial = 100) ?: remember { mutableStateOf(100) })
 
-    StudioCard("Detail Page UI (6 Full Redesigns)", "Completely different full-page detail layouts — not just headers") {
+    StudioCard("Detail Screen Layout", "Choose a complete full-page Detail screen layout") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DetailUiTemplate.entries.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1604,6 +1604,7 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
                 HikariCustomStore.update { cur -> cur.copy(playerCustomAccentHex = it.uppercase()) }
             }
         }, label = { Text("Player Accent Hex (#RRGGBB)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        StudioToggleRow("Auto-sync subtitles", "Aligns external subtitles to dialogue audio automatically", cfg.playerAutoSubSync) { v -> HikariCustomStore.update { it.copy(playerAutoSubSync = v) } }
         StudioToggleRow("Vertical Edge Swipe", "Swipe edges for brightness & volume", cfg.playerEdgeSwipe) { v -> HikariCustomStore.update { it.copy(playerEdgeSwipe = v) } }
         StudioToggleRow("Hold to Boost Speed", "Press & hold video for fast playback", cfg.playerHoldBoostEnabled) { v -> HikariCustomStore.update { it.copy(playerHoldBoostEnabled = v) } }
         if (cfg.playerHoldBoostEnabled) {

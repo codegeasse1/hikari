@@ -18,6 +18,14 @@ class VolumeBoostProcessor : AudioProcessor {
     @Volatile
     var gain: Float = 1f
 
+    /** Optional zero-allocation RMS energy tap for [AutoSubtitleSync] (~100 ms cadence). */
+    @Volatile
+    var onPcmEnergy: ((rms: Float) -> Unit)? = null
+
+    private var energySumSq = 0.0
+    private var energySampleCount = 0
+    private var energyWindowSamples = 4800 // updated in configure() for ~100 ms
+
     private var inputFormat: AudioProcessor.AudioFormat = AudioProcessor.AudioFormat.NOT_SET
     private var back: ByteBuffer = AudioProcessor.EMPTY_BUFFER
     /** A handed-out buffer the sink is still reading (at most one — the sink
@@ -35,35 +43,64 @@ class VolumeBoostProcessor : AudioProcessor {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         inputFormat = inputAudioFormat
+        val sr = inputAudioFormat.sampleRate.coerceAtLeast(8000)
+        val ch = inputAudioFormat.channelCount.coerceAtLeast(1)
+        energyWindowSamples = (sr * ch) / 10 // ~100 ms per RMS bucket
+        energySumSq = 0.0
+        energySampleCount = 0
         return inputAudioFormat
     }
 
     override fun isActive(): Boolean =
-        gain != 1f && inputFormat != AudioProcessor.AudioFormat.NOT_SET
+        (gain != 1f || onPcmEnergy != null) && inputFormat != AudioProcessor.AudioFormat.NOT_SET
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val bytes = inputBuffer.remaining()
         if (bytes <= 0) return
         val g = gain
+        val energyCb = onPcmEnergy
         val acc = accFor(bytes)
-        if (inputFormat.encoding == C.ENCODING_PCM_FLOAT && g != 1f) {
+        if (inputFormat.encoding == C.ENCODING_PCM_FLOAT && (g != 1f || energyCb != null)) {
             val floats = inputBuffer.asFloatBuffer()
             val outFloats = acc.asFloatBuffer()
-            // The view starts at the accumulator's current position: advance
-            // it past the samples just written.
             outFloats.position(acc.position() / 4)
             while (floats.hasRemaining()) {
-                outFloats.put((floats.get() * g).coerceIn(-1f, 1f))
+                val raw = floats.get()
+                if (energyCb != null) {
+                    energySumSq += (raw * raw).toDouble()
+                    energySampleCount++
+                    if (energySampleCount >= energyWindowSamples) {
+                        val rms = kotlin.math.sqrt(energySumSq / energySampleCount).toFloat()
+                        energySumSq = 0.0
+                        energySampleCount = 0
+                        energyCb(rms)
+                    }
+                }
+                outFloats.put(if (g != 1f) (raw * g).coerceIn(-1f, 1f) else raw)
             }
             acc.position(acc.position() + bytes)
-        } else if (g != 1f) {
+        } else if (inputFormat.encoding == C.ENCODING_PCM_16BIT && (g != 1f || energyCb != null)) {
             val shorts = inputBuffer.asShortBuffer()
             val outShorts = acc.asShortBuffer()
             outShorts.position(acc.position() / 2)
             while (shorts.hasRemaining()) {
-                val amplified = (shorts.get() * g).toInt()
-                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    .toShort()
+                val raw = shorts.get()
+                if (energyCb != null) {
+                    val norm = raw / 32768.0
+                    energySumSq += norm * norm
+                    energySampleCount++
+                    if (energySampleCount >= energyWindowSamples) {
+                        val rms = kotlin.math.sqrt(energySumSq / energySampleCount).toFloat()
+                        energySumSq = 0.0
+                        energySampleCount = 0
+                        energyCb(rms)
+                    }
+                }
+                val amplified = if (g != 1f) {
+                    (raw * g).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                } else raw
                 outShorts.put(amplified)
             }
             acc.position(acc.position() + bytes)

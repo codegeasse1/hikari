@@ -6564,7 +6564,14 @@ fun DetailScreen(
     }
 
     val logoArt = heroLogoEff
-    if (!logoArt.isNullOrBlank() && !(isTvLayout && episodePosterStyle)) {
+    val activeDetailTplForLogo = if (!isTvLayout && detailStudioCfg.studioHubEnabled) {
+        detailStudioCfg.detailUiTemplate
+    } else com.hikari.app.customization.DetailUiTemplate.CLASSIC
+    // Never draw the floating Classic hero logo overlay on redesigned Detail layouts
+    // (it overlapped genres, Watching strip, and tab bars in POSTER_SPLIT / etc.).
+    if (!logoArt.isNullOrBlank() && !(isTvLayout && episodePosterStyle) &&
+        activeDetailTplForLogo == com.hikari.app.customization.DetailUiTemplate.CLASSIC
+    ) {
         val logoHPx = logoSizePx.toFloat()
         val gapPx = with(density) { 10.dp.toPx() }
         val topInsetPx = with(density) { statusBarTop.toPx() }
@@ -9084,9 +9091,45 @@ private fun ShelfRow(
      *  poor); phone gets Show All into the bottom-sheet grid. */
     tv: Boolean = false,
 ) {
+    val shelfCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val activeTpl = if (!tv && shelfCfg.studioHubEnabled) shelfCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val shelfStyle = rememberPosterStyle()
-    val cinemaShelf = shelfStyle.isCinema(tv)
-    val shelfRowHeight = if (cinemaShelf) 172.dp else 218.dp
+    val cinemaShelf = shelfStyle.isCinema(tv) || activeTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER
+    val shelfRowHeight = when (activeTpl) {
+        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> 148.dp
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 158.dp
+        else -> if (cinemaShelf) 172.dp else 218.dp
+    }
+    if (!tv && activeTpl == com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(heading.uppercase(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                if (onShowAll != null && shelf.isNotEmpty()) {
+                    Text(tr("Show all"), style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable(onClick = onShowAll))
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), modifier = Modifier.padding(vertical = 6.dp))
+            shelf.distinctBy { it.uniqueId }.take(6).forEachIndexed { idx, item ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onClick(item) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("%02d".format(idx + 1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                    Box(Modifier.width(68.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(4.dp)).background(Color(0xFF141820))) {
+                        AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+                        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+            }
+        }
+        return
+    }
     if (tv) {
         val rowState = remember { LazyListState() }
         Column(
@@ -9184,20 +9227,45 @@ private fun ShelfCell(
     tv: Boolean = false,
 ) {
     val style = rememberPosterStyle()
-    val cinema = style.isCinema(tv)
+    val cellCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val activeTpl = if (!tv && cellCfg.studioHubEnabled) cellCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
+    val cinema = style.isCinema(tv) || activeTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER
     val badge = rememberPosterScore(item, style)
     var menuOpen by remember(item.uniqueId) { mutableStateOf(false) }
-    // Fixed cell height: a title that wraps to two lines (or a late artwork
-    // load) used to make the whole Related/Similar row grow, which reads as
-    // the row "moving up and down" while the detail page scrolls.
-    val cellWidth = if (cinema) 204.dp else 112.dp
-    val cellHeight = if (cinema) 168.dp else 214.dp
+    val cellWidth = when (activeTpl) {
+        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> 212.dp
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 84.dp
+        com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT -> 118.dp
+        com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET -> 124.dp
+        else -> if (cinema) 204.dp else 112.dp
+    }
+    val cellHeight = when (activeTpl) {
+        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> 144.dp
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 154.dp
+        else -> if (cinema) 168.dp else 214.dp
+    }
+    val cellCorner = when (activeTpl) {
+        com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT -> 4
+        com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET -> 18
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> 8
+        else -> style.corner
+    }
     val artModel = if (cinema) (Artwork.tvHeroModel(item).first ?: Artwork.model(item)) else Artwork.model(item)
-    Column(Modifier.width(cellWidth).height(cellHeight)) {
+    Column(
+        Modifier.width(cellWidth).height(cellHeight)
+            .then(
+                if (activeTpl == com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET) {
+                    Modifier.clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                        .padding(5.dp)
+                } else Modifier
+            )
+    ) {
         PosterArt(
             model = artModel,
             contentDescription = item.title,
-            style = style,
+            style = style.copy(corner = cellCorner),
             rating = item.rating,
             imdb = badge,
             // The kebab owns the top-right corner of this cell.
@@ -9304,6 +9372,127 @@ private fun DetailsBlock(
     ) return
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+        val dbCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+        val dbTpl = if (!hideHeadline && dbCfg.studioHubEnabled) dbCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
+        val accent = MaterialTheme.colorScheme.primary
+        if (dbTpl == com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT) {
+            // Architectural 2-column dossier metadata grid
+            if (ratings.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                }
+            }
+            val pairs = buildList {
+                if (stats.isNotEmpty()) add(tr("Format") to stats.joinToString(" · "))
+                if (cert != null) add(tr("Rated") to cert)
+                d.releaseDate?.takeIf { it.isNotBlank() }?.let { add(tr("Release") to formatReleaseDate(it)) }
+                d.status?.let { add(tr("Status") to trStatus(it)) }
+                if (!d.director.isNullOrBlank()) add(tr("Director") to d.director)
+                if (d.writers.isNotEmpty()) add(tr("Writers") to d.writers.joinToString(", "))
+                d.country?.let { add(tr("Country") to it) }
+                d.language?.let { add(tr("Language") to it) }
+            }
+            pairs.chunked(2).forEach { rowPairs ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowPairs.forEach { (k, v) ->
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text(k.uppercase(), style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(v, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (rowPairs.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            return@Column
+        }
+        if (dbTpl == com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER) {
+            if (ratings.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)).padding(8.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                }
+            }
+            val rowsList = buildList {
+                if (stats.isNotEmpty()) add("RUNTIME / YEAR" to stats.joinToString(" · "))
+                if (cert != null) add("CERTIFICATION" to cert)
+                d.releaseDate?.takeIf { it.isNotBlank() }?.let { add("RELEASE DATE" to formatReleaseDate(it)) }
+                if (!d.director.isNullOrBlank()) add("DIRECTOR" to d.director)
+                if (d.writers.isNotEmpty()) add("WRITERS" to d.writers.joinToString(", "))
+                if (meta.isNotEmpty()) add("DETAILS" to meta.joinToString(" · "))
+            }
+            rowsList.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(k, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, modifier = Modifier.width(116.dp))
+                    Text(v, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                }
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+            }
+            return@Column
+        }
+        if (dbTpl == com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!hideHeadline && (stats.isNotEmpty() || cert != null)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (stats.isNotEmpty()) Text(stats.joinToString("  ·  "), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (cert != null) AgeChip(cert)
+                    }
+                }
+                if (ratings.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                    }
+                }
+                if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                d.releaseDate?.takeIf { it.isNotBlank() }?.let { Text(tr("Release date: %s").replace("%s", formatReleaseDate(it)), style = MaterialTheme.typography.labelMedium) }
+                if (!d.director.isNullOrBlank()) Text(tr("Director: %s").replace("%s", d.director), style = MaterialTheme.typography.labelMedium)
+                if (d.writers.isNotEmpty()) Text(tr("Writers: %s").replace("%s", d.writers.joinToString(", ")), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@Column
+        }
+        if (dbTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (stats.isNotEmpty() || cert != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (stats.isNotEmpty()) Text(stats.joinToString("  ·  "), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (cert != null) AgeChip(cert)
+                    }
+                }
+                if (ratings.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                    }
+                }
+                if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                if (!d.director.isNullOrBlank()) Text(tr("Director: %s").replace("%s", d.director), style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            return@Column
+        }
+        if (dbTpl == com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (stats.isNotEmpty()) Text(stats.joinToString(" · "), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                if (cert != null) AgeChip(cert)
+                ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+            }
+            val oneLine = listOfNotNull(
+                d.releaseDate?.takeIf { it.isNotBlank() }?.let { formatReleaseDate(it) },
+                d.director?.takeIf { it.isNotBlank() }?.let { "Dir: $it" },
+            ).joinToString(" · ")
+            if (oneLine.isNotBlank()) Text(oneLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            return@Column
+        }
         if (!hideHeadline && (stats.isNotEmpty() || cert != null)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -10983,14 +11172,95 @@ private fun DetailPillTabs(
         }
     }
     if (tabs.size <= 1) return
-    com.hikari.app.ui.premium.PremiumSegmentedBar(
-        labels = tabs.map { it.second },
-        selectedIndex = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0),
-        onSelect = { idx -> onSelect(tabs.getOrNull(idx)?.first ?: tabs.first().first) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
-    )
+    val tabCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val tabTpl = if (tabCfg.studioHubEnabled) tabCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
+    val accent = MaterialTheme.colorScheme.primary
+    val selIdx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    when (tabTpl) {
+        com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                tabs.forEachIndexed { i, (k, label) ->
+                    val on = i == selIdx
+                    Column(
+                        Modifier.clickable { onSelect(k) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium, color = if (on) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.width(if (on) 28.dp else 0.dp).height(3.dp).clip(RoundedCornerShape(50)).background(accent))
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT -> {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                tabs.forEachIndexed { i, (k, label) ->
+                    val on = i == selIdx
+                    Box(
+                        Modifier.clip(RoundedCornerShape(4.dp))
+                            .background(if (on) accent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(1.dp, if (on) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
+                            .clickable { onSelect(k) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER -> {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    tabs.forEachIndexed { i, (k, label) ->
+                        val on = i == selIdx
+                        Text(
+                            label.uppercase(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (on) FontWeight.Black else FontWeight.Medium,
+                            color = if (on) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable { onSelect(k) }.padding(vertical = 8.dp),
+                        )
+                    }
+                }
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            }
+        }
+        com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO -> {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                tabs.forEachIndexed { i, (k, label) ->
+                    val on = i == selIdx
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(if (on) accent.copy(alpha = 0.22f) else Color.Transparent)
+                            .border(1.dp, if (on) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                            .clickable { onSelect(k) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = if (on) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        else -> {
+            com.hikari.app.ui.premium.PremiumSegmentedBar(
+                labels = tabs.map { it.second },
+                selectedIndex = selIdx,
+                onSelect = { idx -> onSelect(tabs.getOrNull(idx)?.first ?: tabs.first().first) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -11009,7 +11279,45 @@ private fun MarkStrip(
         else -> tr("Not watched")
     }
     val action = if (active) tr("Change") else tr("Mark")
-    val shape = RoundedCornerShape(16.dp)
+    val msCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val msTpl = if (msCfg.studioHubEnabled) msCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
+    val accent = MaterialTheme.colorScheme.primary
+    if (msTpl == com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("STATUS", style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, modifier = Modifier.width(68.dp))
+                Text(status, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(action.uppercase(), style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Black)
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        }
+        return
+    }
+    if (msTpl == com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO || msTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = if (msTpl == com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER) Arrangement.Center else Arrangement.Start,
+        ) {
+            Row(
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(if (active) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .border(1.dp, if (active) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(50))
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.CheckCircle, null, tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                Text("$status · $action", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        return
+    }
+    val shape = when (msTpl) {
+        com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT -> RoundedCornerShape(4.dp)
+        com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET -> RoundedCornerShape(50)
+        else -> RoundedCornerShape(16.dp)
+    }
     Row(
         Modifier
             .fillMaxWidth()

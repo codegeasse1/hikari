@@ -2200,6 +2200,70 @@ class PlayerActivity : ComponentActivity() {
     private val subsPrefs by lazy { getSharedPreferences("player_subs", MODE_PRIVATE) }
     private var subtitleScale = 1f
     private var subtitleOffsetMs = 0L
+    private val autoSubSync = AutoSubtitleSync()
+    private var autoSubSyncJob: kotlinx.coroutines.Job? = null
+    private var autoSubSyncAppliedForLabel: String? = null
+    @Volatile private var autoSubAnchorPosMs: Long = 0L
+    @Volatile private var autoSubAnchorAtMs: Long = 0L
+    @Volatile private var autoSubPlaying: Boolean = false
+
+    private fun updateAutoSubClock() {
+        runCatching {
+            val p = posMs()
+            if (p >= 0L) {
+                autoSubAnchorPosMs = p
+                autoSubAnchorAtMs = android.os.SystemClock.elapsedRealtime()
+            }
+            autoSubPlaying = playingNow()
+        }
+    }
+
+    private fun armAutoSubtitleSync(label: String, rawText: String) {
+        autoSubSync.loadSubtitleText(label, rawText)
+        autoSubSyncAppliedForLabel = null
+        updateAutoSubClock()
+        val enabled = com.hikari.app.customization.HikariCustomStore.config.value.let {
+            !it.studioHubEnabled || it.playerAutoSubSync
+        }
+        if (!enabled) return
+        autoSubSyncJob?.cancel()
+        autoSubSyncJob = lifecycleScope.launch {
+            // Keep the lock-free audio clock anchor refreshed on the main thread
+            // and wait up to ~35s for enough real dialogue energy to align reliably.
+            repeat(35) { step ->
+                kotlinx.coroutines.delay(1_000L)
+                if (isFinishing || isDestroyed) return@launch
+                updateAutoSubClock()
+                if (step < 5 || step % 3 != 0) return@repeat
+                if (autoSubSyncAppliedForLabel == label) return@launch
+                val res = withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    autoSubSync.computeBestOffset(requireStrict = true)
+                }
+                if (res != null) {
+                    autoSubSyncAppliedForLabel = label
+                    if (kotlin.math.abs(res.offsetMs - subtitleOffsetMs) >= 200L) {
+                        subtitleOffsetMs = res.offsetMs
+                        subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
+                        attachExternalSubtitles()
+                        if (useMpv()) {
+                            val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
+                            mpv?.setSubDelayMs(if (activeExt) 0L else subtitleOffsetMs)
+                        }
+                        com.hikari.app.data.Logs.log(
+                            "AutoSubSync",
+                            "auto-synced \"$label\" offset=${res.offsetMs}ms conf=${"%.2f".format(res.confidence)} snr=${"%.2f".format(res.snr)} n=${res.bucketsUsed}",
+                        )
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            I18n.t("Subtitles auto-synced (${syncLabel(res.offsetMs)})"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    return@launch
+                }
+            }
+        }
+    }
 
     /** How far up the subtitles sit, as a fraction of the player height that is
      *  kept clear below them (SubtitleView's bottom padding fraction). Bigger =
@@ -13825,6 +13889,33 @@ class PlayerActivity : ComponentActivity() {
             I18n.t("Sync"),
             pill("−0.5s") { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30000L, 30000L); applySync() } to 1f,
             syncValue to 1f,
+            pill("Auto") {
+                if (!autoSubSync.hasSubtitle()) {
+                    Toast.makeText(this, I18n.t("Load an external subtitle first to auto-sync"), Toast.LENGTH_SHORT).show()
+                } else {
+                    lifecycleScope.launch {
+                        val res = withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            autoSubSync.computeBestOffset(requireStrict = false)
+                        }
+                        if (res == null) {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                I18n.t("Play ~10s of dialogue and tap Auto again"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            autoSubSyncAppliedForLabel = autoSubSync.activeLabel
+                            subtitleOffsetMs = res.offsetMs
+                            applySync()
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                I18n.t("Auto-synced (${syncLabel(res.offsetMs)})"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+            } to 0.9f,
             pill("+0.5s") { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30000L, 30000L); applySync() } to 1f,
         ))
         // Vertical position: "Higher" keeps more of the player's height
@@ -14499,6 +14590,7 @@ class PlayerActivity : ComponentActivity() {
                 it.uri = written
                 it.forOffset = subtitleOffsetMs
             })
+            armAutoSubtitleSync(label, checked)
             // Asked for by name, so it outranks a previous "Off" and the
             // "the provider's subtitle broke playback" bail-out alike.
             textOff = false
@@ -17414,6 +17506,9 @@ class PlayerActivity : ComponentActivity() {
         // the next one.
         decoderShiftPromptShown = false
         manualMpvOfferShown = false
+        autoSubSync.resetAll()
+        autoSubSyncJob?.cancel()
+        autoSubSyncAppliedForLabel = null
         // ...and its decoder is unknown until the new renderer reports it, and
         // a different URL earns a fresh software-decode escape attempt (see
         // [maybeEscapeSoftwareDecode]) — the same URL keeps the armed flag so
@@ -17584,6 +17679,14 @@ class PlayerActivity : ComponentActivity() {
         // juggling is ever needed.
         val boostProcessor = VolumeBoostProcessor()
         boostProcessor.gain = if (volumeBoostOn) 2f else 1f
+        boostProcessor.onPcmEnergy = { rms ->
+            // Lock-free: NEVER call ExoPlayer.currentPosition from the audio thread!
+            val baseAt = autoSubAnchorAtMs
+            if (autoSubPlaying && baseAt > 0L) {
+                val estPos = autoSubAnchorPosMs + (android.os.SystemClock.elapsedRealtime() - baseAt)
+                if (estPos >= 0L) autoSubSync.recordEnergy(estPos, rms)
+            }
+        }
         volumeBoostProcessor = boostProcessor
         runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
         // After a "bind a sample queue" failure, HLS reads real segments to
@@ -20626,6 +20729,7 @@ class PlayerActivity : ComponentActivity() {
             it.uri = written
             it.forOffset = subtitleOffsetMs
         })
+        armAutoSubtitleSync(label, checked)
         // The user just asked for subtitles: undo a previous "Off" and re-enable
         // the text track type. A subtitle they brought themselves is local and
         // already validated, so the "the provider's subtitle broke playback"

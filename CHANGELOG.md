@@ -1,3 +1,9 @@
+## 0.12.254
+- Home and Detail are now full top-to-bottom layout renders instead of native layouts with template rows injected: all 6 Home templates (Classic, Magazine Feed, Cinema Wall, Streaming Hub, Spotlight Deck, Minimal Index) and all 6 Detail templates (Classic, Cinema Theater, Poster Split, Editorial Dossier, Glass Sheet, Compact Studio) are complete page builds in both Normal and Premium UIs, honoring the Studio master toggle, with a floating-logo overlap fix on Detail.
+- Automatic subtitle sync: a new zero-dependency `AutoSubtitleSync` cross-correlates dialogue energy with subtitle cues in real time to nudge subtitle timing automatically during playback (persisted `playerAutoSubSync` Studio toggle, wired lock-free into the player), plus a one-tap "Auto" button in the Sync row for manual syncing.
+- Volume boost processor reworked to a zero-allocation design with a 100ms RMS energy tap for steadier boosted loudness without allocation churn in the audio path.
+- Studio Hub labels cleaned up: "Home Screen Layout" and "Detail Screen Layout" selectors with the Auto-sync subtitles toggle alongside the player controls.
+
 ## 0.12.253
 - MPV seek freeze fixed at the root: FFmpeg reconnect is no longer layered in front of the local MPV proxy (loopback `Connection: close` responses deadlocked `demux_lavf` inside `seek()` — OkHttp in the proxy already retries), segment aborts no longer fire during normal seeks, `eof-reached` is cleared and seekable is forced once duration is known, and seek recovery attempt #3 bypasses the proxy with a direct load when a host stalls.
 - Backdrop trailers start fast and never stop early: InnerTube profiles now race in parallel (with Piped hosts racing too, negative cache 20s), HLS manifests are preferred to dodge YouTube's 5–6s progressive throttling, the native trailer player uses a tuned load control (12–45s buffers, 450ms start), and looping restarts explicitly on ended so short clips replay seamlessly.

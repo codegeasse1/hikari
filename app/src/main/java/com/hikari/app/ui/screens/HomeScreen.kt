@@ -615,6 +615,177 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {    private val m
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun HomeTemplateTopBar(
+    template: com.hikari.app.customization.HomeUiTemplate,
+    providerLabel: String,
+    onPickProvider: () -> Unit,
+    onSearch: () -> Unit,
+    onSettings: (() -> Unit)?,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val heading = when (template) {
+        com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED -> "HIKARI JOURNAL"
+        com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL -> "WALL"
+        com.hikari.app.customization.HomeUiTemplate.STREAMING_HUB -> "DISCOVER"
+        com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> "SPOTLIGHT"
+        com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> "INDEX"
+        else -> "HIKARI"
+    }
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                heading,
+                style = if (template == com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED)
+                    MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier.clip(RoundedCornerShape(if (template == com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL) 6.dp else 50.dp))
+                    .background(accent.copy(alpha = 0.16f))
+                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(if (template == com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL) 6.dp else 50.dp))
+                    .clickable(onClick = onPickProvider)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(providerLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                    .clickable(onClick = onSearch),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = tr("Search"), modifier = Modifier.size(18.dp))
+            }
+            if (onSettings != null) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                        .clickable(onClick = onSettings),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Settings, contentDescription = tr("Settings"), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        if (template == com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED ||
+            template == com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX
+        ) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+        }
+    }
+}
+
+@Composable
+private fun HomeTplContinueBar(
+    entries: List<com.hikari.app.data.HistoryEntry>,
+    compact: Boolean,
+    onClick: (com.hikari.app.data.HistoryEntry) -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(
+            tr("Continue"),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(entries.take(10), key = { "tpl-cw-${it.uniqueKey}" }) { h ->
+                val frac = if (h.durationMs > 0L) (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                if (compact) {
+                    Row(
+                        Modifier.width(178.dp).clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .clickable { onClick(h) }
+                            .padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.size(34.dp, 46.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF141820))) {
+                            if (!h.posterUrl.isNullOrBlank()) {
+                                AsyncImage(model = h.posterUrl, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(h.title, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.16f))) {
+                                Box(Modifier.fillMaxWidth(frac.coerceAtLeast(0.08f)).fillMaxHeight().background(accent))
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.width(148.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).clickable { onClick(h) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF141820))) {
+                            if (!h.posterUrl.isNullOrBlank()) {
+                                AsyncImage(model = h.posterUrl, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceAtLeast(0.08f)).height(3.dp).background(accent))
+                        }
+                        Text(h.title, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeWidescreenRail(items: List<MediaItem>, onClick: (MediaItem) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(items.distinctBy { it.uniqueId }, key = { "wide-${it.uniqueId}" }) { item ->
+            Box(
+                Modifier.width(210.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF141820)).clickable { onClick(item) },
+            ) {
+                AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeFeaturePairCard(item: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(Color(0xFF141820))) {
+            AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.padding(10.dp)) {
+            Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun HomeTplSectionHeader(title: String, subtitle: String, onShowAll: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
@@ -791,13 +962,20 @@ private fun HomeSpotlightSplitCard(item: MediaItem, onClick: () -> Unit, onPlay:
 }
 
 @Composable
-private fun HomeMinimalIndexRow(item: MediaItem, showDivider: Boolean, onClick: () -> Unit) {
+private fun HomeMinimalIndexRow(num: Int, item: MediaItem, showDivider: Boolean, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Text(
+                "%02d".format(num),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                modifier = Modifier.width(24.dp),
+            )
             Box(Modifier.width(72.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
                 AsyncImage(
                     model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
@@ -1221,7 +1399,230 @@ fun HomeScreen(nav: NavHostController) {
         if (TvMode.current()) {
             com.hikari.app.tv.TvHomeBackdropLayer(item = tvShown)
         }
+        val activeHomeTpl = if (!tvHome && homeStudioCfg.studioHubEnabled) {
+            homeStudioCfg.homeUiTemplate
+        } else com.hikari.app.customization.HomeUiTemplate.CLASSIC
         val feedContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+            if (!tvHome && activeHomeTpl != com.hikari.app.customization.HomeUiTemplate.CLASSIC) {
+                val openMedia: (MediaItem) -> Unit = { item ->
+                    Routes.safeNavigate(
+                        nav,
+                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType),
+                    )
+                }
+                val playMedia: (MediaItem) -> Unit = { item ->
+                    Routes.safeNavigate(
+                        nav,
+                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType, autoplay = true),
+                    )
+                }
+                val openHistory: (com.hikari.app.data.HistoryEntry) -> Unit = { h ->
+                    Routes.safeNavigate(
+                        nav,
+                        Routes.detail(h.providerId, h.type, h.mediaId, h.title, h.posterUrl, "", episodeId = h.episodeId, startPositionMs = h.positionMs),
+                    )
+                }
+                val openRowAll: (CatalogRow) -> Unit = { row ->
+                    val cid = if (row.key.startsWith("coll|")) selectedCollection?.id ?: row.key.split('|').getOrNull(1) else null
+                    if (cid != null) Routes.safeNavigate(nav, Routes.collectionGrid(cid))
+                    else Routes.safeNavigate(nav, Routes.catalog(row.providerId, row.catalogId, row.title, row.providerName, row.type, row.rawType))
+                }
+                val tplProviderLabel = selectedName ?: tr("All")
+
+                // ── Unique Top Bar per full-page Home template ──
+                item(key = "home-tpl-topbar") {
+                    HomeTemplateTopBar(
+                        template = activeHomeTpl,
+                        providerLabel = tplProviderLabel,
+                        onPickProvider = { showPicker = true },
+                        onSearch = openSearch,
+                        onSettings = openSettings,
+                    )
+                }
+
+                if (loading && uniqueRows.isEmpty()) {
+                    items(4) { ShimmerRow() }
+                }
+
+                // ── Full top-to-bottom body per template (ZERO old Home UI!) ──
+                when (activeHomeTpl) {
+                    com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED -> {
+                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
+                        if (lead != null) {
+                            item(key = "mag-lead") {
+                                HomeMagazineCard(lead, isLead = true, onClick = { openMedia(lead) }, onPlay = { playMedia(lead) })
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "mag-cw") {
+                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "mag-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            if (rIdx % 2 == 0) {
+                                row.items.distinctBy { it.uniqueId }.take(4).forEachIndexed { iIdx, itm ->
+                                    item(key = "mag-card-$rIdx-$iIdx-${itm.uniqueId}") {
+                                        HomeMagazineCard(itm, isLead = false, onClick = { openMedia(itm) }, onPlay = { playMedia(itm) })
+                                    }
+                                }
+                            } else {
+                                item(key = "mag-wide-$rIdx-${row.title}") {
+                                    HomeWidescreenRail(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL -> {
+                        item(key = "wall-pills") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(uniqueRows.size) { idx ->
+                                    val r = uniqueRows[idx]
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                            .clickable { openRowAll(r) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    ) { Text(r.title, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                }
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "wall-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "wall-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            row.items.distinctBy { it.uniqueId }.chunked(3).forEachIndexed { cIdx, chunk ->
+                                item(key = "wall-r-$rIdx-$cIdx") {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        chunk.forEach { itm ->
+                                            HomeCinemaWallTile(itm, Modifier.weight(1f)) { openMedia(itm) }
+                                        }
+                                        repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.STREAMING_HUB -> {
+                        item(key = "hub-cats") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(uniqueRows.size) { idx ->
+                                    val r = uniqueRows[idx]
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                            .clickable { openRowAll(r) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    ) { Text(r.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                                }
+                            }
+                        }
+                        val topRow = uniqueRows.firstOrNull()
+                        if (topRow != null) {
+                            item(key = "hub-top10") {
+                                Column {
+                                    HomeTplSectionHeader("Top 10 · ${topRow.title}", topRow.providerName, onShowAll = { openRowAll(topRow) })
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        itemsIndexed(topRow.items.take(10), key = { idx, m -> "top10-$idx-${m.uniqueId}" }) { idx, m ->
+                                            HomeRankedCard(idx + 1, m) { openMedia(m) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "hub-cw") {
+                                HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory)
+                            }
+                        }
+                        uniqueRows.drop(1).forEachIndexed { rIdx, row ->
+                            item(key = "hub-row-$rIdx-${row.title}") {
+                                Column {
+                                    HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                                    HomeWidescreenRail(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> {
+                        val spot = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
+                        if (spot != null) {
+                            item(key = "spot-hero") {
+                                HomeSpotlightSplitCard(spot, onClick = { openMedia(spot) }, onPlay = { playMedia(spot) })
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "spot-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "spot-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            if (rIdx % 2 == 0) {
+                                row.items.distinctBy { it.uniqueId }.take(4).chunked(2).forEachIndexed { cIdx, pair ->
+                                    item(key = "spot-pair-$rIdx-$cIdx") {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            pair.forEach { itm ->
+                                                HomeFeaturePairCard(itm, Modifier.weight(1f)) { openMedia(itm) }
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            } else {
+                                item(key = "spot-deck-$rIdx-${row.title}") {
+                                    HomeCompactDeckRow(row.items, onClick = openMedia)
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> {
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "min-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "min-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            row.items.distinctBy { it.uniqueId }.take(10).forEachIndexed { iIdx, itm ->
+                                item(key = "min-item-$rIdx-$iIdx-${itm.uniqueId}") {
+                                    HomeMinimalIndexRow(iIdx + 1, itm, showDivider = iIdx < minOf(9, row.items.lastIndex)) { openMedia(itm) }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            } else {
             // Crash report: NOT inline any more. A stack trace dumped into the
             // feed made the feed look broken; the one-shot warning panel below
             // (see the GlassDialog after the Box) says what happened and points
@@ -1506,152 +1907,6 @@ fun HomeScreen(nav: NavHostController) {
             if (loading && collectionFolderRows.isEmpty()) {
                 items(4) { ShimmerRow() }
             }
-            val activeHomeTpl = if (homeStudioCfg.studioHubEnabled) {
-                homeStudioCfg.homeUiTemplate
-            } else com.hikari.app.customization.HomeUiTemplate.CLASSIC
-
-            if (!tvHome && activeHomeTpl != com.hikari.app.customization.HomeUiTemplate.CLASSIC && uniqueRows.isNotEmpty()) {
-                val openMedia: (MediaItem) -> Unit = { item ->
-                    Routes.safeNavigate(
-                        nav,
-                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
-                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType),
-                    )
-                }
-                val playMedia: (MediaItem) -> Unit = { item ->
-                    Routes.safeNavigate(
-                        nav,
-                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
-                        else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType, autoplay = true),
-                    )
-                }
-                val openRowAll: (CatalogRow) -> Unit = { row ->
-                    val cid = if (row.key.startsWith("coll|")) selectedCollection?.id ?: row.key.split('|').getOrNull(1) else null
-                    if (cid != null) Routes.safeNavigate(nav, Routes.collectionGrid(cid))
-                    else Routes.safeNavigate(nav, Routes.catalog(row.providerId, row.catalogId, row.title, row.providerName, row.type, row.rawType))
-                }
-                when (activeHomeTpl) {
-                    com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED -> {
-                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
-                        if (lead != null) {
-                            item(key = "tpl-mag-lead") {
-                                HomeMagazineCard(lead, isLead = true, onClick = { openMedia(lead) }, onPlay = { playMedia(lead) })
-                            }
-                        }
-                        uniqueRows.forEachIndexed { rIdx, row ->
-                            item(key = "tpl-mag-hdr-$rIdx-${row.title}") {
-                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
-                            }
-                            if (rIdx % 2 == 0) {
-                                row.items.take(3).forEachIndexed { iIdx, itm ->
-                                    item(key = "tpl-mag-card-$rIdx-$iIdx-${itm.uniqueId}") {
-                                        HomeMagazineCard(itm, isLead = false, onClick = { openMedia(itm) }, onPlay = { playMedia(itm) })
-                                    }
-                                }
-                            } else {
-                                item(key = "tpl-mag-rail-$rIdx-${row.title}") {
-                                    HomeCompactDeckRow(row.items, onClick = openMedia)
-                                }
-                            }
-                        }
-                    }
-                    com.hikari.app.customization.HomeUiTemplate.CINEMA_WALL -> {
-                        val cols = 3
-                        uniqueRows.forEachIndexed { rIdx, row ->
-                            item(key = "tpl-wall-hdr-$rIdx-${row.title}") {
-                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
-                            }
-                            row.items.distinctBy { it.uniqueId }.chunked(cols).forEachIndexed { cIdx, chunk ->
-                                item(key = "tpl-wall-row-$rIdx-$cIdx") {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        chunk.forEach { itm ->
-                                            HomeCinemaWallTile(itm, Modifier.weight(1f)) { openMedia(itm) }
-                                        }
-                                        repeat(cols - chunk.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    com.hikari.app.customization.HomeUiTemplate.STREAMING_HUB -> {
-                        item(key = "tpl-hub-pills") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(uniqueRows.size) { idx ->
-                                    val r = uniqueRows[idx]
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(50))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(50))
-                                            .clickable { openRowAll(r) }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                    ) {
-                                        Text(r.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                        val topRow = uniqueRows.firstOrNull()
-                        if (topRow != null) {
-                            item(key = "tpl-hub-top10") {
-                                Column {
-                                    HomeTplSectionHeader("Top 10 · ${topRow.title}", topRow.providerName, onShowAll = { openRowAll(topRow) })
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        itemsIndexed(topRow.items.take(10), key = { idx, m -> "top10-$idx-${m.uniqueId}" }) { idx, m ->
-                                            HomeRankedCard(idx + 1, m) { openMedia(m) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        uniqueRows.drop(1).forEachIndexed { rIdx, row ->
-                            item(key = "tpl-hub-row-$rIdx-${row.title}") {
-                                Column {
-                                    HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
-                                    HomeCompactDeckRow(row.items, onClick = openMedia)
-                                }
-                            }
-                        }
-                    }
-                    com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> {
-                        val spot = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
-                        if (spot != null) {
-                            item(key = "tpl-spot-card") {
-                                HomeSpotlightSplitCard(spot, onClick = { openMedia(spot) }, onPlay = { playMedia(spot) })
-                            }
-                        }
-                        uniqueRows.forEachIndexed { rIdx, row ->
-                            item(key = "tpl-spot-row-$rIdx-${row.title}") {
-                                Column {
-                                    HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
-                                    HomeCompactDeckRow(row.items, onClick = openMedia)
-                                }
-                            }
-                        }
-                    }
-                    com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> {
-                        uniqueRows.forEachIndexed { rIdx, row ->
-                            item(key = "tpl-min-hdr-$rIdx-${row.title}") {
-                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
-                            }
-                            row.items.take(8).forEachIndexed { iIdx, itm ->
-                                item(key = "tpl-min-item-$rIdx-$iIdx-${itm.uniqueId}") {
-                                    HomeMinimalIndexRow(itm, showDivider = iIdx < minOf(7, row.items.lastIndex)) { openMedia(itm) }
-                                }
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
-            } else {
             uniqueRows.forEach { row ->
                 item(
                     key = row.key.ifBlank { "${row.providerName}|${row.title}" },

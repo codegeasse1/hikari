@@ -340,6 +340,7 @@ data class HikariCustomConfig(
     // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
     val playerHoldBoostEnabled: Boolean = true,
+    val playerAutoSubSync: Boolean = true,
     val playerHoldBoostSpeed: Float = 2.0f,
     val playerDoubleTapJumpSec: Int = 10,
     val playerBurstJumpSec: Int = 85,
@@ -526,6 +527,7 @@ object HikariCustomStore {
         serverPageUiPreset = ServerPageUiPreset.CLASSIC,
         serverPageOrientation = ServerPageOrientation.HORIZONTAL,
         playerHoldBoostEnabled = false,
+        playerAutoSubSync = true,
         playerEdgeSwipe = true,
         readerGapSpacing = false,
         readerKeepAwake = true,
@@ -803,6 +805,7 @@ object HikariCustomStore {
         put("serverPageOrientation", cfg.serverPageOrientation.name)
         put("playerCustomAccentHex", cfg.playerCustomAccentHex)
         put("playerHoldBoostEnabled", cfg.playerHoldBoostEnabled)
+        put("playerAutoSubSync", cfg.playerAutoSubSync)
         put("playerHoldBoostSpeed", cfg.playerHoldBoostSpeed.toDouble())
         put("playerDoubleTapJumpSec", cfg.playerDoubleTapJumpSec)
         put("playerBurstJumpSec", cfg.playerBurstJumpSec)
@@ -932,6 +935,7 @@ object HikariCustomStore {
             serverPageOrientation = o.optEnum("serverPageOrientation", d.serverPageOrientation),
             playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
             playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
+            playerAutoSubSync = o.optBoolean("playerAutoSubSync", d.playerAutoSubSync),
             playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),
             playerDoubleTapJumpSec = o.optInt("playerDoubleTapJumpSec", d.playerDoubleTapJumpSec).coerceIn(5, 30),
             playerBurstJumpSec = o.optInt("playerBurstJumpSec", d.playerBurstJumpSec).coerceIn(30, 120),
