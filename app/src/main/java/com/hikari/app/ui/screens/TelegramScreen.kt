@@ -1027,6 +1027,9 @@ private fun TelegramAddedChannels(
     onAddChannel: () -> Unit,
     hint: String,
 ) {
+        val tgAddedCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+        val tgAddedTpl = if (tgAddedCfg.studioHubEnabled) tgAddedCfg.telegramUiTemplate
+            else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
     LazyColumn(
         // Added-channels position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("tgAdded"),
@@ -1052,9 +1055,6 @@ private fun TelegramAddedChannels(
                 )
             }
         } else {
-            val tgAddedCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
-            val tgAddedTpl = if (tgAddedCfg.studioHubEnabled) tgAddedCfg.telegramUiTemplate
-                else com.hikari.app.customization.TelegramUiTemplate.CLASSIC
             if (tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.CHANNEL_GRID ||
                 tgAddedTpl == com.hikari.app.customization.TelegramUiTemplate.MEDIA_MOSAIC
             ) {
