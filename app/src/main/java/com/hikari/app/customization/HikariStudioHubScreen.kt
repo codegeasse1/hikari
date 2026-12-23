@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
@@ -116,6 +118,9 @@ import com.hikari.app.player.PlayerElements
 import com.hikari.app.player.PlayerSkins
 import com.hikari.app.player.PlayerUiPresets
 import com.hikari.app.player.PlayerUiStyle
+import com.hikari.app.player.SubtitleFonts
+import com.hikari.app.player.SubtitleStyle
+import com.hikari.app.subtitles.SubtitleTranslatePrefs
 import com.hikari.app.reader.ReaderBg
 import com.hikari.app.reader.ReaderFit
 import com.hikari.app.reader.ReaderMode
@@ -148,11 +153,13 @@ private enum class StudioTab(
     DOCK("dock", "Navigation Dock", "Tabs & bar style", Icons.Filled.Dashboard),
     POSTERS("posters", "Posters", "Ratio, corners & glow", Icons.Filled.AutoAwesome),
     PLAYER("player", "Player", "Accent & gestures", Icons.Filled.PlayArrow),
+    SUBTITLES("subtitles", "Subtitles", "Find, sync & captions", Icons.Filled.ClosedCaption),
     SERVER("server", "Server Pages", "7 UIs & orientation", Icons.Filled.Layers),
     MANGA("manga", "Manga UI", "Browse, catalog & detail", Icons.Filled.MenuBook),
     TELEGRAM("telegram", "Telegram UI", "6 channel & feed UIs", Icons.Filled.Send),
     MY_STUFF("mystuff", "My Stuff UI", "6 library & hub UIs", Icons.Filled.Favorite),
-    UPCOMING("upcoming", "Upcoming UI", "6 redesigns + classic", Icons.Filled.CalendarMonth),
+    UPCOMING("upcoming", "Upcoming UI", "7 layouts + classic", Icons.Filled.CalendarMonth),
+    SEARCH("search", "Search UI", "6 result layouts", Icons.Filled.Search),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -167,6 +174,8 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "dock" -> StudioTab.DOCK
     "posters" -> StudioTab.POSTERS
     "player" -> StudioTab.PLAYER
+    "subtitles", "subs", "captions", "subtitle" -> StudioTab.SUBTITLES
+    "search", "search_ui", "searchui" -> StudioTab.SEARCH
     "server", "servers" -> StudioTab.SERVER
     "manga" -> StudioTab.MANGA
     "telegram", "tg" -> StudioTab.TELEGRAM
@@ -403,11 +412,13 @@ fun HikariStudioHubScreen(
                 StudioTab.DOCK -> item { DockAndMotionSection(cfg) }
                 StudioTab.POSTERS -> item { PosterShowcaseSection(cfg) }
                 StudioTab.PLAYER -> item { PlayerSection(cfg) }
+                StudioTab.SUBTITLES -> item { SubtitlesUiSection(cfg) }
                 StudioTab.SERVER -> item { ServerPagesSection(cfg) }
                 StudioTab.MANGA -> item { MangaUiSection(cfg) }
                 StudioTab.TELEGRAM -> item { TelegramUiSection(cfg) }
                 StudioTab.MY_STUFF -> item { MyStuffUiSection(cfg) }
                 StudioTab.UPCOMING -> item { UpcomingUiSection(cfg) }
+                StudioTab.SEARCH -> item { SearchUiSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -507,6 +518,54 @@ private fun HomeAndHeroSection(cfg: HikariCustomConfig) {
                                                 Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     Box(Modifier.size(16.dp, 12.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.45f)))
                                                     Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.30f)))
+                                                }
+                                            }
+                                        }
+                                        HomeUiTemplate.BENTO_GRID -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.weight(1.6f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.55f)))
+                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.34f)))
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.24f))) }
+                                                }
+                                            }
+                                        }
+                                        HomeUiTemplate.REEL_SCROLL -> Box(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.42f))) {
+                                            Column(Modifier.align(Alignment.BottomStart).padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.width(42.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(hi))
+                                                Box(Modifier.width(28.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                            }
+                                            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(14.dp).clip(CircleShape).background(hi.copy(alpha = 0.8f)))
+                                        }
+                                        HomeUiTemplate.CHANNEL_GUIDE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(9.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.width(14.dp).fillMaxHeight().background(hi.copy(alpha = 0.55f)))
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().background(hi.copy(alpha = 0.28f))) }
+                                            }
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Box(Modifier.width(14.dp).fillMaxHeight().background(hi.copy(alpha = 0.45f)))
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.26f))) }
+                                                }
+                                            }
+                                        }
+                                        HomeUiTemplate.CARD_STACK -> Box(Modifier.fillMaxSize()) {
+                                            Box(Modifier.align(Alignment.CenterStart).offset(x = 28.dp, y = 5.dp).fillMaxWidth(0.62f).fillMaxHeight(0.76f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.22f)))
+                                            Box(Modifier.align(Alignment.CenterStart).offset(x = 14.dp, y = 2.dp).fillMaxWidth(0.62f).fillMaxHeight(0.84f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.38f)))
+                                            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.62f).fillMaxHeight(0.92f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.62f)))
+                                            Column(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.size(6.dp).clip(CircleShape).background(hi.copy(alpha = if (it == 0) 0.9f else 0.3f))) }
+                                            }
+                                        }
+                                        HomeUiTemplate.SPLIT_TICKER -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Column(Modifier.width(22.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = if (it == 0) 0.75f else 0.26f))) }
+                                            }
+                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f))) }
+                                                    }
                                                 }
                                             }
                                         }
@@ -2981,6 +3040,346 @@ private fun UpcomingUiSection(cfg: HikariCustomConfig) {
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchUiSection(cfg: HikariCustomConfig) {
+    val accent = MaterialTheme.colorScheme.primary
+    SectionCard("Search UI (6 Layouts)", "Transforms Search results on phone — structurally distinct layouts, not colour swaps") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SearchUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.searchUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                        PreviewOptionCard(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(
+                                    Modifier.fillMaxWidth().height(62.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0C1016))
+                                        .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    when (tpl) {
+                                        SearchUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.25f)))
+                                                Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.55f)))
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.30f))) }
+                                            }
+                                        }
+                                        SearchUiTemplate.COMMAND_PALETTE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.48f)))
+                                            repeat(3) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(12.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.52f)))
+                                                    Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.55f else 0.28f)))
+                                                    Box(Modifier.width(9.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.65f)))
+                                                }
+                                            }
+                                        }
+                                        SearchUiTemplate.CANVAS_POSTERS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 1) 0.52f else 0.30f))) }
+                                                }
+                                            }
+                                        }
+                                        SearchUiTemplate.SPLIT_BROWSER -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Column(Modifier.width(24.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.72f else 0.24f))) }
+                                            }
+                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(3) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Box(Modifier.size(14.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.42f)))
+                                                        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        SearchUiTemplate.STREAM_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.42f)))
+                                            Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                                    Box(Modifier.fillMaxWidth(0.45f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                }
+                                                Box(Modifier.size(11.dp).clip(CircleShape).background(hi.copy(alpha = 0.8f)))
+                                            }
+                                        }
+                                        SearchUiTemplate.TILE_RAIL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.8f else 0.25f))) }
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(4) { Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f))) }
+                                            }
+                                            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.22f)))
+                                        }
+                                    }
+                                }
+                            },
+                        ) { HikariCustomStore.update { it.copy(searchUiTemplate = tpl) } }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitlesUiSection(cfg: HikariCustomConfig) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val subsDefaultFlow = remember(app) { app?.store?.subsDefaultOnFlow() }
+    val subsDefault by (subsDefaultFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    var autoTranslate by remember { mutableStateOf(SubtitleTranslatePrefs.auto(context)) }
+    val translateLang = remember { SubtitleTranslatePrefs.lang(context) }
+
+    fun applyStyle(
+        enabled: Boolean? = null,
+        text: Int? = null,
+        edge: Int? = null,
+        edgeColor: Int? = null,
+        bg: Int? = null,
+        bold: Boolean? = null,
+        italic: Boolean? = null,
+        font: String? = null,
+    ) {
+        HikariCustomStore.update { cur ->
+            cur.copy(
+                playerSubStyleEnabled = enabled ?: cur.playerSubStyleEnabled,
+                playerSubTextColor = text ?: cur.playerSubTextColor,
+                playerSubEdge = edge ?: cur.playerSubEdge,
+                playerSubEdgeColor = edgeColor ?: cur.playerSubEdgeColor,
+                playerSubBackground = bg ?: cur.playerSubBackground,
+                playerSubBold = bold ?: cur.playerSubBold,
+                playerSubItalic = italic ?: cur.playerSubItalic,
+                playerSubFont = font ?: cur.playerSubFont,
+            )
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StudioCard("Automatic Subtitles", "Player auto-find, auto-apply and auto-sync") {
+            Box(
+                Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF111827), accent.copy(alpha = 0.18f))))
+                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(10.dp),
+            ) {
+                Column(Modifier.align(Alignment.CenterStart)) {
+                    Text("AUTO SUBTITLES", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.2.sp)
+                    Text(
+                        if (cfg.playerAutoFindSubs && cfg.playerAutoApplySubs) "Find on sites + addons and apply automatically"
+                        else if (cfg.playerAutoFindSubs) "Find subtitles automatically"
+                        else "Automatic subtitle search off",
+                        fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                    )
+                }
+                Text(
+                    "CC",
+                    fontSize = 13.sp, fontWeight = FontWeight.Black, color = Color.Black,
+                    modifier = Modifier.align(Alignment.CenterEnd).background(accent, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+            }
+            StudioToggleRow("Auto-find subtitles", "Search subtitle sites and installed addons when a video starts", cfg.playerAutoFindSubs) { v ->
+                HikariCustomStore.update { it.copy(playerAutoFindSubs = v) }
+            }
+            StudioToggleRow("Auto-apply found subtitle", "Select the best match automatically without opening the picker", cfg.playerAutoApplySubs) { v ->
+                HikariCustomStore.update { it.copy(playerAutoApplySubs = v) }
+            }
+            StudioToggleRow("Auto-sync subtitles", "Align external subtitles to dialogue audio automatically", cfg.playerAutoSubSync) { v ->
+                HikariCustomStore.update { it.copy(playerAutoSubSync = v) }
+            }
+            StudioToggleRow("Subtitles on by default", "Show subtitles automatically when a video opens", subsDefault) { on ->
+                scope.launch { runCatching { app?.store?.setSubsDefaultOn(on) } }
+            }
+        }
+
+        StudioCard("Sync Controls", "Manual offset buttons in the Player follow this step") {
+            StudioSliderRow(
+                "Sync step",
+                "±${"%.2f".format(cfg.playerSubSyncStepMs / 1000f)}s",
+                cfg.playerSubSyncStepMs.toFloat(),
+                100f..2000f,
+            ) { v ->
+                val step = (v / 50f).roundToInt() * 50
+                HikariCustomStore.update { it.copy(playerSubSyncStepMs = step.coerceIn(100, 2000)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(250, 500, 1000, 1500, 2000).forEach { ms ->
+                    StudioChip("${ms} ms", cfg.playerSubSyncStepMs == ms, Modifier.weight(1f)) {
+                        HikariCustomStore.update { it.copy(playerSubSyncStepMs = ms) }
+                    }
+                }
+            }
+            Text(
+                "The Player shows the current offset in seconds, percent of the ±30s range, and forward/back direction.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        StudioCard("Caption Size & Position", "Live-wired into the Player subtitle view") {
+            StudioSliderRow(
+                "Subtitle size",
+                "${cfg.playerSubScalePercent}%",
+                cfg.playerSubScalePercent.toFloat(),
+                50f..250f,
+            ) { v ->
+                HikariCustomStore.update { it.copy(playerSubScalePercent = v.roundToInt().coerceIn(50, 250)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Small" to 80, "Normal" to 100, "Large" to 135, "Giant" to 175).forEach { (lbl, pct) ->
+                    StudioChip(lbl, cfg.playerSubScalePercent == pct, Modifier.weight(1f)) {
+                        HikariCustomStore.update { it.copy(playerSubScalePercent = pct) }
+                    }
+                }
+            }
+            StudioSliderRow(
+                "Subtitle position",
+                "${cfg.playerSubPositionPercent}% up",
+                cfg.playerSubPositionPercent.toFloat(),
+                2f..60f,
+            ) { v ->
+                HikariCustomStore.update { it.copy(playerSubPositionPercent = v.roundToInt().coerceIn(2, 60)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Low" to 8, "Lifted" to 14, "High" to 26, "Top" to 42).forEach { (lbl, pct) ->
+                    StudioChip(lbl, cfg.playerSubPositionPercent == pct, Modifier.weight(1f)) {
+                        HikariCustomStore.update { it.copy(playerSubPositionPercent = pct) }
+                    }
+                }
+            }
+        }
+
+        StudioCard("Caption Style", "Presets, colours, edge, weight and font") {
+            StudioToggleRow(
+                "Custom caption style",
+                if (cfg.playerSubStyleEnabled) "Overrides the subtitle file's own styling" else "Uses the stream / subtitle file's own styling",
+                cfg.playerSubStyleEnabled,
+            ) { on -> HikariCustomStore.update { it.copy(playerSubStyleEnabled = on) } }
+
+            Text("Presets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            val presets = listOf(
+                "Classic" to intArrayOf(0xFFFFFFFF.toInt(), SubtitleStyle.EDGE_OUTLINE, 0xFF000000.toInt(), 0, 0, 0, 0),
+                "Cinema" to intArrayOf(0xFFFFEB3B.toInt(), SubtitleStyle.EDGE_SHADOW, 0xFF000000.toInt(), 0, 0, 0, 0),
+                "Boxed" to intArrayOf(0xFFFFFFFF.toInt(), SubtitleStyle.EDGE_NONE, 0xFF000000.toInt(), 0xCC000000.toInt(), 0, 0, 0),
+                "Mono" to intArrayOf(0xFFE6EAF3.toInt(), SubtitleStyle.EDGE_OUTLINE, 0xFF000000.toInt(), 0, 1, 0, 0),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.take(2).forEach { (name, p) ->
+                    StudioChip(name, cfg.playerSubStyleEnabled && cfg.playerSubTextColor == p[0] && cfg.playerSubEdge == p[1] && cfg.playerSubBackground == p[3], Modifier.weight(1f)) {
+                        applyStyle(enabled = true, text = p[0], edge = p[1], edgeColor = p[2], bg = p[3], bold = p[4] == 1, italic = p[5] == 1)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.drop(2).forEach { (name, p) ->
+                    StudioChip(name, cfg.playerSubStyleEnabled && cfg.playerSubTextColor == p[0] && cfg.playerSubEdge == p[1] && cfg.playerSubBackground == p[3], Modifier.weight(1f)) {
+                        applyStyle(enabled = true, text = p[0], edge = p[1], edgeColor = p[2], bg = p[3], bold = p[4] == 1, italic = p[5] == 1)
+                    }
+                }
+            }
+
+            Text("Text colour", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0xFFFFFFFF, 0xFFFFEB3B, 0xFF00E5FF, 0xFF7BE86B, 0xFFFF6B6B, 0xFFE6EAF3).forEach { c ->
+                    val argb = c.toInt()
+                    val sel = cfg.playerSubStyleEnabled && cfg.playerSubTextColor == argb
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                            .border(if (sel) 2.5.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.25f), CircleShape)
+                            .clickable { applyStyle(enabled = true, text = argb) },
+                    )
+                }
+            }
+
+            Text("Edge", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("None" to SubtitleStyle.EDGE_NONE, "Outline" to SubtitleStyle.EDGE_OUTLINE, "Shadow" to SubtitleStyle.EDGE_SHADOW).forEach { (lbl, kind) ->
+                    StudioChip(lbl, cfg.playerSubEdge == kind, Modifier.weight(1f)) {
+                        applyStyle(enabled = true, edge = kind)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioChip("Bold", cfg.playerSubBold, Modifier.weight(1f)) {
+                    applyStyle(enabled = true, bold = !cfg.playerSubBold)
+                }
+                StudioChip("Italic", cfg.playerSubItalic, Modifier.weight(1f)) {
+                    applyStyle(enabled = true, italic = !cfg.playerSubItalic)
+                }
+            }
+
+            Text("Edge colour & background", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Edge", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(38.dp))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0xFF000000, 0xFFFFFFFF, 0xFF1A1A1A, 0xFF2B5CFF).forEach { c ->
+                        val argb = c.toInt()
+                        val sel = cfg.playerSubStyleEnabled && cfg.playerSubEdgeColor == argb
+                        Box(
+                            Modifier.size(24.dp).clip(CircleShape).background(Color(c))
+                                .border(if (sel) 2.5.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.25f), CircleShape)
+                                .clickable { applyStyle(enabled = true, edgeColor = argb) },
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Box", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(38.dp))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0x00000000, 0x99000000, 0xCC000000, 0xFF101624).forEach { c ->
+                        val argb = c.toInt()
+                        val sel = cfg.playerSubStyleEnabled && cfg.playerSubBackground == argb
+                        Box(
+                            Modifier.size(24.dp).clip(CircleShape).background(Color(c))
+                                .border(if (sel) 2.5.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.25f), CircleShape)
+                                .clickable { applyStyle(enabled = true, bg = argb) },
+                        )
+                    }
+                }
+            }
+
+            Text("Font", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SubtitleFonts.FAMILIES.forEach { key ->
+                    StudioChip(SubtitleFonts.label(key), cfg.playerSubFont == key) {
+                        applyStyle(enabled = true, font = key)
+                    }
+                }
+            }
+        }
+
+        StudioCard("Subtitles & Translation Extras", "Additional subtitle automation from the Player") {
+            StudioToggleRow(
+                "Auto-translate found subtitles",
+                if (autoTranslate) "Translate into ${SubtitleTranslatePrefs.lang(context)} automatically"
+                else "Ask before translating a found subtitle",
+                autoTranslate,
+            ) { on ->
+                autoTranslate = on
+                SubtitleTranslatePrefs.save(context, translateLang, on)
+            }
+            Text(
+                "TIP: in the Player, open Subtitles → Load from internet to search all sites and addons, or Caption style to fine-tune fonts, colours and background.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

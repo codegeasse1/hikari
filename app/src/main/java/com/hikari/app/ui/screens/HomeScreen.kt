@@ -629,6 +629,11 @@ private fun HomeTemplateTopBar(
         com.hikari.app.customization.HomeUiTemplate.STREAMING_HUB -> "DISCOVER"
         com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> "SPOTLIGHT"
         com.hikari.app.customization.HomeUiTemplate.MINIMAL_INDEX -> "INDEX"
+        com.hikari.app.customization.HomeUiTemplate.BENTO_GRID -> "BENTO"
+        com.hikari.app.customization.HomeUiTemplate.REEL_SCROLL -> "REELS"
+        com.hikari.app.customization.HomeUiTemplate.CHANNEL_GUIDE -> "GUIDE"
+        com.hikari.app.customization.HomeUiTemplate.CARD_STACK -> "STACK"
+        com.hikari.app.customization.HomeUiTemplate.SPLIT_TICKER -> "TICKER"
         else -> "HIKARI"
     }
     Column(Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -1008,6 +1013,178 @@ private fun HomeMinimalIndexRow(num: Int, item: MediaItem, showDivider: Boolean,
             }
         }
         if (showDivider) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+    }
+}
+
+@Composable
+private fun HomeBentoPosterTile(
+    item: MediaItem,
+    modifier: Modifier = Modifier,
+    big: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier.clip(RoundedCornerShape(if (big) 16.dp else 12.dp))
+            .background(Color(0xFF141820))
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = if (big) Artwork.tvHeroModel(item).first ?: Artwork.model(item) else Artwork.model(item),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.42f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))))
+        item.rating?.takeIf { it > 0.0 }?.let { r ->
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 2.dp),
+            ) { Text("%.1f".format(r), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F)) }
+        }
+        if (big) {
+            Column(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val meta = listOfNotNull(item.year?.toString(), item.rawType?.uppercase()?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                item.overview?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else {
+            Text(
+                item.title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeReelCard(
+    item: MediaItem,
+    reelNumber: Int,
+    onClick: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+            .aspectRatio(3f / 4f)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF141820))
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.25f), 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f))))
+        Box(
+            Modifier.align(Alignment.TopStart).padding(12.dp).clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            Text("REEL %02d".format(reelNumber), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = Color.White)
+        }
+        item.rating?.takeIf { it > 0.0 }?.let { r ->
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primary).padding(horizontal = 9.dp, vertical = 4.dp),
+            ) { Text("★ %.1f".format(r), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary) }
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val meta = listOfNotNull(item.year?.toString(), item.rawType?.uppercase()?.takeIf { it.isNotBlank() }).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(item.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 9.dp),
+                ) { Text(tr("Play"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+                ) { Text(tr("Details"), style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeGuideCell(item: MediaItem, slotLabel: String, onClick: () -> Unit) {
+    Column(
+        Modifier.width(150.dp).clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+            AsyncImage(
+                model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 5.dp, vertical = 2.dp),
+            ) { Text(slotLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+        }
+        Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
+        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@Composable
+private fun HomeStackCard(
+    item: MediaItem,
+    depth: Int,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.offset(x = (depth * 26).dp, y = (depth * 7).dp)
+            .width(176.dp)
+            .fillMaxHeight(0.92f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF141820))
+            .border(1.dp, if (depth == 0) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = Artwork.model(item),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
+        Column(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item.year?.let { Text(it.toString(), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.68f)) }
+        }
+        if (depth == 0) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("▶", fontSize = 11.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onPrimary)
+            }
+        }
     }
 }
 
@@ -1635,6 +1812,261 @@ fun HomeScreen(nav: NavHostController) {
                             row.items.distinctBy { it.uniqueId }.take(10).forEachIndexed { iIdx, itm ->
                                 item(key = "min-item-$rIdx-$iIdx-${itm.uniqueId}") {
                                     HomeMinimalIndexRow(iIdx + 1, itm, showDivider = iIdx < minOf(9, row.items.lastIndex)) { openMedia(itm) }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.BENTO_GRID -> {
+                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
+                        if (lead != null) {
+                            item(key = "bento-lead") {
+                                HomeBentoPosterTile(
+                                    item = lead,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).aspectRatio(16f / 9f),
+                                    big = true,
+                                ) { openMedia(lead) }
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "bento-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "bento-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            row.items.distinctBy { it.uniqueId }.take(9).chunked(5).forEachIndexed { cIdx, chunk ->
+                                item(key = "bento-mosaic-$rIdx-$cIdx") {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (chunk.size >= 3) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                HomeBentoPosterTile(chunk[0], Modifier.weight(1.5f).aspectRatio(0.95f), big = true) { openMedia(chunk[0]) }
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    HomeBentoPosterTile(chunk[1], Modifier.fillMaxWidth().aspectRatio(1.15f)) { openMedia(chunk[1]) }
+                                                    HomeBentoPosterTile(chunk[2], Modifier.fillMaxWidth().aspectRatio(1.15f)) { openMedia(chunk[2]) }
+                                                }
+                                            }
+                                            if (chunk.size > 3) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    chunk.drop(3).forEach { itm ->
+                                                        HomeBentoPosterTile(itm, Modifier.weight(1f).aspectRatio(1.75f)) { openMedia(itm) }
+                                                    }
+                                                    if (chunk.size - 3 == 1) Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        } else {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                chunk.forEach { itm ->
+                                                    HomeBentoPosterTile(itm, Modifier.weight(1f).aspectRatio(0.82f)) { openMedia(itm) }
+                                                }
+                                                repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.REEL_SCROLL -> {
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "reel-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "reel-hdr-$rIdx-${row.title}") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("REEL SET %02d".format(rIdx + 1), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                                        Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        tr("Show all"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clip(RoundedCornerShape(50)).clickable { openRowAll(row) }.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            row.items.distinctBy { it.uniqueId }.take(3).forEachIndexed { iIdx, itm ->
+                                item(key = "reel-card-$rIdx-$iIdx-${itm.uniqueId}") {
+                                    HomeReelCard(itm, iIdx + 1, onClick = { openMedia(itm) }, onPlay = { playMedia(itm) })
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.CHANNEL_GUIDE -> {
+                        item(key = "guide-ticks") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(Modifier.width(48.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)).padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                                    Text(tr("TIME"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                                }
+                                listOf("NOW", "+1H", "+2H", "+3H").forEachIndexed { i, lbl ->
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (i == 0) 0.78f else 0.38f))
+                                            .padding(vertical = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text(lbl, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "guide-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "guide-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            item(key = "guide-row-$rIdx-${row.title}") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(
+                                        Modifier.width(48.dp).clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        val hour = 19 + (rIdx % 5)
+                                        Text("%02d".format(hour), fontSize = 14.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                                        Text(":00", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Box(Modifier.width(18.dp).height(1.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)))
+                                        Text("${row.items.size}★", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    LazyRow(
+                                        Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(row.items.distinctBy { it.uniqueId }, key = { "guide-${row.key}-${it.uniqueId}" }) { itm ->
+                                            val idx = row.items.indexOf(itm).coerceAtLeast(0)
+                                            HomeGuideCell(itm, "%02d:30".format((19 + (rIdx % 5) + idx / 2) % 24)) { openMedia(itm) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.CARD_STACK -> {
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "stack-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "stack-hdr-$rIdx-${row.title}") {
+                                HomeTplSectionHeader(row.title, row.providerName, onShowAll = { openRowAll(row) })
+                            }
+                            item(key = "stack-deck-$rIdx-${row.title}") {
+                                val deck = row.items.distinctBy { it.uniqueId }.take(4)
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(238.dp)) {
+                                        for (idx in deck.indices.reversed()) {
+                                            HomeStackCard(deck[idx], depth = idx) { openMedia(deck[idx]) }
+                                        }
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        repeat(deck.size) { i ->
+                                            Box(
+                                                Modifier.size(if (i == 0) 8.dp else 6.dp).clip(CircleShape)
+                                                    .background(if (i == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (deck.isEmpty()) "" else "${deck.first().title} · ${deck.size} in stack",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    com.hikari.app.customization.HomeUiTemplate.SPLIT_TICKER -> {
+                        if (uniqueRows.isNotEmpty()) {
+                            item(key = "ticker-strip") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(uniqueRows, key = { "tick-${it.key}" }) { r ->
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(50))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f), RoundedCornerShape(50))
+                                                .clickable { openRowAll(r) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text("● ${r.title} · ${r.items.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!hideContinue && continueEntries.isNotEmpty()) {
+                            item(key = "ticker-cw") {
+                                HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
+                            }
+                        }
+                        uniqueRows.forEachIndexed { rIdx, row ->
+                            item(key = "ticker-row-$rIdx-${row.title}") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(
+                                        Modifier.width(88.dp).clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                                            .clickable { openRowAll(row) }
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text("%02d".format(rIdx + 1), fontSize = 24.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                                        Text(row.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        if (row.providerName.isNotBlank()) {
+                                            Text(row.providerName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    LazyRow(
+                                        Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(row.items.distinctBy { it.uniqueId }.take(6), key = { "ticker-${row.key}-${it.uniqueId}" }) { itm ->
+                                            Column(Modifier.width(122.dp).clickable { openMedia(itm) }) {
+                                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF141820))) {
+                                                    AsyncImage(model = Artwork.model(itm), contentDescription = itm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                }
+                                                Text(itm.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

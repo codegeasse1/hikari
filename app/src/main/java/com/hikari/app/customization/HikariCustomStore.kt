@@ -43,6 +43,11 @@ enum class HomeUiTemplate(val label: String, val subtitle: String) {
     STREAMING_HUB("Streaming Hub", "Top-10 ranked carousel & pill shelves"),
     SPOTLIGHT_DECK("Spotlight Deck", "Split hero card + quick-play poster decks"),
     MINIMAL_INDEX("Minimal Index", "Compact hairline list rows & high density"),
+    BENTO_GRID("Bento Grid", "Mixed-span mosaic tiles & featured hero block"),
+    REEL_SCROLL("Reel Scroll", "Full-bleed vertical cinematic story cards"),
+    CHANNEL_GUIDE("Channel Guide", "Time-column TV guide grid of shelves"),
+    CARD_STACK("Card Stack", "Overlapping swipe decks with focus card"),
+    SPLIT_TICKER("Split Ticker", "Two-pane index rail & rolling detail feed"),
 }
 
 enum class DetailUiTemplate(val label: String, val subtitle: String) {
@@ -98,6 +103,15 @@ enum class UpcomingUiTemplate(val label: String, val subtitle: String) {
     WEEK_BOARD("Week Board", "Day strip + selected-day board"),
     BROADCAST_BOARD("Broadcast Board", "TV listing rows & time column"),
     MAGAZINE_EDIT("Magazine Edit", "Editorial masthead & feature rows"),
+}
+
+enum class SearchUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Results", "Grouped provider shelves & poster grid"),
+    COMMAND_PALETTE("Command Palette", "Spotlight query header & unified result rows"),
+    CANVAS_POSTERS("Canvas Posters", "Edge-to-edge 4-column poster mosaic"),
+    SPLIT_BROWSER("Split Browser", "Source rail on the left, results on the right"),
+    STREAM_CARDS("Stream Cards", "Large 16:9 media cards with metadata"),
+    TILE_RAIL("Tile Rails", "Provider tabs & horizontal poster rails"),
 }
 
 enum class DetailPageStyle(val label: String, val subtitle: String) {
@@ -319,6 +333,7 @@ data class HikariCustomConfig(
     val homeStyle: HomeInterfaceStyle = HomeInterfaceStyle.DEFAULT,
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
     val homeUiTemplate: HomeUiTemplate = HomeUiTemplate.CLASSIC,
+    val searchUiTemplate: SearchUiTemplate = SearchUiTemplate.CLASSIC,
     val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
     val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
     val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -395,6 +410,19 @@ data class HikariCustomConfig(
     val playerCustomAccentHex: String = "#00B4DB",
     val playerHoldBoostEnabled: Boolean = true,
     val playerAutoSubSync: Boolean = true,
+    val playerAutoFindSubs: Boolean = true,
+    val playerAutoApplySubs: Boolean = true,
+    val playerSubSyncStepMs: Int = 500,
+    val playerSubScalePercent: Int = 100,
+    val playerSubPositionPercent: Int = 14,
+    val playerSubStyleEnabled: Boolean = false,
+    val playerSubTextColor: Int = 0xFFFFFFFF.toInt(),
+    val playerSubEdge: Int = 1,
+    val playerSubEdgeColor: Int = 0xFF000000.toInt(),
+    val playerSubBackground: Int = 0,
+    val playerSubBold: Boolean = false,
+    val playerSubItalic: Boolean = false,
+    val playerSubFont: String = "",
     val playerHoldBoostSpeed: Float = 2.0f,
     val playerDoubleTapJumpSec: Int = 10,
     val playerBurstJumpSec: Int = 85,
@@ -526,6 +554,7 @@ object HikariCustomStore {
         homeStyle = HomeInterfaceStyle.DEFAULT,
         detailStyle = DetailPageStyle.WIDE,
         homeUiTemplate = HomeUiTemplate.CLASSIC,
+        searchUiTemplate = SearchUiTemplate.CLASSIC,
         detailUiTemplate = DetailUiTemplate.CLASSIC,
         detailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
         mangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -587,6 +616,19 @@ object HikariCustomStore {
         serverPageOrientation = ServerPageOrientation.HORIZONTAL,
         playerHoldBoostEnabled = false,
         playerAutoSubSync = true,
+        playerAutoFindSubs = true,
+        playerAutoApplySubs = true,
+        playerSubSyncStepMs = 500,
+        playerSubScalePercent = 100,
+        playerSubPositionPercent = 14,
+        playerSubStyleEnabled = false,
+        playerSubTextColor = 0xFFFFFFFF.toInt(),
+        playerSubEdge = 1,
+        playerSubEdgeColor = 0xFF000000.toInt(),
+        playerSubBackground = 0,
+        playerSubBold = false,
+        playerSubItalic = false,
+        playerSubFont = "",
         playerEdgeSwipe = true,
         readerGapSpacing = false,
         readerKeepAwake = true,
@@ -795,6 +837,7 @@ object HikariCustomStore {
         put("homeStyle", cfg.homeStyle.name)
         put("detailStyle", cfg.detailStyle.name)
         put("homeUiTemplate", cfg.homeUiTemplate.name)
+        put("searchUiTemplate", cfg.searchUiTemplate.name)
         put("detailUiTemplate", cfg.detailUiTemplate.name)
         put("detailBackdropMode", cfg.detailBackdropMode.name)
         put("mangaUiTemplate", cfg.mangaUiTemplate.name)
@@ -870,6 +913,19 @@ object HikariCustomStore {
         put("playerCustomAccentHex", cfg.playerCustomAccentHex)
         put("playerHoldBoostEnabled", cfg.playerHoldBoostEnabled)
         put("playerAutoSubSync", cfg.playerAutoSubSync)
+        put("playerAutoFindSubs", cfg.playerAutoFindSubs)
+        put("playerAutoApplySubs", cfg.playerAutoApplySubs)
+        put("playerSubSyncStepMs", cfg.playerSubSyncStepMs)
+        put("playerSubScalePercent", cfg.playerSubScalePercent)
+        put("playerSubPositionPercent", cfg.playerSubPositionPercent)
+        put("playerSubStyleEnabled", cfg.playerSubStyleEnabled)
+        put("playerSubTextColor", cfg.playerSubTextColor)
+        put("playerSubEdge", cfg.playerSubEdge)
+        put("playerSubEdgeColor", cfg.playerSubEdgeColor)
+        put("playerSubBackground", cfg.playerSubBackground)
+        put("playerSubBold", cfg.playerSubBold)
+        put("playerSubItalic", cfg.playerSubItalic)
+        put("playerSubFont", cfg.playerSubFont)
         put("playerHoldBoostSpeed", cfg.playerHoldBoostSpeed.toDouble())
         put("playerDoubleTapJumpSec", cfg.playerDoubleTapJumpSec)
         put("playerBurstJumpSec", cfg.playerBurstJumpSec)
@@ -941,6 +997,7 @@ object HikariCustomStore {
             homeStyle = o.optEnum("homeStyle", d.homeStyle),
             detailStyle = o.optEnum("detailStyle", d.detailStyle),
             homeUiTemplate = o.optEnum("homeUiTemplate", d.homeUiTemplate),
+            searchUiTemplate = o.optEnum("searchUiTemplate", d.searchUiTemplate),
             detailUiTemplate = o.optEnum("detailUiTemplate", d.detailUiTemplate),
             detailBackdropMode = o.optEnum("detailBackdropMode", d.detailBackdropMode),
             mangaUiTemplate = o.optEnum("mangaUiTemplate", d.mangaUiTemplate),
@@ -1005,6 +1062,19 @@ object HikariCustomStore {
             playerCustomAccentHex = o.optString("playerCustomAccentHex", d.playerCustomAccentHex),
             playerHoldBoostEnabled = o.optBoolean("playerHoldBoostEnabled", d.playerHoldBoostEnabled),
             playerAutoSubSync = o.optBoolean("playerAutoSubSync", d.playerAutoSubSync),
+            playerAutoFindSubs = o.optBoolean("playerAutoFindSubs", d.playerAutoFindSubs),
+            playerAutoApplySubs = o.optBoolean("playerAutoApplySubs", d.playerAutoApplySubs),
+            playerSubSyncStepMs = o.optInt("playerSubSyncStepMs", d.playerSubSyncStepMs).coerceIn(100, 2000),
+            playerSubScalePercent = o.optInt("playerSubScalePercent", d.playerSubScalePercent).coerceIn(50, 250),
+            playerSubPositionPercent = o.optInt("playerSubPositionPercent", d.playerSubPositionPercent).coerceIn(2, 60),
+            playerSubStyleEnabled = o.optBoolean("playerSubStyleEnabled", d.playerSubStyleEnabled),
+            playerSubTextColor = o.optInt("playerSubTextColor", d.playerSubTextColor),
+            playerSubEdge = o.optInt("playerSubEdge", d.playerSubEdge).coerceIn(0, 2),
+            playerSubEdgeColor = o.optInt("playerSubEdgeColor", d.playerSubEdgeColor),
+            playerSubBackground = o.optInt("playerSubBackground", d.playerSubBackground),
+            playerSubBold = o.optBoolean("playerSubBold", d.playerSubBold),
+            playerSubItalic = o.optBoolean("playerSubItalic", d.playerSubItalic),
+            playerSubFont = o.optString("playerSubFont", d.playerSubFont),
             playerHoldBoostSpeed = o.optDouble("playerHoldBoostSpeed", d.playerHoldBoostSpeed.toDouble()).toFloat().coerceIn(1.25f, 4.0f),
             playerDoubleTapJumpSec = o.optInt("playerDoubleTapJumpSec", d.playerDoubleTapJumpSec).coerceIn(5, 30),
             playerBurstJumpSec = o.optInt("playerBurstJumpSec", d.playerBurstJumpSec).coerceIn(30, 120),

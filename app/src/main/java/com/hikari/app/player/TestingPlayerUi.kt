@@ -157,6 +157,7 @@ data class TState(
     val hasUserSubs: Boolean,
     val autoSitesOn: Boolean,
     val subPosPct: Int,
+    val subOffsetMs: Long = 0L,
     val captionSummary: String,
     val speeds: List<TOption>,
     val aspects: List<TOption>,
@@ -1577,11 +1578,25 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Sync", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        val syncOffset = s.subOffsetMs
+                        val syncValue = if (syncOffset == 0L) {
+                            "0.0s · 0.0% · in sync"
+                        } else {
+                            String.format(
+                                "%+.1fs · %+.1f%% %s",
+                                syncOffset / 1000.0,
+                                syncOffset * 100.0 / 30000.0,
+                                if (syncOffset > 0) "forward" else "back",
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Sync", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                            Text(syncValue, color = ac, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, maxLines = 2)
+                        }
                         TCircleBtn(Icons.Filled.Remove, act.subSyncMinus)
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         TCircleBtn(Icons.Filled.Add, act.subSyncPlus)
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(10.dp))
                         Text("Reset", color = ac, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clickable(onClick = act.subSyncReset))
                     }
                 }

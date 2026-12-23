@@ -628,6 +628,10 @@ fun SearchScreen(
     }
 
     val premSearch = isPremiumUi() && !TvMode.current()
+    val studioSearchCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val searchUiTpl = if (TvMode.current()) {
+        com.hikari.app.customization.SearchUiTemplate.CLASSIC
+    } else studioSearchCfg.searchUiTemplate
     Column(
         Modifier
             .fillMaxSize()
@@ -1097,6 +1101,40 @@ fun SearchScreen(
             val namesById = remember(providers) {
                 providers.associateBy({ it.config.id }, { it.config.name })
             }
+            if (searchUiTpl != com.hikari.app.customization.SearchUiTemplate.CLASSIC && !TvMode.current()) {
+                val tplTypesById = remember(providers) {
+                    providers.associateBy({ it.config.id }, { it.config.type.groupLabel })
+                }
+                val tplCollectionHits = if (filterOn) {
+                    collectionHits.filter { it.item.passesSearchFilter(kindFilter, yearsFilter, genreFilter) }
+                } else collectionHits
+                SearchTemplateResults(
+                    template = searchUiTpl,
+                    query = query,
+                    visible = visible,
+                    totalResults = filtered.size,
+                    engineCounts = engineCounts,
+                    activeEngine = activeEngine,
+                    onEngine = { engineKey = it },
+                    namesById = namesById,
+                    typesById = tplTypesById,
+                    onOpen = openSearchItem,
+                    collectionHits = tplCollectionHits,
+                    onOpenCollection = { hit ->
+                        Routes.safeNavigate(
+                            nav,
+                            Routes.detail(
+                                hit.item.providerId,
+                                hit.item.type,
+                                hit.item.id,
+                                hit.item.title,
+                                hit.item.posterUrl,
+                                hit.item.rawType,
+                            ),
+                        )
+                    },
+                )
+            } else {
             Column(Modifier.fillMaxSize()) {
                 if (engineCounts.size >= 2 || activeEngine.isNotBlank()) {
                     LazyRow(
@@ -1421,6 +1459,7 @@ fun SearchScreen(
                     }
                     }
                 }
+            }
             }
             }
             }

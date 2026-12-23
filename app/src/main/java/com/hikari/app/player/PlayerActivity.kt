@@ -2228,20 +2228,28 @@ class PlayerActivity : ComponentActivity() {
         if (!enabled) return
         autoSubSyncJob?.cancel()
         autoSubSyncJob = lifecycleScope.launch {
-            // Keep the lock-free audio clock anchor refreshed on the main thread
-            // and wait up to ~35s for enough real dialogue energy to align reliably.
-            repeat(35) { step ->
+            // Keep the lock-free audio clock anchor refreshed on the main thread.
+            // Early checks accept a high-confidence quick lock after ~6s of
+            // dialogue; after ~16s the strict thresholds take over. This keeps
+            // badly misaligned subtitles from staying broken for half a minute.
+            repeat(38) { step ->
                 kotlinx.coroutines.delay(1_000L)
                 if (isFinishing || isDestroyed) return@launch
                 updateAutoSubClock()
-                if (step < 5 || step % 3 != 0) return@repeat
+                val tick = step + 1
+                if (tick < 4 || tick % 2 != 0) return@repeat
                 if (autoSubSyncAppliedForLabel == label) return@launch
+                val strict = tick >= 16
                 val res = withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    autoSubSync.computeBestOffset(requireStrict = true)
+                    autoSubSync.computeBestOffset(requireStrict = strict)
+                        ?: if (tick >= 6) {
+                            autoSubSync.computeBestOffset(requireStrict = false)
+                                ?.takeIf { it.confidence >= 0.22f && it.snr >= 1.35f }
+                        } else null
                 }
                 if (res != null) {
                     autoSubSyncAppliedForLabel = label
-                    if (kotlin.math.abs(res.offsetMs - subtitleOffsetMs) >= 200L) {
+                    if (kotlin.math.abs(res.offsetMs - subtitleOffsetMs) >= 80L) {
                         subtitleOffsetMs = res.offsetMs
                         subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
                         attachExternalSubtitles()
@@ -2285,6 +2293,18 @@ class PlayerActivity : ComponentActivity() {
      *  [startAddonSubtitleFetch] already asks the installed addons. Off by
      *  default — it is a network search the user did not ask for. */
     private var autoSubtitleSites = false
+
+    /** "Apply the found subtitle automatically": the automatic pass selects
+     *  the best match as soon as it lands instead of waiting for the picker. */
+    private var autoApplyFoundSubs = true
+
+    /** Step used by the Subtitles panel's −/+ Sync buttons (ms). */
+    private var subtitleSyncStepMs = 500L
+
+    /** Label / language of the subtitle the automatic pass found and wants
+     *  selected on the next track rebuild (see [selectFirstTextTrack]). */
+    private var pendingAutoApplySubLabel: String? = null
+    private var pendingAutoApplySubLang: String? = null
 
     /** Set while the caption-style panel is open: a font picked from the system
      *  file picker lands asynchronously, and this lets the panel refresh its
@@ -3153,7 +3173,28 @@ class PlayerActivity : ComponentActivity() {
         subtitleOffsetMs = subsPrefs.getLong("sub_offset", 0L)
         subtitlePosition = subsPrefs.getFloat("sub_pos", subtitlePosition)
         subtitleStyle = SubtitleStyle.load(subsPrefs)
-        autoSubtitleSites = subsPrefs.getBoolean("sub_auto_sites", false)
+        autoSubtitleSites = subsPrefs.getBoolean("sub_auto_sites", true)
+        autoApplyFoundSubs = subsPrefs.getBoolean("sub_auto_apply", true)
+        subtitleSyncStepMs = subsPrefs.getLong("sub_sync_step", 500L).coerceIn(100L, 2000L)
+        runCatching { com.hikari.app.customization.HikariCustomStore.init(applicationContext) }
+        val studioSubCfg = com.hikari.app.customization.HikariCustomStore.current()
+        if (studioSubCfg.studioHubEnabled) {
+            autoSubtitleSites = studioSubCfg.playerAutoFindSubs
+            autoApplyFoundSubs = studioSubCfg.playerAutoApplySubs
+            subtitleSyncStepMs = studioSubCfg.playerSubSyncStepMs.toLong().coerceIn(100L, 2000L)
+            subtitleScale = (studioSubCfg.playerSubScalePercent / 100f).coerceIn(0.5f, 2.5f)
+            subtitlePosition = (studioSubCfg.playerSubPositionPercent / 100f).coerceIn(0.02f, 0.60f)
+            subtitleStyle = SubtitleStyle(
+                enabled = studioSubCfg.playerSubStyleEnabled,
+                textColor = studioSubCfg.playerSubTextColor,
+                edge = studioSubCfg.playerSubEdge.coerceIn(0, 2),
+                edgeColor = studioSubCfg.playerSubEdgeColor,
+                background = studioSubCfg.playerSubBackground,
+                bold = studioSubCfg.playerSubBold,
+                italic = studioSubCfg.playerSubItalic,
+                font = studioSubCfg.playerSubFont,
+            )
+        }
         applySubtitleSize(subtitleScale)
         applySubtitlePosition(subtitlePosition)
         applySubtitleStyle()
@@ -13753,7 +13794,7 @@ class PlayerActivity : ComponentActivity() {
             dpText(11f)
             setTextColor(0xFF9AA5B5.toInt())
             gravity = Gravity.CENTER
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         fun weightSpacer(): View = View(this).apply {
@@ -13859,6 +13900,7 @@ class PlayerActivity : ComponentActivity() {
             posValue.text = "${(subtitlePosition * 100).toInt()}%"
             subsPrefs.edit().putFloat("sub_pos", subtitlePosition).apply()
             applySubtitlePosition(subtitlePosition)
+            mirrorSubtitleConfigToStudio()
         }
         // Tapping the value restores the lifted default position.
         posValue.setOnClickListener { subtitlePosition = 0.14f; applyPos() }
@@ -13885,10 +13927,12 @@ class PlayerActivity : ComponentActivity() {
             sizeValue to 1f,
             pill("A+") { subtitleScale = (subtitleScale + 0.1f).coerceIn(0.5f, 2.5f); applySize() } to 1f,
         ))
+        val syncStep = subtitleSyncStepMs.coerceIn(100L, 2000L)
+        val syncStepText = String.format("%.1f", syncStep / 1000.0)
         addRow(controlRow(
             I18n.t("Sync"),
-            pill("−0.5s") { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30000L, 30000L); applySync() } to 1f,
-            syncValue to 1f,
+            pill("−${syncStepText}s ${I18n.t("back")}") { subtitleOffsetMs = (subtitleOffsetMs - syncStep).coerceIn(-30000L, 30000L); applySync() } to 1f,
+            syncValue to 1.7f,
             pill("Auto") {
                 if (!autoSubSync.hasSubtitle()) {
                     Toast.makeText(this, I18n.t("Load an external subtitle first to auto-sync"), Toast.LENGTH_SHORT).show()
@@ -13915,8 +13959,8 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
-            } to 0.9f,
-            pill("+0.5s") { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30000L, 30000L); applySync() } to 1f,
+            } to 0.85f,
+            pill("+${syncStepText}s ${I18n.t("forward")}") { subtitleOffsetMs = (subtitleOffsetMs + syncStep).coerceIn(-30000L, 30000L); applySync() } to 1f,
         ))
         // Vertical position: "Higher" keeps more of the player's height
         // clear below the captions, lifting them off the bottom edge (and
@@ -13937,6 +13981,7 @@ class PlayerActivity : ComponentActivity() {
         fun applyAutoSites() {
             autoSites.text = if (autoSubtitleSites) I18n.t("On") else I18n.t("Off")
             subsPrefs.edit().putBoolean("sub_auto_sites", autoSubtitleSites).apply()
+            mirrorSubtitleConfigToStudio()
             // Turning it on is a request for subtitles NOW, not from the next
             // video: ask straight away.
             if (autoSubtitleSites && addonSubs.isEmpty()) startAddonSubtitleFetch(force = true)
@@ -13947,6 +13992,20 @@ class PlayerActivity : ComponentActivity() {
             pill(if (autoSubtitleSites) I18n.t("Turn off") else I18n.t("Turn on")) {
                 autoSubtitleSites = !autoSubtitleSites
                 applyAutoSites()
+            } to 1.4f,
+        ))
+        val autoApply = valueLabel(if (autoApplyFoundSubs) I18n.t("On") else I18n.t("Off"))
+        fun applyAutoApply() {
+            autoApply.text = if (autoApplyFoundSubs) I18n.t("On") else I18n.t("Off")
+            subsPrefs.edit().putBoolean("sub_auto_apply", autoApplyFoundSubs).apply()
+            mirrorSubtitleConfigToStudio()
+        }
+        addRow(controlRow(
+            I18n.t("Apply found subtitle automatically"),
+            autoApply to 1f,
+            pill(if (autoApplyFoundSubs) I18n.t("Turn off") else I18n.t("Turn on")) {
+                autoApplyFoundSubs = !autoApplyFoundSubs
+                applyAutoApply()
             } to 1.4f,
         ))
 
@@ -14644,6 +14703,7 @@ class PlayerActivity : ComponentActivity() {
         fun save(next: SubtitleStyle) {
             subtitleStyle = next.copySaved(subsPrefs)
             applySubtitleStyle()
+            mirrorSubtitleConfigToStudio()
         }
 
         fun hex(color: Int): String = if (android.graphics.Color.alpha(color) == 255) {
@@ -14664,8 +14724,8 @@ class PlayerActivity : ComponentActivity() {
                     setColor(0xFF232328.toInt())
                     setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
                 } else if (active) {
-                    setColor(withAlpha(accentMidColor, 0.22f))
-                    setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
+                    setColor(withAlpha(accentMidColor, 0.26f))
+                    setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.90f))
                 } else {
                     setColor(0x1AFFFFFF.toInt())
                     setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
@@ -14674,18 +14734,26 @@ class PlayerActivity : ComponentActivity() {
             v.setTextColor(0xFFFFFFFF.toInt())
         }
 
-        // Pills stay narrow on purpose: the panel's content area is only a few
-        // hundred dp wide, and wider controls got clipped at its edge.
+        fun idleBackground(): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+            setColor(0x1AFFFFFF.toInt())
+            setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
+        }
+
         fun pill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
             this.text = text
-            dpText(11f)
-            setTextColor(0xFFC9D2E0.toInt())
+            dpText(11.5f)
+            setTextColor(0xFFE6EAF3.toInt())
             gravity = Gravity.CENTER
             includeFontPadding = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(
-                (9 * density).toInt(), (5 * density).toInt(),
-                (9 * density).toInt(), (5 * density).toInt()
+                (8 * density).toInt(), (8 * density).toInt(),
+                (8 * density).toInt(), (8 * density).toInt()
             )
+            background = idleBackground()
             isClickable = true
             setOnClickListener { onClick() }
         }
@@ -14695,23 +14763,18 @@ class PlayerActivity : ComponentActivity() {
             toggles.forEach { it() }
         }
 
-        /** A pill that shows its active state and repaints the whole panel's
-         *  toggles after it is tapped (one tap can change several of them — a
-         *  preset, or a setter that switches custom styling on). */
         fun toggle(text: String, active: () -> Boolean, onClick: () -> Unit): TextView {
             val v = pill(text) { onClick(); refresh() }
             toggles.add { paintPill(v, active()) }
             return v
         }
 
-        /** A round colour chip showing the current value; tapping it opens the
-         *  HSV picker. [color] is a getter so the chip follows live edits. */
         fun swatch(color: () -> Int, onClick: () -> Unit): TextView {
             val v = TextView(this).apply {
                 text = ""
                 includeFontPadding = false
                 isClickable = true
-                layoutParams = LinearLayout.LayoutParams((32 * density).toInt(), (22 * density).toInt())
+                layoutParams = LinearLayout.LayoutParams((34 * density).toInt(), (24 * density).toInt())
                 setOnClickListener { onClick(); refresh() }
             }
             toggles.add {
@@ -14729,121 +14792,130 @@ class PlayerActivity : ComponentActivity() {
         fun rowLabel(text: String): TextView = TextView(this).apply {
             this.text = text
             dpText(12f)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFE6EAF3.toInt())
+            includeFontPadding = false
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
+        fun fieldLabel(text: String): TextView = TextView(this).apply {
+            this.text = text
+            dpText(11.5f)
+            setTextColor(0xFFC9D2E0.toInt())
+            includeFontPadding = false
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
         }
 
         fun valueLabel(text: String): TextView = TextView(this).apply {
             this.text = text
             dpText(10.5f)
             setTextColor(0xFF9AA5B5.toInt())
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
-            maxWidth = (108 * density).toInt()
+            maxWidth = (96 * density).toInt()
         }
 
-        /**
-         * One labelled row of controls: the label on a line of its own, the
-         * pills in a full-width scroller BELOW it.
-         *
-         * The pills scroll HORIZONTALLY inside the row when they do not all fit.
-         * They used to be laid out at their natural width with nothing to scroll
-         * them: on a phone in landscape the row is a few hundred dp wide, so a
-         * row with four options ("Classic / Cinema / Boxed / Mono", or "None /
-         * Outline / Shadow" plus its read-out) ran past the panel's edge, where
-         * the panel's own clip cut the last pill in half — the reported "the
-         * Custom button is going out of the curve, and the ones below it too,
-         * and it won't scroll so I can't pick them". A row that scrolls can
-         * always be reached, whatever the skin's width or the system font size.
-         *
-         * Two things about the shape, both learned from the language report
-         * ("when I change the language the player box starts cutting"):
-         *
-         *  * the label is on its OWN LINE, so the scroller gets the panel's whole
-         *    width and the label can wrap instead of being ellipsized into "Capt…"
-         *    — the label no longer competes with the pills for the row.
-         *  * the scroller is pinned to LTR even in a right-to-left language. Its
-         *    content is a set of swatches and short toggles, and Android's
-         *    HorizontalScrollView opens mirrored layouts scrolled to the far end,
-         *    which shows the row's first pill sliced in half at the panel's edge
-         *    — the exact "box is cut" artifact the user sent a screenshot of.
-         */
-        fun controlRow(label: String, vararg controls: View): LinearLayout {
-            val pills = LinearLayout(this).apply {
+        /** A full-width row of weighted cells. Every cell shares the panel's
+         *  inner width, so nothing can ever run past the glass edge. */
+        fun weightedRow(vararg cells: Pair<View, Float>): LinearLayout {
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = LinearLayout.LAYOUT_DIRECTION_LTR
             }
-            controls.forEachIndexed { i, control ->
-                // The control's OWN params are kept (a colour swatch is a fixed
-                // 32x22dp box, not a wrap-content pill); only the gap between
-                // them is added.
-                val lp = (control.layoutParams as? LinearLayout.LayoutParams)
-                    ?: LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                if (i > 0) lp.marginStart = (5 * density).toInt()
-                control.layoutParams = lp
-                pills.addView(control)
-            }
-            return LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                clipToPadding = false
-                setPadding(
-                    (10 * density).toInt(), (7 * density).toInt(),
-                    (10 * density).toInt(), (7 * density).toInt()
-                )
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 14f * density
-                    setColor(0xFF1D1E28.toInt())
-                    setStroke((1 * density).toInt().coerceAtLeast(1), 0x16FFFFFF)
+            cells.forEachIndexed { i, (view, weight) ->
+                // Keep a swatch's own fixed size; everything else stretches to
+                // its weighted share.
+                val lp = if (view.layoutParams is LinearLayout.LayoutParams &&
+                    (view is TextView && view.text.isNullOrEmpty())
+                ) {
+                    view.layoutParams as LinearLayout.LayoutParams
+                } else {
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
                 }
-                addView(rowLabel(label), LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ))
-                addView(
-                    // The steppers sit in a sideways strip: the row shares its
-                    // width between them, and a language with longer words (or a
-                    // system font scale turned up) can still need more room than
-                    // the panel has — that strip is the one that gets the drag
-                    // (see [sidewaysStrip]).
-                    sidewaysStrip(pills),
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { topMargin = (6 * density).toInt() }
-                )
+                lp.marginStart = if (i == 0) 0 else (6 * density).toInt()
+                view.layoutParams = lp
+                row.addView(view)
             }
+            return row
         }
 
-        fun addRow(row: View) {
-            panel.addView(row, LinearLayout.LayoutParams(
+        fun card(title: String, body: View): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                (11 * density).toInt(), (9 * density).toInt(),
+                (11 * density).toInt(), (10 * density).toInt()
+            )
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(0xFF1D1E28.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x16FFFFFF)
+            }
+            addView(rowLabel(title), LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(body, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (7 * density).toInt() })
+        }
+
+        fun addCard(title: String, body: View) {
+            panel.addView(card(title, body), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                setMargins((10 * density).toInt(), (7 * density).toInt(), (10 * density).toInt(), 0)
+                setMargins((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), 0)
             })
         }
 
-        // ---- the rows -------------------------------------------------------
+        fun colorRow(label: String, chip: View, value: TextView, extra: Pair<String, () -> Unit>? = null): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = LinearLayout.LAYOUT_DIRECTION_LTR
+            }
+            row.addView(fieldLabel(label), LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            ))
+            val chipLp = (chip.layoutParams as? LinearLayout.LayoutParams)
+                ?: LinearLayout.LayoutParams(
+                    (34 * density).toInt().coerceAtLeast(1),
+                    (24 * density).toInt().coerceAtLeast(1),
+                )
+            chipLp.marginStart = (8 * density).toInt()
+            chip.layoutParams = chipLp
+            row.addView(chip)
+            row.addView(value, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = (8 * density).toInt() })
+            if (extra != null) {
+                val extraPill = pill(extra.first) { extra.second() }
+                row.addView(extraPill, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = (8 * density).toInt() })
+            }
+            return row
+        }
 
-        // Custom styling off = media3's own default captions, with whatever the
-        // subtitle file itself asks for.
-        addRow(controlRow(
-            "Caption style",
-            toggle("Stream default", { !subtitleStyle.enabled }) {
+        // ---- Mode -----------------------------------------------------------
+        addCard("Mode", weightedRow(
+            toggle(I18n.t("Stream default"), { !subtitleStyle.enabled }) {
                 save(subtitleStyle.copy(enabled = false))
-            },
-            toggle("Custom", { subtitleStyle.enabled }) {
+            } to 1f,
+            toggle(I18n.t("Custom"), { subtitleStyle.enabled }) {
                 save(subtitleStyle.copy(enabled = true))
-            },
+            } to 1f,
         ))
 
-        // Presets: the looks people pick in practice, one tap each. Every one
-        // of them switches custom styling on (that is the point of tapping it).
+        // ---- Presets --------------------------------------------------------
         val classic = SubtitleStyle(
             enabled = true, textColor = 0xFFFFFFFF.toInt(), edge = SubtitleStyle.EDGE_OUTLINE,
             edgeColor = 0xFF000000.toInt(), background = 0x00000000,
@@ -14861,35 +14933,37 @@ class PlayerActivity : ComponentActivity() {
             edgeColor = 0xFF000000.toInt(), background = 0x00000000,
             bold = true, font = "monospace",
         )
-        fun isPreset(s: SubtitleStyle): Boolean = subtitleStyle.enabled &&
-            subtitleStyle.copy(enabled = true) == s
-        addRow(controlRow(
-            "Presets",
-            toggle("Classic", { isPreset(classic) }) { save(classic) },
-            toggle("Cinema", { isPreset(cinema) }) { save(cinema) },
-            toggle("Boxed", { isPreset(boxed) }) { save(boxed) },
-            toggle("Mono", { isPreset(mono) }) { save(mono) },
-        ))
-
-        fun edgeName(): String = when (subtitleStyle.edge) {
-            SubtitleStyle.EDGE_OUTLINE -> I18n.t("Outline")
-            SubtitleStyle.EDGE_SHADOW -> I18n.t("Shadow")
-            else -> I18n.t("None")
+        fun isPreset(st: SubtitleStyle): Boolean = subtitleStyle.enabled &&
+            subtitleStyle.copy(enabled = true) == st
+        val presetBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(weightedRow(
+                toggle("Classic", { isPreset(classic) }) { save(classic) } to 1f,
+                toggle("Cinema", { isPreset(cinema) }) { save(cinema) } to 1f,
+            ), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(weightedRow(
+                toggle("Boxed", { isPreset(boxed) }) { save(boxed) } to 1f,
+                toggle("Mono", { isPreset(mono) }) { save(mono) } to 1f,
+            ), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (6 * density).toInt() })
         }
+        addCard("Presets", presetBody)
+
+        // ---- Colours --------------------------------------------------------
         val textValue = valueLabel(hex(subtitleStyle.textColor))
         val edgeColorValue = valueLabel(hex(subtitleStyle.edgeColor))
         val bgValue = valueLabel(hex(subtitleStyle.background))
         val fontValue = valueLabel(SubtitleFonts.label(subtitleStyle.font))
-        val edgeValue = valueLabel(edgeName())
-        // The read-outs are refreshed through the same mechanism as the pills,
-        // so nothing has to remember to update them by hand.
         toggles.add { textValue.text = hex(subtitleStyle.textColor) }
         toggles.add { edgeColorValue.text = hex(subtitleStyle.edgeColor) }
         toggles.add { bgValue.text = hex(subtitleStyle.background) }
         toggles.add { fontValue.text = SubtitleFonts.label(subtitleStyle.font) }
-        toggles.add { edgeValue.text = edgeName() }
 
-        /** Opens the HSV picker and applies what comes back as [apply]. */
         fun pickColor(title: String, initial: Int, allowAlpha: Boolean, apply: (Int) -> Unit) {
             ColorPickerDialog(this, accentMidColor).show(title, initial, allowAlpha) { picked ->
                 apply(picked)
@@ -14897,84 +14971,89 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
-        addRow(controlRow(
-            "Text colour",
-            swatch({ subtitleStyle.textColor }) {
-                pickColor(I18n.t("Caption colour"), subtitleStyle.textColor, false) {
-                    save(subtitleStyle.copy(textColor = it, enabled = true))
-                }
-            },
-            textValue,
-        ))
-
-        addRow(controlRow(
-            "Text",
-            toggle("Bold", { subtitleStyle.bold }) {
-                save(subtitleStyle.copy(bold = !subtitleStyle.bold, enabled = true))
-            },
-            toggle("Italic", { subtitleStyle.italic }) {
-                save(subtitleStyle.copy(italic = !subtitleStyle.italic, enabled = true))
-            },
-        ))
-
-        // Outline vs drop shadow vs nothing. media3 strokes an outline at a
-        // fixed width, so there is no width slider here — only on/off and the
-        // colour, both of which really are honoured.
-        addRow(controlRow(
-            "Edge",
-            toggle("None", { subtitleStyle.edge == SubtitleStyle.EDGE_NONE }) {
-                save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_NONE, enabled = true))
-            },
-            toggle("Outline", { subtitleStyle.edge == SubtitleStyle.EDGE_OUTLINE }) {
-                save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_OUTLINE, enabled = true))
-            },
-            toggle("Shadow", { subtitleStyle.edge == SubtitleStyle.EDGE_SHADOW }) {
-                save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_SHADOW, enabled = true))
-            },
-            edgeValue,
-        ))
-
-        addRow(controlRow(
-            "Edge colour",
-            swatch({ subtitleStyle.edgeColor }) {
-                pickColor(I18n.t("Edge colour"), subtitleStyle.edgeColor, false) {
-                    save(subtitleStyle.copy(edgeColor = it, enabled = true))
-                }
-            },
-            edgeColorValue,
-        ))
-
-        addRow(controlRow(
-            "Background",
-            swatch({ subtitleStyle.background }) {
-                pickColor(I18n.t("Caption background"), subtitleStyle.background, true) {
-                    save(subtitleStyle.copy(background = it, enabled = true))
-                }
-            },
-            bgValue,
-            toggle("Remove", { subtitleStyle.background == 0 }) {
+        val textSwatch = swatch({ subtitleStyle.textColor }) {
+            pickColor(I18n.t("Caption colour"), subtitleStyle.textColor, false) {
+                save(subtitleStyle.copy(textColor = it, enabled = true))
+            }
+        }
+        val edgeSwatch = swatch({ subtitleStyle.edgeColor }) {
+            pickColor(I18n.t("Edge colour"), subtitleStyle.edgeColor, false) {
+                save(subtitleStyle.copy(edgeColor = it, enabled = true))
+            }
+        }
+        val bgSwatch = swatch({ subtitleStyle.background }) {
+            pickColor(I18n.t("Caption background"), subtitleStyle.background, true) {
+                save(subtitleStyle.copy(background = it, enabled = true))
+            }
+        }
+        val colorBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(colorRow(I18n.t("Text colour"), textSwatch, textValue), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(colorRow(I18n.t("Edge colour"), edgeSwatch, edgeColorValue), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (7 * density).toInt() })
+            addView(colorRow(I18n.t("Background"), bgSwatch, bgValue, I18n.t("Remove") to {
                 save(subtitleStyle.copy(background = 0, enabled = true))
-            },
-        ))
+            }), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (7 * density).toInt() })
+        }
+        addCard("Colours", colorBody)
 
-        // Font: the platform's families or a file of the user's own. The row
-        // shows the current choice; picking happens in a nested glass menu.
-        addRow(controlRow(
-            "Font",
-            fontValue,
-            pill("Change") { showFontMenu(dialog) { label -> fontValue.text = label } },
-        ))
+        // ---- Text weight & edge --------------------------------------------
+        val styleBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(weightedRow(
+                toggle(I18n.t("Bold"), { subtitleStyle.bold }) {
+                    save(subtitleStyle.copy(bold = !subtitleStyle.bold, enabled = true))
+                } to 1f,
+                toggle(I18n.t("Italic"), { subtitleStyle.italic }) {
+                    save(subtitleStyle.copy(italic = !subtitleStyle.italic, enabled = true))
+                } to 1f,
+            ), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(weightedRow(
+                toggle(I18n.t("None"), { subtitleStyle.edge == SubtitleStyle.EDGE_NONE }) {
+                    save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_NONE, enabled = true))
+                } to 1f,
+                toggle(I18n.t("Outline"), { subtitleStyle.edge == SubtitleStyle.EDGE_OUTLINE }) {
+                    save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_OUTLINE, enabled = true))
+                } to 1f,
+                toggle(I18n.t("Shadow"), { subtitleStyle.edge == SubtitleStyle.EDGE_SHADOW }) {
+                    save(subtitleStyle.copy(edge = SubtitleStyle.EDGE_SHADOW, enabled = true))
+                } to 1f,
+            ), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (6 * density).toInt() })
+        }
+        addCard("Text & edge", styleBody)
 
-        addRow(controlRow(
-            "Reset every caption setting",
-            pill("Reset") {
-                save(SubtitleStyle())
-                refresh()
-            },
+        // ---- Font -----------------------------------------------------------
+        val fontRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = LinearLayout.LAYOUT_DIRECTION_LTR
+        }
+        fontRow.addView(fontValue, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ))
+        val fontChange = pill(I18n.t("Change")) { showFontMenu(dialog) { label -> fontValue.text = label } }
+        fontRow.addView(fontChange, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { marginStart = (8 * density).toInt() })
+        addCard("Font", fontRow)
 
-        // The font row has to follow a file picked from the system picker
-        // (which lands long after this function returned).
+        // ---- Reset ----------------------------------------------------------
+        val resetPill = pill(I18n.t("Reset every caption setting")) {
+            save(SubtitleStyle())
+            refresh()
+        }
+        addCard("Reset", resetPill)
+
         fontPicked = {
             fontValue.text = SubtitleFonts.label(subtitleStyle.font)
             refresh()
@@ -14983,7 +15062,7 @@ class PlayerActivity : ComponentActivity() {
 
         presentGlass(
             dialog,
-            "Caption style",
+            I18n.t("Caption style"),
             panel,
             620f,
             hint = I18n.t("Applies to every subtitle, from any server."),
@@ -15036,11 +15115,61 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun syncLabel(offsetMs: Long): String = if (offsetMs == 0L) "0.0s" else String.format("%+.1fs", offsetMs / 1000.0)
+    private fun syncLabel(offsetMs: Long): String {
+        if (offsetMs == 0L) return "0.0s · 0.0% · in sync"
+        val sec = offsetMs / 1000.0
+        val pct = offsetMs * 100.0 / AutoSubtitleSync.MAX_OFFSET_MS
+        val dir = if (offsetMs > 0) I18n.t("forward") else I18n.t("back")
+        return String.format("%+.1fs · %+.1f%% %s", sec, pct, dir)
+    }
+
+    /** Mirrors subtitle state edited in the Player back into the Studio Hub
+     *  config so the Subtitles folder stays authoritative on the next launch. */
+    private fun mirrorSubtitleConfigToStudio() {
+        runCatching {
+            val cfg = com.hikari.app.customization.HikariCustomStore.current()
+            if (!cfg.studioHubEnabled) return
+            val scalePct = (subtitleScale * 100).roundToInt().coerceIn(50, 250)
+            val posPct = (subtitlePosition * 100).roundToInt().coerceIn(2, 60)
+            val step = subtitleSyncStepMs.toInt().coerceIn(100, 2000)
+            val changed = cfg.playerAutoFindSubs != autoSubtitleSites ||
+                cfg.playerAutoApplySubs != autoApplyFoundSubs ||
+                cfg.playerSubSyncStepMs != step ||
+                cfg.playerSubScalePercent != scalePct ||
+                cfg.playerSubPositionPercent != posPct ||
+                cfg.playerSubStyleEnabled != subtitleStyle.enabled ||
+                cfg.playerSubTextColor != subtitleStyle.textColor ||
+                cfg.playerSubEdge != subtitleStyle.edge ||
+                cfg.playerSubEdgeColor != subtitleStyle.edgeColor ||
+                cfg.playerSubBackground != subtitleStyle.background ||
+                cfg.playerSubBold != subtitleStyle.bold ||
+                cfg.playerSubItalic != subtitleStyle.italic ||
+                cfg.playerSubFont != subtitleStyle.font
+            if (!changed) return
+            com.hikari.app.customization.HikariCustomStore.update { cur ->
+                cur.copy(
+                    playerAutoFindSubs = autoSubtitleSites,
+                    playerAutoApplySubs = autoApplyFoundSubs,
+                    playerSubSyncStepMs = step,
+                    playerSubScalePercent = scalePct,
+                    playerSubPositionPercent = posPct,
+                    playerSubStyleEnabled = subtitleStyle.enabled,
+                    playerSubTextColor = subtitleStyle.textColor,
+                    playerSubEdge = subtitleStyle.edge,
+                    playerSubEdgeColor = subtitleStyle.edgeColor,
+                    playerSubBackground = subtitleStyle.background,
+                    playerSubBold = subtitleStyle.bold,
+                    playerSubItalic = subtitleStyle.italic,
+                    playerSubFont = subtitleStyle.font,
+                )
+            }
+        }
+    }
 
     /** Applies the saved text-size scale to the player's subtitle view. */
     private fun applySubtitleSize(scale: Float) {
         runCatching { playerView?.getSubtitleView()?.setFractionalTextSize(0.0533f * scale) }
+        mirrorSubtitleConfigToStudio()
     }
 
     /** Applies the saved vertical position to the player's subtitle view:
@@ -15109,6 +15238,7 @@ class PlayerActivity : ComponentActivity() {
             applySubtitlePosition(subtitlePosition)
             anchorSubtitlesToScreen()
         }
+        mirrorSubtitleConfigToStudio()
     }
 
     /**
@@ -17509,6 +17639,8 @@ class PlayerActivity : ComponentActivity() {
         autoSubSync.resetAll()
         autoSubSyncJob?.cancel()
         autoSubSyncAppliedForLabel = null
+        pendingAutoApplySubLabel = null
+        pendingAutoApplySubLang = null
         // ...and its decoder is unknown until the new renderer reports it, and
         // a different URL earns a fresh software-decode escape attempt (see
         // [maybeEscapeSoftwareDecode]) — the same URL keeps the armed flag so
@@ -19050,6 +19182,7 @@ class PlayerActivity : ComponentActivity() {
             hasUserSubs = userSubs.isNotEmpty(),
             autoSitesOn = autoSubtitleSites,
             subPosPct = (subtitlePosition * 100).roundToInt(),
+            subOffsetMs = subtitleOffsetMs,
             captionSummary = subtitleStyle.summary(),
             subBgArgb = subtitleStyle.background,
             subEdge = subtitleStyle.edge,
@@ -19299,6 +19432,7 @@ class PlayerActivity : ComponentActivity() {
         toggleAutoSites = {
             autoSubtitleSites = !autoSubtitleSites
             subsPrefs.edit().putBoolean("sub_auto_sites", autoSubtitleSites).apply()
+            mirrorSubtitleConfigToStudio()
             if (autoSubtitleSites && addonSubs.isEmpty()) startAddonSubtitleFetch(force = true)
             pokeTesting()
         },
@@ -19362,12 +19496,14 @@ class PlayerActivity : ComponentActivity() {
             subtitlePosition = (subtitlePosition - 0.02f).coerceIn(0.02f, 0.60f)
             subsPrefs.edit().putFloat("sub_pos", subtitlePosition).apply()
             applySubtitlePosition(subtitlePosition)
+            mirrorSubtitleConfigToStudio()
             pokeTesting()
         },
         subPosPlus = {
             subtitlePosition = (subtitlePosition + 0.02f).coerceIn(0.02f, 0.60f)
             subsPrefs.edit().putFloat("sub_pos", subtitlePosition).apply()
             applySubtitlePosition(subtitlePosition)
+            mirrorSubtitleConfigToStudio()
             pokeTesting()
         },
         selectSpeed = { key ->
@@ -19623,9 +19759,23 @@ class PlayerActivity : ComponentActivity() {
                 "subtitles: ${tracks.size} track(s) — " +
                     tracks.joinToString(", ") { it.name.ifBlank { it.lang } }.take(220),
             )
+            if (autoApplyFoundSubs && !userPickedSubs && !textOff) {
+                val best = tracks.firstOrNull()
+                pendingAutoApplySubLabel = best?.name?.takeIf { it.isNotBlank() }
+                pendingAutoApplySubLang = best?.lang?.substringBefore('-')?.takeIf { it.isNotBlank() }
+            }
             // The user chose "Off": keep the tracks (the menu will list them)
             // but do not re-prepare the item just to add them.
-            if (!textOff) reattachSubtitles(null)
+            if (!textOff) {
+                reattachSubtitles(null)
+                if (autoApplyFoundSubs && !userPickedSubs) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (!isFinishing && !isDestroyed && !userPickedSubs && !textOff) {
+                            runCatching { selectFirstTextTrack(currentTracksObj(), false) }
+                        }
+                    }, 1400L)
+                }
+            }
             // The sheet is open — and attaching the tracks has just rebuilt the
             // whole track list under it, so what it is showing is stale. Lay it
             // out again with them in it: opening the subtitle menu while the
@@ -21028,7 +21178,12 @@ class PlayerActivity : ComponentActivity() {
                     m.addSubFile(path, c.label, c.language, select = want)
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                    { if (currentIndex == playedIndex && useMpv()) applyStickyPicks(C.TRACK_TYPE_TEXT) },
+                    {
+                        if (currentIndex == playedIndex && useMpv()) {
+                            applyStickyPicks(C.TRACK_TYPE_TEXT)
+                            if (!userPickedSubs) runCatching { selectFirstTextTrack(currentTracksObj(), false) }
+                        }
+                    },
                     1500L,
                 )
                 return@launch
@@ -21086,6 +21241,20 @@ class PlayerActivity : ComponentActivity() {
                         "subtitle dropped (unfetchable or no cues): ${s.lang} ${s.url}"
                     )
                     return@mapNotNull null
+                }
+                val cfgLabel = s.name.ifBlank { s.lang.ifBlank { "subtitle" } }
+                runCatching {
+                    val autoSyncOn = com.hikari.app.customization.HikariCustomStore.config.value.let {
+                        !it.studioHubEnabled || it.playerAutoSubSync
+                    }
+                    val wantAuto = pendingAutoApplySubLabel
+                    if (autoSyncOn && autoSubSync.activeLabel.isEmpty() && !userPickedSubs &&
+                        (wantAuto == null || s.name.equals(wantAuto, true))
+                    ) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            armAutoSubtitleSync(cfgLabel, raw)
+                        }
+                    }
                 }
                 val shifted = shiftSubtitleText(raw, subtitleOffsetMs, s.url)
                 val mime = subtitleMimeOf(shifted, s.url)
@@ -24425,15 +24594,53 @@ class PlayerActivity : ComponentActivity() {
 
     private fun selectFirstTextTrack(tracks: Tracks, pickApplied: Boolean = false) {
         if (userPickedSubs) return
-        // "Subtitles on by default" is off: nothing selects itself (see
-        // [subsDefaultOn]). An explicit pick returns through the guard above.
-        if (!subsDefaultOn) return
+        val wantLabel = pendingAutoApplySubLabel
+        val wantLang = pendingAutoApplySubLang
+        val autoApplying = autoApplyFoundSubs && (wantLabel != null || wantLang != null)
+        // "Subtitles on by default" is off: nothing selects itself unless the
+        // automatic pass just found a subtitle and auto-apply is on.
+        if (!subsDefaultOn && !autoApplying) return
         // A remembered pick that IS present on this source outranks the default
         // — without this, the auto-select re-asserts itself on the rebuilt
         // track list and wipes the subtitle the user just chose. When the pick
         // isn't available here (a failover to a server without that language),
         // the source's own best track is shown instead of nothing.
-        if (pickApplied || textOff) return
+        if ((pickApplied && !autoApplying) || textOff) return
+        // 1) The subtitle the automatic pass just found: match its label, then
+        //    its language, so the found track is really the one shown.
+        if (autoApplying) {
+            val wantLabelLc = wantLabel?.lowercase().orEmpty()
+            val wantLangLc = wantLang?.lowercase().orEmpty()
+            outer@ for (group in tracks.groups) {
+                if (group.type != C.TRACK_TYPE_TEXT) continue
+                val mediaGroup = group.mediaTrackGroup
+                for (i in 0 until mediaGroup.length) {
+                    val f = mediaGroup.getFormat(i)
+                    val lbl = (f.label ?: "").lowercase()
+                    val lg = (f.language ?: "").lowercase()
+                    val hit = if (wantLabelLc.isNotBlank()) {
+                        lbl.contains(wantLabelLc) ||
+                            (wantLangLc.isNotBlank() && lg.startsWith(wantLangLc))
+                    } else {
+                        wantLangLc.isNotBlank() && (lg.startsWith(wantLangLc) || lbl.contains(wantLangLc))
+                    }
+                    if (hit) {
+                        pendingAutoApplySubLabel = null
+                        pendingAutoApplySubLang = null
+                        applyTrackParams(
+                            trackParams().buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .setOverrideForType(TrackSelectionOverride(mediaGroup, ImmutableList.of(i)))
+                                .build()
+                        )
+                        return
+                    }
+                }
+            }
+            pendingAutoApplySubLabel = null
+            pendingAutoApplySubLang = null
+        }
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_TEXT) continue
             val mediaGroup = group.mediaTrackGroup

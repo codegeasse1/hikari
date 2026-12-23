@@ -65,7 +65,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChromeReaderMode
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MenuBook
@@ -1286,10 +1288,13 @@ fun SettingsScreen(nav: NavHostController) {
                             StudioFolderEntry("dock", "Navigation Dock", "7 bar UIs, labels, My Stuff & tab toggles", Icons.Filled.Dashboard, Color(0xFF6366F1)),
                             StudioFolderEntry("posters", "Posters", "Corner rounding, ratio, glow & badges", Icons.Filled.AutoAwesome, Color(0xFFFACC15)),
                             StudioFolderEntry("player", "Player", "Accent, auto sub-sync, swipe & boost", Icons.Filled.PlayArrow, Color(0xFF10B981)),
+                            StudioFolderEntry("subtitles", "Subtitles & Captions", "Auto-find, auto-apply, sync & caption style", Icons.Filled.ClosedCaption, Color(0xFF8B5CF6)),
+                            StudioFolderEntry("search", "Search UI", "6 structurally distinct Search result layouts", Icons.Filled.Search, Color(0xFF06B6D4)),
                             StudioFolderEntry("server", "Server Pages", "7 server chooser layouts & orientation", Icons.Filled.Layers, Color(0xFF38BDF8)),
                             StudioFolderEntry("manga", "Manga UI", "Browse, catalog & chapter layouts", Icons.Filled.MenuBook, Color(0xFF14B8A6)),
                             StudioFolderEntry("telegram", "Telegram UI", "Channel, feed & vault layouts", Icons.Filled.Send, Color(0xFF0EA5E9)),
                             StudioFolderEntry("mystuff", "My Stuff UI", "Library, history & download layouts", Icons.Filled.Favorite, Color(0xFFF43F5E)),
+                            StudioFolderEntry("upcoming", "Upcoming UI", "7 calendar redesigns & agenda layouts", Icons.Filled.CalendarMonth, Color(0xFFF97316)),
                             StudioFolderEntry("reader", "Reading", "Manga reader settings & Novel theme", Icons.Filled.ChromeReaderMode, Color(0xFF2DD4BF)),
                             StudioFolderEntry("system", "System & Net", "FPS, refresh rate, DoH & proxy", Icons.Filled.Public, Color(0xFF3B82F6)),
                             StudioFolderEntry("vault", "Icons & Backup", "Launcher icons, snapshots & JSON", Icons.Filled.Apps, Color(0xFFFB923C)),
