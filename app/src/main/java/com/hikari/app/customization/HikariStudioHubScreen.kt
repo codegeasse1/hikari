@@ -3420,7 +3420,7 @@ private fun PlayerSkinMiniPreview(skinKey: String, accent: Color, selected: Bool
                 repeat(3) { i ->
                     Box(
                         Modifier.height(4.dp).weight(1f)
-                            .clip(RoundedCornerShape(if (norm == PlayerSkins.CINEMA) 1.dp else 50))
+                            .clip(if (norm == PlayerSkins.CINEMA) RoundedCornerShape(1.dp) else RoundedCornerShape(50))
                             .background(if (i == 0) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.33f))
                     )
                 }
