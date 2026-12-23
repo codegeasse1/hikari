@@ -226,15 +226,15 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
         state = com.hikari.app.ui.components.keptGridState("library:$activeTab:$activeCategory:$activeType:${msLibTpl.name}"),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 6.dp else 14.dp,
-            end = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 6.dp else 14.dp,
-            top = 12.dp,
-            bottom = LocalTaskbarInset.current + 16.dp,
+            start = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 12.dp else 14.dp,
+            end = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 12.dp else 14.dp,
+            top = 14.dp,
+            bottom = LocalTaskbarInset.current + 22.dp,
         ),
-        horizontalArrangement = Arrangement.spacedBy(if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 5.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(
             when (msLibTpl) {
-                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> 6.dp
+                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> 18.dp
                 com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> 0.dp
                 com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER -> 6.dp
                 else -> 14.dp
@@ -487,18 +487,33 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                         shelfHeaderBlock()
                         when (msLibTpl) {
                             com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> {
-                                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     shelf.items.take(9).chunked(3).forEach { rowItems ->
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             rowItems.forEach { item ->
-                                                Box(
-                                                    Modifier.weight(1f).aspectRatio(0.67f).clip(RoundedCornerShape(8.dp))
-                                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                        .clickable { openTrackerItem(nav, item) },
+                                                Column(
+                                                    Modifier.weight(1f).clickable { openTrackerItem(nav, item) },
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
-                                                    PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
-                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                                                    Text(item.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                                                    Box(
+                                                        Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                    ) {
+                                                        PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
+                                                    }
+                                                    Text(
+                                                        item.title,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 15.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 2,
+                                                        minLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                                    )
                                                 }
                                             }
                                             repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
@@ -727,10 +742,29 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                 val accent = MaterialTheme.colorScheme.primary
                 when (msLibTpl) {
                     com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> {
-                        Box(Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(8.dp)).clickable(onClick = openSaved)) {
-                            PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                            Text(item.title, fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+                        Column(
+                            Modifier.fillMaxWidth().clickable(onClick = openSaved),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                PosterArt(model = Artwork.model(item), contentDescription = item.title, style = style, modifier = Modifier.fillMaxSize())
+                                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
+                            }
+                            Text(
+                                item.title,
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                minLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
                         }
                     }
                     com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> {

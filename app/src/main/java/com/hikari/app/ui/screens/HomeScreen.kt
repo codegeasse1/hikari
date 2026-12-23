@@ -14,6 +14,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -100,6 +105,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -110,6 +116,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
@@ -939,6 +946,7 @@ private fun HomeCompactDeckRow(items: List<MediaItem>, onClick: (MediaItem) -> U
                     item.title,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 2,
+                    minLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -1057,6 +1065,7 @@ private fun HomeBentoPosterTile(
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 2,
+                minLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
             )
@@ -1144,9 +1153,9 @@ private fun HomeGuideCell(item: MediaItem, slotLabel: String, onClick: () -> Uni
                     .background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 5.dp, vertical = 2.dp),
             ) { Text(slotLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
         }
-        Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
         val meta = listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ")
-        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(meta.ifBlank { " " }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, minLines = 1)
     }
 }
 
@@ -1155,10 +1164,13 @@ private fun HomeStackCard(
     item: MediaItem,
     depth: Int,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val offX by animateDpAsState((depth * 26).dp, tween(220), label = "stackX")
+    val offY by animateDpAsState((depth * 7).dp, tween(220), label = "stackY")
     Box(
-        Modifier.offset(x = (depth * 26).dp, y = (depth * 7).dp)
+        modifier.offset(x = offX, y = offY)
             .width(176.dp)
             .fillMaxHeight(0.92f)
             .clip(RoundedCornerShape(16.dp))
@@ -1174,7 +1186,7 @@ private fun HomeStackCard(
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
         Column(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             item.year?.let { Text(it.toString(), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.68f)) }
         }
         if (depth == 0) {
@@ -1184,6 +1196,100 @@ private fun HomeStackCard(
             ) {
                 Text("▶", fontSize = 11.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onPrimary)
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeCardStackDeck(
+    deck: List<MediaItem>,
+    onOpen: (MediaItem) -> Unit,
+) {
+    if (deck.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { 72.dp.toPx() }
+    val offscreenPx = with(density) { 560.dp.toPx() }
+    var top by remember(deck) { mutableStateOf(0) }
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val ordered = deck.indices.map { deck[(top + it) % deck.size] }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(238.dp)
+            .pointerInput(deck, top) {
+                detectDragGestures(
+                    onDragEnd = {
+                        val dx = dragX.value
+                        val dy = dragY.value
+                        val dismiss = dy > thresholdPx || kotlin.math.abs(dx) > thresholdPx || dy < -thresholdPx
+                        if (dismiss && deck.size > 1) {
+                            scope.launch {
+                                val targetX = when {
+                                    dx > thresholdPx -> offscreenPx
+                                    dx < -thresholdPx -> -offscreenPx
+                                    else -> 0f
+                                }
+                                val targetY = if (dy > -thresholdPx) offscreenPx else -offscreenPx
+                                kotlinx.coroutines.coroutineScope {
+                                    launch { dragX.animateTo(targetX, tween(210)) }
+                                    launch { dragY.animateTo(targetY, tween(210)) }
+                                }
+                                top = (top + 1) % deck.size
+                                dragX.snapTo(0f)
+                                dragY.snapTo(0f)
+                            }
+                        } else if (dismiss) {
+                            scope.launch {
+                                kotlinx.coroutines.coroutineScope {
+                                    launch { dragX.animateTo(0f, spring()) }
+                                    launch { dragY.animateTo(0f, spring()) }
+                                }
+                            }
+                        } else {
+                            scope.launch {
+                                kotlinx.coroutines.coroutineScope {
+                                    launch { dragX.animateTo(0f, spring()) }
+                                    launch { dragY.animateTo(0f, spring()) }
+                                }
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            kotlinx.coroutines.coroutineScope {
+                                launch { dragX.animateTo(0f, spring()) }
+                                launch { dragY.animateTo(0f, spring()) }
+                            }
+                        }
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        scope.launch {
+                            dragX.snapTo((dragX.value + amount.x).coerceIn(-offscreenPx, offscreenPx))
+                            dragY.snapTo((dragY.value + amount.y).coerceIn(-offscreenPx, offscreenPx))
+                        }
+                    },
+                )
+            },
+    ) {
+        // Draw back cards first so the top card is always on top.
+        ordered.asReversed().forEach { item ->
+            val depth = ordered.indexOf(item)
+            val isTop = depth == 0
+            HomeStackCard(
+                item = item,
+                depth = depth,
+                onClick = { onOpen(item) },
+                modifier = if (isTop) {
+                    Modifier.graphicsLayer {
+                        translationX = dragX.value
+                        translationY = dragY.value
+                        rotationZ = (dragX.value / 55f).coerceIn(-12f, 12f)
+                    }
+                } else Modifier,
+            )
         }
     }
 }
@@ -1638,6 +1744,33 @@ fun HomeScreen(nav: NavHostController) {
                     )
                 }
 
+                // Every full-page Home layout opens with the same real,
+                // swipeable featured HeroBanner as the normal Home screen —
+                // never a frozen single image.
+                if (featured.isNotEmpty()) {
+                    item(key = "home-tpl-hero") {
+                        HeroBanner(
+                            items = featured,
+                            onClick = openMedia,
+                            onPlay = { item -> playMedia(item) },
+                            isFavorite = { item -> item.uniqueId in favoriteIds },
+                            onToggleFavorite = { item ->
+                                scope.launch {
+                                    runCatching {
+                                        if (item.uniqueId in favoriteIds) {
+                                            app.store.removeFavorite(item.uniqueId)
+                                        } else {
+                                            app.store.addFavorite(item)
+                                        }
+                                    }
+                                }
+                            },
+                            config = heroConfig,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
                 if (loading && uniqueRows.isEmpty()) {
                     items(4) { ShimmerRow() }
                 }
@@ -1645,12 +1778,6 @@ fun HomeScreen(nav: NavHostController) {
                 // ── Full top-to-bottom body per template (ZERO old Home UI!) ──
                 when (activeHomeTpl) {
                     com.hikari.app.customization.HomeUiTemplate.MAGAZINE_FEED -> {
-                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
-                        if (lead != null) {
-                            item(key = "mag-lead") {
-                                HomeMagazineCard(lead, isLead = true, onClick = { openMedia(lead) }, onPlay = { playMedia(lead) })
-                            }
-                        }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "mag-cw") {
                                 HomeTplContinueBar(continueEntries, compact = false, onClick = openHistory, onRemove = removeHistory)
@@ -1763,12 +1890,6 @@ fun HomeScreen(nav: NavHostController) {
                         }
                     }
                     com.hikari.app.customization.HomeUiTemplate.SPOTLIGHT_DECK -> {
-                        val spot = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
-                        if (spot != null) {
-                            item(key = "spot-hero") {
-                                HomeSpotlightSplitCard(spot, onClick = { openMedia(spot) }, onPlay = { playMedia(spot) })
-                            }
-                        }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "spot-cw") {
                                 HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
@@ -1817,16 +1938,6 @@ fun HomeScreen(nav: NavHostController) {
                         }
                     }
                     com.hikari.app.customization.HomeUiTemplate.BENTO_GRID -> {
-                        val lead = featured.firstOrNull() ?: uniqueRows.firstOrNull()?.items?.firstOrNull()
-                        if (lead != null) {
-                            item(key = "bento-lead") {
-                                HomeBentoPosterTile(
-                                    item = lead,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).aspectRatio(16f / 9f),
-                                    big = true,
-                                ) { openMedia(lead) }
-                            }
-                        }
                         if (!hideContinue && continueEntries.isNotEmpty()) {
                             item(key = "bento-cw") {
                                 HomeTplContinueBar(continueEntries, compact = true, onClick = openHistory, onRemove = removeHistory)
@@ -1977,11 +2088,7 @@ fun HomeScreen(nav: NavHostController) {
                             item(key = "stack-deck-$rIdx-${row.title}") {
                                 val deck = row.items.distinctBy { it.uniqueId }.take(4)
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-                                    Box(Modifier.fillMaxWidth().height(238.dp)) {
-                                        for (idx in deck.indices.reversed()) {
-                                            HomeStackCard(deck[idx], depth = idx) { openMedia(deck[idx]) }
-                                        }
-                                    }
+                                    HomeCardStackDeck(deck = deck, onOpen = openMedia)
                                     Row(
                                         Modifier.fillMaxWidth().padding(top = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2063,7 +2170,7 @@ fun HomeScreen(nav: NavHostController) {
                                                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF141820))) {
                                                     AsyncImage(model = Artwork.model(itm), contentDescription = itm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                 }
-                                                Text(itm.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                                Text(itm.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                                             }
                                         }
                                     }
@@ -2088,7 +2195,9 @@ fun HomeScreen(nav: NavHostController) {
                 if (immersive2Full) {
                     val cropDp = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
                     val heroEl = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
-                    val heroOffX = (((heroEl?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
+                    // Horizontal freehand offset is ignored: the hero always
+                    // stays centred so left and right margins are equal.
+                    val heroOffX = 0.dp
                     val heroOffY = (((heroEl?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
                     val hideHeroForTvGrid = tvHome && homeStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.GRID
                     if (!hideHeroForTvGrid && heroEl?.visible != false) Box(Modifier.fillMaxWidth().padding(horizontal = cropDp).offset(x = heroOffX, y = heroOffY)) {
@@ -2198,7 +2307,11 @@ fun HomeScreen(nav: NavHostController) {
                         } else {
                             val cropDp2 = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
                             val heroEl2 = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
-                            val heroOffX2 = (((heroEl2?.xFraction ?: 0.50f) - 0.50f) * 180f).dp
+                            // Keep the hero horizontally centred for every
+                            // style (Carousel, Spotlight, etc.). The old
+                            // freehand X offset pushed it left, leaving more
+                            // blank space on the right than on the left.
+                            val heroOffX2 = 0.dp
                             val heroOffY2 = (((heroEl2?.yFraction ?: 0.62f) - 0.62f) * 140f).dp
                             val hideHero2 = tvHome && homeStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.GRID
                             if (!hideHero2 && heroEl2?.visible != false) Box(Modifier.fillMaxWidth().padding(horizontal = cropDp2).offset(x = heroOffX2, y = heroOffY2)) {
@@ -6695,15 +6808,20 @@ private fun HomeDiscoveryCard(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (prem) FontWeight.Medium else FontWeight.Normal,
             maxLines = 2,
+            minLines = 2,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
-        if (!prem && (item.rating ?: 0.0) > 0) {
+        if (!prem) {
+            val ratingText = (item.rating ?: 0.0).takeIf { it > 0.0 }
+                ?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) } ?: " "
             Text(
-                "★ " + String.format(java.util.Locale.US, "%.1f", item.rating),
+                ratingText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                minLines = 1,
                 modifier = Modifier.padding(start = 2.dp, top = 1.dp),
             )
         }

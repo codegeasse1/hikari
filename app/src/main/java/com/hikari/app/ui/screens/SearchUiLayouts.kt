@@ -208,8 +208,8 @@ private fun SearchTplCollectionRail(
                         )
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(hit.item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(hit.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(hit.item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(hit.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, minLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -290,18 +290,12 @@ private fun SearchCommandPalette(
                         AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (provider.isNotBlank()) SearchTplTag(provider)
                             typesById[item.providerId]?.takeIf { it.isNotBlank() }?.let { SearchTplTag(it) }
                             item.year?.let { SearchTplTag(it.toString()) }
                         }
-                    }
-                    Box(
-                        Modifier.size(30.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("→", fontSize = 14.sp, fontWeight = FontWeight.Black, color = accent)
                     }
                 }
             }
@@ -443,7 +437,7 @@ private fun SearchSplitBrowser(
                             AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                             (namesById[item.providerId] ?: item.providerId).takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -580,7 +574,7 @@ private fun SearchStreamCards(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(
                             item.year?.toString(),
                             typesById[item.providerId]?.takeIf { it.isNotBlank() },
@@ -698,6 +692,7 @@ private fun SearchTileRails(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
+                                    minLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 4.dp),
                                 )

@@ -734,12 +734,12 @@ fun CatalogScreen(
                 else -> columns
             }
             val effHSpace = when (mangaCatTpl) {
-                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 4.dp
+                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 10.dp
                 com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> 6.dp
                 else -> if (isTvCatalog) 14.dp else 12.dp
             }
             val effVSpace = when (mangaCatTpl) {
-                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 6.dp
+                com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 18.dp
                 com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> 8.dp
                 com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> 0.dp
                 else -> if (isTvCatalog) 20.dp else 18.dp
@@ -750,11 +750,11 @@ fun CatalogScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     horizontal = when {
-                        mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 6.dp
+                        mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 12.dp
                         com.hikari.app.tv.TvMode.current() -> 20.dp
                         else -> 16.dp
                     },
-                    vertical = 12.dp
+                    vertical = 14.dp
                 ),
                 horizontalArrangement = Arrangement.spacedBy(effHSpace),
                 verticalArrangement = Arrangement.spacedBy(effVSpace),
@@ -790,10 +790,34 @@ fun CatalogScreen(
                                 }
                             }
                             com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> {
-                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = openManga)) {
-                                    coil.compose.AsyncImage(model = PosterLoader.coverModel(item.posterUrl, item.providerId), contentDescription = item.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                                    Text(item.title, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp))
+                                Column(
+                                    Modifier.fillMaxWidth().clickable(onClick = openManga),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    ) {
+                                        coil.compose.AsyncImage(
+                                            model = PosterLoader.coverModel(item.posterUrl, item.providerId),
+                                            contentDescription = item.title,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
+                                    }
+                                    Text(
+                                        item.title,
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        minLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    )
                                 }
                             }
                             com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> {

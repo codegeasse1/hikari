@@ -68,7 +68,12 @@ object SubtitleTranslateUi {
      * [onStart] gets the language code and the index of the chosen subtitle
      * (0 = Auto, 1 = the first of [sourceNames], ...).
      */
-    fun pick(activity: Activity, sourceNames: List<String>, onStart: (String, Int) -> Unit) {
+    fun pick(
+        activity: Activity,
+        sourceNames: List<String>,
+        sourceLangs: List<String>,
+        onStart: (String, Int) -> Unit,
+    ) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
@@ -81,6 +86,15 @@ object SubtitleTranslateUi {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, items)
             setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
         }
+        fun langLabel(raw: String): String {
+            val clean = raw.trim()
+            if (clean.isBlank()) return ""
+            val known = SubtitleTranslate.LANGUAGES.firstOrNull {
+                it.code.equals(clean, ignoreCase = true) ||
+                    SubtitleTranslate.sameLanguage(it.code, clean)
+            }
+            return if (known != null) known.name else clean.replaceFirstChar { it.uppercase() }
+        }
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -90,22 +104,64 @@ object SubtitleTranslateUi {
             TextView(activity).apply {
                 textSize = 13f
                 setPadding(0, pad(8), 0, pad(8))
-                text = I18n.t("Takes a subtitle in any language and turns it into the language you pick, with the same timing. It takes only a few seconds, and the new subtitle is switched on by itself.")
+                text = I18n.t("Pick the subtitle's source language and the language to translate it into. Any language can be translated to any other, with the same timing, and the translated subtitle appears on screen as it is built.")
             }
         )
 
+        // Distinct source languages actually present among the candidates.
+        val sourceLangValues = ArrayList<String>()
+        val sourceLangNames = ArrayList<String>()
+        sourceLangNames.add(I18n.t("Any language / Auto"))
+        sourceLangValues.add("")
+        for (i in sourceNames.indices) {
+            val raw = sourceLangs.getOrNull(i).orEmpty().trim()
+            if (raw.isBlank()) continue
+            val matches = sourceLangValues.indices.any { idx ->
+                idx > 0 && SubtitleTranslate.sameLanguage(sourceLangValues[idx], raw)
+            }
+            if (matches) continue
+            sourceLangValues.add(raw)
+            sourceLangNames.add(langLabel(raw))
+        }
+
         var sourceSpinner: Spinner? = null
-        if (sourceNames.size > 1) {
+        var currentSourceIndices: List<Int> = emptyList()
+        fun filteredIndices(langRaw: String): List<Int> =
+            sourceNames.indices.filter { idx ->
+                langRaw.isBlank() ||
+                    SubtitleTranslate.sameLanguage(sourceLangs.getOrNull(idx).orEmpty(), langRaw)
+            }
+        fun refreshSourceSpinner(langRaw: String) {
+            val sp = sourceSpinner ?: return
+            currentSourceIndices = filteredIndices(langRaw)
+            val items = ArrayList<String>()
+            items.add(I18n.t("Auto (best one)"))
+            for (idx in currentSourceIndices) items.add(sourceNames[idx])
+            sp.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, items)
+            sp.setSelection(0)
+        }
+
+        if (sourceNames.isNotEmpty()) {
+            root.addView(label(I18n.t("From language (source)")))
+            val srcLangSpinner = spinner(sourceLangNames, 0)
+            root.addView(srcLangSpinner)
             root.addView(label(I18n.t("Subtitle to translate")))
-            val items = listOf(I18n.t("Auto (best one)")) + sourceNames
-            val s = spinner(items, 0)
+            val s = spinner(listOf(I18n.t("Auto (best one)")) + sourceNames, 0)
             sourceSpinner = s
+            currentSourceIndices = sourceNames.indices.toList()
             root.addView(s)
+            srcLangSpinner.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    refreshSourceSpinner(sourceLangValues.getOrElse(position) { "" })
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            })
+            refreshSourceSpinner("")
         }
 
         val langs = SubtitleTranslate.LANGUAGES
         val saved = SubtitleTranslatePrefs.lang(activity)
-        root.addView(label(I18n.t("Translate into")))
+        root.addView(label(I18n.t("To language (target)")))
         val langSpinner = spinner(
             langs.map { I18n.t(it.name) },
             langs.indexOfFirst { it.code.equals(saved, ignoreCase = true) }.coerceAtLeast(0),
@@ -126,7 +182,9 @@ object SubtitleTranslateUi {
             .setNegativeButton(I18n.t("Close"), null)
             .setPositiveButton(I18n.t("Translate")) { _, _ ->
                 val code = langs[langSpinner.selectedItemPosition.coerceIn(0, langs.size - 1)].code
-                val index = sourceSpinner?.selectedItemPosition ?: 0
+                val pos = sourceSpinner?.selectedItemPosition ?: 0
+                val pickedIdx = if (pos > 0) currentSourceIndices.getOrNull(pos - 1) ?: -1 else -1
+                val index = if (pickedIdx >= 0) pickedIdx + 1 else 0
                 SubtitleTranslatePrefs.save(activity, code, autoBox.isChecked)
                 onStart(code, index.coerceAtLeast(0))
             }

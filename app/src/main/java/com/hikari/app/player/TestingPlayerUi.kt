@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,6 +192,7 @@ class TActions(
     val subAuto: () -> Unit,
     val selectSub: (Int) -> Unit,
     val openSubSearch: () -> Unit,
+    val openSubTranslate: () -> Unit,
     val openSubAdd: () -> Unit,
     val openSubStyle: () -> Unit,
     val genSub: () -> Unit,
@@ -1395,6 +1397,28 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .clip(shape)
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
+                            .clickable(onClick = act.openSubTranslate)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Translate, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Any language to any language, live on screen", color = TMuted, fontSize = 12.sp)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
+                    }
+                }
+                item {
+                    val shape = RoundedCornerShape(13.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
+                            .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
                             .clickable { onAppearance(true) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1570,6 +1594,28 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                         onClick = { act.subEdgeCycle() },
                         chevron = true,
                     )
+                }
+                item {
+                    val shape = RoundedCornerShape(13.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                            .clip(shape)
+                            .background(TRowBg)
+                            .border(1.dp, TRowBorder, shape)
+                            .clickable(onClick = act.openSubTranslate)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Translate, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Pick source & target language · live translated captions", color = TMuted, fontSize = 12.sp)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
+                    }
                 }
                 item {
                     Row(

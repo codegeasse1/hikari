@@ -1443,15 +1443,17 @@ fun SearchScreen(
                             item.title,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = if (TvMode.current()) 1 else 2,
+                            minLines = if (TvMode.current()) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 4.dp)
                         )
-                        if (!TvMode.current()) namesById[item.providerId]?.let { name ->
+                        if (!TvMode.current()) {
                             Text(
-                                name,
+                                namesById[item.providerId]?.takeIf { it.isNotBlank() } ?: " ",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
+                                minLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -1507,6 +1509,7 @@ private fun CollectionHitsRow(
                         hit.item.title,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
+                        minLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp),
                     )
@@ -1515,6 +1518,7 @@ private fun CollectionHitsRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
+                        minLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1848,6 +1852,7 @@ private fun PhoneSearchCell(
             style = MaterialTheme.typography.bodySmall,
             fontSize = cellTitleSize.sp,
             maxLines = 2,
+            minLines = 2,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { r ->
                 if (r.hasVisualOverflow && cellTitleSize > 8f) cellTitleSize -= 1f

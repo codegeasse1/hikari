@@ -302,6 +302,7 @@ object SubtitleTranslate {
     suspend fun translate(
         raw: String,
         target: String,
+        onPartial: ((String) -> Unit)? = null,
         onProgress: (Int, Int) -> Unit,
     ): TrOutcome {
         val cues = parse(raw)
@@ -317,6 +318,8 @@ object SubtitleTranslate {
         val batches = pack(units)
         val stats = Stats()
         val done = AtomicInteger(0)
+        val partialMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val lastPartialAt = java.util.concurrent.atomic.AtomicLong(0L)
 
         val results = coroutineScope {
             val gate = Semaphore(PARALLEL)
@@ -326,6 +329,19 @@ object SubtitleTranslate {
                         ensureActive()
                         val answer = solve(batch, target, stats)
                         onProgress(done.addAndGet(batch.size).coerceAtMost(total), total)
+                        if (onPartial != null) {
+                            for (j in batch.indices) {
+                                val t = answer.getOrNull(j)
+                                if (!t.isNullOrBlank()) partialMap[batch[j]] = tidy(t)
+                            }
+                            val now = System.currentTimeMillis()
+                            val last = lastPartialAt.get()
+                            if (now - last >= 250L || done.get() >= total) {
+                                if (lastPartialAt.compareAndSet(last, now)) {
+                                    runCatching { onPartial(buildSrt(cues, partialMap)) }
+                                }
+                            }
+                        }
                         answer
                     }
                 }
@@ -353,7 +369,13 @@ object SubtitleTranslate {
             return TrOutcome(null, "network", cues.size, failed)
         }
 
-        val sb = StringBuilder(raw.length + raw.length / 4)
+        return TrOutcome(buildSrt(cues, map), "", cues.size, failed)
+    }
+
+    /** Rebuilds an SRT from the cues, falling back to the original text for
+     *  lines that have not arrived yet — this is the live preview subtitle. */
+    private fun buildSrt(cues: List<Cue>, map: Map<String, String>): String {
+        val sb = StringBuilder(cues.size * 64)
         var n = 1
         for (c in cues) {
             val text = c.parts.joinToString("\n") { map[it] ?: it }
@@ -362,7 +384,7 @@ object SubtitleTranslate {
                 .append(text).append("\n\n")
             n++
         }
-        return TrOutcome(sb.toString(), "", cues.size, failed)
+        return sb.toString()
     }
 
     /** Groups the lines into requests that stay under the line and character limits. */

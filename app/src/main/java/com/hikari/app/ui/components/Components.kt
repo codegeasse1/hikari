@@ -1216,6 +1216,7 @@ fun PosterCard(
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
+                minLines = 2,
                 // Ellipsis (not clipping) is what makes a long title end in a
                 // clean line instead of a chopped glyph.
                 overflow = TextOverflow.Ellipsis,

@@ -13625,6 +13625,8 @@ class PlayerActivity : ComponentActivity() {
                         val (group, ti) = indexMap[idx] ?: return@addOptionRow
                         val format = group.mediaTrackGroup.getFormat(ti)
                         textOff = false
+                        pendingAutoApplySubLabel = null
+                        pendingAutoApplySubLang = null
                         // Remember WHAT was picked (language/label), not the
                         // TrackGroup object — the group dies with the next
                         // re-prepare, the language does not.
@@ -14651,11 +14653,17 @@ class PlayerActivity : ComponentActivity() {
             })
             armAutoSubtitleSync(label, checked)
             // Asked for by name, so it outranks a previous "Off" and the
-            // "the provider's subtitle broke playback" bail-out alike.
+            // "the provider's subtitle broke playback" bail-out alike. This is
+            // also an explicit pick: it must outrank a pending auto-apply and
+            // be re-asserted until the rebuilt track list really selects it.
+            userPickedSubs = true
+            pendingAutoApplySubLabel = null
+            pendingAutoApplySubLang = null
             textOff = false
             noSubsRetry = false
             Toast.makeText(this@PlayerActivity, I18n.t("Subtitle added"), Toast.LENGTH_SHORT).show()
             reattachSubtitles(label)
+            confirmTrackPick(C.TRACK_TYPE_TEXT)
         }
     }
 
@@ -19364,6 +19372,8 @@ class PlayerActivity : ComponentActivity() {
                 if (format != null) {
                     userPickedSubs = true
                     textOff = false
+                    pendingAutoApplySubLabel = null
+                    pendingAutoApplySubLang = null
                     val pick = TrackPick(C.TRACK_TYPE_TEXT, format.language, format.label, target.second)
                     pickText = pick
                     val liveGroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -19419,6 +19429,10 @@ class PlayerActivity : ComponentActivity() {
         },
         openSubStyle = {
             showSubtitleStyleDialog()
+            pokeTesting()
+        },
+        openSubTranslate = {
+            showSubtitleTranslateDialog()
             pokeTesting()
         },
         genSub = {
@@ -19759,7 +19773,7 @@ class PlayerActivity : ComponentActivity() {
                 "subtitles: ${tracks.size} track(s) — " +
                     tracks.joinToString(", ") { it.name.ifBlank { it.lang } }.take(220),
             )
-            if (autoApplyFoundSubs && !userPickedSubs && !textOff) {
+            if (autoApplyFoundSubs && !userPickedSubs && !textOff && pickText == null) {
                 val best = tracks.firstOrNull()
                 pendingAutoApplySubLabel = best?.name?.takeIf { it.isNotBlank() }
                 pendingAutoApplySubLang = best?.lang?.substringBefore('-')?.takeIf { it.isNotBlank() }
@@ -20884,10 +20898,14 @@ class PlayerActivity : ComponentActivity() {
         // the text track type. A subtitle they brought themselves is local and
         // already validated, so the "the provider's subtitle broke playback"
         // bail-out must not suppress it either.
+        userPickedSubs = true
+        pendingAutoApplySubLabel = null
+        pendingAutoApplySubLang = null
         textOff = false
         noSubsRetry = false
         Toast.makeText(this, I18n.t("Subtitle added"), Toast.LENGTH_SHORT).show()
         reattachSubtitles(label)
+        confirmTrackPick(C.TRACK_TYPE_TEXT)
     }
 
     /**
@@ -20920,6 +20938,8 @@ class PlayerActivity : ComponentActivity() {
             I18n.t("Subtitle added")
         }
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        pendingAutoApplySubLabel = null
+        pendingAutoApplySubLang = null
         reattachSubtitles(label)
     }
 
@@ -20933,6 +20953,12 @@ class PlayerActivity : ComponentActivity() {
 
     /** The translation that is running (null when none is). */
     private var subtitleTranslateJob: Job? = null
+
+    /** Live on-screen preview of a translation while it is still being built. */
+    private var translationPreviewView: TextView? = null
+    private val translationTimeRe = Regex(
+        """(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"""
+    )
 
     /** The name every translated subtitle starts with. */
     private val translatedName = "Translated · "
@@ -20980,7 +21006,7 @@ class PlayerActivity : ComponentActivity() {
             ).show()
             return
         }
-        com.hikari.app.subtitles.SubtitleTranslateUi.pick(this, cands.map { it.title }) { code, index ->
+        com.hikari.app.subtitles.SubtitleTranslateUi.pick(this, cands.map { it.title }, cands.map { it.lang }) { code, index ->
             startSubtitleTranslate(code, if (index > 0) cands.getOrNull(index - 1) else null, cands, false)
         }
     }
@@ -21012,6 +21038,19 @@ class PlayerActivity : ComponentActivity() {
                 I18n.t("Translating subtitle to %s").replace("%s", I18n.t(langName)),
             ) { subtitleTranslateJob?.cancel() }
         }
+        val previewView = if (silent) null else showTranslationPreviewOverlay()
+        val partialSrt = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val previewJob = if (previewView != null) {
+            lifecycleScope.launch {
+                while (isActive && !isFinishing && !isDestroyed) {
+                    val pos = posMs() - subtitleOffsetMs
+                    val text = partialSrt.get()?.let { translationCueTextAt(it, pos) }
+                    previewView.text = text.orEmpty()
+                    previewView.visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE
+                    delay(120L)
+                }
+            }
+        } else null
         subtitleTranslateJob = lifecycleScope.launch {
             try {
                 val raw = withContext(Dispatchers.IO) { pickTranslateSource(code, chosen, shownRaw, cands) }
@@ -21024,7 +21063,11 @@ class PlayerActivity : ComponentActivity() {
                     return@launch
                 }
                 val out = withContext(Dispatchers.IO) {
-                    com.hikari.app.subtitles.SubtitleTranslate.translate(raw, code) { done, total ->
+                    com.hikari.app.subtitles.SubtitleTranslate.translate(
+                        raw,
+                        code,
+                        onPartial = { partial -> partialSrt.set(partial) },
+                    ) { done, total ->
                         progress?.update(done, total)
                     }
                 }
@@ -21059,9 +21102,81 @@ class PlayerActivity : ComponentActivity() {
                     Toast.LENGTH_LONG,
                 ).show()
             } finally {
+                previewJob?.cancel()
+                removeTranslationPreviewOverlay()
                 progress?.close()
             }
         }
+    }
+
+    /** Live translated-caption preview drawn over the video while the subtitle
+     *  is still being translated in the background. */
+    private fun showTranslationPreviewOverlay(): TextView? {
+        val pv = playerView ?: return null
+        removeTranslationPreviewOverlay()
+        val d = resources.displayMetrics.density
+        val view = TextView(this).apply {
+            textSize = 15f
+            setTextColor(0xFFFFFFFF.toInt())
+            setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding((12 * d).toInt(), (7 * d).toInt(), (12 * d).toInt(), (7 * d).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * d
+                setColor(0xC2000000.toInt())
+                setStroke((1 * d).toInt().coerceAtLeast(1), 0x3DFFFFFF)
+            }
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        runCatching {
+            pv.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                ).apply {
+                    leftMargin = (26 * d).toInt()
+                    rightMargin = (26 * d).toInt()
+                    bottomMargin = (108 * d).toInt()
+                },
+            )
+            translationPreviewView = view
+        }
+        return translationPreviewView
+    }
+
+    private fun removeTranslationPreviewOverlay() {
+        val v = translationPreviewView ?: return
+        translationPreviewView = null
+        runCatching { (v.parent as? ViewGroup)?.removeView(v) }
+    }
+
+    /** The translated text of the cue covering [posMs] in an SRT string. */
+    private fun translationCueTextAt(srt: String, posMs: Long): String? {
+        for (block in srt.split(Regex("""\n\s*\n"""))) {
+            val lines = block.trim().split('\n')
+            val ti = lines.indexOfFirst { it.contains("-->") }
+            if (ti < 0 || ti >= lines.lastIndex) continue
+            val m = translationTimeRe.find(lines[ti]) ?: continue
+            fun ms(h: String?, mm: String, ss: String, frac: String): Long {
+                val hours = h?.toLongOrNull() ?: 0L
+                val millis = frac.padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+                return ((hours * 60L + (mm.toLongOrNull() ?: 0L)) * 60L + (ss.toLongOrNull() ?: 0L)) * 1000L + millis
+            }
+            val start = ms(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4])
+            val end = ms(m.groupValues[5], m.groupValues[6], m.groupValues[7], m.groupValues[8])
+            if (posMs in start until end) {
+                return lines.drop(ti + 1).joinToString("\n").trim().takeIf { it.isNotBlank() }
+            }
+        }
+        return null
     }
 
     /**
@@ -21108,9 +21223,13 @@ class PlayerActivity : ComponentActivity() {
             it.uri = written
             it.forOffset = subtitleOffsetMs
         })
+        userPickedSubs = true
+        pendingAutoApplySubLabel = null
+        pendingAutoApplySubLang = null
         textOff = false
         noSubsRetry = false
         reattachSubtitles(label)
+        confirmTrackPick(C.TRACK_TYPE_TEXT)
     }
 
     /**
@@ -21157,6 +21276,11 @@ class PlayerActivity : ComponentActivity() {
         val src = sources.getOrNull(currentIndex) ?: return
         val playedIndex = currentIndex
         if (selectLabel != null) {
+            // An explicit pick always wins over the automatic found-subtitle
+            // selection; otherwise a pending auto-apply from the background
+            // fetch could replace the file the user just tapped.
+            pendingAutoApplySubLabel = null
+            pendingAutoApplySubLang = null
             pickText = TrackPick(C.TRACK_TYPE_TEXT, null, selectLabel, 0)
         }
         lifecycleScope.launch {
@@ -24605,7 +24729,7 @@ class PlayerActivity : ComponentActivity() {
         // track list and wipes the subtitle the user just chose. When the pick
         // isn't available here (a failover to a server without that language),
         // the source's own best track is shown instead of nothing.
-        if ((pickApplied && !autoApplying) || textOff) return
+        if (pickApplied || textOff) return
         // 1) The subtitle the automatic pass just found: match its label, then
         //    its language, so the found track is really the one shown.
         if (autoApplying) {
