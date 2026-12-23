@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
@@ -53,6 +54,8 @@ import androidx.compose.material.icons.filled.Panorama
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewCarousel
@@ -67,10 +70,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +86,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -96,14 +102,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.hikari.app.HikariApp
+import com.hikari.app.data.ProviderType
 import com.hikari.app.net.DohDns
+import com.hikari.app.player.CustomEnhancePreset
+import com.hikari.app.player.DefaultPlayback
+import com.hikari.app.player.ElementStyle
+import com.hikari.app.player.EnhancePreset
+import com.hikari.app.player.PlayerButtonShape
+import com.hikari.app.player.PlayerControl
+import com.hikari.app.player.PlayerControlSlot
+import com.hikari.app.player.PlayerControlsConfig
+import com.hikari.app.player.PlayerElements
+import com.hikari.app.player.PlayerSkins
+import com.hikari.app.player.PlayerUiPresets
+import com.hikari.app.player.PlayerUiStyle
 import com.hikari.app.reader.ReaderBg
 import com.hikari.app.reader.ReaderFit
 import com.hikari.app.reader.ReaderMode
 import com.hikari.app.reader.ReaderOrientation
 import com.hikari.app.reader.ReaderSettings
+import com.hikari.app.ui.AuraColors
 import com.hikari.app.ui.HeaderPrefs
+import com.hikari.app.ui.LoadingEffects
+import com.hikari.app.ui.LoadingStyles
+import com.hikari.app.ui.components.ChoiceItem
 import com.hikari.app.ui.components.HeroStyles
+import com.hikari.app.ui.components.MultiChoiceDialog
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.screens.DetailHeroStyles
 import kotlinx.coroutines.flow.first
@@ -128,6 +152,7 @@ private enum class StudioTab(
     MANGA("manga", "Manga UI", "Browse, catalog & detail", Icons.Filled.MenuBook),
     TELEGRAM("telegram", "Telegram UI", "6 channel & feed UIs", Icons.Filled.Send),
     MY_STUFF("mystuff", "My Stuff UI", "6 library & hub UIs", Icons.Filled.Favorite),
+    UPCOMING("upcoming", "Upcoming UI", "6 redesigns + classic", Icons.Filled.CalendarMonth),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -146,6 +171,7 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "manga" -> StudioTab.MANGA
     "telegram", "tg" -> StudioTab.TELEGRAM
     "mystuff", "my_stuff", "library" -> StudioTab.MY_STUFF
+    "upcoming", "calendar", "schedule" -> StudioTab.UPCOMING
     "reader" -> StudioTab.READER
     "system" -> StudioTab.SYSTEM
     "vault", "icons" -> StudioTab.VAULT
@@ -381,6 +407,7 @@ fun HikariStudioHubScreen(
                 StudioTab.MANGA -> item { MangaUiSection(cfg) }
                 StudioTab.TELEGRAM -> item { TelegramUiSection(cfg) }
                 StudioTab.MY_STUFF -> item { MyStuffUiSection(cfg) }
+                StudioTab.UPCOMING -> item { UpcomingUiSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -1638,10 +1665,13 @@ private fun PosterShowcaseSection(cfg: HikariCustomConfig) {
 
 @Composable
 private fun PlayerSection(cfg: HikariCustomConfig) {
+    val app = LocalContext.current.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
     var themeAccent by remember(cfg.playerCustomAccentHex) { mutableStateOf(cfg.playerCustomAccentHex) }
     val pAccent = remember(cfg.playerCustomAccentHex) { HikariCustomStore.parseHexColor(cfg.playerCustomAccentHex) }
     val swatches = listOf("#B98CFF", "#5AB8FF", "#22E1E8", "#F5C569", "#FF6B6B", "#7BE86B", "#FFFFFF")
 
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     StudioCard("Player Accent & Gestures", "Wired live into PlayerActivity") {
         Box(
             Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(14.dp))
@@ -1699,6 +1729,7 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
         if (cfg.playerHoldBoostEnabled) {
             StudioSliderRow("Hold Boost Speed", "${"%.2f".format(cfg.playerHoldBoostSpeed)}x", cfg.playerHoldBoostSpeed, 1.25f..4.0f) { v ->
                 HikariCustomStore.update { it.copy(playerHoldBoostSpeed = v) }
+                app?.let { a -> scope.launch { runCatching { a.store.setPlayerHoldSpeed(v) } } }
             }
         }
         StudioSliderRow("Double-Tap Seek Jump", "${cfg.playerDoubleTapJumpSec}s", cfg.playerDoubleTapJumpSec.toFloat(), 5f..30f) { v ->
@@ -1707,6 +1738,10 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
         StudioSliderRow("Intro Skip Jump", "${cfg.playerBurstJumpSec}s", cfg.playerBurstJumpSec.toFloat(), 30f..120f) { v ->
             HikariCustomStore.update { it.copy(playerBurstJumpSec = v.roundToInt()) }
         }
+    }
+    if (app != null) {
+        PlayerStoreSection(app = app, cfg = cfg)
+    }
     }
 }
 
@@ -1863,6 +1898,11 @@ private fun ServerPagesSection(cfg: HikariCustomConfig) {
                 }
             }
         }
+    }
+
+    if (app != null) {
+        Spacer(Modifier.height(2.dp))
+        ServerStoreSections(app)
     }
 }
 
@@ -2853,6 +2893,98 @@ private fun MyStuffUiSection(cfg: HikariCustomConfig) {
     }
 }
 
+
+@Composable
+private fun UpcomingUiSection(cfg: HikariCustomConfig) {
+    val accent = MaterialTheme.colorScheme.primary
+    SectionCard("Upcoming UI (6 Redesigns + Classic)", "Applies to the Upcoming tab — Anime, Movies & Series calendars") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            UpcomingUiTemplate.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { tpl ->
+                        val sel = cfg.upcomingUiTemplate == tpl
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                        PreviewOptionCard(
+                            title = tpl.label,
+                            subtitle = tpl.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = {
+                                Box(Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0C1016)).padding(5.dp)) {
+                                    when (tpl) {
+                                        UpcomingUiTemplate.SPOTLIGHT_DECK -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.5f))) {
+                                                Box(Modifier.align(Alignment.BottomStart).padding(4.dp).width(30.dp).height(4.dp).background(hi.copy(alpha = 0.95f)))
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.26f))) }
+                                            }
+                                        }
+                                        UpcomingUiTemplate.POSTER_WALL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.42f))) }
+                                                }
+                                            }
+                                        }
+                                        UpcomingUiTemplate.TIMELINE_RAIL -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Box(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 2.dp).background(hi.copy(alpha = 0.55f)))
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(3) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Box(Modifier.size(6.dp).clip(CircleShape).background(hi.copy(alpha = 0.85f)))
+                                                        Box(Modifier.weight(1f).height(9.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.3f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        UpcomingUiTemplate.WEEK_BOARD -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                repeat(7) { idx -> Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (idx == 2) 0.85f else 0.28f))) }
+                                            }
+                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.38f))) }
+                                            }
+                                        }
+                                        UpcomingUiTemplate.BROADCAST_BOARD -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            repeat(3) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.width(15.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.65f)))
+                                                    Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                }
+                                            }
+                                        }
+                                        UpcomingUiTemplate.MAGAZINE_EDIT -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth().height(9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.width(12.dp).height(8.dp).background(hi.copy(alpha = 0.85f)))
+                                                Box(Modifier.weight(1f).height(2.dp).background(hi.copy(alpha = 0.45f)))
+                                            }
+                                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f)))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(hi.copy(alpha = 0.45f)))
+                                        }
+                                        UpcomingUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            repeat(2) {
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(16.dp, 22.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.55f)))
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Box(Modifier.fillMaxWidth(0.75f).height(4.dp).background(hi.copy(alpha = 0.5f)))
+                                                        Box(Modifier.fillMaxWidth(0.45f).height(4.dp).background(hi.copy(alpha = 0.25f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        ) { HikariCustomStore.update { it.copy(upcomingUiTemplate = tpl) } }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StudioCard(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -2953,5 +3085,2114 @@ private fun StudioPreviewChoiceTile(
         if (subtitle.isNotBlank()) {
             Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, textAlign = TextAlign.Center)
         }
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Player tab — AppStore-backed extras (synced with Settings → Player / Customize)
+// ═════════════════════════════════════════════════════════════════════════════
+
+@Composable
+private fun PlayerStoreSection(app: HikariApp, cfg: HikariCustomConfig) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        VideoEnhanceStudioCard(app)
+        PlayerSkinStudioCard(app)
+        DefaultPlaybackStudioCard(app)
+        PlayerControlOptionsStudioCard(app)
+        PlayerAudioSubtitleStudioCard(app)
+        LoadingScreenStudioCard(app)
+        PlayerStyleStudioCard(app)
+        PlayerGesturesStudioCard(app)
+    }
+}
+
+@Composable
+private fun VideoEnhanceStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val presetKey by remember { app.store.enhancePresetFlow() }.collectAsState(initial = EnhancePreset.DEFAULT.key)
+    val customs by remember { app.store.customEnhanceFlow() }.collectAsState(initial = emptyList())
+    val qualityKey by remember { app.store.playerQualityModeFlow() }.collectAsState(initial = "auto")
+    var editorOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<CustomEnhancePreset?>(null) }
+    val activeCustom = customs.firstOrNull { it.key() == presetKey }
+    val preset = EnhancePreset.fromKey(presetKey)
+    val currentLabel = activeCustom?.displayName() ?: preset.label
+    val currentDesc = activeCustom?.summary() ?: preset.desc
+
+    StudioCard("Video Enhance & Playback Quality", "Synced live with Settings → Player → Video enhance") {
+        val tint = when (preset) {
+            EnhancePreset.NATURAL -> Color(0xFF8EA8C9)
+            EnhancePreset.VIBRANT -> Color(0xFFFF6FB5)
+            EnhancePreset.MOVIE -> Color(0xFFE0A45C)
+            EnhancePreset.CINEMATIC -> Color(0xFF4BA3E3)
+            EnhancePreset.WARM -> Color(0xFFFFB36B)
+            EnhancePreset.COOL -> Color(0xFF64D2FF)
+            EnhancePreset.ANIME -> Color(0xFFFF7AE0)
+            EnhancePreset.BRIGHT -> Color(0xFFFFE082)
+        }
+        Box(
+            Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(14.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF0B101B), tint.copy(alpha = 0.55f), Color(0xFF04060B))))
+                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(10.dp),
+        ) {
+            Column(Modifier.align(Alignment.CenterStart)) {
+                Text("VIDEO ENHANCE PREVIEW", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.65f), letterSpacing = 1.sp)
+                Text(currentLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(currentDesc, fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                if (qualityKey == "original") "Force original" else "Auto quality",
+                fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                modifier = Modifier.align(Alignment.TopEnd).background(accent, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+
+        Text("Preset", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            EnhancePreset.entries.forEach { p ->
+                StudioChip(p.label, selected = presetKey == p.key) {
+                    scope.launch {
+                        runCatching {
+                            app.store.setEnhancePreset(p.key)
+                            app.store.setEnhanceChosen(true)
+                        }
+                    }
+                }
+            }
+            customs.forEach { c ->
+                StudioChip(c.displayName(), selected = presetKey == c.key()) {
+                    scope.launch {
+                        runCatching {
+                            app.store.setEnhancePreset(c.key())
+                            app.store.setEnhanceChosen(true)
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (customs.size < 12) {
+                OutlinedButton(
+                    onClick = { editing = null; editorOpen = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text("New custom preset", fontSize = 11.5.sp, maxLines = 1) }
+            }
+            if (activeCustom != null) {
+                OutlinedButton(
+                    onClick = { editing = activeCustom; editorOpen = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text("Edit custom preset", fontSize = 11.5.sp, maxLines = 1) }
+            }
+        }
+        if (editorOpen) {
+            val old = editing
+            key(old?.id ?: "new") {
+                CustomEnhanceEditorStudioCard(
+                    existing = old,
+                    onCancel = { editorOpen = false },
+                    onSave = { p ->
+                        val list = customs.toMutableList()
+                        val at = list.indexOfFirst { it.id == p.id }
+                        if (at >= 0) list[at] = p else list += p
+                        scope.launch {
+                            runCatching {
+                                app.store.setCustomEnhanceList(list)
+                                app.store.setEnhancePreset(p.key())
+                                app.store.setEnhanceChosen(true)
+                            }
+                        }
+                        editorOpen = false
+                    },
+                    onDelete = if (old != null) {
+                        {
+                            scope.launch {
+                                runCatching {
+                                    app.store.setCustomEnhanceList(customs.filterNot { it.id == old.id })
+                                    if (presetKey == old.key()) app.store.setEnhancePreset(EnhancePreset.NATURAL.key)
+                                }
+                            }
+                            editorOpen = false
+                        }
+                    } else null,
+                )
+            }
+        }
+
+        Text("Playback quality", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "auto" to ("Auto (smooth)" to "Highest quality the phone's decoder supports"),
+                "original" to ("Force original" to "Source quality even if the phone stutters"),
+            ).forEach { (qKey, info) ->
+                val sel = qualityKey == qKey
+                val hi = if (sel) accent else Color.White.copy(alpha = 0.35f)
+                PreviewOptionCard(
+                    title = info.first,
+                    subtitle = info.second,
+                    selected = sel,
+                    modifier = Modifier.weight(1f),
+                    preview = {
+                        Box(
+                            Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(8.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF0C1016), if (qKey == "auto") hi.copy(alpha = 0.30f) else hi.copy(alpha = 0.55f))))
+                                .border(1.dp, hi.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(if (qKey == "auto") "AUTO" else "SOURCE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = hi)
+                        }
+                    },
+                ) { scope.launch { runCatching { app.store.setPlayerQualityMode(qKey) } } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomEnhanceEditorStudioCard(
+    existing: CustomEnhancePreset?,
+    onCancel: () -> Unit,
+    onSave: (CustomEnhancePreset) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var brightness by remember(existing?.id) { mutableStateOf(existing?.brightness ?: 0) }
+    var saturation by remember(existing?.id) { mutableStateOf(existing?.saturation ?: 0) }
+    var contrast by remember(existing?.id) { mutableStateOf(existing?.contrast ?: 0) }
+    var gamma by remember(existing?.id) { mutableStateOf(existing?.gamma ?: 0) }
+    var hue by remember(existing?.id) { mutableStateOf(existing?.hue ?: 0) }
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(if (existing == null) "New custom preset" else "Edit custom preset", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(24) },
+            label = { Text("Preset name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        StudioSliderRow("Brightness", "$brightness", brightness.toFloat(), -100f..100f) { brightness = it.roundToInt().coerceIn(-100, 100) }
+        StudioSliderRow("Saturation", "$saturation", saturation.toFloat(), -100f..100f) { saturation = it.roundToInt().coerceIn(-100, 100) }
+        StudioSliderRow("Contrast", "$contrast", contrast.toFloat(), -100f..100f) { contrast = it.roundToInt().coerceIn(-100, 100) }
+        StudioSliderRow("Gamma", "$gamma", gamma.toFloat(), -100f..100f) { gamma = it.roundToInt().coerceIn(-100, 100) }
+        StudioSliderRow("Hue", "$hue", hue.toFloat(), -180f..180f) { hue = it.roundToInt().coerceIn(-180, 180) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val clean = CustomEnhancePreset.cleanName(name).ifBlank { "Custom" }
+                    val base = existing ?: CustomEnhancePreset(id = CustomEnhancePreset.newId(), name = clean)
+                    onSave(
+                        base.copy(
+                            name = clean,
+                            brightness = brightness,
+                            saturation = saturation,
+                            contrast = contrast,
+                            gamma = gamma,
+                            hue = hue,
+                        )
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Save", fontSize = 12.sp) }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancel", fontSize = 12.sp) }
+        }
+        if (onDelete != null) {
+            TextButton(onClick = onDelete) { Text("Delete this preset", fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSkinStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val skin by remember { app.store.playerSkinFlow() }.collectAsState(initial = PlayerSkins.TESTING)
+
+    StudioCard("Player UI Skin", "6 shells with live mini-previews · applies to the next video you open") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlayerSkins.ALL.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { skinKey ->
+                        val sel = skin == skinKey
+                        PreviewOptionCard(
+                            title = PlayerSkins.label(skinKey),
+                            subtitle = PlayerSkins.description(skinKey),
+                            selected = sel,
+                            modifier = Modifier.weight(1f),
+                            preview = { PlayerSkinMiniPreview(skinKey, accent, sel) },
+                        ) {
+                            PlayerSkins.setCurrent(skinKey)
+                            scope.launch { runCatching { app.store.setPlayerSkin(skinKey) } }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSkinMiniPreview(skinKey: String, accent: Color, selected: Boolean) {
+    val norm = PlayerSkins.normalize(skinKey)
+    val hi = if (selected) accent else Color.White.copy(alpha = 0.55f)
+    Box(
+        Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0B0F17))
+            .border(1.dp, hi.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .padding(5.dp),
+    ) {
+        // Top bar strip
+        val topColor = when (norm) {
+            PlayerSkins.CINEMA -> Color.Black
+            PlayerSkins.NEON -> Color(0xFF1B1630)
+            PlayerSkins.TESTING -> accent.copy(alpha = 0.25f)
+            PlayerSkins.MINIMAL -> Color.Transparent
+            else -> Color.White.copy(alpha = 0.10f)
+        }
+        val topShape = if (norm == PlayerSkins.NEON) RoundedCornerShape(6.dp) else if (norm == PlayerSkins.CINEMA) RoundedCornerShape(1.dp) else RoundedCornerShape(3.dp)
+        if (topColor != Color.Transparent) {
+            Box(Modifier.fillMaxWidth().height(11.dp).clip(topShape).background(topColor))
+        }
+        Row(Modifier.align(Alignment.TopStart).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(4.dp).clip(CircleShape).background(hi))
+            Spacer(Modifier.width(3.dp))
+            Box(Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.55f)))
+        }
+
+        // Centre play button
+        val playShape = when (norm) {
+            PlayerSkins.CINEMA, PlayerSkins.TESTING -> RoundedCornerShape(4.dp)
+            else -> CircleShape
+        }
+        val playSide = if (norm == PlayerSkins.TV || norm == PlayerSkins.TESTING) 20.dp else 17.dp
+        val playFill = when (norm) {
+            PlayerSkins.TESTING -> Color.White
+            PlayerSkins.NEON -> accent.copy(alpha = 0.28f)
+            PlayerSkins.CINEMA -> accent
+            else -> accent
+        }
+        Box(
+            Modifier.align(Alignment.Center).size(playSide).clip(playShape).background(playFill)
+                .border(1.dp, if (norm == PlayerSkins.NEON) accent else Color.Transparent, playShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(10.dp))
+        }
+
+        // Bottom deck or floating dots
+        if (norm == PlayerSkins.MINIMAL) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(4) { i -> Box(Modifier.size(5.dp).clip(CircleShape).background(if (i == 0) accent else Color.White.copy(alpha = 0.35f))) }
+            }
+        } else {
+            val deckColor = when (norm) {
+                PlayerSkins.CINEMA -> Color.Black
+                PlayerSkins.NEON -> Color(0xFF19142B)
+                PlayerSkins.TESTING -> accent.copy(alpha = 0.22f)
+                else -> Color.White.copy(alpha = 0.10f)
+            }
+            val deckShape = when (norm) {
+                PlayerSkins.NEON -> RoundedCornerShape(7.dp)
+                PlayerSkins.CINEMA -> RoundedCornerShape(1.dp)
+                else -> RoundedCornerShape(4.dp)
+            }
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(13.dp).clip(deckShape)
+                    .background(deckColor)
+                    .border(1.dp, if (norm == PlayerSkins.NEON) accent.copy(alpha = 0.65f) else Color.Transparent, deckShape)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(3) { i ->
+                    Box(
+                        Modifier.height(4.dp).weight(1f)
+                            .clip(RoundedCornerShape(if (norm == PlayerSkins.CINEMA) 1.dp else 50))
+                            .background(if (i == 0) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.33f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultPlaybackStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val quality by remember { app.store.playerDefaultQualityFlow() }.collectAsState(initial = 0)
+    val audio by remember { app.store.playerDefaultAudioFlow() }.collectAsState(initial = "")
+    val audio2 by remember { app.store.playerDefaultAudio2Flow() }.collectAsState(initial = "")
+    val langs = remember { listOf("" to "Stream default") + DefaultPlayback.AUDIO_LANGS }
+
+    StudioCard("Default Quality & Audio", "Synced live with Settings → Player → Default quality & audio") {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.22f))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "Quality" to DefaultPlayback.qualityLabel(quality),
+                "Audio" to DefaultPlayback.audioLabel(audio),
+                "Fallback" to DefaultPlayback.audioLabel(audio2),
+            ).forEach { (label, value) ->
+                Column(Modifier.weight(1f)) {
+                    Text(label.uppercase(), fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent)
+                    Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Text("Quality", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            DefaultPlayback.QUALITIES.forEach { q ->
+                StudioChip(DefaultPlayback.qualityLabel(q), selected = quality == q) {
+                    scope.launch { runCatching { app.store.setPlayerDefaultQuality(q) } }
+                }
+            }
+        }
+
+        Text("Audio language", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            langs.forEach { (code, label) ->
+                StudioChip(label, selected = audio == code) {
+                    scope.launch { runCatching { app.store.setPlayerDefaultAudio(code) } }
+                }
+            }
+        }
+
+        Text("If not found (fallback audio)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            langs.forEach { (code, label) ->
+                StudioChip(label, selected = audio2 == code) {
+                    scope.launch { runCatching { app.store.setPlayerDefaultAudio2(code) } }
+                }
+            }
+        }
+        Text(
+            "Every video starts on this quality and voice. If the stream does not offer them, the player moves to the next closest one.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PlayerControlOptionsStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val holdBadge by remember { app.store.playerShowHoldSpeedFlow() }.collectAsState(initial = true)
+    val iconOnly by remember { app.store.playerIconOnlyFlow() }.collectAsState(initial = true)
+    val iconSize by remember { app.store.playerIconSizeFlow() }.collectAsState(initial = 24)
+    val topIconSize by remember { app.store.playerTopIconSizeFlow() }.collectAsState(initial = 24)
+    val external by remember { app.store.playerExternalButtonFlow() }.collectAsState(initial = true)
+    val tvPanels by remember { app.store.playerTvPanelsFlow() }.collectAsState(initial = true)
+
+    StudioCard("Player Controls, Labels & Panels", "Synced live with Settings → Player → Button labels / External player / TV panels") {
+        // Live preview of the two control bars
+        Box(
+            Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(14.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF162033), Color(0xFF070A12))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp)).padding(9.dp),
+        ) {
+            if (holdBadge) {
+                Text(
+                    "2x",
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                    modifier = Modifier.align(Alignment.TopCenter).background(accent, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val topDot = (topIconSize / 44f * 18f).coerceIn(8f, 18f).dp
+                Box(Modifier.size(topDot).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White, modifier = Modifier.size((topDot.value * 0.58f).dp))
+                }
+                Spacer(Modifier.width(7.dp))
+                Text("Player preview", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                repeat(3) {
+                    Box(Modifier.padding(start = 4.dp).size(topDot * 0.72f).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)))
+                }
+            }
+            Row(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val bottomDot = (iconSize / 44f * 20f).coerceIn(8f, 20f).dp
+                listOf("Source", "Audio", "Subs", "Speed").forEachIndexed { index, label ->
+                    if (iconOnly) {
+                        Box(Modifier.size(bottomDot).clip(CircleShape).background(if (index == 0) accent else Color.White.copy(alpha = 0.22f)))
+                    } else {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(if (index == 0) accent else Color.White.copy(alpha = 0.16f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(if (index == 0) Color.Black else Color.White))
+                            Spacer(Modifier.width(4.dp))
+                            Text(label, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = if (index == 0) Color.Black else Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        StudioToggleRow(
+            "Show speed badge while holding",
+            "Small badge (like 2x) beside the video while press-and-hold fast-play is active",
+            holdBadge,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerShowHoldSpeed(on) } } }
+
+        StudioToggleRow(
+            "Show icons only",
+            "Hide names such as Source, Audio and Subtitles while keeping their icons",
+            iconOnly,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerIconOnly(on) } } }
+
+        if (iconOnly) {
+            StudioCommitSliderRow(
+                label = "Bottom icon size",
+                value = iconSize.toFloat(),
+                range = 20f..44f,
+                steps = 5,
+                valueText = { "${it.roundToInt()} dp" },
+            ) { v ->
+                scope.launch { runCatching { app.store.setPlayerIconSize(v.roundToInt().coerceIn(20, 44)) } }
+            }
+        }
+        StudioCommitSliderRow(
+            label = "Top icon size",
+            value = topIconSize.toFloat(),
+            range = 20f..44f,
+            steps = 5,
+            valueText = { "${it.roundToInt()} dp" },
+        ) { v ->
+            scope.launch { runCatching { app.store.setPlayerTopIconSize(v.roundToInt().coerceIn(20, 44)) } }
+        }
+        Text(
+            "Top size applies to back, favourite, download, PiP, options and lock above the video.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        StudioToggleRow(
+            "External player row",
+            "Offer the video to VLC and other installed players from the player options menu",
+            external,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerExternalButton(on) } } }
+
+        StudioToggleRow(
+            "TV player panels",
+            "Use large left-side panels on TV; D-pad navigation stays enabled",
+            tvPanels,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerTvPanels(on) } } }
+    }
+}
+
+@Composable
+private fun PlayerAudioSubtitleStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val volumeBoost by remember { app.store.volumeBoostFlow() }.collectAsState(initial = false)
+    val subsDefault by remember { app.store.subsDefaultOnFlow() }.collectAsState(initial = true)
+
+    StudioCard("Volume & Subtitles", "Synced live with Settings → Player → Volume booster / Subtitles") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0C1018))
+                    .border(1.dp, if (volumeBoost) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+            ) {
+                Column(Modifier.align(Alignment.CenterStart)) {
+                    Text(if (volumeBoost) "200%" else "100%", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (volumeBoost) accent else Color.White)
+                    Text("Volume", fontSize = 9.sp, color = Color.White.copy(alpha = 0.6f))
+                }
+                Row(Modifier.align(Alignment.BottomEnd), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+                    repeat(5) { i ->
+                        val active = volumeBoost || i < 3
+                        Box(Modifier.width(4.dp).height((6 + i * 3).dp).clip(RoundedCornerShape(1.dp)).background(if (active) accent else Color.White.copy(alpha = 0.2f)))
+                    }
+                }
+            }
+            Box(
+                Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0C1018))
+                    .border(1.dp, if (subsDefault) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+            ) {
+                Text(
+                    "CC",
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (subsDefault) Color.Black else Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.align(Alignment.CenterStart).background(if (subsDefault) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 4.dp),
+                )
+                Text(
+                    if (subsDefault) "Captions ON" else "Captions OFF",
+                    fontSize = 9.sp, color = Color.White.copy(alpha = 0.65f),
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
+        }
+
+        StudioToggleRow(
+            "Volume booster",
+            "Boost quiet audio up to 200% for films with quiet dialogue — applies to the next video you open",
+            volumeBoost,
+        ) { on -> scope.launch { runCatching { app.store.setVolumeBoost(on) } } }
+
+        StudioToggleRow(
+            "Subtitles on by default",
+            "Automatically show subtitles when a video opens; off starts with captions hidden",
+            subsDefault,
+        ) { on -> scope.launch { runCatching { app.store.setSubsDefaultOn(on) } } }
+    }
+}
+
+@Composable
+private fun LoadingScreenStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val showBanner by remember { app.store.showLoadingBannerFlow() }.collectAsState(initial = true)
+    val styleKey by remember { app.store.loadingStyleFlow() }.collectAsState(initial = LoadingStyles.POSTER)
+    val effects by remember { app.store.loadingEffectsFlow() }.collectAsState(initial = emptySet())
+    val logoOn by remember { app.store.loadingLogoFlow() }.collectAsState(initial = true)
+    val logoSize by remember { app.store.loadingLogoSizeFlow() }.collectAsState(initial = 100)
+    val auraKey by remember { app.store.loadingAuraColorFlow() }.collectAsState(initial = AuraColors.THEME)
+
+    StudioCard("Loading Screen", "Synced live with Settings → Player → Loading screen") {
+        StudioToggleRow(
+            "Title artwork while loading",
+            "Artwork and name until video starts; off shows a plain loading icon instead",
+            showBanner,
+        ) { on -> scope.launch { runCatching { app.store.setShowLoadingBanner(on) } } }
+
+        if (showBanner) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LoadingStyles.ALL.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { s ->
+                            val sel = styleKey == s
+                            PreviewOptionCard(
+                                title = LoadingStyles.label(s),
+                                subtitle = LoadingStyles.description(s),
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = { LoadingStyleMiniPreview(s, effects, logoOn, logoSize, auraKey, accent, sel) },
+                            ) { scope.launch { runCatching { app.store.setLoadingStyle(s) } } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Text("Loading effects (combine any)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                StudioChip("None", selected = effects.isEmpty()) {
+                    scope.launch { runCatching { app.store.setLoadingEffects(emptySet()) } }
+                }
+                LoadingEffects.ALL.filter { it != LoadingEffects.NONE }.forEach { effect ->
+                    StudioChip(LoadingEffects.label(effect), selected = effect in effects) {
+                        val next = effects.toMutableSet()
+                        if (!next.add(effect)) next.remove(effect)
+                        scope.launch { runCatching { app.store.setLoadingEffects(next) } }
+                    }
+                }
+            }
+
+            if (LoadingEffects.AURA in effects) {
+                Text("Aura ring colour", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AuraColors.ALL.forEach { key ->
+                        val sel = key == AuraColors.normalize(auraKey)
+                        val col = AuraColors.color(key, accent)
+                        Column(
+                            Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                scope.launch { runCatching { app.store.setLoadingAuraColor(key) } }
+                            }.padding(horizontal = 2.dp, vertical = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape).background(col)
+                                    .border(if (sel) 2.5.dp else 1.dp, if (sel) Color.White else Color.White.copy(alpha = 0.2f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (sel) Icon(Icons.Filled.Check, null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                            }
+                            Text(AuraColors.label(key), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            StudioToggleRow(
+                "Title logo",
+                if (logoOn) "Draw the title's own wordmark, like the detail header" else "Draw the title as plain text",
+                logoOn,
+            ) { on -> scope.launch { runCatching { app.store.setLoadingLogo(on) } } }
+
+            if (logoOn) {
+                StudioCommitSliderRow(
+                    label = "Title logo size",
+                    value = logoSize.toFloat(),
+                    range = 50f..160f,
+                    steps = 109,
+                    valueText = { "${it.roundToInt()}%" },
+                ) { v ->
+                    scope.launch { runCatching { app.store.setLoadingLogoSize(v.roundToInt().coerceIn(50, 160)) } }
+                }
+            }
+            Text("Applies to the next video you open.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LoadingStyleMiniPreview(
+    styleKey: String,
+    effects: Set<String>,
+    logoOn: Boolean,
+    logoSize: Int,
+    auraKey: String,
+    accent: Color,
+    selected: Boolean,
+) {
+    val norm = LoadingStyles.normalize(styleKey)
+    val aura = AuraColors.color(auraKey, accent)
+    val edge = when {
+        selected -> accent
+        LoadingEffects.AURA in effects -> aura
+        else -> Color.White.copy(alpha = 0.25f)
+    }
+    Box(
+        Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF090C12))
+            .border(if (LoadingEffects.AURA in effects) 1.5.dp else 1.dp, edge, RoundedCornerShape(8.dp)),
+    ) {
+        when (norm) {
+            LoadingStyles.CINEMATIC -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF243653), Color(0xFF06080D)))))
+            LoadingStyles.POSTER -> Box(
+                Modifier.align(Alignment.Center).fillMaxHeight().width(28.dp).padding(vertical = 6.dp)
+                    .clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.75f), Color(0xFF151B28)))),
+            )
+            LoadingStyles.SPOTLIGHT -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0A0D14), accent.copy(alpha = 0.38f), Color(0xFF0A0D14)))))
+            else -> {}
+        }
+        when (norm) {
+            LoadingStyles.MINIMAL -> Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(13.dp).clip(CircleShape).border(1.5.dp, accent, CircleShape))
+                Spacer(Modifier.width(5.dp))
+                Box(Modifier.width(26.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.45f)))
+            }
+            LoadingStyles.POSTER -> Column(Modifier.align(Alignment.BottomCenter).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadingLogoMark(logoOn, logoSize, Color.White, center = true)
+                Spacer(Modifier.height(3.dp))
+                Box(Modifier.width(28.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(accent))
+            }
+            else -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadingLogoMark(logoOn, logoSize, Color.White, center = true)
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.width(28.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Color.White.copy(alpha = 0.35f)))
+            }
+        }
+        if (LoadingEffects.SHEEN in effects) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(22.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.25f), Color.Transparent))))
+        }
+        if (LoadingEffects.GLOW in effects) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp).background(Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.45f)))))
+        }
+        if (LoadingEffects.FRAME in effects) {
+            Box(Modifier.fillMaxSize().padding(4.dp).border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(5.dp)))
+        }
+    }
+}
+
+@Composable
+private fun LoadingLogoMark(logoOn: Boolean, logoSize: Int, color: Color, center: Boolean) {
+    if (logoOn) {
+        val w = (36f * (logoSize.coerceIn(50, 160) / 100f)).coerceIn(16f, 52f).dp
+        Box(Modifier.width(w).height(6.dp).clip(RoundedCornerShape(2.dp)).background(color))
+    } else {
+        Text(
+            "Title",
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = if (center) TextAlign.Center else TextAlign.Start,
+        )
+    }
+}
+
+@Composable
+private fun PlayerGesturesStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val swipes by remember { app.store.playerSwipesFlow() }.collectAsState(initial = true)
+    val slideSeek by remember { app.store.playerSlideSeekFlow() }.collectAsState(initial = true)
+    val pinchZoom by remember { app.store.playerPinchZoomFlow() }.collectAsState(initial = false)
+    val decoderMode by remember { app.store.playerDecoderModeFlow() }.collectAsState(initial = "auto")
+    val engine by remember { app.store.playerEngineFlow() }.collectAsState(initial = "exo")
+    val mpvPolicy by remember { app.store.mpvFailPolicyFlow() }.collectAsState(initial = "ask")
+
+    StudioCard("Player Gestures & Decoder", "Synced live with Customize → Player gestures & decoder") {
+        Box(
+            Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF0A0E18), Color(0xFF172236), Color(0xFF0A0E18))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(8.dp),
+        ) {
+            if (swipes) {
+                Column(Modifier.align(Alignment.CenterStart), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.width(4.dp).height(38.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.65f)))
+                    Text("Bri", fontSize = 8.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.padding(top = 2.dp))
+                }
+                Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.width(4.dp).height(38.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.65f)))
+                    Text("Vol", fontSize = 8.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (slideSeek) "⇄ Slide to seek" else "Seek gesture off",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (slideSeek) Color.White else Color.White.copy(alpha = 0.45f),
+                )
+                Text(
+                    if (pinchZoom) "Pinch to zoom up to 4x" else "Pinch zoom off",
+                    fontSize = 9.sp, color = if (pinchZoom) accent else Color.White.copy(alpha = 0.45f),
+                )
+            }
+        }
+
+        StudioToggleRow(
+            "Brightness & volume swipes",
+            "Drag up/down on the video: left half changes brightness, right half changes volume",
+            swipes,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerSwipes(on) } } }
+
+        StudioToggleRow(
+            "Slide to seek",
+            "Drag left/right on the video to scrub the timeline with a landing-time preview",
+            slideSeek,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerSlideSeek(on) } } }
+
+        StudioToggleRow(
+            "Pinch to zoom (up to 4x)",
+            "Pinch with two fingers to zoom the picture; resets when the server changes",
+            pinchZoom,
+        ) { on -> scope.launch { runCatching { app.store.setPlayerPinchZoom(on) } } }
+
+        Text("Video decoder", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        StudioRadioCard("Best (auto)", "Hardware decode with automatic safe fallback", decoderMode == "auto") {
+            scope.launch { runCatching { app.store.setPlayerDecoderMode("auto") } }
+        }
+        StudioRadioCard("Hardware only", "Force MediaCodec hardware decoding", decoderMode == "hw") {
+            scope.launch { runCatching { app.store.setPlayerDecoderMode("hw") } }
+        }
+        StudioRadioCard("Software only", "CPU/FFmpeg decoding for tricky codecs", decoderMode == "sw") {
+            scope.launch { runCatching { app.store.setPlayerDecoderMode("sw") } }
+        }
+
+        Text("Playback engine", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        StudioRadioCard("ExoPlayer (default)", "Native Android player with full DRM & DASH support", engine == "exo") {
+            scope.launch { runCatching { app.store.setPlayerEngine("exo") } }
+        }
+        StudioRadioCard("MPV (smooth decoding)", "FFmpeg + libass engine for anime, MKV & wide codecs", engine == "mpv") {
+            scope.launch { runCatching { app.store.setPlayerEngine("mpv") } }
+        }
+
+        Text("If MPV fails", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        StudioRadioCard("Ask every time", "Prompt to retry or switch to ExoPlayer", mpvPolicy == "ask") {
+            scope.launch { runCatching { app.store.setMpvFailPolicy("ask") } }
+        }
+        StudioRadioCard("Always switch to ExoPlayer", "Fall back to ExoPlayer automatically", mpvPolicy == "always_exo") {
+            scope.launch { runCatching { app.store.setMpvFailPolicy("always_exo") } }
+        }
+        StudioRadioCard("Try MPV first, then ExoPlayer", "Retry MPV silently, then hand off to ExoPlayer", mpvPolicy == "mpv_first") {
+            scope.launch { runCatching { app.store.setMpvFailPolicy("mpv_first") } }
+        }
+        Text("Changes apply the next time the player opens.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private val STUDIO_PLAYER_ICON_COLORS: List<Long> = listOf(
+    0xFFFFFFFFL, 0xFFFFD600L, 0xFFFF9800L, 0xFFF44336L, 0xFFE91E63L,
+    0xFF9C27B0L, 0xFF2196F3L, 0xFF00E5FFL, 0xFF4CAF50L, 0xFF000000L,
+)
+
+private val STUDIO_PLAYER_BUTTON_COLORS: List<Long> = listOf(
+    0xB3000000L, 0xB3FFFFFFL, 0xB3FFD600L, 0xB3FF9800L, 0xB3F44336L,
+    0xB3E91E63L, 0xB39C27B0L, 0xB32196F3L, 0xB300BCD4L, 0xB34CAF50L,
+)
+
+private fun studioPlayerShape(shape: PlayerButtonShape): Shape = when (shape) {
+    PlayerButtonShape.DEFAULT -> RoundedCornerShape(50)
+    PlayerButtonShape.CIRCLE -> CircleShape
+    PlayerButtonShape.ROUNDED -> RoundedCornerShape(12.dp)
+    PlayerButtonShape.SQUARE -> RoundedCornerShape(3.dp)
+}
+
+private val PlayerButtonShape.studioLabel: String
+    get() = when (this) {
+        PlayerButtonShape.DEFAULT -> "Default"
+        PlayerButtonShape.CIRCLE -> "Circle"
+        PlayerButtonShape.ROUNDED -> "Rounded"
+        PlayerButtonShape.SQUARE -> "Square"
+    }
+
+private fun studioStyleTint(st: ElementStyle): Color = if (st.color != 0) Color(st.color) else Color.White
+
+private fun studioStyleFill(st: ElementStyle, fallback: Color = Color(0x66000000)): Color =
+    if (st.bgColor != 0) Color(st.bgColor) else fallback
+
+private fun studioStyleAlpha(st: ElementStyle): Float = if (st.alphaPct > 0) st.alphaPct / 100f else 1f
+
+@Composable
+private fun PlayerStyleStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val styleJson by remember { app.store.playerUiStyleFlow() }.collectAsState(initial = "")
+    val slotJson by remember { app.store.playerControlsFlow() }.collectAsState(initial = "")
+    var style by remember { mutableStateOf(PlayerUiStyle()) }
+    var layout by remember { mutableStateOf(PlayerControlsConfig.defaults()) }
+    var selectedKey by remember { mutableStateOf(PlayerElements.ALL) }
+    LaunchedEffect(styleJson) { style = PlayerUiStyle.decode(styleJson) }
+    LaunchedEffect(slotJson) { layout = PlayerControlsConfig.decode(slotJson) }
+
+    fun saveStyle(next: PlayerUiStyle) {
+        style = next
+        scope.launch { runCatching { app.store.setPlayerUiStyle(PlayerUiStyle.encode(next)) } }
+    }
+    fun saveSlot(control: PlayerControl, slot: PlayerControlSlot) {
+        val next = layout.toMutableMap()
+        next[control] = slot
+        layout = next
+        scope.launch { runCatching { app.store.setPlayerControls(PlayerControlsConfig.encode(next)) } }
+    }
+
+    StudioCard("Player UI Style Editor", "Live preview · move, resize, shape & recolour every player button") {
+        StudioPlayerStylePreview(style, layout, accent)
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Quick looks", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { saveStyle(PlayerUiStyle()) }) { Text("Reset all", fontSize = 11.5.sp) }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PlayerUiPresets.list.forEach { p ->
+                StudioChip(p.label, selected = style == p.style) { saveStyle(p.style) }
+            }
+        }
+
+        var gapDraft by remember(style.gapDp) { mutableStateOf(if (style.gapDp < 0) -1f else style.gapDp.toFloat()) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Gap between buttons", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(if (style.gapDp < 0) "Default" else "${style.gapDp} dp", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = accent)
+        }
+        Slider(
+            value = gapDraft,
+            onValueChange = { gapDraft = it },
+            onValueChangeFinished = {
+                val v = gapDraft.roundToInt()
+                val g = if (v < PlayerUiStyle.GAP_MIN) -1 else v.coerceAtMost(PlayerUiStyle.GAP_MAX)
+                gapDraft = if (g < 0) -1f else g.toFloat()
+                saveStyle(style.copy(gapDp = g))
+            },
+            valueRange = -1f..PlayerUiStyle.GAP_MAX.toFloat(),
+            steps = PlayerUiStyle.GAP_MAX,
+        )
+
+        Text("Tap an element to edit it", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PlayerElements.list.forEach { info ->
+                val edited = !style.get(info.key).isDefault
+                StudioChip(if (edited) info.label + " •" else info.label, selected = selectedKey == info.key) {
+                    selectedKey = info.key
+                }
+            }
+        }
+        Text(
+            "\"All buttons\" changes every button at once; an element's own settings win over it. Changes apply the next time the player opens.",
+            fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PlayerStyleElementEditor(
+            elementKey = selectedKey,
+            style = style,
+            layout = layout,
+            onChange = { next -> saveStyle(style.withElement(selectedKey, next)) },
+            onSlotChange = { control, slot -> saveSlot(control, slot) },
+        )
+    }
+}
+
+@Composable
+private fun PlayerStyleElementEditor(
+    elementKey: String,
+    style: PlayerUiStyle,
+    layout: Map<PlayerControl, PlayerControlSlot>,
+    onChange: (ElementStyle) -> Unit,
+    onSlotChange: (PlayerControl, PlayerControlSlot) -> Unit,
+) {
+    val info = PlayerElements.info(elementKey) ?: PlayerElements.list.first()
+    val st = style.get(info.key)
+    val accent = MaterialTheme.colorScheme.primary
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(info.label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (!st.isDefault) {
+                TextButton(onClick = { onChange(ElementStyle()) }) { Text("Reset", fontSize = 11.sp) }
+            }
+        }
+
+        val control = info.control
+        if (control != null) {
+            val slot = layout[control] ?: control.defaultSlot
+            Text("Where it sits", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PlayerControlSlot.entries.forEach { option ->
+                    StudioChip(option.label, selected = slot == option) { onSlotChange(control, option) }
+                }
+            }
+        }
+
+        if (PlayerElements.hasSize(info.kind)) {
+            val min = PlayerElements.sizeMin(info.kind)
+            val max = PlayerElements.sizeMax(info.kind)
+            val off = (min - 1).toFloat()
+            StudioCommitSliderRow(
+                label = PlayerElements.sizeLabel(info.kind),
+                value = if (st.sizeDp <= 0) off else st.sizeDp.toFloat(),
+                range = off..max.toFloat(),
+                steps = max - min,
+                valueText = { v ->
+                    val n = v.roundToInt()
+                    if (n < min) "Default" else "$n"
+                },
+            ) { v ->
+                val n = v.roundToInt()
+                val size = if (n < min) 0 else n.coerceAtMost(max)
+                onChange(st.copy(sizeDp = size))
+            }
+        }
+
+        if (PlayerElements.hasShape(info.kind)) {
+            Text("Shape", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PlayerButtonShape.entries.forEach { shape ->
+                    StudioShapeChoice(
+                        shape = shape,
+                        selected = st.shape == shape,
+                        modifier = Modifier.weight(1f),
+                    ) { onChange(st.copy(shape = shape)) }
+                }
+            }
+        }
+
+        Text(PlayerElements.colorLabel(info.kind), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        StudioSwatchRow(STUDIO_PLAYER_ICON_COLORS, st.color) { argb -> onChange(st.copy(color = argb)) }
+
+        if (PlayerElements.hasShape(info.kind)) {
+            Text("Button colour", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            StudioSwatchRow(STUDIO_PLAYER_BUTTON_COLORS, st.bgColor) { argb -> onChange(st.copy(bgColor = argb)) }
+        }
+
+        val aMin = PlayerElements.ALPHA_MIN
+        val aMax = PlayerElements.ALPHA_MAX
+        val aOff = (aMin - 1).toFloat()
+        StudioCommitSliderRow(
+            label = "Opacity",
+            value = if (st.alphaPct <= 0) aOff else st.alphaPct.toFloat(),
+            range = aOff..aMax.toFloat(),
+            steps = aMax - aMin,
+            valueText = { v ->
+                val n = v.roundToInt()
+                if (n < aMin) "Default" else "$n%"
+            },
+        ) { v ->
+            val n = v.roundToInt()
+            val pct = if (n < aMin) 0 else n.coerceAtMost(aMax)
+            onChange(st.copy(alphaPct = pct))
+        }
+
+        if (info.key != PlayerElements.ALL) {
+            val nudge = PlayerElements.NUDGE_MAX
+            StudioCommitSliderRow(
+                label = "Move left / right",
+                value = st.dx.toFloat(),
+                range = -nudge.toFloat()..nudge.toFloat(),
+                steps = nudge * 2 - 1,
+                valueText = { "${it.roundToInt()} dp" },
+            ) { v -> onChange(st.copy(dx = v.roundToInt().coerceIn(-nudge, nudge))) }
+            StudioCommitSliderRow(
+                label = "Move up / down",
+                value = st.dy.toFloat(),
+                range = -nudge.toFloat()..nudge.toFloat(),
+                steps = nudge * 2 - 1,
+                valueText = { "${it.roundToInt()} dp" },
+            ) { v -> onChange(st.copy(dy = v.roundToInt().coerceIn(-nudge, nudge))) }
+        }
+    }
+}
+
+@Composable
+private fun StudioShapeChoice(
+    shape: PlayerButtonShape,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp))
+            .border(if (selected) 2.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(22.dp).clip(studioPlayerShape(shape)).background(if (selected) accent else Color.White.copy(alpha = 0.35f)))
+        Spacer(Modifier.height(4.dp))
+        Text(
+            shape.studioLabel,
+            fontSize = 9.sp,
+            maxLines = 1,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StudioSwatchRow(colors: List<Long>, selected: Int, onPick: (Int) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(CircleShape)
+                .border(if (selected == 0) 2.dp else 1.dp, if (selected == 0) accent else Color.White.copy(alpha = 0.3f), CircleShape)
+                .clickable { onPick(0) },
+            contentAlignment = Alignment.Center,
+        ) { Text("Auto", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        colors.forEach { c ->
+            val argb = c.toInt()
+            val sel = selected == argb
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                    .border(if (sel) 3.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.3f), CircleShape)
+                    .clickable { onPick(argb) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioPlayerStylePreview(
+    style: PlayerUiStyle,
+    layout: Map<PlayerControl, PlayerControlSlot>,
+    accent: Color,
+) {
+    val gap = if (style.gapDp >= 0) style.gapDp else 4
+    Box(
+        Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(14.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B2335), Color(0xFF070A14))))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)).padding(9.dp),
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                StudioPreviewIconButton(PlayerElements.BACK, Icons.AutoMirrored.Filled.ArrowBack, style, accent, 24)
+                Spacer(Modifier.width(6.dp))
+                val t = style.get(PlayerElements.TITLE)
+                Text(
+                    "Mirzapur: The Movie",
+                    color = studioStyleTint(t),
+                    fontSize = (if (t.sizeDp > 0) t.sizeDp.coerceIn(8, 20) else 10).sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).offset(t.dx.dp, t.dy.dp).alpha(studioStyleAlpha(t)),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PlayerControl.entries
+                        .filter { (layout[it] ?: it.defaultSlot) == PlayerControlSlot.TOP_BAR }
+                        .forEach { c ->
+                            StudioPreviewPill(style.resolved(PlayerElements.pillKey(c)), c.label.take(1))
+                        }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                StudioPreviewIconButton(PlayerElements.PREV, Icons.Filled.SkipPrevious, style, accent, 26)
+                Spacer(Modifier.width(5.dp))
+                StudioPreviewTextButton(PlayerElements.REWIND, "10", style, accent, 26)
+                Spacer(Modifier.width(5.dp))
+                StudioPreviewIconButton(PlayerElements.PLAY, Icons.Filled.PlayArrow, style, accent, 42, accentFill = true)
+                Spacer(Modifier.width(5.dp))
+                StudioPreviewTextButton(PlayerElements.FORWARD, "10", style, accent, 26)
+                Spacer(Modifier.width(5.dp))
+                StudioPreviewIconButton(PlayerElements.NEXT, Icons.Filled.SkipNext, style, accent, 26)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val pos = style.get(PlayerElements.POSITION)
+                    Text(
+                        "00:14",
+                        color = studioStyleTint(pos),
+                        fontSize = (if (pos.sizeDp > 0) pos.sizeDp.coerceIn(8, 18) else 9).sp,
+                        modifier = Modifier.offset(pos.dx.dp, pos.dy.dp).alpha(studioStyleAlpha(pos)),
+                    )
+                    val bar = style.get(PlayerElements.PROGRESS)
+                    val played = if (bar.color != 0) Color(bar.color) else accent
+                    Box(
+                        Modifier.weight(1f).padding(horizontal = 6.dp).offset(bar.dx.dp, bar.dy.dp)
+                            .alpha(studioStyleAlpha(bar)).height(12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f))) {
+                            Box(Modifier.fillMaxWidth(0.34f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(played))
+                        }
+                    }
+                    val dur = style.get(PlayerElements.DURATION)
+                    Text(
+                        "1:20:00",
+                        color = studioStyleTint(dur),
+                        fontSize = (if (dur.sizeDp > 0) dur.sizeDp.coerceIn(8, 18) else 9).sp,
+                        modifier = Modifier.offset(dur.dx.dp, dur.dy.dp).alpha(studioStyleAlpha(dur)),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(gap.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayerControl.entries
+                        .filter {
+                            val s = layout[it] ?: it.defaultSlot
+                            s == PlayerControlSlot.BOTTOM_LEFT || s == PlayerControlSlot.BOTTOM_RIGHT
+                        }
+                        .forEach { c ->
+                            StudioPreviewPill(style.resolved(PlayerElements.pillKey(c)), c.label.take(1))
+                        }
+                }
+                val hidden = PlayerControl.entries.filter { (layout[it] ?: it.defaultSlot) == PlayerControlSlot.HIDDEN }
+                if (hidden.isNotEmpty()) {
+                    Text(
+                        "Hidden: " + hidden.joinToString(", ") { it.label },
+                        fontSize = 8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioPreviewIconButton(
+    key: String,
+    icon: ImageVector,
+    style: PlayerUiStyle,
+    accent: Color,
+    defaultDp: Int,
+    accentFill: Boolean = false,
+) {
+    val st = style.resolved(key)
+    val side = (if (st.sizeDp > 0) st.sizeDp else defaultDp).coerceIn(18, 56).dp
+    val shape = studioPlayerShape(st.shape)
+    val fill = when {
+        st.bgColor != 0 -> Color(st.bgColor)
+        accentFill -> accent
+        else -> Color(0x66000000)
+    }
+    val tint = when {
+        st.color != 0 -> Color(st.color)
+        accentFill && st.bgColor == 0 -> Color.Black
+        else -> Color.White
+    }
+    Box(
+        Modifier.offset(st.dx.dp, st.dy.dp).alpha(studioStyleAlpha(st)).size(side).clip(shape).background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((side.value * 0.55f).dp))
+    }
+}
+
+@Composable
+private fun StudioPreviewTextButton(
+    key: String,
+    text: String,
+    style: PlayerUiStyle,
+    accent: Color,
+    defaultDp: Int,
+) {
+    val st = style.resolved(key)
+    val side = (if (st.sizeDp > 0) st.sizeDp else defaultDp).coerceIn(18, 50).dp
+    val shape = studioPlayerShape(st.shape)
+    val fill = studioStyleFill(st)
+    val tint = studioStyleTint(st)
+    Box(
+        Modifier.offset(st.dx.dp, st.dy.dp).alpha(studioStyleAlpha(st)).size(side).clip(shape).background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = tint, fontSize = (side.value * 0.34f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun StudioPreviewPill(st: ElementStyle, letter: String) {
+    val side = (if (st.sizeDp > 0) st.sizeDp else 22).coerceIn(14, 42).dp
+    val shape = studioPlayerShape(st.shape)
+    val fill = studioStyleFill(st)
+    val tint = studioStyleTint(st)
+    Box(
+        Modifier.offset(st.dx.dp, st.dy.dp).alpha(studioStyleAlpha(st)).size(side).clip(shape).background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(letter, color = tint, fontSize = (side.value * 0.34f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Server tab — AppStore-backed extras (synced with Settings → Playback & Servers)
+// ═════════════════════════════════════════════════════════════════════════════
+
+@Composable
+private fun StudioCommitSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    valueText: (Float) -> String,
+    onCommit: (Float) -> Unit,
+) {
+    var draft by remember(value, range, steps) {
+        mutableStateOf(value.coerceIn(range.start, range.endInclusive))
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(
+                valueText(draft),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = draft,
+            onValueChange = { draft = it },
+            onValueChangeFinished = { onCommit(draft) },
+            valueRange = range,
+            steps = steps.coerceAtLeast(0),
+        )
+    }
+}
+
+@Composable
+private fun StudioPickerRow(
+    value: String,
+    supporting: String,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            if (title != null) {
+                Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(value, fontSize = 12.sp, fontWeight = if (title == null) FontWeight.SemiBold else FontWeight.Medium, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(supporting, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = accent)
+    }
+}
+
+@Composable
+private fun ServerStoreSections(app: HikariApp) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ServerSearchStudioCard(app)
+        TrackerServersStudioCard(app)
+        ServerTimeoutStudioCard(app)
+        PlaybackStartStudioCard(app)
+        RecommendationsStudioCard(app)
+    }
+}
+
+private val ProviderType.studioFamilyEngine: Boolean
+    get() = this != ProviderType.NUVIO && this != ProviderType.STREMIO &&
+        this != ProviderType.IPTV && this != ProviderType.MANGA
+
+@Composable
+private fun StudioFamilyChoiceRow(
+    groupLabel: String,
+    engineIds: Set<String>,
+    familyOn: Boolean,
+    pickedIds: Set<String>,
+    onOpen: () -> Unit,
+) {
+    val kept = if (familyOn) engineIds else pickedIds.intersect(engineIds)
+    StudioPickerRow(
+        value = when {
+            engineIds.isEmpty() -> "No $groupLabel extensions installed"
+            kept.isEmpty() -> "Choose $groupLabel extensions"
+            familyOn -> "All $groupLabel extensions (${engineIds.size})"
+            else -> "${kept.size} $groupLabel"
+        },
+        supporting = "Tap to choose individual $groupLabel extensions",
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun ServerSearchStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val searchAll by remember { app.store.searchAllExtensionsFlow() }.collectAsState(initial = false)
+    val families by remember { app.store.engineFamiliesFlow() }.collectAsState(initial = setOf("NUVIO", "STREMIO"))
+    val nuvioAll by remember { app.store.nuvioSearchAllFlow() }.collectAsState(initial = true)
+    val stremioAll by remember { app.store.stremioSearchAllFlow() }.collectAsState(initial = true)
+    val nuvioIds by remember { app.store.searchNuvioIdsFlow() }.collectAsState(initial = emptySet())
+    val stremioIds by remember { app.store.searchStremioIdsFlow() }.collectAsState(initial = emptySet())
+    val familyIds by remember { app.store.searchFamilyIdsFlow() }.collectAsState(initial = emptySet())
+    val exceptionOn by remember { app.store.searchExceptionOnFlow() }.collectAsState(initial = false)
+    val exceptionIds by remember { app.store.searchExceptionIdsFlow() }.collectAsState(initial = emptySet())
+    val exceptionTypes by remember { app.store.searchExceptionTypesFlow() }.collectAsState(initial = emptySet())
+    val exceptionExcludes by remember { app.store.searchExceptionExcludesFlow() }.collectAsState(initial = emptySet())
+    val effectiveIds by remember { app.store.activeSearchExceptionsFlow() }.collectAsState(initial = emptySet())
+    val installed by app.providers.providers.collectAsState()
+    val installedEnabled = installed.filter { it.config.enabled }
+    val enginesHere = remember(installedEnabled) {
+        installedEnabled.map { it.config.type }.distinct().sortedBy { it.groupLabel }
+    }
+    val chosenHere = installedEnabled.filter { it.config.id in exceptionIds }
+    var pickerEngine by remember { mutableStateOf<ProviderType?>(null) }
+    var exceptionPickerOpen by remember { mutableStateOf(false) }
+    var engineFilter by remember { mutableStateOf<String?>(null) }
+
+    StudioCard("Server Search", "Synced live with Settings → Server search · applies from the next search") {
+        // Live scope map
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.20f))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("SEARCH SCOPE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
+                Text(
+                    when {
+                        searchAll -> "All installed extensions, every title"
+                        else -> "Opened extension only + your switches below"
+                    },
+                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val scopeCount = if (searchAll) installedEnabled.size else installedEnabled.count { p ->
+                when (p.config.type) {
+                    ProviderType.NUVIO -> nuvioAll || p.config.id in nuvioIds
+                    ProviderType.STREMIO -> stremioAll || p.config.id in stremioIds
+                    else -> p.config.type.name in families || p.config.id in familyIds
+                } || (exceptionOn && p.config.id in effectiveIds)
+            }
+            Text(
+                "$scopeCount/${installedEnabled.size}",
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                modifier = Modifier.background(accent, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+
+        StudioToggleRow(
+            "Search all installed extensions",
+            if (searchAll) "Every installed extension is asked for servers, for every title"
+            else "Only the extension the title was opened from",
+            searchAll,
+        ) { on -> scope.launch { runCatching { app.store.setSearchAllExtensions(on) } } }
+
+        Text("Per-engine family search", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        StudioToggleRow(
+            "Search every Nuvio provider",
+            if (nuvioAll) "A Nuvio title is also searched in your other Nuvio providers"
+            else "A Nuvio title plays from that provider alone",
+            nuvioAll,
+        ) { on -> scope.launch { runCatching { app.store.setNuvioSearchAll(on) } } }
+        StudioFamilyChoiceRow(
+            groupLabel = ProviderType.NUVIO.groupLabel,
+            engineIds = installedEnabled.filter { it.config.type == ProviderType.NUVIO }.map { it.config.id }.toSet(),
+            familyOn = nuvioAll,
+            pickedIds = nuvioIds,
+            onOpen = { pickerEngine = ProviderType.NUVIO },
+        )
+
+        StudioToggleRow(
+            "Search every Stremio addon",
+            if (stremioAll) "A Stremio title is also searched in your other Stremio addons"
+            else "A Stremio title plays from that addon alone",
+            stremioAll,
+        ) { on -> scope.launch { runCatching { app.store.setStremioSearchAll(on) } } }
+        StudioFamilyChoiceRow(
+            groupLabel = ProviderType.STREMIO.groupLabel,
+            engineIds = installedEnabled.filter { it.config.type == ProviderType.STREMIO }.map { it.config.id }.toSet(),
+            familyOn = stremioAll,
+            pickedIds = stremioIds,
+            onOpen = { pickerEngine = ProviderType.STREMIO },
+        )
+
+        enginesHere.filter { it.studioFamilyEngine }.forEach { type ->
+            val on = type.name in families
+            StudioToggleRow(
+                "Search every ${type.groupLabel}",
+                if (on) "A title from one of them is also searched in your other ${type.groupLabel}"
+                else "A title plays from the ${type.groupLabel} repo you opened it from",
+                on,
+            ) { value -> scope.launch { runCatching { app.store.setEngineFamily(type, value) } } }
+            StudioFamilyChoiceRow(
+                groupLabel = type.groupLabel,
+                engineIds = installedEnabled.filter { it.config.type == type }.map { it.config.id }.toSet(),
+                familyOn = on,
+                pickedIds = familyIds,
+                onOpen = { pickerEngine = type },
+            )
+        }
+
+        StudioToggleRow(
+            "Exception extensions",
+            "These repos are always searched, whichever extension you opened",
+            exceptionOn,
+        ) { on -> scope.launch { runCatching { app.store.setSearchExceptionOn(on) } } }
+
+        if (exceptionOn) {
+            val markedEngines = enginesHere.filter { it.name in exceptionTypes }
+            StudioPickerRow(
+                value = when {
+                    effectiveIds.isEmpty() -> "Choose extensions or engines"
+                    effectiveIds.size == 1 -> installedEnabled
+                        .firstOrNull { it.config.id in effectiveIds }
+                        ?.config?.name?.takeIf { it.isNotBlank() }
+                        ?: "1 extension chosen"
+                    else -> "${effectiveIds.size} extensions chosen"
+                },
+                supporting = when {
+                    markedEngines.isNotEmpty() -> buildString {
+                        append("Whole engines: ")
+                        append(markedEngines.joinToString(", ") { it.groupLabel })
+                        if (exceptionExcludes.isNotEmpty()) append(" · ${exceptionExcludes.size} left out")
+                        if (chosenHere.isNotEmpty()) append(" · ${chosenHere.size} picked by name")
+                    }
+                    effectiveIds.isEmpty() -> "Tap to pick whole engines (every CloudStream repo), or single extensions"
+                    else -> chosenHere.joinToString(" · ") { it.config.name.ifBlank { it.config.id } }
+                },
+                onClick = { exceptionPickerOpen = true },
+            )
+            Text(
+                "Any title you play from another extension is also searched through the repos you pick here — even with the switch above off — and their servers join the same list.",
+                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text("Applies from the next search you start.", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    if (exceptionPickerOpen) {
+        val listed = if (engineFilter == null) installedEnabled
+        else installedEnabled.filter { it.config.type.name == engineFilter }
+        MultiChoiceDialog(
+            title = "Exception extensions",
+            items = listed
+                .sortedWith(
+                    compareBy(
+                        { it.config.name.ifBlank { it.config.id }.lowercase() },
+                        { it.config.id },
+                    )
+                )
+                .map {
+                    val byEngine = it.config.type.name in exceptionTypes
+                    val optedOut = it.config.id in exceptionExcludes
+                    ChoiceItem(
+                        key = it.config.id,
+                        label = it.config.name.ifBlank { it.config.id },
+                        supporting = buildString {
+                            append(it.config.type.groupLabel)
+                            if (byEngine) {
+                                append(" · ")
+                                append(if (optedOut) "left out of its engine" else "from its engine chip")
+                            }
+                        },
+                    )
+                },
+            selectedKeys = effectiveIds,
+            onToggle = { id ->
+                val type = installedEnabled.firstOrNull { it.config.id == id }?.config?.type
+                val byEngine = type != null && type.name in exceptionTypes
+                if (id in effectiveIds) {
+                    if (byEngine) {
+                        scope.launch { runCatching { app.store.setSearchExceptionExcludes(exceptionExcludes + id) } }
+                    } else {
+                        scope.launch { runCatching { app.store.setSearchExceptionIds(exceptionIds - id) } }
+                    }
+                } else {
+                    scope.launch {
+                        runCatching { app.store.setSearchExceptionExcludes(exceptionExcludes - id) }
+                        if (!byEngine) runCatching { app.store.setSearchExceptionIds(exceptionIds + id) }
+                    }
+                }
+            },
+            onDismiss = { exceptionPickerOpen = false },
+            searchable = true,
+            searchPlaceholder = "Search extensions",
+            footnote = "Tap an engine to see only its extensions and mark all of them — then tap whichever ones you do NOT want. They are always searched for titles you open elsewhere, and never searched sideways when you are inside them.",
+            headerContent = {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StudioChip(
+                        label = "All engines",
+                        selected = enginesHere.isNotEmpty() && enginesHere.all { it.name in exceptionTypes },
+                    ) {
+                        engineFilter = null
+                        val all = enginesHere.map { it.name }.toSet()
+                        val next = if (exceptionTypes.containsAll(all) && all.isNotEmpty()) exceptionTypes - all else exceptionTypes + all
+                        scope.launch {
+                            runCatching { app.store.setSearchExceptionTypes(next) }
+                            runCatching { app.store.setSearchExceptionExcludes(emptySet()) }
+                        }
+                    }
+                    enginesHere.forEach { engine ->
+                        val on = engine.name in exceptionTypes
+                        val isListed = engineFilter == engine.name
+                        StudioChip(
+                            label = if (isListed) engine.groupLabel + " •" else engine.groupLabel,
+                            selected = on,
+                        ) {
+                            val marking = !isListed || !on
+                            engineFilter = if (isListed) null else engine.name
+                            val next = exceptionTypes.toMutableSet().apply {
+                                if (marking) add(engine.name) else remove(engine.name)
+                            }
+                            scope.launch {
+                                runCatching { app.store.setSearchExceptionTypes(next) }
+                                val ids = installedEnabled
+                                    .filter { it.config.type.name == engine.name }
+                                    .map { it.config.id }
+                                    .toSet()
+                                runCatching { app.store.setSearchExceptionExcludes(exceptionExcludes - ids) }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    val spe = pickerEngine
+    if (spe != null) {
+        val list = installedEnabled.filter { it.config.type == spe }
+            .sortedBy { it.config.name.ifBlank { it.config.id }.lowercase() }
+        val ids = list.map { it.config.id }.toSet()
+        val on = when (spe) {
+            ProviderType.NUVIO -> nuvioAll
+            ProviderType.STREMIO -> stremioAll
+            else -> spe.name in families
+        }
+        val selected = if (on) ids else when (spe) {
+            ProviderType.NUVIO -> nuvioIds.intersect(ids)
+            ProviderType.STREMIO -> stremioIds.intersect(ids)
+            else -> familyIds.intersect(ids)
+        }
+        MultiChoiceDialog(
+            title = "${spe.groupLabel} servers",
+            items = list.map { ChoiceItem(key = it.config.id, label = it.config.name.ifBlank { it.config.id }, supporting = it.config.type.groupLabel) },
+            selectedKeys = selected,
+            onToggle = { id ->
+                scope.launch {
+                    val next = selected.toMutableSet()
+                    if (!next.add(id)) next.remove(id)
+                    val allPicked = next.size == ids.size && ids.isNotEmpty()
+                    when (spe) {
+                        ProviderType.NUVIO -> {
+                            runCatching { app.store.setNuvioSearchAll(allPicked) }
+                            runCatching {
+                                app.store.setSearchNuvioIds(if (allPicked) nuvioIds - ids else (nuvioIds - ids) + next)
+                            }
+                        }
+                        ProviderType.STREMIO -> {
+                            runCatching { app.store.setStremioSearchAll(allPicked) }
+                            runCatching {
+                                app.store.setSearchStremioIds(if (allPicked) stremioIds - ids else (stremioIds - ids) + next)
+                            }
+                        }
+                        else -> {
+                            runCatching { app.store.setEngineFamily(spe, allPicked) }
+                            runCatching {
+                                app.store.setSearchFamilyIds(if (allPicked) familyIds - ids else (familyIds - ids) + next)
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = { pickerEngine = null },
+            searchable = true,
+            searchPlaceholder = "Search ${spe.groupLabel} extensions",
+            footnote = "Scrollable list — tap again to unselect. Only the extensions you keep selected are searched when the family switch above is off.",
+        )
+    }
+}
+
+@Composable
+private fun TrackerServersStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val trackerAll by remember { app.store.trackerServerSearchAllFlow() }.collectAsState(initial = true)
+    val trackerNuvioAll by remember { app.store.trackerNuvioSearchAllFlow() }.collectAsState(initial = true)
+    val trackerStremioAll by remember { app.store.trackerStremioSearchAllFlow() }.collectAsState(initial = true)
+    val trackerFamilies by remember { app.store.trackerEngineFamiliesFlow() }.collectAsState(initial = setOf(ProviderType.NUVIO.name, ProviderType.STREMIO.name))
+    val trackerProviderIds by remember { app.store.trackerProviderIdsFlow() }.collectAsState(initial = emptySet())
+    val installed by app.providers.providers.collectAsState()
+    val enabled = installed.filter { it.config.enabled }
+    val engines = remember(enabled) {
+        enabled.map { it.config.type }.distinct()
+            .filter { it != ProviderType.IPTV && it != ProviderType.MANGA && it != ProviderType.ANYMEX_MANGA }
+            .sortedBy { it.groupLabel }
+    }
+    var pickerEngine by remember { mutableStateOf<ProviderType?>(null) }
+
+    fun familyOn(t: ProviderType): Boolean = when (t) {
+        ProviderType.NUVIO -> trackerNuvioAll
+        ProviderType.STREMIO -> trackerStremioAll
+        else -> t.name in trackerFamilies
+    }
+
+    StudioCard("Tracker Servers", "Tracker-only source choices · existing server-search options above stay unchanged") {
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.18f))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("TRACKER ROUTING", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
+                    Text(
+                        if (trackerAll) "Uses the tracker-only source choices below" else "Off — normal server search is used",
+                        fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                    )
+                }
+                Text(
+                    if (trackerAll) "${enabled.count { p -> familyOn(p.config.type) || p.config.id in trackerProviderIds }}/${enabled.size}" else "OFF",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                    modifier = Modifier.background(accent, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        StudioToggleRow(
+            "Search tracker servers",
+            "Use the tracker-only source choices below",
+            trackerAll,
+        ) { on -> scope.launch { runCatching { app.store.setTrackerServerSearchAll(on) } } }
+
+        if (trackerAll) {
+            if (engines.isEmpty()) {
+                Text("No tracker-capable engines installed yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            engines.forEach { t ->
+                val ids = enabled.filter { it.config.type == t }.map { it.config.id }.toSet()
+                val on = familyOn(t)
+                StudioToggleRow(
+                    "Search every ${t.groupLabel}",
+                    "Use every installed ${t.groupLabel} for tracker titles",
+                    on,
+                ) { v ->
+                    scope.launch {
+                        runCatching {
+                            when (t) {
+                                ProviderType.NUVIO -> app.store.setTrackerNuvioSearchAll(v)
+                                ProviderType.STREMIO -> app.store.setTrackerStremioSearchAll(v)
+                                else -> app.store.setTrackerEngineFamily(t, v)
+                            }
+                        }
+                    }
+                }
+                StudioFamilyChoiceRow(
+                    groupLabel = t.groupLabel,
+                    engineIds = ids,
+                    familyOn = on,
+                    pickedIds = trackerProviderIds,
+                    onOpen = { pickerEngine = t },
+                )
+            }
+            Text("These source choices apply only to titles opened from tracker libraries.", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    val pe = pickerEngine
+    if (pe != null) {
+        val list = enabled.filter { it.config.type == pe }
+            .sortedBy { it.config.name.ifBlank { it.config.id }.lowercase() }
+        val ids = list.map { it.config.id }.toSet()
+        val on = familyOn(pe)
+        val selected = if (on) ids else trackerProviderIds.intersect(ids)
+        MultiChoiceDialog(
+            title = "${pe.groupLabel} tracker servers",
+            items = list.map { ChoiceItem(key = it.config.id, label = it.config.name.ifBlank { it.config.id }, supporting = it.config.type.groupLabel) },
+            selectedKeys = selected,
+            onToggle = { id ->
+                scope.launch {
+                    val next = selected.toMutableSet()
+                    if (!next.add(id)) next.remove(id)
+                    val allPicked = next.size == ids.size && ids.isNotEmpty()
+                    when (pe) {
+                        ProviderType.NUVIO -> runCatching { app.store.setTrackerNuvioSearchAll(allPicked) }
+                        ProviderType.STREMIO -> runCatching { app.store.setTrackerStremioSearchAll(allPicked) }
+                        else -> runCatching { app.store.setTrackerEngineFamily(pe, allPicked) }
+                    }
+                    runCatching {
+                        app.store.setTrackerProviderIds(if (allPicked) trackerProviderIds - ids else (trackerProviderIds - ids) + next)
+                    }
+                }
+            },
+            onDismiss = { pickerEngine = null },
+            searchable = true,
+            searchPlaceholder = "Search ${pe.groupLabel} extensions",
+            footnote = "Scrollable list — tap again to unselect. Select only the extensions you want tracker titles to search.",
+        )
+    }
+}
+
+@Composable
+private fun ServerTimeoutStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val allSecs by remember { app.store.serverTimeoutAllFlow() }.collectAsState(initial = 0)
+    val overrides by remember { app.store.serverTimeoutsFlow() }.collectAsState(initial = emptyMap())
+    val installed by app.providers.providers.collectAsState()
+    val installedEnabled = installed.filter { it.config.enabled }
+    val enginesHere = remember(installedEnabled) {
+        installedEnabled.map { it.config.type }.distinct().sortedBy { it.groupLabel }
+    }
+    var openEngines by remember { mutableStateOf(setOf<String>()) }
+    val masterOn = allSecs in 20..100
+
+    StudioCard("Server Search Time", "Synced live with Settings → Server search time · raising it only waits longer") {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.18f))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("SERVER WAIT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
+                Text(
+                    if (masterOn) "Every extension waits up to $allSecs seconds"
+                    else "Per-extension times below (${overrides.size} custom)",
+                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                )
+            }
+            Text(
+                if (masterOn) "${allSecs}s" else "AUTO",
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                modifier = Modifier.background(accent, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+
+        StudioToggleRow(
+            "Same search time for every extension",
+            if (masterOn) "Every extension waits up to $allSecs seconds for servers"
+            else "Set the time per extension below",
+            masterOn,
+        ) { on -> scope.launch { runCatching { app.store.setServerTimeoutAll(if (on) 40 else 0) } } }
+
+        if (masterOn) {
+            StudioCommitSliderRow(
+                label = "Seconds to wait",
+                value = allSecs.toFloat(),
+                range = 20f..100f,
+                steps = 79,
+                valueText = { "${it.roundToInt()}s" },
+            ) { v ->
+                scope.launch { runCatching { app.store.setServerTimeoutAll(v.roundToInt().coerceIn(20, 100)) } }
+            }
+        }
+        Text(
+            "Slow extensions (torrents first) need more than the built-in wait. A server that fails outright still reports immediately instead of burning the whole time.",
+            fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (installedEnabled.isEmpty()) {
+            Text("No extensions installed yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        enginesHere.forEach { type ->
+            val exts = installedEnabled.filter { it.config.type == type }
+                .sortedBy { it.config.name.ifBlank { it.config.id }.lowercase() }
+            val custom = exts.count { it.config.id in overrides }
+            val open = type.name in openEngines
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(type.groupLabel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = accent)
+                    Text(
+                        "${exts.size} extensions" + if (custom > 0) " · $custom custom" else "",
+                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = {
+                    openEngines = if (open) openEngines - type.name else openEngines + type.name
+                }) { Text(if (open) "Hide" else "Show", fontSize = 11.5.sp) }
+            }
+            if (open) {
+                exts.forEach { holder ->
+                    val id = holder.config.id
+                    val label = holder.config.name.ifBlank { id }
+                    val current = overrides[id]
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f))
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                label,
+                                fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (current != null) {
+                                TextButton(onClick = {
+                                    scope.launch { runCatching { app.store.setServerTimeout(id, null) } }
+                                }) { Text("Default", fontSize = 11.sp) }
+                            } else {
+                                Text("auto", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
+                            }
+                        }
+                        StudioCommitSliderRow(
+                            label = "Search time",
+                            value = (current ?: 20).toFloat(),
+                            range = 20f..100f,
+                            steps = 79,
+                            valueText = { "${it.roundToInt()}s" },
+                        ) { v ->
+                            scope.launch { runCatching { app.store.setServerTimeout(id, v.roundToInt().coerceIn(20, 100)) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackStartStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val waitServers by remember { app.store.playWaitServersFlow() }.collectAsState(initial = false)
+    val minServers by remember { app.store.playMinServersFlow() }.collectAsState(initial = 2)
+    val askServer by remember { app.store.askServerOnPlayFlow() }.collectAsState(initial = false)
+    val failoverAsk by remember { app.store.failoverAskOnFailureFlow() }.collectAsState(initial = true)
+    val scopeAsk by remember { app.store.playScopeAskFlow() }.collectAsState(initial = false)
+
+    val mode = when {
+        askServer -> "list"
+        waitServers -> "wait"
+        else -> "first"
+    }
+
+    fun choose(next: String) {
+        scope.launch {
+            runCatching {
+                when (next) {
+                    "list" -> app.store.setAskServerOnPlay(true)
+                    "wait" -> {
+                        app.store.setAskServerOnPlay(false)
+                        app.store.setPlayWaitServers(true)
+                    }
+                    else -> {
+                        app.store.setAskServerOnPlay(false)
+                        app.store.setPlayWaitServers(false)
+                    }
+                }
+            }
+        }
+    }
+
+    StudioCard("Playback Start", "Synced live with Settings → Playback start") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Triple("first", "Play first", "Instant — falls back if dead"),
+                Triple("wait", "Wait for servers", "Wait for $minServers servers, or when all finish"),
+                Triple("list", "Server list", "Always open the list"), 
+            ).forEach { (key, title, sub) ->
+                val sel = mode == key
+                PreviewOptionCard(
+                    title = title,
+                    subtitle = sub,
+                    selected = sel,
+                    modifier = Modifier.weight(1f),
+                    preview = { PlaybackStartMiniPreview(key, accent, sel) },
+                ) { choose(key) }
+            }
+        }
+
+        if (mode == "wait") {
+            StudioCommitSliderRow(
+                label = "Servers to wait for",
+                value = minServers.toFloat(),
+                range = 1f..5f,
+                steps = 3,
+                valueText = { "${it.roundToInt()}" },
+            ) { v ->
+                scope.launch { runCatching { app.store.setPlayMinServers(v.roundToInt().coerceIn(1, 5)) } }
+            }
+            Text("Fewer found? Playback starts anyway.", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        if (mode != "list") {
+            StudioToggleRow(
+                "Ask when my server fails",
+                if (failoverAsk) "Offer the next one instead of switching automatically"
+                else "Switch to the next server automatically",
+                failoverAsk,
+            ) { on -> scope.launch { runCatching { app.store.setFailoverAskOnFailure(on) } } }
+        }
+
+        StudioToggleRow(
+            "Ask where to play",
+            if (scopeAsk) "On — Play asks: this extension or my selected servers"
+            else "Off — Play uses your server-search choices directly",
+            scopeAsk,
+        ) { on -> scope.launch { runCatching { app.store.setPlayScopeAsk(on) } } }
+    }
+}
+
+@Composable
+private fun PlaybackStartMiniPreview(modeKey: String, accent: Color, selected: Boolean) {
+    val hi = if (selected) accent else Color.White.copy(alpha = 0.55f)
+    Box(
+        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0B0F17))
+            .border(1.dp, hi.copy(alpha = 0.35f), RoundedCornerShape(8.dp)).padding(5.dp),
+    ) {
+        when (modeKey) {
+            "first" -> {
+                Box(
+                    Modifier.align(Alignment.CenterStart).size(18.dp).clip(CircleShape).background(hi),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(11.dp)) }
+                Row(
+                    Modifier.align(Alignment.CenterEnd).width(38.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    repeat(3) { i -> Box(Modifier.weight(1f).height(if (i == 0) 15.dp else 9.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (i == 0) 0.85f else 0.3f))) }
+                }
+            }
+            "wait" -> {
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    repeat(3) { i -> Box(Modifier.size(if (i == 0) 12.dp else 8.dp).clip(CircleShape).background(hi.copy(alpha = if (i == 0) 0.85f else 0.35f))) }
+                    Text("2+", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = hi)
+                }
+            }
+            else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(3) { i ->
+                    Row(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (i == 0) 0.30f else 0.14f)), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.padding(start = 4.dp).width(if (i == 0) 24.dp else 16.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationsStudioCard(app: HikariApp) {
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val source by remember { app.store.cs3RecommendationsSourceFlow() }.collectAsState(initial = "both")
+
+    StudioCard("Recommendations Source", "Extension titles on the detail page · synced live with Settings → Customize") {
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.18f))))
+                .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)).padding(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("DETAIL PAGE ROWS", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
+                    Text(
+                        when (source) {
+                            "tmdb" -> "TMDB Related + Similar"
+                            "plugin" -> "The extension's own recommendations"
+                            else -> "TMDB Related + Similar + plugin Recommended"
+                        },
+                        fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                    )
+                }
+                Text(
+                    when (source) { "tmdb" -> "TMDB"; "plugin" -> "PLUGIN"; else -> "BOTH" },
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                    modifier = Modifier.background(accent, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        StudioRadioCard(
+            title = "Original plugin (default)",
+            subtitle = "Show the recommendations the extension itself returns, from the same extension only. TMDB is used only when the extension has none.",
+            selected = source == "plugin",
+            preview = {
+                Box(Modifier.size(34.dp, 26.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF121A2A)).border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))) {
+                    Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        repeat(3) { Box(Modifier.size(6.dp, 9.dp).clip(RoundedCornerShape(1.dp)).background(accent.copy(alpha = 0.75f))) }
+                    }
+                }
+            },
+        ) { scope.launch { runCatching { app.store.setCs3RecommendationsSource("plugin") } } }
+        StudioRadioCard(
+            title = "TMDB",
+            subtitle = "Always show TMDB's Related and Similar lists.",
+            selected = source == "tmdb",
+            preview = {
+                Box(Modifier.size(34.dp, 26.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF121A2A)).border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))) {
+                    Column(Modifier.align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+                        Box(Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.45f)))
+                    }
+                }
+            },
+        ) { scope.launch { runCatching { app.store.setCs3RecommendationsSource("tmdb") } } }
+        StudioRadioCard(
+            title = "TMDB + plugin",
+            subtitle = "Show TMDB's Related and Similar plus a Recommended row with the plugin's own list.",
+            selected = source == "both",
+            preview = {
+                Box(Modifier.size(34.dp, 26.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF121A2A)).border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))) {
+                    Column(Modifier.align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+                        Box(Modifier.width(16.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.65f)))
+                        Box(Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.35f)))
+                    }
+                }
+            },
+        ) { scope.launch { runCatching { app.store.setCs3RecommendationsSource("both") } } }
     }
 }

@@ -390,13 +390,44 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                         val accent = MaterialTheme.colorScheme.primary
                         val shelfHeaderBlock: @Composable () -> Unit = {
                             when (msLibTpl) {
-                                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> Row(
-                                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> Column(
+                                    Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
                                 ) {
-                                    Text(shelf.title.uppercase(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black, letterSpacing = 1.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                                    Text("${shelf.items.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.clickable(onClick = showAll).padding(horizontal = 6.dp))
-                                    Text(tr("ALL ›").uppercase(), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = showAll))
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(Modifier.width(4.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+                                        Text(
+                                            shelf.title.uppercase(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 0.8.sp,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(50))
+                                                .background(accent.copy(alpha = 0.16f))
+                                                .clickable(onClick = showAll)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text("${shelf.items.size}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                                        }
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(50))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                                                .clickable(onClick = showAll)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(tr("ALL ›").uppercase(), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface, letterSpacing = 0.4.sp)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    androidx.compose.material3.HorizontalDivider(color = accent.copy(alpha = 0.3f))
                                 }
                                 com.hikari.app.customization.MyStuffUiTemplate.EDITORIAL_SHELF -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {

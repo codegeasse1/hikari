@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1093,7 +1095,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             }
             if (mangaTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID) {
                 items(flatEngines.chunked(2), key = { "grid2-" + it.first().config.id }, span = { GridItemSpan(maxLineSpan) }) { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Equal-height cover wall: every card in a row shares the tallest
+                    // intrinsic height, always reserves a slot for the language tag,
+                    // and pins the action buttons to the bottom so tiles never jump.
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { p ->
                             val ct = when {
                                 com.hikari.app.providers.UniversalScraper.isUniversalNovel(p.config) -> "novel"
@@ -1105,7 +1110,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                             val popLbl = tr("Popular")
                             val latLbl = tr("Latest")
                             Column(
-                                Modifier.weight(1f)
+                                Modifier.weight(1f).fillMaxHeight()
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
                                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
@@ -1119,7 +1124,10 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                                     EngineWebButton(p, size = 28.dp, iconSize = 15.dp, modifier = Modifier.align(Alignment.TopEnd))
                                 }
                                 Text(p.config.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(p))
+                                Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
+                                    com.hikari.app.ui.components.LangTag(com.hikari.app.ui.SourceLangs.codeOf(p))
+                                }
+                                Spacer(Modifier.weight(1f))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(
                                         Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.2f))

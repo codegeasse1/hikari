@@ -90,6 +90,16 @@ enum class MyStuffUiTemplate(val label: String, val subtitle: String) {
     GLASS_HUB("Glass Hub", "Frosted rounded cards & pills"),
 }
 
+enum class UpcomingUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Agenda", "Date-grouped poster rows"),
+    SPOTLIGHT_DECK("Spotlight Deck", "Hero premiere + next-up rail"),
+    POSTER_WALL("Poster Wall", "Dense 3-col artwork wall"),
+    TIMELINE_RAIL("Timeline Rail", "Vertical time spine & cards"),
+    WEEK_BOARD("Week Board", "Day strip + selected-day board"),
+    BROADCAST_BOARD("Broadcast Board", "TV listing rows & time column"),
+    MAGAZINE_EDIT("Magazine Edit", "Editorial masthead & feature rows"),
+}
+
 enum class DetailPageStyle(val label: String, val subtitle: String) {
     MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
@@ -314,6 +324,7 @@ data class HikariCustomConfig(
     val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
     val telegramUiTemplate: TelegramUiTemplate = TelegramUiTemplate.CLASSIC,
     val myStuffUiTemplate: MyStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
+    val upcomingUiTemplate: UpcomingUiTemplate = UpcomingUiTemplate.CLASSIC,
     val heroHeaderHeightDp: Int = 520,
     val liquidGlassUi: Boolean = false,
     val tvHomeLayout: TvHomeLayoutStyle = TvHomeLayoutStyle.MODERN,
@@ -520,6 +531,7 @@ object HikariCustomStore {
         mangaUiTemplate = MangaUiTemplate.CLASSIC,
         telegramUiTemplate = TelegramUiTemplate.CLASSIC,
         myStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
+        upcomingUiTemplate = UpcomingUiTemplate.CLASSIC,
         heroHeaderHeightDp = 520,
         liquidGlassUi = false,
         tvHomeLayout = TvHomeLayoutStyle.MODERN,
@@ -788,6 +800,7 @@ object HikariCustomStore {
         put("mangaUiTemplate", cfg.mangaUiTemplate.name)
         put("telegramUiTemplate", cfg.telegramUiTemplate.name)
         put("myStuffUiTemplate", cfg.myStuffUiTemplate.name)
+        put("upcomingUiTemplate", cfg.upcomingUiTemplate.name)
         put("heroHeaderHeightDp", cfg.heroHeaderHeightDp)
         put("liquidGlassUi", cfg.liquidGlassUi)
         put("tvHomeLayout", cfg.tvHomeLayout.name)
@@ -933,6 +946,7 @@ object HikariCustomStore {
             mangaUiTemplate = o.optEnum("mangaUiTemplate", d.mangaUiTemplate),
             telegramUiTemplate = o.optEnum("telegramUiTemplate", d.telegramUiTemplate),
             myStuffUiTemplate = o.optEnum("myStuffUiTemplate", d.myStuffUiTemplate),
+            upcomingUiTemplate = o.optEnum("upcomingUiTemplate", d.upcomingUiTemplate),
             heroHeaderHeightDp = o.optInt("heroHeaderHeightDp", d.heroHeaderHeightDp).coerceIn(320, 700),
             liquidGlassUi = o.optBoolean("liquidGlassUi", d.liquidGlassUi),
             tvHomeLayout = o.optEnum("tvHomeLayout", d.tvHomeLayout),
