@@ -2130,6 +2130,7 @@ fun SettingsScreen(nav: NavHostController) {
             }
         }
     } else if (useSettingsTemplate) {
+        val folderPrimaryColor = MaterialTheme.colorScheme.primary
         val folderAccent: (SettingsFolder) -> Color = { f ->
             when (f) {
                 SettingsFolder.STUDIO_HUB -> Color(0xFF8B5CF6)
@@ -2152,7 +2153,7 @@ fun SettingsScreen(nav: NavHostController) {
                 SettingsFolder.TV -> Color(0xFF00BCD4)
                 SettingsFolder.ABOUT -> Color(0xFF94A3B8)
                 SettingsFolder.CLEAR_DATA -> Color(0xFFEF4444)
-                else -> MaterialTheme.colorScheme.primary
+                else -> folderPrimaryColor
             }
         }
         val toItem: (SettingsFolder) -> SettingsFolderItem = { target ->
