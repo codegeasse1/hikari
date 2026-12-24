@@ -114,6 +114,33 @@ enum class SearchUiTemplate(val label: String, val subtitle: String) {
     TILE_RAIL("Tile Rails", "Provider tabs & horizontal poster rails"),
 }
 
+enum class SearchDiscoveryUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Discovery", "Try chips, trending row & genre pairs"),
+    SPOTLIGHT_HERO("Spotlight Hero", "#1 trending hero card, prompt ticker & genre strips"),
+    MAGAZINE_FEED("Editorial Magazine", "Masthead, ranked #1–5 list & wide genre banners"),
+    BENTO_BOARD("Bento Board", "Asymmetric featured mosaic & quick genre tiles"),
+    MOOD_MOSAIC("Poster Mosaic", "3-col trending wall with floating genre bar"),
+    SPLIT_EXPLORE("Split Explorer", "Side genre/prompt rail & live trending feed"),
+}
+
+enum class SettingsUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Settings", "Default Control Center & folder list"),
+    IOS_GROUPED("Grouped Cards", "Inset rounded groups with colored badges"),
+    BENTO_DASH("Bento Dashboard", "Hero profile card, 2×2 actions & tile grid"),
+    SIDE_RAIL("Split Rail", "Left category rail + right folder pane"),
+    COMPACT_INDEX("Minimal Index", "Numbered hairline editorial ledger rows"),
+    ICON_GRID("App Grid", "3-column visual launcher grid of folders"),
+}
+
+enum class ExtensionsUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Hub", "Default extensions browser & engine list"),
+    BENTO_STORE("App Store", "Featured banner, engine carousel & store cards"),
+    SPLIT_CONSOLE("Split Console", "Left category rail + right repo/tool pane"),
+    COMPACT_MATRIX("Dense Matrix", "2-col compact engine tiles & tool ledger"),
+    DECK_CARDS("Layered Decks", "Tabbed category switcher & oversized deck cards"),
+    CATALOG_LIST("Editorial Ledger", "KPI masthead, quick pills & numbered rows"),
+}
+
 enum class DetailPageStyle(val label: String, val subtitle: String) {
     MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
@@ -334,6 +361,22 @@ data class HikariCustomConfig(
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
     val homeUiTemplate: HomeUiTemplate = HomeUiTemplate.CLASSIC,
     val searchUiTemplate: SearchUiTemplate = SearchUiTemplate.CLASSIC,
+    val searchDiscoveryTemplate: SearchDiscoveryUiTemplate = SearchDiscoveryUiTemplate.CLASSIC,
+    val searchShowTryChips: Boolean = true,
+    val searchShowTrending: Boolean = true,
+    val searchShowGenres: Boolean = true,
+    val settingsUiTemplate: SettingsUiTemplate = SettingsUiTemplate.CLASSIC,
+    val settingsShowQuickControls: Boolean = true,
+    val settingsShowSearchBar: Boolean = true,
+    val settingsShowSubtitles: Boolean = true,
+    val settingsCompactRows: Boolean = false,
+    val settingsCornerRadiusDp: Int = 18,
+    val extensionsUiTemplate: ExtensionsUiTemplate = ExtensionsUiTemplate.CLASSIC,
+    val extensionsShowStatsHeader: Boolean = true,
+    val extensionsShowCountsBadge: Boolean = true,
+    val extensionsShowToolsSection: Boolean = true,
+    val extensionsCompactTiles: Boolean = false,
+    val extensionsCardRadiusDp: Int = 16,
     val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
     val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
     val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -555,6 +598,22 @@ object HikariCustomStore {
         detailStyle = DetailPageStyle.WIDE,
         homeUiTemplate = HomeUiTemplate.CLASSIC,
         searchUiTemplate = SearchUiTemplate.CLASSIC,
+        searchDiscoveryTemplate = SearchDiscoveryUiTemplate.CLASSIC,
+        searchShowTryChips = true,
+        searchShowTrending = true,
+        searchShowGenres = true,
+        settingsUiTemplate = SettingsUiTemplate.CLASSIC,
+        settingsShowQuickControls = true,
+        settingsShowSearchBar = true,
+        settingsShowSubtitles = true,
+        settingsCompactRows = false,
+        settingsCornerRadiusDp = 18,
+        extensionsUiTemplate = ExtensionsUiTemplate.CLASSIC,
+        extensionsShowStatsHeader = true,
+        extensionsShowCountsBadge = true,
+        extensionsShowToolsSection = true,
+        extensionsCompactTiles = false,
+        extensionsCardRadiusDp = 16,
         detailUiTemplate = DetailUiTemplate.CLASSIC,
         detailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
         mangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -838,6 +897,22 @@ object HikariCustomStore {
         put("detailStyle", cfg.detailStyle.name)
         put("homeUiTemplate", cfg.homeUiTemplate.name)
         put("searchUiTemplate", cfg.searchUiTemplate.name)
+        put("searchDiscoveryTemplate", cfg.searchDiscoveryTemplate.name)
+        put("searchShowTryChips", cfg.searchShowTryChips)
+        put("searchShowTrending", cfg.searchShowTrending)
+        put("searchShowGenres", cfg.searchShowGenres)
+        put("settingsUiTemplate", cfg.settingsUiTemplate.name)
+        put("settingsShowQuickControls", cfg.settingsShowQuickControls)
+        put("settingsShowSearchBar", cfg.settingsShowSearchBar)
+        put("settingsShowSubtitles", cfg.settingsShowSubtitles)
+        put("settingsCompactRows", cfg.settingsCompactRows)
+        put("settingsCornerRadiusDp", cfg.settingsCornerRadiusDp)
+        put("extensionsUiTemplate", cfg.extensionsUiTemplate.name)
+        put("extensionsShowStatsHeader", cfg.extensionsShowStatsHeader)
+        put("extensionsShowCountsBadge", cfg.extensionsShowCountsBadge)
+        put("extensionsShowToolsSection", cfg.extensionsShowToolsSection)
+        put("extensionsCompactTiles", cfg.extensionsCompactTiles)
+        put("extensionsCardRadiusDp", cfg.extensionsCardRadiusDp)
         put("detailUiTemplate", cfg.detailUiTemplate.name)
         put("detailBackdropMode", cfg.detailBackdropMode.name)
         put("mangaUiTemplate", cfg.mangaUiTemplate.name)
@@ -998,6 +1073,22 @@ object HikariCustomStore {
             detailStyle = o.optEnum("detailStyle", d.detailStyle),
             homeUiTemplate = o.optEnum("homeUiTemplate", d.homeUiTemplate),
             searchUiTemplate = o.optEnum("searchUiTemplate", d.searchUiTemplate),
+            searchDiscoveryTemplate = o.optEnum("searchDiscoveryTemplate", d.searchDiscoveryTemplate),
+            searchShowTryChips = o.optBoolean("searchShowTryChips", d.searchShowTryChips),
+            searchShowTrending = o.optBoolean("searchShowTrending", d.searchShowTrending),
+            searchShowGenres = o.optBoolean("searchShowGenres", d.searchShowGenres),
+            settingsUiTemplate = o.optEnum("settingsUiTemplate", d.settingsUiTemplate),
+            settingsShowQuickControls = o.optBoolean("settingsShowQuickControls", d.settingsShowQuickControls),
+            settingsShowSearchBar = o.optBoolean("settingsShowSearchBar", d.settingsShowSearchBar),
+            settingsShowSubtitles = o.optBoolean("settingsShowSubtitles", d.settingsShowSubtitles),
+            settingsCompactRows = o.optBoolean("settingsCompactRows", d.settingsCompactRows),
+            settingsCornerRadiusDp = o.optInt("settingsCornerRadiusDp", d.settingsCornerRadiusDp).coerceIn(6, 28),
+            extensionsUiTemplate = o.optEnum("extensionsUiTemplate", d.extensionsUiTemplate),
+            extensionsShowStatsHeader = o.optBoolean("extensionsShowStatsHeader", d.extensionsShowStatsHeader),
+            extensionsShowCountsBadge = o.optBoolean("extensionsShowCountsBadge", d.extensionsShowCountsBadge),
+            extensionsShowToolsSection = o.optBoolean("extensionsShowToolsSection", d.extensionsShowToolsSection),
+            extensionsCompactTiles = o.optBoolean("extensionsCompactTiles", d.extensionsCompactTiles),
+            extensionsCardRadiusDp = o.optInt("extensionsCardRadiusDp", d.extensionsCardRadiusDp).coerceIn(6, 28),
             detailUiTemplate = o.optEnum("detailUiTemplate", d.detailUiTemplate),
             detailBackdropMode = o.optEnum("detailBackdropMode", d.detailBackdropMode),
             mangaUiTemplate = o.optEnum("mangaUiTemplate", d.mangaUiTemplate),

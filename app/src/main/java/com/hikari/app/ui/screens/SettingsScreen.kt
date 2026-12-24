@@ -949,6 +949,9 @@ fun SettingsScreen(nav: NavHostController) {
         SettingsFolder.entries.filter { it.parent == null && (!isTv || !it.phoneOnly) }
     }
     val premSettingsBody = isPremiumUi()
+    val studioSettingsCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val useSettingsTemplate = !isTv && openFolder == null &&
+        studioSettingsCfg.settingsUiTemplate != com.hikari.app.customization.SettingsUiTemplate.CLASSIC
     val settingsListBody: LazyListScope.() -> Unit = {
         val folder = openFolder ?: if (isTv) tvTopFolders.firstOrNull() else null
         val sub = openSub
@@ -1289,7 +1292,9 @@ fun SettingsScreen(nav: NavHostController) {
                             StudioFolderEntry("posters", "Posters", "Corner rounding, ratio, glow & badges", Icons.Filled.AutoAwesome, Color(0xFFFACC15)),
                             StudioFolderEntry("player", "Player", "Accent, auto sub-sync, swipe & boost", Icons.Filled.PlayArrow, Color(0xFF10B981)),
                             StudioFolderEntry("subtitles", "Subtitles & Captions", "Auto-find, auto-apply, sync & caption style", Icons.Filled.ClosedCaption, Color(0xFF8B5CF6)),
-                            StudioFolderEntry("search", "Search UI", "6 structurally distinct Search result layouts", Icons.Filled.Search, Color(0xFF06B6D4)),
+                            StudioFolderEntry("search", "Search UI", "6 result + 6 discovery page layouts", Icons.Filled.Search, Color(0xFF06B6D4)),
+                            StudioFolderEntry("settings", "Settings UI", "6 full-page Settings layouts & controls", Icons.Filled.Tune, Color(0xFFA855F7)),
+                            StudioFolderEntry("extensions", "Extensions UI", "6 full-page Extensions hub layouts", Icons.Filled.Extension, Color(0xFF22C55E)),
                             StudioFolderEntry("server", "Server Pages", "7 server chooser layouts & orientation", Icons.Filled.Layers, Color(0xFF38BDF8)),
                             StudioFolderEntry("manga", "Manga UI", "Browse, catalog & chapter layouts", Icons.Filled.MenuBook, Color(0xFF14B8A6)),
                             StudioFolderEntry("telegram", "Telegram UI", "Channel, feed & vault layouts", Icons.Filled.Send, Color(0xFF0EA5E9)),
@@ -2124,6 +2129,134 @@ fun SettingsScreen(nav: NavHostController) {
                 settingsListBody()
             }
         }
+    } else if (useSettingsTemplate) {
+        val folderAccent: (SettingsFolder) -> Color = { f ->
+            when (f) {
+                SettingsFolder.STUDIO_HUB -> Color(0xFF8B5CF6)
+                SettingsFolder.APPEARANCE -> Color(0xFFD946EF)
+                SettingsFolder.APP_LAYOUT -> Color(0xFF6366F1)
+                SettingsFolder.CUSTOMIZE -> Color(0xFFF59E0B)
+                SettingsFolder.PERFORMANCE -> Color(0xFF10B981)
+                SettingsFolder.PLAYER -> Color(0xFFEC4899)
+                SettingsFolder.PLAYBACK_SERVERS -> Color(0xFF38BDF8)
+                SettingsFolder.SOURCES -> Color(0xFF22C55E)
+                SettingsFolder.CONTENT -> Color(0xFFF97316)
+                SettingsFolder.TRACKERS -> Color(0xFF06B6D4)
+                SettingsFolder.INTEGRATIONS -> Color(0xFFA855F7)
+                SettingsFolder.CATALOG -> Color(0xFFEAB308)
+                SettingsFolder.DOWNLOADS -> Color(0xFF14B8A6)
+                SettingsFolder.NETWORK -> Color(0xFF3B82F6)
+                SettingsFolder.PRIVACY -> Color(0xFF64748B)
+                SettingsFolder.BACKUP -> Color(0xFF0EA5E9)
+                SettingsFolder.LOGS -> Color(0xFFF43F5E)
+                SettingsFolder.TV -> Color(0xFF00BCD4)
+                SettingsFolder.ABOUT -> Color(0xFF94A3B8)
+                SettingsFolder.CLEAR_DATA -> Color(0xFFEF4444)
+                else -> MaterialTheme.colorScheme.primary
+            }
+        }
+        val toItem: (SettingsFolder) -> SettingsFolderItem = { target ->
+            SettingsFolderItem(
+                key = target.key,
+                title = target.title,
+                subtitle = target.subtitle,
+                icon = target.icon,
+                accent = folderAccent(target),
+                destructive = target == SettingsFolder.CLEAR_DATA,
+                badge = if (target == SettingsFolder.SOURCES) "${installedProviders.size}" else null,
+                onClick = { openFolderPage(target) },
+            )
+        }
+        val tplGroups = listOf(
+            SettingsGroupItem(
+                title = "Studio & Interface",
+                icon = Icons.Filled.Palette,
+                items = listOf(
+                    SettingsFolder.STUDIO_HUB,
+                    SettingsFolder.APPEARANCE,
+                    SettingsFolder.APP_LAYOUT,
+                    SettingsFolder.CUSTOMIZE,
+                    SettingsFolder.PERFORMANCE,
+                ).map(toItem),
+            ),
+            SettingsGroupItem(
+                title = "Playback & Sources",
+                icon = Icons.Filled.PlayArrow,
+                items = listOf(
+                    SettingsFolder.PLAYER,
+                    SettingsFolder.PLAYBACK_SERVERS,
+                    SettingsFolder.SOURCES,
+                    SettingsFolder.CONTENT,
+                ).map(toItem),
+            ),
+            SettingsGroupItem(
+                title = "Library & Discovery",
+                icon = Icons.Filled.ViewCarousel,
+                items = listOf(
+                    SettingsFolder.TRACKERS,
+                    SettingsFolder.INTEGRATIONS,
+                    SettingsFolder.CATALOG,
+                    SettingsFolder.DOWNLOADS,
+                ).map(toItem),
+            ),
+            SettingsGroupItem(
+                title = "Network & Data",
+                icon = Icons.Filled.Public,
+                items = listOf(
+                    SettingsFolder.NETWORK,
+                    SettingsFolder.PRIVACY,
+                    SettingsFolder.BACKUP,
+                    SettingsFolder.LOGS,
+                ).map(toItem),
+            ),
+            SettingsGroupItem(
+                title = "System & Maintenance",
+                icon = Icons.Filled.Tv,
+                items = listOf(
+                    SettingsFolder.TV,
+                    SettingsFolder.ABOUT,
+                    SettingsFolder.CLEAR_DATA,
+                ).map(toItem),
+            ),
+        )
+        val tplSearchHits = searchHits.map { hit ->
+            SettingsSearchHitItem(
+                key = hit.key,
+                title = hit.title,
+                path = hit.path,
+                icon = hit.folder.icon,
+                onClick = {
+                    if (hit.sub != null) {
+                        val parent = SettingsFolder.entries.firstOrNull { it.key == hit.sub.parent }
+                        if (parent != null) openFolderPage(parent)
+                        openSubPage(hit.sub)
+                    } else {
+                        openFolderPage(hit.folder)
+                    }
+                    if (hit.sectionId != null) openSettingsSections[hit.sectionId] = true
+                },
+            )
+        }
+        SettingsTemplateIndex(
+            template = studioSettingsCfg.settingsUiTemplate,
+            query = settingsQuery,
+            onQueryChange = { settingsQuery = it },
+            searchHits = tplSearchHits,
+            themeLabel = currentTheme.label,
+            accentLabel = HikariAccent.fromKey(appAccentKey).label,
+            activeProfileName = profileList.firstOrNull { it.id == profileActive }?.name,
+            groups = tplGroups,
+            allItems = tplGroups.flatMap { it.items },
+            onOpenProfiles = { showProfiles = true },
+            onOpenStats = { showStats = true },
+            onOpenStudioHub = { Routes.safeNavigate(nav, Routes.customStudio("settings")) },
+            showQuickControls = studioSettingsCfg.settingsShowQuickControls,
+            showSearchBar = studioSettingsCfg.settingsShowSearchBar,
+            showSubtitles = studioSettingsCfg.settingsShowSubtitles,
+            compactRows = studioSettingsCfg.settingsCompactRows,
+            cornerRadiusDp = studioSettingsCfg.settingsCornerRadiusDp,
+            quickControlsContent = { QuickControlsCard(app) },
+        )
     } else {
         LazyColumn(
             state = listState,

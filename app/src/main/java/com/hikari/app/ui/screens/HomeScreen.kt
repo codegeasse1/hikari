@@ -18,7 +18,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -1211,64 +1211,45 @@ private fun HomeCardStackDeck(
     val thresholdPx = with(density) { 72.dp.toPx() }
     val offscreenPx = with(density) { 560.dp.toPx() }
     var top by remember(deck) { mutableStateOf(0) }
+    var dismissing by remember(deck) { mutableStateOf(false) }
     val dragX = remember { Animatable(0f) }
-    val dragY = remember { Animatable(0f) }
     val ordered = deck.indices.map { deck[(top + it) % deck.size] }
     Box(
         Modifier
             .fillMaxWidth()
             .height(238.dp)
             .pointerInput(deck, top) {
-                detectDragGestures(
+                detectHorizontalDragGestures(
                     onDragEnd = {
+                        if (dismissing) return@detectHorizontalDragGestures
                         val dx = dragX.value
-                        val dy = dragY.value
-                        val dismiss = dy > thresholdPx || kotlin.math.abs(dx) > thresholdPx || dy < -thresholdPx
+                        val dismiss = kotlin.math.abs(dx) > thresholdPx
                         if (dismiss && deck.size > 1) {
+                            dismissing = true
                             scope.launch {
-                                val targetX = when {
-                                    dx > thresholdPx -> offscreenPx
-                                    dx < -thresholdPx -> -offscreenPx
-                                    else -> 0f
-                                }
-                                val targetY = if (dy > -thresholdPx) offscreenPx else -offscreenPx
-                                kotlinx.coroutines.coroutineScope {
-                                    launch { dragX.animateTo(targetX, tween(210)) }
-                                    launch { dragY.animateTo(targetY, tween(210)) }
-                                }
+                                val targetX = if (dx > 0f) offscreenPx else -offscreenPx
+                                dragX.animateTo(targetX, tween(210))
                                 top = (top + 1) % deck.size
                                 dragX.snapTo(0f)
-                                dragY.snapTo(0f)
-                            }
-                        } else if (dismiss) {
-                            scope.launch {
-                                kotlinx.coroutines.coroutineScope {
-                                    launch { dragX.animateTo(0f, spring()) }
-                                    launch { dragY.animateTo(0f, spring()) }
-                                }
+                                dismissing = false
                             }
                         } else {
                             scope.launch {
-                                kotlinx.coroutines.coroutineScope {
-                                    launch { dragX.animateTo(0f, spring()) }
-                                    launch { dragY.animateTo(0f, spring()) }
-                                }
+                                dragX.animateTo(0f, spring())
                             }
                         }
                     },
                     onDragCancel = {
+                        if (dismissing) return@detectHorizontalDragGestures
                         scope.launch {
-                            kotlinx.coroutines.coroutineScope {
-                                launch { dragX.animateTo(0f, spring()) }
-                                launch { dragY.animateTo(0f, spring()) }
-                            }
+                            dragX.animateTo(0f, spring())
                         }
                     },
-                    onDrag = { change, amount ->
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (dismissing) return@detectHorizontalDragGestures
                         change.consume()
                         scope.launch {
-                            dragX.snapTo((dragX.value + amount.x).coerceIn(-offscreenPx, offscreenPx))
-                            dragY.snapTo((dragY.value + amount.y).coerceIn(-offscreenPx, offscreenPx))
+                            dragX.snapTo((dragX.value + dragAmount).coerceIn(-offscreenPx, offscreenPx))
                         }
                     },
                 )
@@ -1285,8 +1266,7 @@ private fun HomeCardStackDeck(
                 modifier = if (isTop) {
                     Modifier.graphicsLayer {
                         translationX = dragX.value
-                        translationY = dragY.value
-                        rotationZ = (dragX.value / 55f).coerceIn(-12f, 12f)
+                        rotationZ = (dragX.value / 50f).coerceIn(-12f, 12f)
                     }
                 } else Modifier,
             )

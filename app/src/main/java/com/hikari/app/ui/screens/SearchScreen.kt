@@ -632,6 +632,9 @@ fun SearchScreen(
     val searchUiTpl = if (TvMode.current()) {
         com.hikari.app.customization.SearchUiTemplate.CLASSIC
     } else studioSearchCfg.searchUiTemplate
+    val searchDiscoveryTpl = if (TvMode.current()) {
+        com.hikari.app.customization.SearchDiscoveryUiTemplate.CLASSIC
+    } else studioSearchCfg.searchDiscoveryTemplate
     Column(
         Modifier
             .fillMaxSize()
@@ -1072,24 +1075,44 @@ fun SearchScreen(
                 }
             }
         } else if (!resultsMode || (query.isBlank() && results.isEmpty() && collectionHits.isEmpty())) {
-            IdleSearchLanding(
-                trending = trending,
-                trySearching = trySearchingChips,
-                genreArt = genreArt,
-                onTrySearch = { title ->
-                    translatedFrom = null
-                    suggestOpen = false
-                    vm.setQuery(title)
-                    vm.submit(title)
-                    keyboard?.hide()
-                },
-                onOpenItem = openSearchItem,
-                onExploreGenre = { genre ->
-                    exploreGenreKey = genre
-                    vm.setQuery("")
-                    vm.submit("")
-                },
-            )
+            val doTrySearch: (String) -> Unit = { title ->
+                translatedFrom = null
+                suggestOpen = false
+                vm.setQuery(title)
+                vm.submit(title)
+                keyboard?.hide()
+            }
+            val doExploreGenre: (String) -> Unit = { genre ->
+                exploreGenreKey = genre
+                vm.setQuery("")
+                vm.submit("")
+            }
+            if (searchDiscoveryTpl != com.hikari.app.customization.SearchDiscoveryUiTemplate.CLASSIC && !TvMode.current()) {
+                SearchDiscoveryTemplateLanding(
+                    template = searchDiscoveryTpl,
+                    trending = trending,
+                    trySearching = trySearchingChips,
+                    genreArt = genreArt,
+                    showTryChips = studioSearchCfg.searchShowTryChips,
+                    showTrending = studioSearchCfg.searchShowTrending,
+                    showGenres = studioSearchCfg.searchShowGenres,
+                    onTrySearch = doTrySearch,
+                    onOpenItem = openSearchItem,
+                    onExploreGenre = doExploreGenre,
+                )
+            } else {
+                IdleSearchLanding(
+                    trending = trending,
+                    trySearching = trySearchingChips,
+                    genreArt = genreArt,
+                    showTryChips = studioSearchCfg.searchShowTryChips,
+                    showTrending = studioSearchCfg.searchShowTrending,
+                    showGenres = studioSearchCfg.searchShowGenres,
+                    onTrySearch = doTrySearch,
+                    onOpenItem = openSearchItem,
+                    onExploreGenre = doExploreGenre,
+                )
+            }
         } else if (!searching && results.isEmpty() && collectionHits.isEmpty()) {
             EmptyState(
                 title = tr("No results"),
@@ -1904,6 +1927,9 @@ private fun IdleSearchLanding(
     trending: List<MediaItem>,
     trySearching: List<String>,
     genreArt: Map<String, List<MediaItem>>,
+    showTryChips: Boolean = true,
+    showTrending: Boolean = true,
+    showGenres: Boolean = true,
     onTrySearch: (String) -> Unit,
     onOpenItem: (MediaItem) -> Unit,
     onExploreGenre: (String) -> Unit,
@@ -1914,6 +1940,7 @@ private fun IdleSearchLanding(
             bottom = LocalTaskbarInset.current + 12.dp,
         ),
     ) {
+        if (showTryChips) {
         item {
             LandingSectionTitle(tr("Try searching"))
             FlowRow(
@@ -1949,7 +1976,8 @@ private fun IdleSearchLanding(
                 }
             }
         }
-        if (trending.isNotEmpty()) {
+        }
+        if (showTrending && trending.isNotEmpty()) {
             item {
                 LandingSectionTitle(tr("Trending today"))
                 val cellWidth = (112f * com.hikari.app.ui.PosterSizing.factor()).dp
@@ -1968,6 +1996,7 @@ private fun IdleSearchLanding(
                 }
             }
         }
+        if (showGenres) {
         item {
             LandingSectionTitle(tr("Explore genres"))
             Column(
@@ -1993,6 +2022,7 @@ private fun IdleSearchLanding(
                 }
                 Spacer(Modifier.height(4.dp))
             }
+        }
         }
     }
 }

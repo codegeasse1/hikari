@@ -46,11 +46,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Panorama
 import androidx.compose.material.icons.filled.PlayArrow
@@ -135,6 +137,7 @@ import com.hikari.app.ui.components.HeroStyles
 import com.hikari.app.ui.components.MultiChoiceDialog
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.screens.DetailHeroStyles
+import com.hikari.app.ui.theme.HikariThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -159,7 +162,9 @@ private enum class StudioTab(
     TELEGRAM("telegram", "Telegram UI", "6 channel & feed UIs", Icons.Filled.Send),
     MY_STUFF("mystuff", "My Stuff UI", "6 library & hub UIs", Icons.Filled.Favorite),
     UPCOMING("upcoming", "Upcoming UI", "7 layouts + classic", Icons.Filled.CalendarMonth),
-    SEARCH("search", "Search UI", "6 result layouts", Icons.Filled.Search),
+    SEARCH("search", "Search UI", "6 result + 6 discovery", Icons.Filled.Search),
+    SETTINGS("settings", "Settings UI", "6 layouts & controls", Icons.Filled.Settings),
+    EXTENSIONS("extensions", "Extensions UI", "6 hub layouts", Icons.Filled.Extension),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -176,6 +181,8 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "player" -> StudioTab.PLAYER
     "subtitles", "subs", "captions", "subtitle" -> StudioTab.SUBTITLES
     "search", "search_ui", "searchui" -> StudioTab.SEARCH
+    "settings", "settings_ui", "settingsui" -> StudioTab.SETTINGS
+    "extensions", "extensions_ui", "ext", "sources" -> StudioTab.EXTENSIONS
     "server", "servers" -> StudioTab.SERVER
     "manga" -> StudioTab.MANGA
     "telegram", "tg" -> StudioTab.TELEGRAM
@@ -419,6 +426,8 @@ fun HikariStudioHubScreen(
                 StudioTab.MY_STUFF -> item { MyStuffUiSection(cfg) }
                 StudioTab.UPCOMING -> item { UpcomingUiSection(cfg) }
                 StudioTab.SEARCH -> item { SearchUiSection(cfg) }
+                StudioTab.SETTINGS -> item { SettingsUiSection(cfg) }
+                StudioTab.EXTENSIONS -> item { ExtensionsUiSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -3047,92 +3056,529 @@ private fun UpcomingUiSection(cfg: HikariCustomConfig) {
 @Composable
 private fun SearchUiSection(cfg: HikariCustomConfig) {
     val accent = MaterialTheme.colorScheme.primary
-    SectionCard("Search UI (6 Layouts)", "Transforms Search results on phone — structurally distinct layouts, not colour swaps") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SearchUiTemplate.entries.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    pair.forEach { tpl ->
-                        val sel = cfg.searchUiTemplate == tpl
-                        val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
-                        PreviewOptionCard(
-                            title = tpl.label,
-                            subtitle = tpl.subtitle,
-                            selected = sel,
-                            modifier = Modifier.weight(1f),
-                            preview = {
-                                Box(
-                                    Modifier.fillMaxWidth().height(62.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF0C1016))
-                                        .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
-                                        .padding(6.dp),
-                                ) {
-                                    when (tpl) {
-                                        SearchUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.25f)))
-                                                Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.55f)))
-                                            }
-                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.30f))) }
-                                            }
-                                        }
-                                        SearchUiTemplate.COMMAND_PALETTE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.48f)))
-                                            repeat(3) {
-                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Box(Modifier.size(12.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.52f)))
-                                                    Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.55f else 0.28f)))
-                                                    Box(Modifier.width(9.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.65f)))
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionCard("Search Discovery Page (6 Layouts)", "Empty / idle Search screen before typing — structurally distinct layouts, not colour swaps") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SearchDiscoveryUiTemplate.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val sel = cfg.searchDiscoveryTemplate == tpl
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                            PreviewOptionCard(
+                                title = tpl.label,
+                                subtitle = tpl.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(68.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0C1016))
+                                            .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                            .padding(6.dp),
+                                    ) {
+                                        when (tpl) {
+                                            SearchDiscoveryUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.32f))) }
+                                                }
+                                                Row(Modifier.fillMaxWidth().weight(1.2f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.42f))) }
+                                                }
+                                                Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.28f))) }
                                                 }
                                             }
-                                        }
-                                        SearchUiTemplate.CANVAS_POSTERS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            repeat(2) {
-                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 1) 0.52f else 0.30f))) }
+                                            SearchDiscoveryUiTemplate.SPOTLIGHT_HERO -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().weight(1.8f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.52f))) {
+                                                    Box(Modifier.align(Alignment.TopStart).padding(3.dp).size(18.dp, 5.dp).clip(RoundedCornerShape(50)).background(hi))
+                                                    Box(Modifier.align(Alignment.BottomStart).padding(3.dp).fillMaxWidth(0.55f).height(5.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.72f)))
+                                                }
+                                                Row(Modifier.fillMaxWidth().height(7.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.26f))) }
+                                                }
+                                                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f)))
+                                            }
+                                            SearchDiscoveryUiTemplate.MAGAZINE_FEED -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth(0.62f).height(6.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.8f)))
+                                                Box(Modifier.fillMaxWidth().height(1.dp).background(hi.copy(alpha = 0.5f)))
+                                                repeat(3) { idx ->
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Box(Modifier.size(9.dp, 8.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (idx == 0) 0.88f else 0.36f)))
+                                                        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.3f)))
+                                                        Box(Modifier.size(10.dp, 12.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.48f)))
+                                                    }
                                                 }
                                             }
-                                        }
-                                        SearchUiTemplate.SPLIT_BROWSER -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Column(Modifier.width(24.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.72f else 0.24f))) }
+                                            SearchDiscoveryUiTemplate.BENTO_BOARD -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(Modifier.fillMaxWidth().weight(1.6f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Box(Modifier.weight(1.3f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.52f)))
+                                                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.34f)))
+                                                        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.28f)))
+                                                    }
+                                                }
+                                                Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.36f))) }
+                                                }
                                             }
-                                            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                repeat(3) {
-                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                        Box(Modifier.size(14.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.42f)))
-                                                        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                            SearchDiscoveryUiTemplate.MOOD_MOSAIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(7.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.72f else 0.28f))) }
+                                                }
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 1) 0.52f else 0.32f))) }
+                                                    }
+                                                }
+                                            }
+                                            SearchDiscoveryUiTemplate.SPLIT_EXPLORE -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.width(24.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.78f else 0.22f))) }
+                                                }
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) {
+                                                        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Box(Modifier.size(11.dp, 13.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.45f)))
+                                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Box(Modifier.fillMaxWidth(0.8f).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.48f)))
+                                                                Box(Modifier.fillMaxWidth(0.5f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.24f)))
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                        SearchUiTemplate.STREAM_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.42f)))
-                                            Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
-                                                    Box(Modifier.fillMaxWidth(0.45f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                    }
+                                },
+                            ) { HikariCustomStore.update { it.copy(searchDiscoveryTemplate = tpl) } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        SectionCard("Discovery Page Sections", "Toggle what appears on the empty Search page across all 6 layouts") {
+            StudioToggleRow("Show Try searching chips", "Daily trending prompt chips above the feed", cfg.searchShowTryChips) { v ->
+                HikariCustomStore.update { it.copy(searchShowTryChips = v) }
+            }
+            StudioToggleRow("Show Trending today", "TMDB daily trending poster / hero showcase", cfg.searchShowTrending) { v ->
+                HikariCustomStore.update { it.copy(searchShowTrending = v) }
+            }
+            StudioToggleRow("Show Explore genres", "Action, Comedy, Drama & Sci-Fi browse cards", cfg.searchShowGenres) { v ->
+                HikariCustomStore.update { it.copy(searchShowGenres = v) }
+            }
+        }
+        SectionCard("Search Results UI (6 Layouts)", "Transforms Search results on phone — structurally distinct layouts, not colour swaps") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SearchUiTemplate.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val sel = cfg.searchUiTemplate == tpl
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                            PreviewOptionCard(
+                                title = tpl.label,
+                                subtitle = tpl.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(62.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0C1016))
+                                            .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                            .padding(6.dp),
+                                    ) {
+                                        when (tpl) {
+                                            SearchUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.25f)))
+                                                    Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.55f)))
                                                 }
-                                                Box(Modifier.size(11.dp).clip(CircleShape).background(hi.copy(alpha = 0.8f)))
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.30f))) }
+                                                }
                                             }
-                                        }
-                                        SearchUiTemplate.TILE_RAIL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.8f else 0.25f))) }
+                                            SearchUiTemplate.COMMAND_PALETTE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.48f)))
+                                                repeat(3) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Box(Modifier.size(12.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.52f)))
+                                                        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.55f else 0.28f)))
+                                                        Box(Modifier.width(9.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.65f)))
+                                                    }
+                                                }
                                             }
-                                            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                repeat(4) { Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f))) }
+                                            SearchUiTemplate.CANVAS_POSTERS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 1) 0.52f else 0.30f))) }
+                                                    }
+                                                }
                                             }
-                                            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.22f)))
+                                            SearchUiTemplate.SPLIT_BROWSER -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.width(24.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = if (it == 0) 0.72f else 0.24f))) }
+                                                }
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    repeat(3) {
+                                                        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Box(Modifier.size(14.dp, 10.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.42f)))
+                                                            Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            SearchUiTemplate.STREAM_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.42f)))
+                                                Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                                        Box(Modifier.fillMaxWidth(0.45f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.28f)))
+                                                    }
+                                                    Box(Modifier.size(11.dp).clip(CircleShape).background(hi.copy(alpha = 0.8f)))
+                                                }
+                                            }
+                                            SearchUiTemplate.TILE_RAIL -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = if (it == 0) 0.8f else 0.25f))) }
+                                                }
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    repeat(4) { Box(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.34f))) }
+                                                }
+                                                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.22f)))
+                                            }
                                         }
                                     }
-                                }
-                            },
-                        ) { HikariCustomStore.update { it.copy(searchUiTemplate = tpl) } }
+                                },
+                            ) { HikariCustomStore.update { it.copy(searchUiTemplate = tpl) } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsUiSection(cfg: HikariCustomConfig) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+
+    val autoplayFlow = remember(app) { app?.store?.autoplayNextFlow() }
+    val autoplay by (autoplayFlow?.collectAsState(initial = false) ?: remember { mutableStateOf(false) })
+    val historyPausedFlow = remember(app) { app?.store?.historyPausedFlow() }
+    val historyPaused by (historyPausedFlow?.collectAsState(initial = false) ?: remember { mutableStateOf(false) })
+    val hideContinueFlow = remember(app) { app?.store?.hideContinueFlow() }
+    val hideContinue by (hideContinueFlow?.collectAsState(initial = false) ?: remember { mutableStateOf(false) })
+    val themeFlow = remember(app) { app?.store?.themeFlow() }
+    val themeKey by (themeFlow?.collectAsState(initial = HikariThemeMode.DEFAULT_KEY) ?: remember { mutableStateOf(HikariThemeMode.DEFAULT_KEY) })
+    val uiScaleOnFlow = remember(app) { app?.store?.uiScaleEnabledFlow() }
+    val uiScaleOn by (uiScaleOnFlow?.collectAsState(initial = false) ?: remember { mutableStateOf(false) })
+    val uiScaleFlow = remember(app) { app?.store?.uiScaleFlow() }
+    val uiScale by (uiScaleFlow?.collectAsState(initial = 1f) ?: remember { mutableStateOf(1f) })
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionCard("Settings UI (6 Layouts)", "Full-page structural layouts for the Settings index — not colour swaps") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsUiTemplate.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val sel = cfg.settingsUiTemplate == tpl
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                            PreviewOptionCard(
+                                title = tpl.label,
+                                subtitle = tpl.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(68.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0C1016))
+                                            .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                            .padding(6.dp),
+                                    ) {
+                                        when (tpl) {
+                                            SettingsUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth(0.5f).height(6.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.7f)))
+                                                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.25f)))
+                                                repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.34f))) }
+                                            }
+                                            SettingsUiTemplate.IOS_GROUPED -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.36f)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.size(8.dp).clip(CircleShape).background(hi))
+                                                    Box(Modifier.weight(1f).height(3.5.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.55f)))
+                                                }
+                                                Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.18f)).padding(3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(3) {
+                                                        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.75f)))
+                                                            Box(Modifier.weight(1f).height(3.dp).background(hi.copy(alpha = 0.35f)))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            SettingsUiTemplate.BENTO_DASH -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.52f)))
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = if (it == 0) 0.36f else 0.24f))) }
+                                                    }
+                                                }
+                                            }
+                                            SettingsUiTemplate.SIDE_RAIL -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.width(20.dp).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.14f)).padding(2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = if (it == 0) 0.85f else 0.24f))) }
+                                                }
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(RoundedCornerShape(2.dp)).background(hi.copy(alpha = 0.6f)))
+                                                    repeat(3) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.3f))) }
+                                                }
+                                            }
+                                            SettingsUiTemplate.COMPACT_INDEX -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().height(1.5.dp).background(hi))
+                                                repeat(4) { idx ->
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Box(Modifier.size(8.dp, 4.dp).background(hi.copy(alpha = 0.8f)))
+                                                        Box(Modifier.weight(1f).height(3.dp).background(hi.copy(alpha = if (idx % 2 == 0) 0.45f else 0.26f)))
+                                                    }
+                                                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hi.copy(alpha = 0.2f)))
+                                                }
+                                            }
+                                            SettingsUiTemplate.ICON_GRID -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(7.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.3f))) }
+                                                }
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        repeat(3) {
+                                                            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.2f)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                                                Box(Modifier.size(9.dp).clip(CircleShape).background(hi.copy(alpha = 0.72f)))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            ) { HikariCustomStore.update { it.copy(settingsUiTemplate = tpl) } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        SectionCard("Settings Layout & Chrome", "Customize spacing, corners and elements across all 6 Settings layouts") {
+            StudioToggleRow("Show Quick Controls card", "Autoplay, pause history & theme toggle on index", cfg.settingsShowQuickControls) { v ->
+                HikariCustomStore.update { it.copy(settingsShowQuickControls = v) }
+            }
+            StudioToggleRow("Show Search bar", "Filter every setting folder from the top of Settings", cfg.settingsShowSearchBar) { v ->
+                HikariCustomStore.update { it.copy(settingsShowSearchBar = v) }
+            }
+            StudioToggleRow("Show subtitles & badges", "Folder descriptions and installed counts", cfg.settingsShowSubtitles) { v ->
+                HikariCustomStore.update { it.copy(settingsShowSubtitles = v) }
+            }
+            StudioToggleRow("Compact rows", "Tighter vertical padding for more items on screen", cfg.settingsCompactRows) { v ->
+                HikariCustomStore.update { it.copy(settingsCompactRows = v) }
+            }
+            StudioSliderRow(
+                label = "Card corner radius",
+                valueText = "${cfg.settingsCornerRadiusDp} dp",
+                value = cfg.settingsCornerRadiusDp.toFloat(),
+                range = 6f..28f,
+                onValueChange = { v -> HikariCustomStore.update { it.copy(settingsCornerRadiusDp = v.roundToInt()) } },
+            )
+        }
+        SectionCard("App Settings (Synced Live)", "Mirrored directly from Hikari Settings DataStore") {
+            StudioToggleRow("Autoplay next episode", "Automatically advance playback after an episode finishes", autoplay) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setAutoplayNext(on) } } }
+            }
+            StudioToggleRow("Pause watch history", "Nothing new is recorded while enabled", historyPaused) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setHistoryPaused(on) } } }
+            }
+            StudioToggleRow("Hide Continue Watching", "Remove the Continue Watching shelf from Home", hideContinue) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setHideContinue(on) } } }
+            }
+            Text("App Theme", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(HikariThemeMode.entries, key = { "thm-${it.key}" }) { mode ->
+                    StudioChip(label = mode.label, selected = themeKey == mode.key) {
+                        scope.launch { app?.store?.let { runCatching { it.setTheme(mode.key) } } }
+                    }
+                }
+            }
+            StudioToggleRow("Force in-app UI scale", "Override your phone's system font/display size", uiScaleOn) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setUiScaleEnabled(on) } } }
+            }
+            if (uiScaleOn) {
+                StudioSliderRow(
+                    label = "UI scale percent",
+                    valueText = "${(uiScale * 100f).roundToInt()}%",
+                    value = (uiScale * 100f).coerceIn(70f, 130f),
+                    range = 70f..130f,
+                    onValueChange = { v ->
+                        val pct = v.roundToInt().coerceIn(70, 130)
+                        scope.launch { app?.store?.let { runCatching { it.setUiScale(pct) } } }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionsUiSection(cfg: HikariCustomConfig) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+
+    val autoUpdateFlow = remember(app) { app?.store?.autoUpdateExtensionsFlow() }
+    val autoUpdate by (autoUpdateFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val wifiOnlyFlow = remember(app) { app?.store?.autoUpdateWifiOnlyFlow() }
+    val wifiOnly by (wifiOnlyFlow?.collectAsState(initial = false) ?: remember { mutableStateOf(false) })
+    val appAutoUpdateFlow = remember(app) { app?.store?.appAutoUpdateFlow() }
+    val appAutoUpdate by (appAutoUpdateFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    val appWifiOnlyFlow = remember(app) { app?.store?.appAutoUpdateWifiOnlyFlow() }
+    val appWifiOnly by (appWifiOnlyFlow?.collectAsState(initial = true) ?: remember { mutableStateOf(true) })
+    var verifyAllowed by remember { mutableStateOf(false) }
+    LaunchedEffect(app) {
+        if (app != null) verifyAllowed = runCatching { app.store.extensionVerifyWebview() }.getOrDefault(false)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionCard("Extensions UI (6 Layouts)", "Full-page structural layouts for the Extensions hub — not colour swaps") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExtensionsUiTemplate.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val sel = cfg.extensionsUiTemplate == tpl
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.32f)
+                            PreviewOptionCard(
+                                title = tpl.label,
+                                subtitle = tpl.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(68.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0C1016))
+                                            .border(1.dp, hi.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                                            .padding(6.dp),
+                                    ) {
+                                        when (tpl) {
+                                            ExtensionsUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = 0.4f)))
+                                                Row(Modifier.fillMaxWidth().height(9.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.28f))) }
+                                                }
+                                                repeat(2) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.32f))) }
+                                                    }
+                                                }
+                                            }
+                                            ExtensionsUiTemplate.BENTO_STORE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.54f)))
+                                                Row(Modifier.fillMaxWidth().height(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(hi.copy(alpha = 0.3f))) }
+                                                }
+                                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(hi.copy(alpha = if (it == 0) 0.48f else 0.28f))) }
+                                                }
+                                            }
+                                            ExtensionsUiTemplate.SPLIT_CONSOLE -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.14f)).padding(2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = if (it == 0) 0.85f else 0.24f))) }
+                                                }
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.32f))) }
+                                                }
+                                            }
+                                            ExtensionsUiTemplate.COMPACT_MATRIX -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.35f))) }
+                                                }
+                                                repeat(3) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.3f))) }
+                                                    }
+                                                }
+                                            }
+                                            ExtensionsUiTemplate.DECK_CARDS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.16f)).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = if (it == 0) 0.85f else 0.18f))) }
+                                                }
+                                                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.44f)))
+                                                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.28f)))
+                                            }
+                                            ExtensionsUiTemplate.CATALOG_LIST -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(Modifier.fillMaxWidth().height(10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().background(hi.copy(alpha = 0.42f))) }
+                                                }
+                                                Box(Modifier.fillMaxWidth().height(1.dp).background(hi))
+                                                repeat(3) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Box(Modifier.size(8.dp, 4.dp).background(hi.copy(alpha = 0.82f)))
+                                                        Box(Modifier.weight(1f).height(3.dp).background(hi.copy(alpha = 0.3f)))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            ) { HikariCustomStore.update { it.copy(extensionsUiTemplate = tpl) } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        SectionCard("Extensions Hub Controls", "Customize layout density, badges and sections across all 6 Extensions UIs") {
+            StudioToggleRow("Show stats header", "Installed, active and repo counters at the top", cfg.extensionsShowStatsHeader) { v ->
+                HikariCustomStore.update { it.copy(extensionsShowStatsHeader = v) }
+            }
+            StudioToggleRow("Show count badges", "Per-engine repo & addon counts", cfg.extensionsShowCountsBadge) { v ->
+                HikariCustomStore.update { it.copy(extensionsShowCountsBadge = v) }
+            }
+            StudioToggleRow("Show tools & web section", "Auto extensions, IPTV, scrapers & webview sites", cfg.extensionsShowToolsSection) { v ->
+                HikariCustomStore.update { it.copy(extensionsShowToolsSection = v) }
+            }
+            StudioToggleRow("Compact tiles", "Denser rows & engine cards", cfg.extensionsCompactTiles) { v ->
+                HikariCustomStore.update { it.copy(extensionsCompactTiles = v) }
+            }
+            StudioSliderRow(
+                label = "Card corner radius",
+                valueText = "${cfg.extensionsCardRadiusDp} dp",
+                value = cfg.extensionsCardRadiusDp.toFloat(),
+                range = 6f..28f,
+                onValueChange = { v -> HikariCustomStore.update { it.copy(extensionsCardRadiusDp = v.roundToInt()) } },
+            )
+        }
+        SectionCard("Extension Settings (Synced Live)", "Mirrored directly from Settings → Sources & Extensions") {
+            StudioToggleRow("Auto-update extensions", "Silently update CloudStream, Nuvio & Aniyomi repos", autoUpdate) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setAutoUpdateExtensions(on) } } }
+            }
+            StudioToggleRow("Extensions Wi-Fi only", "Never download extension updates over mobile data", wifiOnly) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setAutoUpdateWifiOnly(on) } } }
+            }
+            StudioToggleRow("Auto-update Hikari app", "Check GitHub daily for newer app builds", appAutoUpdate) { on ->
+                scope.launch { app?.store?.let { runCatching { it.setAppAutoUpdate(on) } } }
+            }
+            if (appAutoUpdate) {
+                StudioToggleRow("App updates Wi-Fi only", "Never download app updates over mobile data", appWifiOnly) { on ->
+                    scope.launch { app?.store?.let { runCatching { it.setAppAutoUpdateWifiOnly(on) } } }
+                }
+            }
+            StudioToggleRow("Open verification pages", "Allow extensions to open Cloudflare verification WebViews", verifyAllowed) { on ->
+                verifyAllowed = on
+                scope.launch { app?.store?.let { runCatching { it.setExtensionVerifyWebview(on) } } }
             }
         }
     }

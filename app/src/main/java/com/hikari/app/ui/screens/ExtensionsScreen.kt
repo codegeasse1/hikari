@@ -6107,6 +6107,99 @@ private fun RepoBrowserView(
         }
     }
 
+    val studioExtCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val extUiTpl = if (tvBrowser) com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC else studioExtCfg.extensionsUiTemplate
+    if (extUiTpl != com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC) {
+        fun rCount(kind: RepoKind) = repos.count { it.kind == kind }
+        val stremioCnt = providers.count { it.config.type == ProviderType.STREMIO }
+        val anymexCnt = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
+        val autoSiteCnt = remember(providers) { providers.count { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) } }
+        val iptvCnt = remember(providers) { providers.count { it.config.type == ProviderType.IPTV } }
+        val extEngines = listOf(
+            ExtEngineItem("cs3", tr("CloudStream"), "repo.json · CS3 extensions", "${rCount(RepoKind.CS3)} ${tr("repos")}", Icons.Filled.Cloud, Color(0xFF38BDF8), "video") { onOpenFolder(SourceFolder.CLOUDSTREAM) },
+            ExtEngineItem("hikari", tr("Hikari"), "repo.json · Hikari extensions", "${rCount(RepoKind.HIKARI)} ${tr("repos")}", HikariTorii, Color(0xFFB98CFF), "video") { onOpenFolder(SourceFolder.HIKARI) },
+            ExtEngineItem("nuvio", tr("Nuvio"), "manifest.json · Nuvio providers", "${rCount(RepoKind.NUVIO)} ${tr("repos")}", NuvioTriangle, Color(0xFF22D3EE), "video") { onOpenFolder(SourceFolder.NUVIO) },
+            ExtEngineItem("skystream", tr("SkyStream"), "repo.json · SkyStream plugins", "${rCount(RepoKind.SKYSTREAM)} ${tr("repos")}", Icons.Filled.CloudQueue, Color(0xFF60A5FA), "video") { onOpenFolder(SourceFolder.SKYSTREAM) },
+            ExtEngineItem("aniyomi", tr("Aniyomi"), "index.min.json · Aniyomi", "${rCount(RepoKind.ANIYOMI)} ${tr("repos")}", Icons.Filled.Spa, Color(0xFF34D399), "video") { onOpenFolder(SourceFolder.ANIYOMI) },
+            ExtEngineItem("vega", tr("Vega"), "manifest.json · Vega providers", "${rCount(RepoKind.VEGA)} ${tr("repos")}", Icons.Filled.Tv, Color(0xFFF472B6), "video") { onOpenFolder(SourceFolder.VEGA) },
+            ExtEngineItem("zangetsu", tr("Zangetsu"), "index.json · Zangetsu sources", "${rCount(RepoKind.ZANGETSU)} ${tr("repos")}", Icons.Filled.Movie, Color(0xFFFB923C), "video") { onOpenFolder(SourceFolder.ZANGETSU) },
+            ExtEngineItem("stremio", tr("Stremio"), "manifest.json · Stremio addons", "$stremioCnt ${tr("addons")}", StremioDiamond, Color(0xFF818CF8), "video") { onOpenFolder(SourceFolder.STREMIO) },
+            ExtEngineItem("anymex", tr("Anymex / Sora"), "Sora & Anymex extensions", "$anymexCnt ${tr("repos")}", AnymexA, Color(0xFFA78BFA), "manga") { onOpenFolder(SourceFolder.ANYMEX_HOME) },
+            ExtEngineItem("kotatsu", tr("Kotatsu"), "kotatsu-parsers · manga", "${rCount(RepoKind.KOTATSU)} ${tr("repos")}", Icons.Filled.MenuBook, Color(0xFF14B8A6), "manga") { onOpenFolder(SourceFolder.KOTATSU) },
+            ExtEngineItem("lnreader", tr("LNReader"), "plugins.min.json · novels", "${rCount(RepoKind.LNREADER)} ${tr("repos")}", Icons.Filled.MenuBook, Color(0xFFFACC15), "manga") { onOpenFolder(SourceFolder.LNREADER) },
+        )
+        val extTools = listOf(
+            ExtToolItem("auto", tr("Auto extensions"), tr("Add any site URL · auto sniffing"), "$autoSiteCnt", Icons.Filled.AutoAwesome, Color(0xFFF59E0B)) { onOpenFolder(SourceFolder.AUTO_SITE) },
+            ExtToolItem("iptv", tr("IPTV playlists"), tr("M3U / M3U8 links and files"), "$iptvCnt", Icons.Filled.LiveTv, Color(0xFF0EA5E9)) { onOpenFolder(SourceFolder.IPTV) },
+            ExtToolItem("scraper", tr("Add universal scraper"), tr("JSON config · scriptable scraper"), "", Icons.Filled.Build, Color(0xFF10B981), onAddScraper),
+            ExtToolItem("site", tr("Add website"), tr("Opens in the ad-free web view"), "", Icons.Filled.Public, Color(0xFF8B5CF6), onAddSite),
+        )
+        ExtensionsTemplateHome(
+            template = extUiTpl,
+            query = query,
+            onQueryChange = { query = it },
+            installedCount = providers.size,
+            enabledCount = langOnCount,
+            repoCount = repos.size,
+            languageCount = langGroups.size,
+            updateCount = if (updatable.isNotEmpty()) updatable.size else outdatedUrls.size,
+            autoUpdateOn = autoUpdateOn,
+            busy = busy,
+            busyMsg = busyMsg,
+            installRunning = installRunning,
+            installStopping = installStopping,
+            successMsg = successMsg,
+            errorMsg = errorMsg,
+            onStopInstall = onStopInstall,
+            onOpenUpdatePicker = {
+                if (updatable.isNotEmpty()) { picked = emptySet(); showUpdatePicker = true }
+            },
+            onUpdateAll = onUpdateAll,
+            onOpenSources = onOpenSources,
+            onOpenAllRepos = onOpenAllRepos,
+            onOpenInstalled = onOpenInstalled,
+            onCloneSite = onCloneSite,
+            onOpenLanguage = { showSourceLang = true },
+            engines = extEngines,
+            tools = extTools,
+            showStatsHeader = studioExtCfg.extensionsShowStatsHeader,
+            showCountsBadge = studioExtCfg.extensionsShowCountsBadge,
+            showToolsSection = studioExtCfg.extensionsShowToolsSection,
+            compactTiles = studioExtCfg.extensionsCompactTiles,
+            cardRadiusDp = studioExtCfg.extensionsCardRadiusDp,
+            searchResultsScope = {
+                extensionsSearchItems(
+                    query = query,
+                    repos = repos,
+                    pluginsByRepo = pluginsByRepo,
+                    repoState = repoState,
+                    providers = providers,
+                    installedUrls = installedUrls,
+                    outdatedUrls = outdatedUrls,
+                    busy = busy,
+                    onOpenRepo = onOpenRepo,
+                    onRefreshRepo = onRefreshRepo,
+                    onInstallPlugin = onInstallPlugin,
+                    onUninstallPlugin = onUninstallPlugin,
+                    onUpdatePlugin = { p, kind -> onUpdatePlugin(p, kind) },
+                    onDeleteProvider = onDeleteProvider,
+                    onToggleProvider = onToggleProvider,
+                    cs3SettingsIds = cs3SettingsIds,
+                    onOpenSettings = onOpenSettings,
+                    testStatus = testStatus,
+                    onTestInstalled = onTestInstalled,
+                    onTestDownload = onTestDownload,
+                    reinstallFor = reinstallFor,
+                    onRepairAllMissing = onRepairAllMissing,
+                    tv = tvBrowser,
+                    providerKeys = providerKeys,
+                )
+            },
+            webviewSitesSlot = {
+                SitesFolder(sites = sites, onOpenPage = onOpenSitesPage)
+            },
+        )
+    } else {
     LazyColumn(
         // Extensions position held across visits (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState("extensions"),
@@ -6792,6 +6885,7 @@ private fun RepoBrowserView(
             )
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
     }
     if (showSourceLang) {
         SourceLanguageDialog(
