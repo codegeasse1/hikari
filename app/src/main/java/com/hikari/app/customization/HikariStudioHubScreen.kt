@@ -3680,7 +3680,7 @@ private fun MusicUiSection(cfg: HikariCustomConfig) {
                                                 Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF26262E)))
                                             }
                                             MusicUiTemplate.ARCH_GALLERY -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-                                                Box(Modifier.fillMaxWidth(0.68f).height(34.dp).clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStartPercent = 50, bottomEndPercent = 50)).background(Color(0xFF3A281A)))
+                                                Box(Modifier.fillMaxWidth(0.68f).height(34.dp).clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 999.dp, bottomEnd = 999.dp)).background(Color(0xFF3A281A)))
                                                 Box(Modifier.fillMaxWidth(0.54f).height(2.dp).background(Color(0xFF7A4420)))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF8B7157)))

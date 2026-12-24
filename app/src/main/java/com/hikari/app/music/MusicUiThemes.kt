@@ -908,7 +908,7 @@ private fun ArchGalleryPlayer(
     onClose: () -> Unit,
     secondaryContent: @Composable () -> Unit,
 ) {
-    val archShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStartPercent = 50, bottomEndPercent = 50)
+    val archShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 999.dp, bottomEnd = 999.dp)
     Column(
         Modifier
             .fillMaxSize()
