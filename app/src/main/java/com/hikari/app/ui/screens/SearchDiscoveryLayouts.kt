@@ -265,8 +265,7 @@ private fun SearchDiscSpotlightHero(
                                 meta,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.82f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -372,8 +371,7 @@ private fun SearchDiscSpotlightHero(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                             )
                             Icon(
                                 Icons.Filled.ArrowForward,
@@ -424,8 +422,7 @@ private fun SearchDiscSpotlightHero(
                                     item.title,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
                                 )
                             }
                         }
@@ -554,8 +551,7 @@ private fun SearchDiscMagazineFeed(
                                     meta,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
                                 )
                             }
                         }
@@ -726,8 +722,7 @@ private fun SearchDiscBentoBoard(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 2,
                                         modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                                     )
                                 }
@@ -771,8 +766,7 @@ private fun SearchDiscBentoBoard(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(6.dp),
                             )
@@ -807,7 +801,7 @@ private fun SearchDiscBentoBoard(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
-                                    Text(term, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(term, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))

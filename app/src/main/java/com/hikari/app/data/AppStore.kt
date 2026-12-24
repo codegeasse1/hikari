@@ -657,6 +657,9 @@ class AppStore(private val ctx: Context) {
          *  extension auto-update ON. Runs once even for users who switched
          *  them off; they can change back after. */
         val DEFAULTS_FORCED_184 = booleanPreferencesKey("defaultsForced184")
+        /** One-time preset migration applying the curated screenshot defaults
+         *  without overwriting any unseen user preferences. */
+        val DEFAULTS_FORCED_STUDIO_PRESET_1 = booleanPreferencesKey("defaultsForcedStudioPreset1")
         val TV_POSTER_SCALE = intPreferencesKey("tvPosterScale")
         val TV_DETAIL_BIG = booleanPreferencesKey("tvDetailBig")
         val TV_DETAIL_BIG_CHOSEN = booleanPreferencesKey("tvDetailBigChosen")
@@ -700,7 +703,7 @@ class AppStore(private val ctx: Context) {
             K.PLAYER_HIKARI_DEFAULTS_SEEDED.name,
             K.HERO_STYLE_SEEDED_156.name,
             K.HIKARI_PLAYER_FORCED_157.name,
-            K.DEFAULTS_FORCED_183.name,            K.DEFAULTS_FORCED_184.name,            K.TV_POSTER_SCALE.name,
+            K.DEFAULTS_FORCED_183.name,            K.DEFAULTS_FORCED_184.name,            K.DEFAULTS_FORCED_STUDIO_PRESET_1.name,            K.TV_POSTER_SCALE.name,
             K.TV_TEXT_SCALE.name,
             K.TV_DETAIL_BIG.name,
             K.TV_BLUR_DETAIL.name,
@@ -973,8 +976,8 @@ class AppStore(private val ctx: Context) {
         store.data.map {
             when (it[K.CS3_RECOMMENDATIONS_SOURCE]) {
                 "tmdb" -> "tmdb"
-                "plugin" -> "plugin"
-                else -> "both"
+                "both" -> "both"
+                else -> "plugin"
             }
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -1147,7 +1150,7 @@ class AppStore(private val ctx: Context) {
         val DEFAULT_POSTER_EFFECTS: Set<String> = emptySet()
 
         /** Home's featured banner shape ([HeroStyles]). */
-        const val DEFAULT_HERO_STYLE = com.hikari.app.ui.components.HeroStyles.CAROUSEL
+        const val DEFAULT_HERO_STYLE = com.hikari.app.ui.components.HeroStyles.SPOTLIGHT
         /** 100% = the size the featured banner has always been drawn at. */
         const val DEFAULT_HERO_SCALE = 100
 
@@ -1298,9 +1301,7 @@ class AppStore(private val ctx: Context) {
     fun serverLayoutFlow(): Flow<String> =
         store.data.map {
             com.hikari.app.player.ServerLayouts.namespace(
-                it[K.SERVER_LAYOUT]
-                    ?: if (com.hikari.app.tv.TvMode.isTv) com.hikari.app.player.ServerLayouts.HORIZONTAL
-                    else com.hikari.app.player.ServerLayouts.VERTICAL
+                it[K.SERVER_LAYOUT] ?: com.hikari.app.player.ServerLayouts.VERTICAL
             )
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -1310,7 +1311,9 @@ class AppStore(private val ctx: Context) {
     /** Look of the server list page (Settings -> Customize). Default: classic. */
     fun serverScreenStyleFlow(): Flow<String> =
         store.data.map {
-            com.hikari.app.player.ServerScreenStyles.namespace(it[K.SERVER_SCREEN_STYLE])
+            com.hikari.app.player.ServerScreenStyles.namespace(
+                it[K.SERVER_SCREEN_STYLE] ?: com.hikari.app.player.ServerScreenStyles.TIMELINE_RAIL,
+            )
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -1765,7 +1768,7 @@ class AppStore(private val ctx: Context) {
     }
 
     fun playScopeAskFlow(): Flow<Boolean> =
-        store.data.map { it[K.PLAY_SCOPE_ASK] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data.map { it[K.PLAY_SCOPE_ASK] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun playScopeAsk(): Boolean = playScopeAskFlow().first()
 
@@ -1968,7 +1971,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
     /** Whether the bottom bar writes each button's name under its icon. On by
      *  default — that is how the bar ships. */
     fun tabLabelsFlow(): Flow<Boolean> =
-        store.data.map { it[K.TAB_LABELS] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data.map { it[K.TAB_LABELS] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun tabLabels(): Boolean = tabLabelsFlow().first()
 
@@ -2112,6 +2115,14 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setDefaultsForced184(done: Boolean) {
         write("DEFAULTS_FORCED_184") { it[K.DEFAULTS_FORCED_184] = done }
+    }
+
+    /** One-time curated Studio Hub + native screenshot defaults. */
+    suspend fun defaultsForcedStudioPreset1(): Boolean =
+        store.data.map { it[K.DEFAULTS_FORCED_STUDIO_PRESET_1] ?: false }.first()
+
+    suspend fun setDefaultsForcedStudioPreset1(done: Boolean) {
+        write("DEFAULTS_FORCED_STUDIO_PRESET_1") { it[K.DEFAULTS_FORCED_STUDIO_PRESET_1] = done }
     }
 
     suspend fun setTvSeeded(seeded: Boolean) {
@@ -2266,7 +2277,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
     }
 
     fun askServerOnPlayFlow(): Flow<Boolean> =
-        store.data.map { it[K.ASK_SERVER] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data.map { it[K.ASK_SERVER] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun askServerOnPlay(): Boolean = askServerOnPlayFlow().first()
 
@@ -3689,7 +3700,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     /** Default episode layout for every title (-1 = Auto). */
     fun episodeViewModeFlow(): Flow<Int> =
-        store.data.map { (it[K.EPISODE_VIEW_MODE] ?: -1).coerceIn(-1, 2) }
+        store.data.map { (it[K.EPISODE_VIEW_MODE] ?: 0).coerceIn(-1, 2) }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
@@ -3700,7 +3711,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
     }
 
     fun episodeRangeStyleFlow(): Flow<Int> =
-        store.data.map { (it[K.EPISODE_RANGE_STYLE] ?: 0).coerceIn(0, 1) }
+        store.data.map { (it[K.EPISODE_RANGE_STYLE] ?: 1).coerceIn(0, 1) }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 

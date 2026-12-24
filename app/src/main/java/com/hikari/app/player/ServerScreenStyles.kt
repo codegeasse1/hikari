@@ -27,7 +27,7 @@ object ServerScreenStyles {
     )
 
     @Volatile
-    private var current: String = CLASSIC
+    private var current: String = TIMELINE_RAIL
 
     fun namespace(raw: String?): String = when (raw?.trim()?.lowercase()) {
         STREAMS -> STREAMS

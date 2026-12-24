@@ -602,8 +602,7 @@ private fun SettingsSection(
                         summary,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
                     )
                 }
             }
@@ -1347,7 +1346,7 @@ fun SettingsScreen(nav: NavHostController) {
                                     Column(Modifier.weight(1f)) {
                                         Text(tr(entry.title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(2.dp))
-                                        Text(tr(entry.sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(tr(entry.sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
                                     }
                                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = entry.color.copy(alpha = 0.75f))
                                 }
@@ -2883,8 +2882,7 @@ private fun SettingsFolderRow(
                             tr(folder.subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 4,
                         )
                     }
                 }

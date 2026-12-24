@@ -6,7 +6,7 @@ object ServerLayouts {
     const val VERTICAL = "vertical"
 
     @Volatile
-    private var current: String = HORIZONTAL
+    private var current: String = VERTICAL
 
     /** Stored value (or anything else) → one of the two known layouts. */
     fun namespace(raw: String?): String = when (raw?.trim()?.lowercase()) {

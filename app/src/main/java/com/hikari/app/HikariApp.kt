@@ -394,6 +394,55 @@ class HikariApp : Application() {
                         store.setDefaultsForced184(true)
                     }
                 }
+                // One-time curated defaults matching the attached Studio Hub screenshots.
+                // Preserves every unseen setting (including unseen manga reader toggles).
+                if (!store.defaultsForcedStudioPreset1()) {
+                    runCatching {
+                        store.setHeroStyle(com.hikari.app.ui.components.HeroStyles.SPOTLIGHT)
+                        store.setHeroScale(100)
+                        com.hikari.app.ui.HeaderPrefs.setHeightPercent(100)
+                        store.setHeroOverview(true)
+                        store.setHeroRating(true)
+                        store.setHeroMeta(true)
+                        store.setEpisodeViewMode(0)
+                        store.setEpisodeRangeStyle(1)
+                        store.setTabLabels(false)
+                        store.setServerLayout(com.hikari.app.player.ServerLayouts.VERTICAL)
+                        com.hikari.app.player.ServerLayouts.setCurrent(com.hikari.app.player.ServerLayouts.VERTICAL)
+                        store.setServerScreenStyle(com.hikari.app.player.ServerScreenStyles.TIMELINE_RAIL)
+                        com.hikari.app.player.ServerScreenStyles.setCurrent(com.hikari.app.player.ServerScreenStyles.TIMELINE_RAIL)
+                        store.setAskServerOnPlay(true)
+                        store.setPlayWaitServers(false)
+                        store.setPlayScopeAsk(true)
+                        store.setCs3RecommendationsSource("plugin")
+                        val existingReader = com.hikari.app.reader.ReaderSettings.fromJson(
+                            store.mangaReaderSettingsJsonFlow().first(),
+                        )
+                        val updatedReader = existingReader.copy(
+                            mode = com.hikari.app.reader.ReaderMode.WEBTOON,
+                            bg = com.hikari.app.reader.ReaderBg.PURE_BLACK,
+                            fit = com.hikari.app.reader.ReaderFit.FIT_WIDTH,
+                            orientation = com.hikari.app.reader.ReaderOrientation.AUTO,
+                            webtoonSidePadding = 0,
+                            keepScreenOn = true,
+                            showPageNumber = false,
+                            cropBorders = false,
+                            doubleTapZoom = false,
+                            pinchToZoom = false,
+                            tapToChangePages = false,
+                            grayscale = false,
+                            invertedColors = false,
+                            showReadingHud = false,
+                            showClockAndBattery = true,
+                            autoScroll = false,
+                        )
+                        store.setMangaReaderSettingsJson(updatedReader.toJson().toString())
+                        com.hikari.app.customization.HIKARI_LAUNCHER_ICONS
+                            .firstOrNull { it.id == "sakura" }
+                            ?.let { com.hikari.app.customization.HikariCustomStore.switchLauncherIcon(this@HikariApp, it) }
+                        store.setDefaultsForcedStudioPreset1(true)
+                    }
+                }
                 syncTvPerformance(store)
                 syncTvEnhance(store)
                 store.tvModeFlow().distinctUntilChanged().collect { current ->

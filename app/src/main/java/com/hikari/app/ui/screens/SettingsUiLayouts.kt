@@ -188,8 +188,8 @@ private fun SettingsSearchResultsList(
                     Icon(hit.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(tr(hit.title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(tr(hit.path), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(tr(hit.title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                    Text(tr(hit.path), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -346,16 +346,14 @@ private fun SettingsIosGrouped(
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
                                             color = if (item.destructive) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 2,
                                         )
                                         if (showSubtitles && item.subtitle.isNotBlank()) {
                                             Text(
                                                 tr(item.subtitle),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                maxLines = 3,
                                             )
                                         }
                                     }
@@ -502,19 +500,18 @@ private fun SettingsBentoDash(
                                             tr(item.title),
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
+                                            lineHeight = 16.sp,
                                             minLines = 1,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 3,
                                         )
                                         if (showSubtitles) {
                                             Text(
                                                 tr(item.subtitle),
                                                 fontSize = 10.5.sp,
-                                                lineHeight = 13.sp,
+                                                lineHeight = 13.5.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 minLines = 2,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
+                                                maxLines = 4,
                                             )
                                         }
                                     }
@@ -590,8 +587,8 @@ private fun SettingsSideRail(
                         fontSize = 9.5.sp,
                         fontWeight = if (sel) FontWeight.Black else FontWeight.Medium,
                         color = if (sel) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
+                        lineHeight = 11.5.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -620,7 +617,7 @@ private fun SettingsSideRail(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(Icons.Filled.SwitchAccount, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    Text(activeProfileName ?: tr("Profile"), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(activeProfileName ?: tr("Profile"), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -643,8 +640,7 @@ private fun SettingsSideRail(
                                 current?.let { tr(it.title) } ?: tr("Settings"),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                             )
                             Text(
                                 "$themeLabel · $accentLabel",
@@ -707,16 +703,14 @@ private fun SettingsSideRail(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (item.destructive) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 3,
                                 )
                                 if (showSubtitles && item.subtitle.isNotBlank()) {
                                     Text(
                                         tr(item.subtitle),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = 4,
                                     )
                                 }
                             }
@@ -851,8 +845,7 @@ private fun SettingsCompactIndex(
                                             tr(item.subtitle),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 3,
                                         )
                                     }
                                 }
@@ -991,9 +984,8 @@ private fun SettingsIconGrid(
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             minLines = 2,
-                                            maxLines = 2,
-                                            lineHeight = 13.sp,
-                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 3,
+                                            lineHeight = 13.5.sp,
                                             textAlign = TextAlign.Center,
                                         )
                                         if (showSubtitles) {
@@ -1034,7 +1026,7 @@ private fun SettingsPillShortcut(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 2)
     }
 }
 
@@ -1066,7 +1058,7 @@ private fun SettingsBentoStatTile(
         }
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
         }
     }
 }
@@ -1210,8 +1202,8 @@ fun SettingsSubPageStyledHeader(
             }
             Column(Modifier.weight(1f)) {
                 if (!breadcrumb.isNullOrBlank()) Text(breadcrumb.uppercase(), fontSize = 8.5.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp, color = accent)
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 2)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
             }
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
@@ -1228,7 +1220,7 @@ fun SettingsSubPageStyledHeader(
             Box(Modifier.width(4.dp).height(38.dp).clip(RoundedCornerShape(2.dp)).background(accent))
             Column(Modifier.weight(1f).clickable(onClick = onBack)) {
                 Text(if (!breadcrumb.isNullOrBlank()) "← $breadcrumb" else "← ${tr("Back")}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 2)
             }
             Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
         }

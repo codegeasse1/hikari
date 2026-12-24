@@ -106,7 +106,7 @@ data class ReaderSettings(
     val autoScroll: Boolean = false,
     val autoScrollSpeedDp: Float = 30f,
     val volumeKeyNav: Boolean = false,
-    val showReadingHud: Boolean = true,
+    val showReadingHud: Boolean = false,
     val blueLightPreset: Int = 0,
     val showClockAndBattery: Boolean = true,
 ) {

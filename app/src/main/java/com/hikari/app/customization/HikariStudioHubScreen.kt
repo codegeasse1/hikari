@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -243,7 +244,7 @@ fun HikariStudioHubScreen(
                     else "Studio Hub OFF · Showing default Hikari",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hubOn) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                 )
             }
             IconButton(onClick = {
@@ -320,8 +321,7 @@ fun HikariStudioHubScreen(
                     else "All saved settings are kept — toggle ON to re-apply",
                     fontSize = 11.sp,
                     color = Color(0xFF8E8E93),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -356,7 +356,7 @@ fun HikariStudioHubScreen(
                 val selected = tab == activeTab
                 Column(
                     Modifier
-                        .width(118.dp)
+                        .width(136.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(
                             if (selected) accent.copy(alpha = 0.22f)
@@ -397,17 +397,17 @@ fun HikariStudioHubScreen(
                     Text(
                         tab.label,
                         fontSize = 12.sp,
+                        lineHeight = 14.5.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                         color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
                     )
                     Text(
                         tab.subtitle,
                         fontSize = 10.sp,
+                        lineHeight = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
                     )
                 }
             }
@@ -2785,15 +2785,14 @@ private fun PreviewOptionCard(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         preview()
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, textAlign = TextAlign.Center)
         if (subtitle.isNotBlank()) {
             Text(
                 subtitle,
                 fontSize = 10.sp,
                 lineHeight = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 4,
                 textAlign = TextAlign.Center,
             )
         }
@@ -6189,7 +6188,7 @@ private fun PlaybackStartStudioCard(app: HikariApp) {
     }
 
     StudioCard("Playback Start", "Synced live with Settings → Playback start") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 Triple("first", "Play first", "Instant — falls back if dead"),
                 Triple("wait", "Wait for servers", "Wait for $minServers servers, or when all finish"),
@@ -6200,7 +6199,7 @@ private fun PlaybackStartStudioCard(app: HikariApp) {
                     title = title,
                     subtitle = sub,
                     selected = sel,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     preview = { PlaybackStartMiniPreview(key, accent, sel) },
                 ) { choose(key) }
             }

@@ -403,8 +403,8 @@ private fun ExtBentoStore(
                                     }
                                 }
                             }
-                            Text(eng.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(eng.subtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(eng.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, maxLines = 2)
+                            Text(eng.subtitle, fontSize = 10.5.sp, lineHeight = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
                         }
                     }
                 }
@@ -468,8 +468,8 @@ private fun ExtBentoStore(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(tool.icon, contentDescription = null, tint = tool.accent, modifier = Modifier.size(20.dp))
-                                    Text(tool.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(tool.subtitle, fontSize = 10.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(tool.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, lineHeight = 16.sp, maxLines = 3)
+                                    Text(tool.subtitle, fontSize = 10.sp, lineHeight = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 4)
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -727,7 +727,7 @@ private fun ExtCompactMatrix(
                                 Icon(eng.icon, contentDescription = null, tint = eng.accent, modifier = Modifier.size(16.dp))
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(eng.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(eng.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 3)
                                 if (showCountsBadge) {
                                     Text(eng.badge, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = eng.accent, maxLines = 1)
                                 }
@@ -890,8 +890,8 @@ private fun ExtDeckCards(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -1043,7 +1043,7 @@ private fun ExtCatalogList(
                     Text("%02d".format(idx + 1), fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black, color = eng.accent, modifier = Modifier.width(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text(eng.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(eng.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(eng.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
                     }
                     if (showCountsBadge) {
                         Text(eng.badge, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = accent)
@@ -1066,7 +1066,7 @@ private fun ExtCatalogList(
                         Text("T${idx + 1}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = tool.accent, modifier = Modifier.width(24.dp))
                         Column(Modifier.weight(1f)) {
                             Text(tool.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                            Text(tool.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tool.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
                         }
                         Text("→", fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -1110,8 +1110,8 @@ private fun ExtRailAction(label: String, onClick: () -> Unit) {
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+        maxLines = 2,
+        lineHeight = 12.sp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
@@ -1150,8 +1150,8 @@ private fun ExtConsoleRow(
             Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, lineHeight = 16.sp, maxLines = 3)
+            Text(subtitle, fontSize = 10.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4)
         }
         if (showCountsBadge && badge.isNotBlank()) {
             Box(
@@ -1343,7 +1343,7 @@ fun ExtSubPageStyleStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("STORE // ${title.uppercase()}", fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("STORE // ${title.uppercase()}", fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp, color = accent, maxLines = 2, modifier = Modifier.weight(1f))
             if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent)
         }
         ExtensionsUiTemplate.SPLIT_CONSOLE -> Row(
@@ -1353,7 +1353,7 @@ fun ExtSubPageStyleStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("CONSOLE > ${title.uppercase()}", fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("CONSOLE > ${title.uppercase()}", fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = accent, maxLines = 2, modifier = Modifier.weight(1f))
             if (badge.isNotBlank()) Text("[$badge]", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ExtensionsUiTemplate.COMPACT_MATRIX -> Row(
@@ -1362,7 +1362,7 @@ fun ExtSubPageStyleStrip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(Modifier.size(6.dp).background(accent))
-            Text(title.uppercase(), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(title.uppercase(), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, modifier = Modifier.weight(1f))
             if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = accent)
         }
         ExtensionsUiTemplate.DECK_CARDS -> Box(
@@ -1373,7 +1373,7 @@ fun ExtSubPageStyleStrip(
         )
         ExtensionsUiTemplate.CATALOG_LIST -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("// ${title.uppercase()}", fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("// ${title.uppercase()}", fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = accent, maxLines = 2, modifier = Modifier.weight(1f))
                 if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(3.dp))

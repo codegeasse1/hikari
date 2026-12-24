@@ -249,8 +249,7 @@ private fun SearchCommandPalette(
                     "“$query”",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                     modifier = Modifier.weight(1f),
                 )
                 Box(
@@ -409,8 +408,7 @@ private fun SearchSplitBrowser(
                     query.ifBlank { tr("Browse") },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                 )
                 Text(
                     "${shown.size} / $totalResults",
@@ -522,8 +520,7 @@ private fun SearchStreamCards(
                         query.ifBlank { tr("Search") },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
                     )
                 }
                 Box(

@@ -373,10 +373,10 @@ data class HikariCustomConfig(
     val homeStyle: HomeInterfaceStyle = HomeInterfaceStyle.DEFAULT,
     val detailStyle: DetailPageStyle = DetailPageStyle.MODERN,
     val homeUiTemplate: HomeUiTemplate = HomeUiTemplate.CLASSIC,
-    val searchUiTemplate: SearchUiTemplate = SearchUiTemplate.CLASSIC,
+    val searchUiTemplate: SearchUiTemplate = SearchUiTemplate.TILE_RAIL,
     val searchDiscoveryTemplate: SearchDiscoveryUiTemplate = SearchDiscoveryUiTemplate.CLASSIC,
     val searchShowTryChips: Boolean = true,
-    val searchShowTrending: Boolean = true,
+    val searchShowTrending: Boolean = false,
     val searchShowGenres: Boolean = true,
     val settingsUiTemplate: SettingsUiTemplate = SettingsUiTemplate.CLASSIC,
     val settingsShowQuickControls: Boolean = true,
@@ -384,13 +384,13 @@ data class HikariCustomConfig(
     val settingsShowSubtitles: Boolean = true,
     val settingsCompactRows: Boolean = false,
     val settingsCornerRadiusDp: Int = 18,
-    val extensionsUiTemplate: ExtensionsUiTemplate = ExtensionsUiTemplate.CLASSIC,
+    val extensionsUiTemplate: ExtensionsUiTemplate = ExtensionsUiTemplate.COMPACT_MATRIX,
     val extensionsShowStatsHeader: Boolean = true,
     val extensionsShowCountsBadge: Boolean = true,
     val extensionsShowToolsSection: Boolean = true,
     val extensionsCompactTiles: Boolean = false,
     val extensionsCardRadiusDp: Int = 16,
-    val musicUiTemplate: MusicUiTemplate = MusicUiTemplate.CLASSIC,
+    val musicUiTemplate: MusicUiTemplate = MusicUiTemplate.VINYL_STUDIO,
     val musicShowMoodChips: Boolean = true,
     val musicShowRecentlyPlayed: Boolean = true,
     val musicShowMiniProgress: Boolean = true,
@@ -400,13 +400,13 @@ data class HikariCustomConfig(
     val musicShowQualityHint: Boolean = true,
     val musicCompactRows: Boolean = false,
     val musicRoundnessDp: Int = 18,
-    val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
-    val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
-    val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
-    val telegramUiTemplate: TelegramUiTemplate = TelegramUiTemplate.CLASSIC,
-    val myStuffUiTemplate: MyStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
-    val upcomingUiTemplate: UpcomingUiTemplate = UpcomingUiTemplate.CLASSIC,
-    val heroHeaderHeightDp: Int = 520,
+    val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CINEMA_THEATER,
+    val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.SIDE,
+    val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.COVER_GRID,
+    val telegramUiTemplate: TelegramUiTemplate = TelegramUiTemplate.CHANNEL_GRID,
+    val myStuffUiTemplate: MyStuffUiTemplate = MyStuffUiTemplate.WALL_POSTERS,
+    val upcomingUiTemplate: UpcomingUiTemplate = UpcomingUiTemplate.TIMELINE_RAIL,
+    val heroHeaderHeightDp: Int = 460,
     val liquidGlassUi: Boolean = false,
     val tvHomeLayout: TvHomeLayoutStyle = TvHomeLayoutStyle.MODERN,
     val tvCardLayout: TvCardLayoutStyle = TvCardLayoutStyle.LANDSCAPE_16_9,
@@ -439,17 +439,17 @@ data class HikariCustomConfig(
     val navBarScale: Float = 1.0f,
     val navBottomMarginDp: Int = 12,
     val navTranslucent: Boolean = true,
-    val navBarPreset: NavBarStylePreset = NavBarStylePreset.AURA_GLASS,
+    val navBarPreset: NavBarStylePreset = NavBarStylePreset.HIKARI,
     val dockChromeStyle: DockChromeStyle = DockChromeStyle.FLOATING_CAPSULE,
     val navOpacityPercent: Int = 88,
     val navCompactMode: Boolean = false,
-    val navIconFrameShape: NavIconFrameShape = NavIconFrameShape.SQUIRCLE,
+    val navIconFrameShape: NavIconFrameShape = NavIconFrameShape.CIRCLE,
     val resumeShelfStyle: ResumeCardPreset = ResumeCardPreset.CLASSIC_STRIP,
     val carouselPreset: CarouselStylePreset = CarouselStylePreset.AIR_PARALLAX,
-    val glowMultiplier: Float = 1.0f,
-    val radiusMultiplier: Float = 1.0f,
+    val glowMultiplier: Float = 1.25f,
+    val radiusMultiplier: Float = 1.2f,
     val blurMultiplier: Float = 1.0f,
-    val cardRoundnessDp: Int = 16,
+    val cardRoundnessDp: Int = 22,
     val immersiveFullscreen: Boolean = false,
 
     // 5. Poster Showcase
@@ -467,10 +467,10 @@ data class HikariCustomConfig(
     val detailOled: Boolean = false,
     val detailBackdropPlayTrailer: Boolean = false,
     val episodeUiPreset: EpisodeUiPreset = EpisodeUiPreset.LIST,
-    val episodeRangeUiStyle: EpisodeRangeUiStyle = EpisodeRangeUiStyle.CHIPS_SOLID,
+    val episodeRangeUiStyle: EpisodeRangeUiStyle = EpisodeRangeUiStyle.OUTLINED_PILLS,
     val episodeRangeBlockSize: Int = 30,
-    val serverPageUiPreset: ServerPageUiPreset = ServerPageUiPreset.CLASSIC,
-    val serverPageOrientation: ServerPageOrientation = ServerPageOrientation.HORIZONTAL,
+    val serverPageUiPreset: ServerPageUiPreset = ServerPageUiPreset.TIMELINE_RAIL,
+    val serverPageOrientation: ServerPageOrientation = ServerPageOrientation.VERTICAL,
 
     // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
@@ -597,6 +597,9 @@ fun loadLauncherIconBitmap(context: Context, aliasClass: String, sizePx: Int = 1
 object HikariCustomStore {
     private const val FILE_NAME = "hikari_custom_config_v1.json"
     private const val SNAPSHOTS_FILE = "hikari_custom_snapshots_v1.json"
+    private const val MIGRATION_PREFS = "hikari_studio_defaults_migration"
+    private const val MIGRATION_KEY = "studio_preset_version"
+    private const val STUDIO_PRESET_VERSION = 1
 
     @Volatile
     private var initialized = false
@@ -752,6 +755,7 @@ object HikariCustomStore {
                 val raw = configFile?.takeIf { it.exists() }?.readText()
                 if (!raw.isNullOrBlank()) _savedConfig.value = fromJson(raw)
             }
+            applyPresetMigrationIfNeeded(context.applicationContext)
             publish()
             runCatching {
                 val raw = snapshotsFile?.takeIf { it.exists() }?.readText()
@@ -759,6 +763,71 @@ object HikariCustomStore {
             }
             initialized = true
         }
+    }
+
+    /** One-time migration applying the curated Studio Hub screenshot settings
+     *  for existing updaters without wiping any setting not shown in the preset. */
+    private fun applyPresetMigrationIfNeeded(appCtx: Context) {
+        val prefs = runCatching {
+            appCtx.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
+        }.getOrNull() ?: return
+        if (prefs.getInt(MIGRATION_KEY, 0) >= STUDIO_PRESET_VERSION) return
+        val next = _savedConfig.value.copy(
+            studioHubEnabled = true,
+            homeUiTemplate = HomeUiTemplate.CLASSIC,
+            homeStyle = HomeInterfaceStyle.DEFAULT,
+            carouselPreset = CarouselStylePreset.AIR_PARALLAX,
+            heroHeaderHeightDp = 460,
+            showRatingBadge = true,
+            showWatchlistOnHome = true,
+            detailUiTemplate = DetailUiTemplate.CINEMA_THEATER,
+            detailBackdropMode = DetailBackdropMode.SIDE,
+            episodeUiPreset = EpisodeUiPreset.LIST,
+            episodeRangeUiStyle = EpisodeRangeUiStyle.OUTLINED_PILLS,
+            episodeRangeBlockSize = 30,
+            navBarPreset = NavBarStylePreset.HIKARI,
+            dockChromeStyle = DockChromeStyle.FLOATING_CAPSULE,
+            navIconFrameShape = NavIconFrameShape.CIRCLE,
+            navCompactMode = false,
+            navTranslucent = true,
+            posterPreset = PosterCardStylePreset.GALLERY_CLASSIC,
+            cardRoundnessDp = 22,
+            radiusMultiplier = 1.2f,
+            glowMultiplier = 1.25f,
+            blurMultiplier = 1.0f,
+            showPosterTitles = true,
+            serverPageOrientation = ServerPageOrientation.VERTICAL,
+            serverPageUiPreset = ServerPageUiPreset.TIMELINE_RAIL,
+            mangaUiTemplate = MangaUiTemplate.COVER_GRID,
+            telegramUiTemplate = TelegramUiTemplate.CHANNEL_GRID,
+            myStuffUiTemplate = MyStuffUiTemplate.WALL_POSTERS,
+            upcomingUiTemplate = UpcomingUiTemplate.TIMELINE_RAIL,
+            searchDiscoveryTemplate = SearchDiscoveryUiTemplate.CLASSIC,
+            searchShowTryChips = true,
+            searchShowTrending = false,
+            searchShowGenres = true,
+            searchUiTemplate = SearchUiTemplate.TILE_RAIL,
+            settingsUiTemplate = SettingsUiTemplate.CLASSIC,
+            extensionsUiTemplate = ExtensionsUiTemplate.COMPACT_MATRIX,
+            musicUiTemplate = MusicUiTemplate.VINYL_STUDIO,
+            readerGapSpacing = false,
+            readerKeepAwake = true,
+            readerAutoCruise = false,
+            novelTheme = NovelThemePreset.SYSTEM,
+            novelFont = NovelFontPreset.SYSTEM,
+            novelFontSizeSp = 16f,
+            novelLineLeading = 1.6f,
+            novelLetterSpacing = 0f,
+            liveFpsOverlay = false,
+            preferredRefreshHz = 0,
+            netUaProfile = UserAgentProfile.DEFAULT,
+            netDohEnabled = false,
+            netProxyEnabled = false,
+            dlParallelLimit = 2,
+        )
+        _savedConfig.value = next
+        persist(next)
+        runCatching { prefs.edit().putInt(MIGRATION_KEY, STUDIO_PRESET_VERSION).apply() }
     }
 
     fun update(transform: (HikariCustomConfig) -> HikariCustomConfig) {
