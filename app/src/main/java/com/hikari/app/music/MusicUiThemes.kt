@@ -131,9 +131,9 @@ fun musicThemeSpec(cfg: HikariCustomConfig): MusicThemeSpec {
             Color.White.copy(alpha = 0.09f), isLight = false, mono = false,
         )
         MusicUiTemplate.ARCH_GALLERY -> MusicThemeSpec(
-            cfg.musicUiTemplate, Color(0xFFF7F7F5), Color(0xFFECECE9), Color(0xFFFFFFFF), Color(0xFFEAEAE6),
-            Color(0xFF111114), Color(0xFF5E5E66), Color(0xFF111114), Color(0xFFFFFFFF),
-            Color(0xFF111114).copy(alpha = 0.12f), isLight = true, mono = false,
+            cfg.musicUiTemplate, Color(0xFFF5ECD7), Color(0xFFE9DAC0), Color(0xFFFCF6E8), Color(0xFFE1CFB0),
+            Color(0xFF2E2014), Color(0xFF6B533E), Color(0xFF7A4420), Color(0xFFFCF6E8),
+            Color(0xFF2E2014).copy(alpha = 0.15f), isLight = true, mono = false,
         )
         MusicUiTemplate.LYRIC_HALO -> MusicThemeSpec(
             cfg.musicUiTemplate, Color(0xFF3E352B), Color(0xFF0B0B0F), Color(0xFF141419), Color(0xFF222229),
@@ -429,7 +429,7 @@ fun MusicThemedMiniPlayer(
         else -> RoundedCornerShape(round)
     }
     val bg = when (spec.template) {
-        MusicUiTemplate.ARCH_GALLERY -> Color.White
+        MusicUiTemplate.ARCH_GALLERY -> spec.surface
         MusicUiTemplate.OLED_FOCUS -> Color.Black
         MusicUiTemplate.CLICKWHEEL_POD -> Color(0xFF1E1E20)
         else -> spec.surface.copy(alpha = 0.94f)
@@ -889,7 +889,7 @@ private fun SculptedSheetPlayer(
     }
 }
 
-// ── 4. ARCH GALLERY (Reference Image 4): Light gallery inverted U-arch + curved arc seekbar ──
+// ── 4. ARCH GALLERY: Warm sepia gallery inverted U-arch (uncropped poster) + curved arc seekbar ──
 @UnstableApi
 @Composable
 private fun ArchGalleryPlayer(
@@ -908,73 +908,191 @@ private fun ArchGalleryPlayer(
     onClose: () -> Unit,
     secondaryContent: @Composable () -> Unit,
 ) {
-    val archShape = RoundedCornerShape(bottomStartPercent = 50, bottomEndPercent = 50)
-    Column(Modifier.fillMaxSize().background(spec.bgTop), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.weight(1.35f).fillMaxWidth()) {
-            // Left/Right top controls on crisp ivory canvas
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = spec.textPrimary) }
-                IconButton(onClick = { onModeChange(if (mode == 1) 0 else 1) }) { Icon(Icons.Filled.QueueMusic, contentDescription = "Queue", tint = spec.textPrimary) }
+    val archShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStartPercent = 50, bottomEndPercent = 50)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(spec.bgTop, spec.bgBottom))),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Clean header bar above the arch so top buttons never crowd or clip the poster
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = spec.textPrimary)
             }
-            // Centered inverted U-arch artwork
+            Text(
+                "NOW PLAYING",
+                color = spec.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.8.sp,
+            )
+            IconButton(onClick = { onModeChange(if (mode == 1) 0 else 1) }) {
+                Icon(
+                    Icons.Filled.QueueMusic,
+                    contentDescription = "Queue",
+                    tint = if (mode == 1) spec.accent else spec.textPrimary,
+                )
+            }
+        }
+        Box(Modifier.weight(1.28f).fillMaxWidth()) {
+            // Wide inverted U-arch with blurred sepia halo + crisp uncropped foreground artwork
             Box(
-                Modifier.align(Alignment.TopCenter).padding(horizontal = 52.dp).fillMaxWidth().fillMaxHeight(0.9f),
-                contentAlignment = Alignment.BottomCenter,
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.87f),
+                contentAlignment = Alignment.Center,
             ) {
                 if (mode == 0) {
-                    Box(Modifier.fillMaxSize().clip(archShape).background(Color(0xFF141820))) {
-                        MusicCover(song.thumb, Modifier.fillMaxSize(), RoundedCornerShape(0.dp), 900)
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
-                        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(song.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.artist, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(archShape)
+                            .background(Color(0xFF2B1E14))
+                            .border(1.dp, spec.border, archShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (song.thumb.isNotBlank()) {
+                            AsyncImage(
+                                model = MusicApi.hq(song.thumb, 400),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().blur(28.dp),
+                            )
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(
+                                        0f to Color(0xFF26180E).copy(alpha = 0.34f),
+                                        1f to Color(0xFF1F130B).copy(alpha = 0.58f),
+                                    ),
+                                ),
+                            )
+                            AsyncImage(
+                                model = MusicApi.hq(song.thumb, 900),
+                                contentDescription = song.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = 22.dp),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = spec.surface.copy(alpha = 0.6f),
+                                modifier = Modifier.size(64.dp),
+                            )
                         }
                     }
                 } else {
-                    Box(Modifier.fillMaxSize().clip(archShape).background(Color(0xFF18181D)).padding(16.dp)) { secondaryContent() }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(archShape)
+                            .background(Color(0xFF231810))
+                            .border(1.dp, spec.border, archShape)
+                            .padding(16.dp),
+                    ) { secondaryContent() }
                 }
             }
-            // Curved semi-circular U seekbar hugging the bottom of the arch
+            // Curved semi-circular U seekbar hugging the bottom of the sepia arch
             Canvas(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(90.dp)
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(86.dp)
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures { change, _ ->
                             change.consume()
-                            onSeek((change.position.x / size.width.toFloat()).coerceIn(0f, 1f))
+                            val pad = size.width * 0.08f
+                            val span = (size.width * 0.84f).coerceAtLeast(1f)
+                            onSeek(((change.position.x - pad) / span).coerceIn(0f, 1f))
                         }
                     },
             ) {
-                val stroke = 3.dp.toPx()
-                val arcW = size.width * 0.72f
-                val arcH = size.height * 1.55f
+                val stroke = 3.2.dp.toPx()
+                val arcW = size.width * 0.84f
+                val arcH = size.height * 1.48f
                 val left = (size.width - arcW) / 2f
-                val top = -arcH * 0.56f
-                drawArc(Color(0xFFD5D5D0), 160f, -140f, false, Offset(left, top), Size(arcW, arcH), style = Stroke(stroke, cap = StrokeCap.Round))
+                val top = -arcH * 0.52f
+                drawArc(Color(0xFFCBB695), 160f, -140f, false, Offset(left, top), Size(arcW, arcH), style = Stroke(stroke, cap = StrokeCap.Round))
                 val sweep = (-140f * frac).coerceIn(-140f, 0f)
-                drawArc(Color(0xFF111114), 160f, sweep, false, Offset(left, top), Size(arcW, arcH), style = Stroke(stroke, cap = StrokeCap.Round))
+                drawArc(spec.accent, 160f, sweep, false, Offset(left, top), Size(arcW, arcH), style = Stroke(stroke, cap = StrokeCap.Round))
                 val rad = ((160f + sweep) * PI / 180.0).toFloat()
                 val kx = left + arcW / 2f + cos(rad) * (arcW / 2f)
                 val ky = top + arcH / 2f + sin(rad) * (arcH / 2f)
-                drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(kx, ky))
-                drawCircle(Color(0xFF111114), radius = 6.dp.toPx(), center = Offset(kx, ky), style = Stroke(2.5.dp.toPx()))
+                drawCircle(spec.surface, radius = 6.5.dp.toPx(), center = Offset(kx, ky))
+                drawCircle(spec.accent, radius = 6.5.dp.toPx(), center = Offset(kx, ky), style = Stroke(2.5.dp.toPx()))
             }
         }
-        Text(fmtMusicMs(pos), color = spec.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { MusicPlayer.toggleShuffle() }) { Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = if (shuffle) spec.textPrimary else spec.textSecondary) }
+        Spacer(Modifier.height(2.dp))
+        Text(fmtMusicMs(pos), color = spec.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        // Title & artist sit cleanly on the warm sepia canvas, never covering faces or poster text
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                song.title,
+                color = spec.textPrimary,
+                fontWeight = FontWeight.Black,
+                fontSize = 21.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                song.artist,
+                color = spec.textSecondary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { MusicPlayer.toggleShuffle() }) {
+                Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = if (shuffle) spec.accent else spec.textSecondary)
+            }
             Row(
-                Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(spec.surface)
+                    .border(1.dp, spec.border, RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                IconButton(onClick = { MusicPlayer.previous() }) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = spec.textPrimary) }
-                Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF111114)).clickable { MusicPlayer.togglePlay() }, contentAlignment = Alignment.Center) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(30.dp))
+                IconButton(onClick = { MusicPlayer.previous() }) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = spec.textPrimary)
                 }
-                IconButton(onClick = { MusicPlayer.next() }) { Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = spec.textPrimary) }
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(spec.textPrimary).clickable { MusicPlayer.togglePlay() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Play", tint = spec.surface, modifier = Modifier.size(30.dp))
+                }
+                IconButton(onClick = { MusicPlayer.next() }) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = spec.textPrimary)
+                }
             }
-            IconButton(onClick = { onModeChange(if (mode == 2) 0 else 2) }) { Icon(Icons.Filled.Notes, contentDescription = "Lyrics", tint = if (mode == 2) spec.textPrimary else spec.textSecondary) }
+            IconButton(onClick = { onModeChange(if (mode == 2) 0 else 2) }) {
+                Icon(Icons.Filled.Notes, contentDescription = "Lyrics", tint = if (mode == 2) spec.accent else spec.textSecondary)
+            }
         }
         Spacer(Modifier.height(12.dp))
     }

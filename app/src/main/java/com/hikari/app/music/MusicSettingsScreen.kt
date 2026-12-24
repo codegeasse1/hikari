@@ -99,6 +99,9 @@ fun VxSettingsInline() {
     var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
     var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
+    var studioRefine by remember { mutableStateOf(VxSettings.studioRefine(ctx)) }
+    var refineProfile by remember { mutableStateOf(VxSettings.studioRefineProfile(ctx)) }
+    var instantHiRes by remember { mutableStateOf(VxSettings.instantHiRes(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx).toFloat()) }
@@ -153,6 +156,49 @@ fun VxSettingsInline() {
                 Spacer(Modifier.width(8.dp))
                 Text(if (q == -1) "YouTube (Opus/AAC)" else VxQuality.labelFor(q), color = subColor, fontFamily = ff)
             }
+        }
+        VxRow("Studio Refine (Hi-Res Audio)", "On-device mastering DSP for clearer, wider sound (0 ms delay)", studioRefine) {
+            studioRefine = it; VxSettings.setStudioRefine(ctx, it)
+        }
+        if (studioRefine) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                VxSettings.REFINE_PROFILES.forEach { prof ->
+                    val sel = refineProfile == prof
+                    val pillShape = RoundedCornerShape(50)
+                    Box(
+                        Modifier
+                            .clip(pillShape)
+                            .background(
+                                if (sel) (if (customOn) mSpec.accent else MaterialTheme.colorScheme.primary)
+                                else (if (customOn) mSpec.surfaceAlt else MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            .border(
+                                1.dp,
+                                if (sel) (if (customOn) mSpec.accent else MaterialTheme.colorScheme.primary)
+                                else (if (customOn) mSpec.border else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                                pillShape,
+                            )
+                            .clickable { refineProfile = prof; VxSettings.setStudioRefineProfile(ctx, prof) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            prof,
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) (if (customOn) mSpec.onAccent else MaterialTheme.colorScheme.onPrimary) else subColor,
+                            fontFamily = ff,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        VxRow("Instant-Start FLAC Upgrade", "Start YouTube instantly, then silently upgrade to verified full-length FLAC", instantHiRes) {
+            instantHiRes = it; VxSettings.setInstantHiRes(ctx, it)
         }
         VxRow("Prefer lossless (FLAC)", "Falls back to YouTube/JioSaavn for remixes", prefer) { prefer = it; VxQuality.setPreferLossless(ctx, it) }
         VxRow("Crossfade", "Blend end of track into next (" + xsecs.toInt() + "s)", xfade) { xfade = it; VxSettings.setCrossfade(ctx, it) }

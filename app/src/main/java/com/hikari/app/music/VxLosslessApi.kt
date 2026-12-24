@@ -28,7 +28,17 @@ object VxLosslessApi {
     @Volatile
     private var losslessDead = false
 
-    fun resetProbe() { losslessDead = false }
+    private data class CachedHit(val stream: VxStream, val expiresAt: Long)
+    private val hitCache = java.util.concurrent.ConcurrentHashMap<String, CachedHit>()
+    private val missCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val HIT_TTL_MS = 15 * 60 * 1000L
+    private const val MISS_TTL_MS = 30 * 60 * 1000L
+
+    fun resetProbe() {
+        losslessDead = false
+        hitCache.clear()
+        missCache.clear()
+    }
 
     data class VxStream(
         val url: String,
@@ -60,15 +70,27 @@ object VxLosslessApi {
         preferred: Int,
     ): VxStream? {
         if (preferred == VxQuality.YOUTUBE || title.isBlank() || artist.isBlank()) return null
+        val cacheKey = "${normalizeText(title)}|${normalizeText(artist)}|$preferred"
+        val now = System.currentTimeMillis()
+        hitCache[cacheKey]?.let { hit ->
+            if (hit.expiresAt > now) return hit.stream
+            hitCache.remove(cacheKey)
+        }
+        missCache[cacheKey]?.let { expires ->
+            if (expires > now) return null
+            missCache.remove(cacheKey)
+        }
         return try {
-            val cand = findBestVerifiedMatch(title, artist, durationSec, album) ?: return null
+            val cand = findBestVerifiedMatch(title, artist, durationSec, album) ?: run {
+                if (missCache.size > 400) missCache.clear()
+                missCache[cacheKey] = System.currentTimeMillis() + MISS_TTL_MS
+                return null
+            }
             val tiers = if (losslessDead && preferred != VxQuality.MP3_320) listOf(VxQuality.MP3_320)
                 else VxQuality.attemptOrder(preferred)
             var losslessFailed = false
-            // Overall tier-walk budget: a dead/slow backend must give up to
-            // the next source (JioSaavn/YouTube) promptly instead of holding
-            // the song on Loading through every tier.
-            val tierDeadline = System.currentTimeMillis() + 25_000L
+            // Tighter budget so background upgrade finishes swiftly or yields cleanly without hanging.
+            val tierDeadline = System.currentTimeMillis() + 14_000L
             for (q in tiers) {
                 if (System.currentTimeMillis() > tierDeadline) break
                 val s = fetchTrackUrl(cand, q, title, artist, durationSec)
@@ -77,10 +99,14 @@ object VxLosslessApi {
                         losslessDead = true
                         Logs.log(TAG, "backend serves no FLAC (MP3 served for lossless tiers) — probing off for this session")
                     }
+                    if (hitCache.size > 200) hitCache.clear()
+                    hitCache[cacheKey] = CachedHit(s, System.currentTimeMillis() + HIT_TTL_MS)
                     return s
                 }
                 if (q != VxQuality.MP3_320) losslessFailed = true
             }
+            if (missCache.size > 400) missCache.clear()
+            missCache[cacheKey] = System.currentTimeMillis() + MISS_TTL_MS
             null
         } catch (e: Exception) {
             Logs.log(TAG, "lossless resolve failed: " + e.message)
@@ -107,15 +133,12 @@ object VxLosslessApi {
             cleanTitle.takeIf { it.isNotBlank() },
             title.trim().takeIf { it.isNotBlank() },
         ).distinct()
-        // Search budget across all query variants (each call itself is timed).
-        val searchDeadline = System.currentTimeMillis() + 15_000L
+        // Tighter search budget across query variants (5 s max per call).
+        val searchDeadline = System.currentTimeMillis() + 9_000L
         for (q in queries) {
             if (System.currentTimeMillis() > searchDeadline) break
             val url = BACKEND + "api/search?q=" + URLEncoder.encode(q, "UTF-8") + "&type=track&limit=15"
-            // Hard 8 s call timeout: the untimed quiet client waits 20 s
-            // connect + 30 s read per dead host, and up to five query
-            // variants could hold a song's first buffer for minutes.
-            val text = runCatching { Http.getStringQuietTimed(url, emptyMap(), 8) }.getOrNull() ?: continue
+            val text = runCatching { Http.getStringQuietTimed(url, emptyMap(), 5) }.getOrNull() ?: continue
             val items = parseSearch(text)
             if (items.isEmpty()) continue
             var best: Candidate? = null
@@ -165,7 +188,7 @@ object VxLosslessApi {
         else if (artist.isNotBlank()) sb.append("&artist=").append(URLEncoder.encode(artist, "UTF-8"))
         if (c.duration > 0) sb.append("&duration=").append(c.duration)
         else if ((durationSec ?: 0) > 0) sb.append("&duration=").append(durationSec)
-        val text = runCatching { Http.getStringQuietTimed(sb.toString(), emptyMap(), 8) }.getOrNull() ?: return null
+        val text = runCatching { Http.getStringQuietTimed(sb.toString(), emptyMap(), 5) }.getOrNull() ?: return null
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         if (!root.optBoolean("success")) return null
         val d = root.optJSONObject("data") ?: return null
@@ -190,7 +213,7 @@ object VxLosslessApi {
         val bitDepth = d.optInt("bit_depth", 16).takeIf { it > 0 } ?: 16
         val sampleRate = d.optDouble("sampling_rate", 44.1).takeIf { it > 0 } ?: 44.1
         val reportedDur = d.optInt("duration", 0)
-        if (durationSec != null && durationSec >= 65 && reportedDur in 1..45) {
+        if (durationSec != null && durationSec >= 65 && reportedDur in 1..55) {
             Logs.log(TAG, "vx: skipped preview duration=${reportedDur}s vs full=${durationSec}s for \"$title\"")
             return null
         }
@@ -201,17 +224,22 @@ object VxLosslessApi {
             Logs.log(TAG, "vx: stream URL failed probe for \"$title\"")
             return null
         }
+        // Strict anti-preview gate: reject suspiciously small files so 30s clips never play.
         if (totalBytes > 0L) {
-            val minAbsolute = if (isFlac) 2_600_000L else 1_750_000L
+            val minAbsolute = if (isFlac) 3_000_000L else 2_000_000L
             val targetDur = (durationSec ?: dur).takeIf { it > 0 } ?: 0
-            val minByDuration = if (targetDur >= 75) {
-                (targetDur * (if (isFlac) 36_000L else 20_000L)).coerceAtLeast(minAbsolute)
+            val minByDuration = if (targetDur >= 70) {
+                (targetDur * (if (isFlac) 40_000L else 22_000L)).coerceAtLeast(minAbsolute)
             } else 0L
             val minRequired = if (targetDur in 1..55) 0L else maxOf(minAbsolute, minByDuration)
             if (minRequired > 0L && totalBytes < minRequired) {
-                Logs.log(TAG, "vx: rejected likely 30s preview ($totalBytes < $minRequired bytes, dur=${targetDur}s) for \"$title\"")
+                Logs.log(TAG, "vx: rejected likely preview ($totalBytes < $minRequired bytes, dur=${targetDur}s) for \"$title\"")
                 return null
             }
+        } else if (durationSec != null && durationSec >= 75 && reportedDur <= 0) {
+            // Unknown file size AND missing duration metadata on a long song -> skip safely.
+            Logs.log(TAG, "vx: skipped unverified stream with unknown size/duration for \"$title\"")
+            return null
         }
         val bitrate = when (formatId) {
             VxQuality.MAX_HI_RES -> ((bitDepth * sampleRate * 2).toInt())

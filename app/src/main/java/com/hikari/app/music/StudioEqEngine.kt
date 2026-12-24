@@ -53,9 +53,40 @@ object StudioEqEngine {
     @Volatile
     private var latestStudioEq: StudioEqualizerPrefs = MusicEqualizerPrefsStore.current
 
+    /** One-tap mastering DSP ("Studio Refine"), ON by default whenever the user has no custom 10-band EQ enabled. */
+    @Volatile
+    private var studioRefineEnabled: Boolean = true
+    @Volatile
+    private var studioRefineProfile: String = "Studio Air"
+
     @Volatile
     private var started = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    fun setStudioRefine(enabled: Boolean, profile: String) {
+        studioRefineEnabled = enabled
+        studioRefineProfile = profile
+        applyStudioEqualizerPrefs(latestStudioEq)
+    }
+
+    private fun refineCurveFor(profile: String): Triple<List<Float>, Float, Float> = when (profile.lowercase()) {
+        "balanced" -> Triple(
+            listOf(1.5f, 1.0f, 0.2f, -0.2f, 0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 2.2f),
+            0.12f,
+            0.6f,
+        )
+        "warm analog" -> Triple(
+            listOf(2.6f, 2.0f, 1.0f, 0.4f, 0.0f, 0.0f, 0.4f, 0.8f, 1.2f, 1.6f),
+            0.22f,
+            0.8f,
+        )
+        else -> Triple(
+            // Studio Air (default): crisp Apple-like openness, tight sub-bass, clean anti-mud dip
+            listOf(1.8f, 1.0f, -0.5f, -0.4f, 0.0f, 0.6f, 1.2f, 2.0f, 2.8f, 3.2f),
+            0.16f,
+            1.0f,
+        )
+    }
 
     fun ensureStarted(ctx: Context) {
         MusicEqualizerPrefsStore.initialize(ctx.applicationContext)
@@ -204,30 +235,36 @@ object StudioEqEngine {
     private fun applyStudioEqualizerPrefs(prefs: StudioEqualizerPrefs) {
         val eq = equalizer
         val studioEnabled = prefs.enabled
+        val useRefine = !studioEnabled && studioRefineEnabled
+        val (refineTen, refineBass, refineGain) = refineCurveFor(studioRefineProfile)
         if (eq != null) {
             runCatching {
                 val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
                 val range = eq.bandLevelRange
                 val minDb = range[0] / 100f
                 val maxDb = range[1] / 100f
-                val studioTen = normalizeStudioBands(prefs.bandsDb)
+                val sourceTen = if (useRefine) refineTen else normalizeStudioBands(prefs.bandsDb)
                 val mappedBands = (0 until numBands).map { idx ->
                     val centerHz = eq.getCenterFreq(idx.toShort()) / 1000
-                    val mappedDb = interpolateTenBandDb(studioTen, idx, numBands)
+                    val mappedDb = interpolateTenBandDb(sourceTen, idx, numBands)
                         .coerceIn(minDb, maxDb)
                     EqBandState(
                         index = idx,
                         centerFreqHz = centerHz,
-                        levelDb = if (studioEnabled) mappedDb else 0f,
+                        levelDb = if (studioEnabled || useRefine) mappedDb else 0f,
                         minDb = minDb,
                         maxDb = maxDb
                     )
                 }
-                val presetEnum = EqPreset.entries.firstOrNull {
-                    it.label.equals(prefs.activePreset, ignoreCase = true)
-                } ?: if (studioEnabled) EqPreset.CUSTOM else EqPreset.FLAT
+                val presetEnum = if (useRefine) {
+                    EqPreset.FLAT
+                } else {
+                    EqPreset.entries.firstOrNull {
+                        it.label.equals(prefs.activePreset, ignoreCase = true)
+                    } ?: if (studioEnabled) EqPreset.CUSTOM else EqPreset.FLAT
+                }
                 _state.update { it.copy(eqPreset = presetEnum, eqBands = mappedBands) }
-                val active = studioEnabled && (prefs.activePreset != "Flat" || mappedBands.any { kotlin.math.abs(it.levelDb) >= 0.1f })
+                val active = useRefine || (studioEnabled && (prefs.activePreset != "Flat" || mappedBands.any { kotlin.math.abs(it.levelDb) >= 0.1f }))
                 eq.enabled = active
                 if (active) {
                     mappedBands.forEach { b ->
@@ -237,10 +274,10 @@ object StudioEqEngine {
             }
         }
         runCatching {
-            val boostStrength = if (!studioEnabled) {
-                0f
-            } else {
-                (_state.value.bassBoostStrength.coerceAtLeast((prefs.bass.coerceAtLeast(0) / 12f).coerceIn(0f, 1f)))
+            val boostStrength = when {
+                studioEnabled -> _state.value.bassBoostStrength.coerceAtLeast((prefs.bass.coerceAtLeast(0) / 12f).coerceIn(0f, 1f))
+                useRefine -> refineBass
+                else -> 0f
             }
             bassBoost?.enabled = boostStrength > 0.02f
             if (bassBoost?.strengthSupported == true) {
@@ -249,9 +286,9 @@ object StudioEqEngine {
         }
         runCatching {
             val extraGain = when {
-                !studioEnabled -> 0f
-                prefs.stereoWidenerEnabled -> prefs.stereoWidenerAmount * 4.5f
-                prefs.spatial8dEnabled -> prefs.spatial8dDepth * 3.5f
+                studioEnabled && prefs.stereoWidenerEnabled -> prefs.stereoWidenerAmount * 4.5f
+                studioEnabled && prefs.spatial8dEnabled -> prefs.spatial8dDepth * 3.5f
+                useRefine -> refineGain
                 else -> 0f
             }
             val totalGain = (_state.value.loudnessGainDb + extraGain).coerceIn(0f, 12f)

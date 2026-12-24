@@ -269,7 +269,7 @@ fun MusicSongRow(
         when (mCfg.musicUiTemplate) {
             com.hikari.app.customization.MusicUiTemplate.CLICKWHEEL_POD -> if (current) mSpec.surfaceAlt else Color.Transparent
             com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> Color.Transparent
-            com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY -> if (current) Color.White else Color.Transparent
+            com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY -> if (current) mSpec.surface else Color.Transparent
             com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO -> mSpec.surface.copy(alpha = if (current) 0.96f else 0.72f)
             else -> if (current) mSpec.accent.copy(alpha = 0.14f) else background
         }

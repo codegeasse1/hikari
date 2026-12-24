@@ -64,6 +64,9 @@ object MusicPlayer {
     private var stallJob: Job? = null
     private var retryJob: Job? = null
     private var xfadeJob: Job? = null
+    private var bgUpgradeJob: Job? = null
+    private val upgradedLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val upgradedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private const val TAG = "HikariMusic"
 
     private const val STALL_MS = 9_000L
@@ -154,6 +157,8 @@ object MusicPlayer {
                         recordedPlayId = currentSong.id
                         MusicStore.recordPlay(currentSong)
                     }
+                    // Instant-start background FLAC upgrade: YouTube plays immediately, then smoothly upgrades if a verified full-length FLAC exists.
+                    maybeBackgroundUpgradeToHiRes(currentSong)
                 }
             }
             if (playbackState == Player.STATE_BUFFERING) armStall() else stallJob?.cancel()
@@ -206,9 +211,83 @@ object MusicPlayer {
                 runCatching { StudioEqEngine.attach(app, audioSessionId) }
             }
         })
-        runCatching { StudioEqEngine.ensureStarted(app) }
+        runCatching {
+            StudioEqEngine.ensureStarted(app)
+            StudioEqEngine.setStudioRefine(
+                VxSettings.studioRefine(app),
+                VxSettings.studioRefineProfile(app),
+            )
+        }
         startXfadeLoop(app, p)
         return p
+    }
+
+    /** Silently searches verified full-length FLAC while YouTube is already playing, then seamlessly swaps at the exact timestamp. */
+    private fun maybeBackgroundUpgradeToHiRes(song: MSong) {
+        val app = appContext ?: return
+        if (!VxSettings.instantHiRes(app)) return
+        if (song.id in upgradedIds) return
+        val prefQ = runCatching { VxQuality.streamQuality(app) }.getOrDefault(VxQuality.MAX_HI_RES)
+        if (prefQ == VxQuality.YOUTUBE) return
+        if (song.title.isBlank() || song.artist.isBlank()) return
+        val curMime = exo?.audioFormat?.sampleMimeType.orEmpty()
+        if (curMime.contains("flac", ignoreCase = true)) {
+            upgradedIds.add(song.id)
+            return
+        }
+        bgUpgradeJob?.cancel()
+        val targetId = song.id
+        bgUpgradeJob = scope.launch(Dispatchers.IO) {
+            val stream = runCatching {
+                VxLosslessApi.resolveStreamBlocking(
+                    title = song.title,
+                    artist = song.artist,
+                    durationSec = song.durationSec.takeIf { it > 0 },
+                    album = song.album.takeIf { it.isNotBlank() },
+                    preferred = prefQ,
+                )
+            }.getOrNull() ?: return@launch
+            if (!stream.mimeType.contains("flac", ignoreCase = true)) return@launch
+            val label = "Qobuz • FLAC ${stream.bitDepth}-bit/${String.format(java.util.Locale.US, "%.1f", stream.samplingRate)}kHz"
+            kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                val p = exo ?: return@withContext
+                val activeSong = _state.value.song ?: return@withContext
+                if (activeSong.id != targetId || p.playbackState == Player.STATE_ENDED) return@withContext
+                val idx = p.currentMediaItemIndex
+                if (idx !in _state.value.queue.indices) return@withContext
+                val posMs = p.currentPosition.coerceAtLeast(0L)
+                val wasPlaying = p.playWhenReady
+                upgradedIds.add(targetId)
+                upgradedLabels[targetId] = label
+                Logs.log(TAG, "background Hi-Res upgrade ready for ${song.title} @ ${posMs}ms -> $label")
+                // Quick micro fade-out/in so the seamless swap feels invisible
+                val origVol = p.volume.coerceIn(0.05f, 1f)
+                p.volume = (origVol * 0.25f)
+                try {
+                    val meta = MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .apply {
+                            if (song.album.isNotBlank()) setAlbumTitle(song.album)
+                            if (song.thumb.isNotBlank()) setArtworkUri(Uri.parse(MusicApi.hq(song.thumb, 512)))
+                        }
+                        .build()
+                    val upgradedItem = MediaItem.Builder()
+                        .setMediaId(song.id)
+                        .setUri(stream.url)
+                        .setMediaMetadata(meta)
+                        .build()
+                    p.replaceMediaItem(idx, upgradedItem)
+                    p.seekTo(idx, posMs)
+                    p.prepare()
+                    if (wasPlaying) p.play()
+                    publish()
+                    delay(180)
+                } finally {
+                    p.volume = origVol
+                }
+            }
+        }
     }
 
     private fun startXfadeLoop(app: Context, p: ExoPlayer) {
@@ -268,6 +347,10 @@ object MusicPlayer {
     }
 
     private fun buildLiveSourceLabel(p: ExoPlayer): String {
+        val activeId = _state.value.song?.id
+        if (activeId != null) {
+            upgradedLabels[activeId]?.let { return it }
+        }
         val desc = MusicApi.descriptorForUrl(MusicApi.lastStreamUrl)
         val af = p.audioFormat
         val provider = desc?.provider ?: when {
@@ -334,6 +417,9 @@ object MusicPlayer {
             val resumePlay = p.playWhenReady || st.playing
             retryJob?.cancel()
             stallJob?.cancel()
+            bgUpgradeJob?.cancel()
+            upgradedIds.remove(song.id)
+            upgradedLabels.remove(song.id)
             retryCount.remove(song.id)
             MusicApi.resetAttempts(song.id)
             MusicApi.clearStreamCache()

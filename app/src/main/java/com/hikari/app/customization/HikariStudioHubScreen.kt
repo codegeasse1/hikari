@@ -3601,6 +3601,9 @@ private fun MusicUiSection(cfg: HikariCustomConfig) {
     var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
     var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
+    var studioRefine by remember { mutableStateOf(VxSettings.studioRefine(ctx)) }
+    var refineProfile by remember { mutableStateOf(VxSettings.studioRefineProfile(ctx)) }
+    var instantHiRes by remember { mutableStateOf(VxSettings.instantHiRes(ctx)) }
     var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
     var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
     var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx).toFloat()) }
@@ -3635,7 +3638,7 @@ private fun MusicUiSection(cfg: HikariCustomConfig) {
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(
                                                 when (tpl) {
-                                                    MusicUiTemplate.ARCH_GALLERY -> Color(0xFFF3F3F0)
+                                                    MusicUiTemplate.ARCH_GALLERY -> Color(0xFFF2E6CE)
                                                     MusicUiTemplate.ORBITAL_ARC -> Color(0xFF283C39)
                                                     MusicUiTemplate.CLICKWHEEL_POD -> Color(0xFF1F1F22)
                                                     MusicUiTemplate.LYRIC_HALO -> Color(0xFF191614)
@@ -3677,12 +3680,12 @@ private fun MusicUiSection(cfg: HikariCustomConfig) {
                                                 Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF26262E)))
                                             }
                                             MusicUiTemplate.ARCH_GALLERY -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-                                                Box(Modifier.fillMaxWidth(0.56f).height(34.dp).clip(RoundedCornerShape(bottomStartPercent = 50, bottomEndPercent = 50)).background(Color(0xFF191B22)))
-                                                Box(Modifier.fillMaxWidth(0.5f).height(2.dp).background(Color(0xFF111114)))
+                                                Box(Modifier.fillMaxWidth(0.68f).height(34.dp).clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStartPercent = 50, bottomEndPercent = 50)).background(Color(0xFF3A281A)))
+                                                Box(Modifier.fillMaxWidth(0.54f).height(2.dp).background(Color(0xFF7A4420)))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF77777D)))
-                                                    Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF111114)))
-                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF77777D)))
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF8B7157)))
+                                                    Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF2E2014)))
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF8B7157)))
                                                 }
                                             }
                                             MusicUiTemplate.LYRIC_HALO -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
@@ -3786,6 +3789,22 @@ private fun MusicUiSection(cfg: HikariCustomConfig) {
             }
             StudioToggleRow("Wavy Seekbar", "Multi-layer fluid wavy progress slider", wavy) {
                 wavy = it; VxSettings.setWavy(ctx, it)
+            }
+            StudioToggleRow("Studio Refine (Hi-Res Audio)", "On-device mastering DSP for clearer, wider sound (0 ms delay)", studioRefine) {
+                studioRefine = it; VxSettings.setStudioRefine(ctx, it)
+            }
+            if (studioRefine) {
+                Text("Refine Profile", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(VxSettings.REFINE_PROFILES, key = { "srp-$it" }) { prof ->
+                        StudioChip(label = prof, selected = refineProfile == prof) {
+                            refineProfile = prof; VxSettings.setStudioRefineProfile(ctx, prof)
+                        }
+                    }
+                }
+            }
+            StudioToggleRow("Instant-Start FLAC Upgrade", "Start YouTube instantly, then silently upgrade to verified full-length FLAC", instantHiRes) {
+                instantHiRes = it; VxSettings.setInstantHiRes(ctx, it)
             }
             StudioToggleRow("Prefer lossless (FLAC)", "Falls back to YouTube / JioSaavn when unavailable", prefer) {
                 prefer = it; VxQuality.setPreferLossless(ctx, it)

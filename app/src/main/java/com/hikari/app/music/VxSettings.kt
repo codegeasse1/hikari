@@ -50,6 +50,26 @@ object VxSettings {
         runCatching { p(ctx).edit().putBoolean("app_font", v).apply() }
         pushFont(ctx, v)
     }
+
+    /** On-device mastering DSP ("Studio Refine") — ON by default for cleaner, wider, airier audio with 0 ms delay. */
+    fun studioRefine(ctx: Context) = runCatching { p(ctx).getBoolean("studio_refine", true) }.getOrDefault(true)
+    fun setStudioRefine(ctx: Context, v: Boolean) {
+        runCatching { p(ctx).edit().putBoolean("studio_refine", v).apply() }
+        runCatching { StudioEqEngine.setStudioRefine(v, studioRefineProfile(ctx)) }
+    }
+    fun studioRefineProfile(ctx: Context) = runCatching { p(ctx).getString("studio_refine_profile", "Studio Air") }.getOrDefault("Studio Air")!!
+    fun setStudioRefineProfile(ctx: Context, v: String) {
+        runCatching { p(ctx).edit().putString("studio_refine_profile", v).apply() }
+        runCatching { StudioEqEngine.setStudioRefine(studioRefine(ctx), v) }
+    }
+    val REFINE_PROFILES = listOf("Balanced", "Studio Air", "Warm Analog")
+
+    /** Instant-start playback: start YouTube immediately (~1s), then silently upgrade to verified full-length FLAC in the background. ON by default. */
+    fun instantHiRes(ctx: Context) = runCatching { p(ctx).getBoolean("instant_hires", true) }.getOrDefault(true)
+    fun setInstantHiRes(ctx: Context, v: Boolean) {
+        runCatching { p(ctx).edit().putBoolean("instant_hires", v).apply() }
+    }
+
     fun accent(ctx: Context) = runCatching { p(ctx).getString("accent", "Crimson") }.getOrDefault("Crimson")!!
     fun setAccent(ctx: Context, v: String) {
         runCatching { p(ctx).edit().putString("accent", v).apply() }
