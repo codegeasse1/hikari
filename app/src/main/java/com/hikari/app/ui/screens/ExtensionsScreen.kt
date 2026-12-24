@@ -6135,7 +6135,7 @@ private fun RepoBrowserView(
     val extUiTpl = if (tvBrowser) com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC else studioExtCfg.extensionsUiTemplate
     if (extUiTpl != com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC) {
         fun rCount(kind: RepoKind) = repos.count { it.kind == kind }
-        fun rLabel(n: Int) = "$n ${tr(if (n == 1) "repo" else "repos")}"
+        val rLabel: @Composable (Int) -> String = { n -> "$n ${tr(if (n == 1) "repo" else "repos")}" }
         val stremioCnt = providers.count { it.config.type == ProviderType.STREMIO }
         val anymexCnt = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
         val autoSiteCnt = remember(providers) { providers.count { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) } }
