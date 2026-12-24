@@ -489,11 +489,24 @@ private fun SettingsCard(
     top: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val style = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
-    val pure = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.pureBlackSurfaces
+    val studioCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val isTv = com.hikari.app.tv.TvMode.current()
+    val style = studioCfg.tvSettingsStyle
+    val pure = studioCfg.pureBlackSurfaces
+    val tpl = if (isTv) com.hikari.app.customization.SettingsUiTemplate.CLASSIC else studioCfg.settingsUiTemplate
     val modifier = Modifier
         .fillMaxWidth()
         .padding(top = top)
+    if (tpl != com.hikari.app.customization.SettingsUiTemplate.CLASSIC) {
+        SettingsSubPageCard(
+            template = tpl,
+            cornerRadiusDp = studioCfg.settingsCornerRadiusDp,
+            pureBlack = pure,
+            modifier = modifier,
+            content = content,
+        )
+        return
+    }
     when (style) {
         com.hikari.app.customization.TvSettingsStyle.MINIMAL -> {
             Column(
@@ -1295,6 +1308,7 @@ fun SettingsScreen(nav: NavHostController) {
                             StudioFolderEntry("search", "Search UI", "6 result + 6 discovery page layouts", Icons.Filled.Search, Color(0xFF06B6D4)),
                             StudioFolderEntry("settings", "Settings UI", "6 full-page Settings layouts & controls", Icons.Filled.Tune, Color(0xFFA855F7)),
                             StudioFolderEntry("extensions", "Extensions UI", "6 full-page Extensions hub layouts", Icons.Filled.Extension, Color(0xFF22C55E)),
+                            StudioFolderEntry("music", "Hikari Music UI", "10 full Music redesigns & audio settings", Icons.Filled.PlayArrow, Color(0xFFEC4899)),
                             StudioFolderEntry("server", "Server Pages", "7 server chooser layouts & orientation", Icons.Filled.Layers, Color(0xFF38BDF8)),
                             StudioFolderEntry("manga", "Manga UI", "Browse, catalog & chapter layouts", Icons.Filled.MenuBook, Color(0xFF14B8A6)),
                             StudioFolderEntry("telegram", "Telegram UI", "Channel, feed & vault layouts", Icons.Filled.Send, Color(0xFF0EA5E9)),
@@ -2739,6 +2753,22 @@ private fun FolderHeader(
     parentTitle: String? = null,
     onBack: () -> Unit,
 ) {
+    val studioCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val tpl = if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.customization.SettingsUiTemplate.CLASSIC
+    } else studioCfg.settingsUiTemplate
+    if (tpl != com.hikari.app.customization.SettingsUiTemplate.CLASSIC) {
+        SettingsSubPageStyledHeader(
+            template = tpl,
+            title = tr(folder.title),
+            subtitle = tr(folder.subtitle),
+            icon = folder.icon,
+            breadcrumb = parentTitle?.let { tr(it) + " ›" },
+            cornerRadiusDp = studioCfg.settingsCornerRadiusDp,
+            onBack = onBack,
+        )
+        return
+    }
     SettingsPageHeader(
         title = tr(folder.title),
         subtitle = tr(folder.subtitle),
@@ -2759,6 +2789,59 @@ private fun SettingsFolderRow(
     selected: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val studioCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val tpl = if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.customization.SettingsUiTemplate.CLASSIC
+    } else studioCfg.settingsUiTemplate
+    if (tpl != com.hikari.app.customization.SettingsUiTemplate.CLASSIC) {
+        SettingsSubPageCard(
+            template = tpl,
+            cornerRadiusDp = studioCfg.settingsCornerRadiusDp,
+            pureBlack = studioCfg.pureBlackSurfaces,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = top),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 14.dp, vertical = if (studioCfg.settingsCompactRows) 10.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingsThemeTile(folder.icon, folder.key, 38.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr(folder.title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (studioCfg.settingsShowSubtitles && helpShown()) {
+                        Text(
+                            tr(folder.subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
         PremiumBentoCard(

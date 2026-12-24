@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -471,11 +473,15 @@ private fun SettingsBentoDash(
                             Text("${group.items.size}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         group.items.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 pair.forEach { item ->
                                     Column(
                                         Modifier
                                             .weight(1f)
+                                            .fillMaxHeight()
                                             .clip(shape)
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                                             .border(1.dp, if (item.destructive) Color(0xFFEF4444).copy(alpha = 0.3f) else Color.White.copy(alpha = 0.08f), shape)
@@ -496,15 +502,17 @@ private fun SettingsBentoDash(
                                             tr(item.title),
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
+                                            minLines = 1,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (showSubtitles && item.subtitle.isNotBlank()) {
+                                        if (showSubtitles) {
                                             Text(
                                                 tr(item.subtitle),
                                                 fontSize = 10.5.sp,
                                                 lineHeight = 13.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                minLines = 2,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -950,12 +958,16 @@ private fun SettingsIconGrid(
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                         group.items.chunked(3).forEach { trio ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 trio.forEach { item ->
                                     val tint = if (item.destructive) Color(0xFFEF4444) else item.accent
                                     Column(
                                         Modifier
                                             .weight(1f)
+                                            .fillMaxHeight()
                                             .clip(RoundedCornerShape(cornerRadiusDp.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
                                             .border(1.dp, tint.copy(alpha = 0.24f), RoundedCornerShape(cornerRadiusDp.dp))
@@ -978,13 +990,19 @@ private fun SettingsIconGrid(
                                             tr(item.title),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
+                                            minLines = 2,
                                             maxLines = 2,
                                             lineHeight = 13.sp,
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center,
                                         )
-                                        if (showSubtitles && item.badge != null) {
-                                            Text(item.badge, fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        if (showSubtitles) {
+                                            Text(
+                                                item.badge ?: "",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
                                         }
                                     }
                                 }
@@ -1071,5 +1089,178 @@ private fun SettingsGridChip(
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * Shared card wrapper for EVERY Settings folder, sub-folder & option card
+ * when a non-classic Settings UI template is active in Studio Hub.
+ */
+@Composable
+fun SettingsSubPageCard(
+    template: SettingsUiTemplate,
+    cornerRadiusDp: Int,
+    pureBlack: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val bgBase = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+    when (template) {
+        SettingsUiTemplate.IOS_GROUPED -> {
+            val shape = RoundedCornerShape(cornerRadiusDp.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(bgBase)
+                    .border(0.8.dp, Color.White.copy(alpha = 0.10f), shape),
+                content = content,
+            )
+        }
+        SettingsUiTemplate.BENTO_DASH -> {
+            val shape = RoundedCornerShape(cornerRadiusDp.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(accent.copy(alpha = 0.12f), if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)),
+                        ),
+                    )
+                    .border(1.dp, accent.copy(alpha = 0.30f), shape),
+                content = content,
+            )
+        }
+        SettingsUiTemplate.SIDE_RAIL -> {
+            val shape = RoundedCornerShape((cornerRadiusDp / 2).coerceAtLeast(8).dp)
+            Row(
+                modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .clip(shape)
+                    .background(if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+            ) {
+                Box(Modifier.width(3.5.dp).fillMaxHeight().background(accent.copy(alpha = 0.85f)))
+                Column(Modifier.weight(1f), content = content)
+            }
+        }
+        SettingsUiTemplate.COMPACT_INDEX -> {
+            Column(
+                modifier
+                    .fillMaxWidth()
+                    .background(if (pureBlack) Color.Black else Color.Transparent)
+                    .padding(horizontal = 2.dp),
+            ) {
+                content()
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f),
+                    thickness = 0.6.dp,
+                )
+            }
+        }
+        SettingsUiTemplate.ICON_GRID -> {
+            val shape = RoundedCornerShape(cornerRadiusDp.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                    .border(1.2.dp, accent.copy(alpha = 0.28f), shape),
+                content = content,
+            )
+        }
+        SettingsUiTemplate.CLASSIC -> Column(modifier, content = content)
+    }
+}
+
+/**
+ * Shared sub-page header chrome for ALL Settings folders & sub-folders when a
+ * non-classic Settings UI template is active.
+ */
+@Composable
+fun SettingsSubPageStyledHeader(
+    template: SettingsUiTemplate,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    breadcrumb: String?,
+    cornerRadiusDp: Int,
+    onBack: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    when (template) {
+        SettingsUiTemplate.IOS_GROUPED -> Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onBack).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("‹ ${breadcrumb?.removeSuffix("›")?.trim() ?: tr("Settings")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = accent)
+            }
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SettingsUiTemplate.BENTO_DASH -> Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(cornerRadiusDp.dp))
+                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.26f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))))
+                .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(cornerRadiusDp.dp))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.2f)).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                Text("←", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = accent)
+            }
+            Column(Modifier.weight(1f)) {
+                if (!breadcrumb.isNullOrBlank()) Text(breadcrumb.uppercase(), fontSize = 8.5.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp, color = accent)
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            }
+        }
+        SettingsUiTemplate.SIDE_RAIL -> Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.width(4.dp).height(38.dp).clip(RoundedCornerShape(2.dp)).background(accent))
+            Column(Modifier.weight(1f).clickable(onClick = onBack)) {
+                Text(if (!breadcrumb.isNullOrBlank()) "← $breadcrumb" else "← ${tr("Back")}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        }
+        SettingsUiTemplate.COMPACT_INDEX -> Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            Text(
+                "[← ${(breadcrumb?.removeSuffix("›")?.trim() ?: tr("INDEX")).uppercase()}]",
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
+            )
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = accent, thickness = 1.5.dp)
+        }
+        SettingsUiTemplate.ICON_GRID -> Column(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp).clickable(onClick = onBack),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)).border(1.5.dp, accent.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text("← ${breadcrumb?.removeSuffix("›")?.trim() ?: tr("Back")}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = accent)
+        }
+        SettingsUiTemplate.CLASSIC -> Unit
     }
 }

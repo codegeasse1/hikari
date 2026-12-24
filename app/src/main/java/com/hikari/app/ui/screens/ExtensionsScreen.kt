@@ -5835,6 +5835,30 @@ private fun RepairSectionHeader(
 }
 
 @Composable
+private fun ExtThemedCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val studioExt by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val tpl = if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC
+    } else studioExt.extensionsUiTemplate
+    if (tpl == com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC) {
+        GlassCard(modifier = modifier, onClick = onClick, content = content)
+    } else {
+        ExtSubPageCard(
+            template = tpl,
+            cardRadiusDp = studioExt.extensionsCardRadiusDp,
+            compact = studioExt.extensionsCompactTiles,
+            modifier = modifier,
+            onClick = onClick,
+            content = content,
+        )
+    }
+}
+
+@Composable
 private fun SourceDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(start = 62.dp),
@@ -6111,22 +6135,23 @@ private fun RepoBrowserView(
     val extUiTpl = if (tvBrowser) com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC else studioExtCfg.extensionsUiTemplate
     if (extUiTpl != com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC) {
         fun rCount(kind: RepoKind) = repos.count { it.kind == kind }
+        fun rLabel(n: Int) = "$n ${tr(if (n == 1) "repo" else "repos")}"
         val stremioCnt = providers.count { it.config.type == ProviderType.STREMIO }
         val anymexCnt = repos.count { it.kind == RepoKind.SORA || it.kind == RepoKind.ANYMEX }
         val autoSiteCnt = remember(providers) { providers.count { com.hikari.app.providers.UniversalScraper.isAutoSite(it.config) } }
         val iptvCnt = remember(providers) { providers.count { it.config.type == ProviderType.IPTV } }
         val extEngines = listOf(
-            ExtEngineItem("cs3", tr("CloudStream"), "repo.json · CS3 extensions", "${rCount(RepoKind.CS3)} ${tr("repos")}", Icons.Filled.Cloud, Color(0xFF38BDF8), "video") { onOpenFolder(SourceFolder.CLOUDSTREAM) },
-            ExtEngineItem("hikari", tr("Hikari"), "repo.json · Hikari extensions", "${rCount(RepoKind.HIKARI)} ${tr("repos")}", HikariTorii, Color(0xFFB98CFF), "video") { onOpenFolder(SourceFolder.HIKARI) },
-            ExtEngineItem("nuvio", tr("Nuvio"), "manifest.json · Nuvio providers", "${rCount(RepoKind.NUVIO)} ${tr("repos")}", NuvioTriangle, Color(0xFF22D3EE), "video") { onOpenFolder(SourceFolder.NUVIO) },
-            ExtEngineItem("skystream", tr("SkyStream"), "repo.json · SkyStream plugins", "${rCount(RepoKind.SKYSTREAM)} ${tr("repos")}", Icons.Filled.CloudQueue, Color(0xFF60A5FA), "video") { onOpenFolder(SourceFolder.SKYSTREAM) },
-            ExtEngineItem("aniyomi", tr("Aniyomi"), "index.min.json · Aniyomi", "${rCount(RepoKind.ANIYOMI)} ${tr("repos")}", Icons.Filled.Spa, Color(0xFF34D399), "video") { onOpenFolder(SourceFolder.ANIYOMI) },
-            ExtEngineItem("vega", tr("Vega"), "manifest.json · Vega providers", "${rCount(RepoKind.VEGA)} ${tr("repos")}", Icons.Filled.Tv, Color(0xFFF472B6), "video") { onOpenFolder(SourceFolder.VEGA) },
-            ExtEngineItem("zangetsu", tr("Zangetsu"), "index.json · Zangetsu sources", "${rCount(RepoKind.ZANGETSU)} ${tr("repos")}", Icons.Filled.Movie, Color(0xFFFB923C), "video") { onOpenFolder(SourceFolder.ZANGETSU) },
-            ExtEngineItem("stremio", tr("Stremio"), "manifest.json · Stremio addons", "$stremioCnt ${tr("addons")}", StremioDiamond, Color(0xFF818CF8), "video") { onOpenFolder(SourceFolder.STREMIO) },
-            ExtEngineItem("anymex", tr("Anymex / Sora"), "Sora & Anymex extensions", "$anymexCnt ${tr("repos")}", AnymexA, Color(0xFFA78BFA), "manga") { onOpenFolder(SourceFolder.ANYMEX_HOME) },
-            ExtEngineItem("kotatsu", tr("Kotatsu"), "kotatsu-parsers · manga", "${rCount(RepoKind.KOTATSU)} ${tr("repos")}", Icons.Filled.MenuBook, Color(0xFF14B8A6), "manga") { onOpenFolder(SourceFolder.KOTATSU) },
-            ExtEngineItem("lnreader", tr("LNReader"), "plugins.min.json · novels", "${rCount(RepoKind.LNREADER)} ${tr("repos")}", Icons.Filled.MenuBook, Color(0xFFFACC15), "manga") { onOpenFolder(SourceFolder.LNREADER) },
+            ExtEngineItem("cs3", tr("CloudStream"), "repo.json · CS3 extensions", rLabel(rCount(RepoKind.CS3)), Icons.Filled.Cloud, Color(0xFF38BDF8), "video") { onOpenFolder(SourceFolder.CLOUDSTREAM) },
+            ExtEngineItem("hikari", tr("Hikari"), "repo.json · Hikari extensions", rLabel(rCount(RepoKind.HIKARI)), HikariTorii, Color(0xFFB98CFF), "video") { onOpenFolder(SourceFolder.HIKARI) },
+            ExtEngineItem("nuvio", tr("Nuvio"), "manifest.json · Nuvio providers", rLabel(rCount(RepoKind.NUVIO)), NuvioTriangle, Color(0xFF22D3EE), "video") { onOpenFolder(SourceFolder.NUVIO) },
+            ExtEngineItem("skystream", tr("SkyStream"), "repo.json · SkyStream plugins", rLabel(rCount(RepoKind.SKYSTREAM)), Icons.Filled.CloudQueue, Color(0xFF60A5FA), "video") { onOpenFolder(SourceFolder.SKYSTREAM) },
+            ExtEngineItem("aniyomi", tr("Aniyomi"), "index.min.json · Aniyomi", rLabel(rCount(RepoKind.ANIYOMI)), Icons.Filled.Spa, Color(0xFF34D399), "video") { onOpenFolder(SourceFolder.ANIYOMI) },
+            ExtEngineItem("vega", tr("Vega"), "manifest.json · Vega providers", rLabel(rCount(RepoKind.VEGA)), Icons.Filled.Tv, Color(0xFFF472B6), "video") { onOpenFolder(SourceFolder.VEGA) },
+            ExtEngineItem("zangetsu", tr("Zangetsu"), "index.json · Zangetsu sources", rLabel(rCount(RepoKind.ZANGETSU)), Icons.Filled.Movie, Color(0xFFFB923C), "video") { onOpenFolder(SourceFolder.ZANGETSU) },
+            ExtEngineItem("stremio", tr("Stremio"), "manifest.json · Stremio addons", "$stremioCnt ${tr(if (stremioCnt == 1) "addon" else "addons")}", StremioDiamond, Color(0xFF818CF8), "video") { onOpenFolder(SourceFolder.STREMIO) },
+            ExtEngineItem("anymex", tr("Anymex / Sora"), "Sora & Anymex extensions", rLabel(anymexCnt), AnymexA, Color(0xFFA78BFA), "manga") { onOpenFolder(SourceFolder.ANYMEX_HOME) },
+            ExtEngineItem("kotatsu", tr("Kotatsu"), "kotatsu-parsers · manga", rLabel(rCount(RepoKind.KOTATSU)), Icons.Filled.MenuBook, Color(0xFF14B8A6), "manga") { onOpenFolder(SourceFolder.KOTATSU) },
+            ExtEngineItem("lnreader", tr("LNReader"), "plugins.min.json · novels", rLabel(rCount(RepoKind.LNREADER)), Icons.Filled.MenuBook, Color(0xFFFACC15), "manga") { onOpenFolder(SourceFolder.LNREADER) },
         )
         val extTools = listOf(
             ExtToolItem("auto", tr("Auto extensions"), tr("Add any site URL · auto sniffing"), "$autoSiteCnt", Icons.Filled.AutoAwesome, Color(0xFFF59E0B)) { onOpenFolder(SourceFolder.AUTO_SITE) },
@@ -7667,6 +7692,10 @@ private fun RepoPluginsView(
             }
             HorizontalDivider()
         }
+        if (!tvRepoPage) {
+            val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+            ExtSubPageStyleStrip(extStripCfg.extensionsUiTemplate, repo.name, "${plugins.size} ${unit}${if (plugins.size == 1) "" else "s"}")
+        }
         if (state.loading || busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             if (busy) {
@@ -8361,7 +8390,7 @@ private fun ProviderCard(
 ) {
     val glass = rememberGlassTokens()
     val tileShape = RoundedCornerShape(12.dp)
-    GlassCard(Modifier
+    ExtThemedCard(Modifier
         .fillMaxWidth()
         .padding(
             start = if (indent) 34.dp else 16.dp,
@@ -8722,7 +8751,7 @@ private fun RepoCard(
     val copyFocus = remember { FocusRequester() }
     val refreshFocus = remember { FocusRequester() }
     val removeFocus = remember { FocusRequester() }
-    GlassCard(
+    ExtThemedCard(
         onClick = if (com.hikari.app.tv.TvMode.current()) null else onClick,
         modifier = Modifier
             .fillMaxWidth()
@@ -9111,7 +9140,7 @@ private fun PluginRow(
         hasUpdateBtn -> b2Focus
         else -> cardFocus
     }
-    GlassCard(
+    ExtThemedCard(
         Modifier
             .fillMaxWidth()
             .padding(vertical = if (premRow) 3.dp else 6.dp)
@@ -9625,7 +9654,7 @@ private fun SitesFolder(
     onOpenPage: () -> Unit,
 ) {
     // Entry card into the full Websites page: tap anywhere to open the grid.
-    GlassCard(
+    ExtThemedCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -9934,6 +9963,10 @@ private fun SourceFolderView(
         }
         HorizontalDivider()
     }
+        if (!com.hikari.app.tv.TvMode.current()) {
+            val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+            ExtSubPageStyleStrip(extStripCfg.extensionsUiTemplate, title, "${folderRepos.size}")
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -10250,7 +10283,7 @@ private fun AutoSiteCard(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val siteUrl = com.hikari.app.providers.UniversalScraper.autoSiteUrl(p.config)
-    GlassCard(
+    ExtThemedCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -10492,6 +10525,10 @@ private fun SourcesOverviewView(
         }
         HorizontalDivider()
         }
+        if (!com.hikari.app.tv.TvMode.current()) {
+            val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+            ExtSubPageStyleStrip(extStripCfg.extensionsUiTemplate, tr("All sources"), "${providers.size} · ${repos.size}")
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -10544,7 +10581,7 @@ private fun SourcesOverviewView(
             )
         ) {
             item {
-                GlassCard(
+                ExtThemedCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -11008,6 +11045,10 @@ private fun AllReposView(
         }
         HorizontalDivider()
         }
+        if (!com.hikari.app.tv.TvMode.current()) {
+            val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+            ExtSubPageStyleStrip(extStripCfg.extensionsUiTemplate, tr("All installed repos"), "${repos.size}")
+        }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Row(
@@ -11196,6 +11237,10 @@ private fun InstalledExtensionsView(
             }
         }
         HorizontalDivider()
+        }
+        if (!com.hikari.app.tv.TvMode.current()) {
+            val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+            ExtSubPageStyleStrip(extStripCfg.extensionsUiTemplate, tr("Installed extensions"), "${providers.size}")
         }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())

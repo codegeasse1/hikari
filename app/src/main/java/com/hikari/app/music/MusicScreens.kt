@@ -3,6 +3,7 @@ package com.hikari.app.music
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -177,16 +178,19 @@ fun MusicHomeScreen(state: LazyListState, onOpen: (MItem) -> Unit, onHistory: ()
     val heroShelf = shelves.firstOrNull { it.items.size >= 3 }
     val rest = shelves.filter { it !== heroShelf } + extra
     val recent = remember(plays) { plays.sortedByDescending { it.last }.map { it.song } }
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
 
     LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            MusicTopBar("HIKari music", onMenu) {
+            MusicTopBar(if (customOn && mSpec.mono) "HIKARI // MUSIC" else "HIKari music", onMenu) {
                 IconButton(onClick = onHistory) {
-                    Icon(Icons.Filled.History, contentDescription = "History", tint = cs.onBackground)
+                    Icon(Icons.Filled.History, contentDescription = "History", tint = if (customOn) mSpec.textPrimary else cs.onBackground)
                 }
             }
         }
-        if (chips.isNotEmpty()) {
+        if (mCfg.musicShowMoodChips && chips.isNotEmpty()) {
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -211,12 +215,12 @@ fun MusicHomeScreen(state: LazyListState, onOpen: (MItem) -> Unit, onHistory: ()
                     flingBehavior = rememberSnapFlingBehavior(heroState),
                 ) {
                     items(heroShelf.items.take(10)) { it2 ->
-                        MusicHeroCard(it2, Modifier.width(300.dp)) { openItem(it2) }
+                        MusicHeroCard(it2, Modifier.width(if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.SPLIT_DECK) 230.dp else 300.dp)) { openItem(it2) }
                     }
                 }
             }
         }
-        if (recent.isNotEmpty()) {
+        if (mCfg.musicShowRecentlyPlayed && recent.isNotEmpty()) {
             // Every played song, as lazy rows: the more you scroll the more it shows.
             item(key = "recent_header") {
                 MusicSectionHeader("Recently played") { MusicPlayer.playQueue(ctx, recent, 0) }
@@ -225,7 +229,7 @@ fun MusicHomeScreen(state: LazyListState, onOpen: (MItem) -> Unit, onHistory: ()
                 MusicSongRow(
                     song,
                     modifier = musicGroupRow(i, recent.size),
-                    background = cs.surfaceVariant.copy(alpha = 0.55f),
+                    background = (if (customOn) mSpec.surface else cs.surfaceVariant).copy(alpha = if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS) 0f else 0.72f),
                 ) { MusicPlayer.playQueue(ctx, recent, i) }
             }
         }
@@ -401,37 +405,46 @@ fun MusicSearchScreen(state: LazyListState, onOpen: (MItem) -> Unit, onMenu: () 
         }
     }
 
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val searchBarShape = RoundedCornerShape(
+        if (!customOn) 26.dp
+        else if (mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS) 4.dp
+        else mCfg.musicRoundnessDp.coerceIn(10, 32).dp,
+    )
     LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onMenu) {
-                    Icon(Icons.Filled.Menu, contentDescription = "Select provider", tint = cs.onBackground)
+                    Icon(Icons.Filled.Menu, contentDescription = "Select provider", tint = if (customOn) mSpec.textPrimary else cs.onBackground)
                 }
                 Row(
                     Modifier
                         .weight(1f)
                         .padding(end = 16.dp)
                         .height(52.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(cs.surfaceVariant),
+                        .clip(searchBarShape)
+                        .background(if (customOn) mSpec.surfaceAlt else cs.surfaceVariant)
+                        .then(if (customOn) Modifier.border(1.dp, mSpec.border, searchBarShape) else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         Icons.Filled.Search,
                         contentDescription = null,
-                        tint = cs.onSurfaceVariant,
+                        tint = if (customOn) mSpec.accent else cs.onSurfaceVariant,
                         modifier = Modifier.padding(start = 14.dp, end = 8.dp),
                     )
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
-                            Text("Search YouTube Music…", color = cs.onSurfaceVariant, fontSize = 16.sp)
+                            Text("Search YouTube Music…", color = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant, fontSize = 16.sp)
                         }
                         BasicTextField(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = cs.onSurface, fontSize = 16.sp),
-                            cursorBrush = SolidColor(cs.primary),
+                            textStyle = TextStyle(color = if (customOn) mSpec.textPrimary else cs.onSurface, fontSize = 16.sp),
+                            cursorBrush = SolidColor(if (customOn) mSpec.accent else cs.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { doSearch(query, filter) }),
                             modifier = Modifier.fillMaxWidth(),
@@ -443,7 +456,7 @@ fun MusicSearchScreen(state: LazyListState, onOpen: (MItem) -> Unit, onMenu: () 
                             submitted = ""
                             results = null
                             error = null
-                        }) { Icon(Icons.Filled.Close, contentDescription = "Clear", tint = cs.onSurfaceVariant) }
+                        }) { Icon(Icons.Filled.Close, contentDescription = "Clear", tint = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant) }
                     }
                 }
             }
@@ -601,9 +614,17 @@ fun MusicLibraryScreen(state: LazyListState, onOpen: (MRoute) -> Unit, onMenu: (
         Triple(Icons.Filled.TrendingDown, "My bottom 50", "bottom"),
     )
 
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val tileShape = RoundedCornerShape(
+        if (!customOn) 16.dp
+        else if (mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS) 4.dp
+        else mCfg.musicRoundnessDp.coerceIn(8, 28).dp,
+    )
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 96.dp)) {
-            item { MusicTopBar("Library", onMenu) }
+            item { MusicTopBar(if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.LYRIC_HALO) "My Music" else "Library", onMenu) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -625,15 +646,16 @@ fun MusicLibraryScreen(state: LazyListState, onOpen: (MRoute) -> Unit, onMenu: (
                                         Modifier
                                             .weight(1f)
                                             .height(60.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(cs.surfaceVariant.copy(alpha = 0.7f))
+                                            .clip(tileShape)
+                                            .background(if (customOn) mSpec.surfaceAlt else cs.surfaceVariant.copy(alpha = 0.7f))
+                                            .then(if (customOn) Modifier.border(1.dp, mSpec.border, tileShape) else Modifier)
                                             .clickable { onOpen(MRoute.Local(t.third, t.second)) }
                                             .padding(horizontal = 16.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(t.first, contentDescription = null, tint = cs.onSurface)
+                                        Icon(t.first, contentDescription = null, tint = if (customOn) mSpec.accent else cs.onSurface)
                                         Spacer(Modifier.width(12.dp))
-                                        Text(t.second, color = cs.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(t.second, color = if (customOn) mSpec.textPrimary else cs.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -762,22 +784,36 @@ private fun MusicDetailHeader(
 ) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val coverShape = when {
+        circle -> CircleShape
+        !customOn -> RoundedCornerShape(20.dp)
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY -> RoundedCornerShape(bottomStartPercent = 50, bottomEndPercent = 50)
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.VINYL_STUDIO ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.LYRIC_HALO -> CircleShape
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> RoundedCornerShape(4.dp)
+        else -> RoundedCornerShape(mCfg.musicRoundnessDp.coerceIn(8, 28).dp)
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp)) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = if (customOn) mSpec.textPrimary else cs.onBackground)
             }
         }
         MusicCover(
             thumb,
             Modifier.size(220.dp),
-            if (circle) CircleShape else RoundedCornerShape(20.dp),
+            coverShape,
             700,
         )
         Spacer(Modifier.height(16.dp))
         Text(
             title,
-            color = cs.onBackground,
+            color = if (customOn) mSpec.textPrimary else cs.onBackground,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -786,7 +822,7 @@ private fun MusicDetailHeader(
         if (subtitle.isNotBlank()) {
             Text(
                 subtitle,
-                color = cs.onSurfaceVariant,
+                color = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),

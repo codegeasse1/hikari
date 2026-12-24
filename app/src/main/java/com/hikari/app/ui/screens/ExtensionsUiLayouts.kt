@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -376,13 +378,14 @@ private fun ExtBentoStore(
                     items(videoEngines, key = { "bs-v-${it.id}" }) { eng ->
                         Column(
                             Modifier
-                                .width(if (compactTiles) 140.dp else 166.dp)
+                                .width(if (compactTiles) 144.dp else 166.dp)
+                                .height(if (compactTiles) 118.dp else 132.dp)
                                 .clip(shape)
                                 .background(Brush.verticalGradient(listOf(eng.accent.copy(alpha = 0.24f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))))
                                 .border(1.dp, eng.accent.copy(alpha = 0.36f), shape)
                                 .clickable(onClick = eng.onClick)
                                 .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -448,11 +451,15 @@ private fun ExtBentoStore(
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("Live TV, Scrapers & Web"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     tools.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             pair.forEach { tool ->
                                 Column(
                                     Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clip(shape)
                                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
                                         .border(1.dp, tool.accent.copy(alpha = 0.25f), shape)
@@ -462,7 +469,7 @@ private fun ExtBentoStore(
                                 ) {
                                     Icon(tool.icon, contentDescription = null, tint = tool.accent, modifier = Modifier.size(20.dp))
                                     Text(tool.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(tool.subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(tool.subtitle, fontSize = 10.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -696,11 +703,15 @@ private fun ExtCompactMatrix(
         }
         engines.chunked(2).forEachIndexed { rIdx, pair ->
             item(key = "mx-row-$rIdx") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     pair.forEach { eng ->
                         Row(
                             Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                                 .border(1.dp, eng.accent.copy(alpha = 0.25f), shape)
@@ -1201,5 +1212,173 @@ private fun ExtLedgerStat(value: String, label: String) {
     Column {
         Text(value, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
         Text(label, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * Shared structural card shell applied to ALL Extensions sub-pages
+ * (CloudStream repos, plugin lists, installed extensions, auto sites, webview sites)
+ * so picking any Extensions UI template transforms the entire section end-to-end.
+ */
+@Composable
+fun ExtSubPageCard(
+    template: ExtensionsUiTemplate,
+    cardRadiusDp: Int,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    when (template) {
+        ExtensionsUiTemplate.BENTO_STORE -> {
+            val shape = RoundedCornerShape(cardRadiusDp.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(accent.copy(alpha = 0.11f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+                        ),
+                    )
+                    .border(1.dp, accent.copy(alpha = 0.28f), shape)
+                    .then(clickMod),
+                content = content,
+            )
+        }
+        ExtensionsUiTemplate.SPLIT_CONSOLE -> {
+            val shape = RoundedCornerShape((cardRadiusDp / 2).coerceAtLeast(6).dp)
+            Row(
+                modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                    .then(clickMod),
+            ) {
+                Box(Modifier.width(3.5.dp).fillMaxHeight().background(accent.copy(alpha = 0.85f)))
+                Column(Modifier.weight(1f), content = content)
+            }
+        }
+        ExtensionsUiTemplate.COMPACT_MATRIX -> {
+            val shape = RoundedCornerShape(6.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(Color(0xFF0B0E14).copy(alpha = 0.85f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f), shape)
+                    .then(clickMod)
+                    .padding(vertical = if (compact) 0.dp else 1.dp),
+                content = content,
+            )
+        }
+        ExtensionsUiTemplate.DECK_CARDS -> {
+            val shape = RoundedCornerShape((cardRadiusDp + 6).coerceAtMost(26).dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(accent.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)),
+                        ),
+                    )
+                    .border(1.2.dp, accent.copy(alpha = 0.34f), shape)
+                    .then(clickMod),
+            ) {
+                content()
+                Box(Modifier.fillMaxWidth().height(2.5.dp).background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), Color.Transparent))))
+            }
+        }
+        ExtensionsUiTemplate.CATALOG_LIST -> {
+            Column(
+                modifier
+                    .fillMaxWidth()
+                    .then(clickMod),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(2.dp).height(26.dp).background(accent.copy(alpha = 0.75f)))
+                    Column(Modifier.weight(1f), content = content)
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                    thickness = 0.6.dp,
+                )
+            }
+        }
+        ExtensionsUiTemplate.CLASSIC -> {
+            val shape = RoundedCornerShape(cardRadiusDp.dp)
+            Column(
+                modifier
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+                    .then(clickMod),
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * Sub-page accent banner strip injected at the top of Extensions sub-screens
+ * (repos list, plugin list, installed list, sources overview) when a non-classic
+ * Extensions UI template is active.
+ */
+@Composable
+fun ExtSubPageStyleStrip(
+    template: ExtensionsUiTemplate,
+    title: String,
+    badge: String = "",
+) {
+    if (template == ExtensionsUiTemplate.CLASSIC) return
+    val accent = MaterialTheme.colorScheme.primary
+    when (template) {
+        ExtensionsUiTemplate.BENTO_STORE -> Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                .clip(RoundedCornerShape(50))
+                .background(accent.copy(alpha = 0.12f))
+                .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(50))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("STORE // ${title.uppercase()}", fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent)
+        }
+        ExtensionsUiTemplate.SPLIT_CONSOLE -> Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("CONSOLE > ${title.uppercase()}", fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (badge.isNotBlank()) Text("[$badge]", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ExtensionsUiTemplate.COMPACT_MATRIX -> Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(6.dp).background(accent))
+            Text(title.uppercase(), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = accent)
+        }
+        ExtensionsUiTemplate.DECK_CARDS -> Box(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.2f), Color.Transparent))),
+        )
+        ExtensionsUiTemplate.CATALOG_LIST -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("// ${title.uppercase()}", fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (badge.isNotBlank()) Text(badge, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(3.dp))
+            HorizontalDivider(color = accent, thickness = 1.dp)
+        }
+        ExtensionsUiTemplate.CLASSIC -> Unit
     }
 }

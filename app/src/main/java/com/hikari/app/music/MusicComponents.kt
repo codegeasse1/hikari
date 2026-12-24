@@ -95,14 +95,21 @@ fun MusicCover(
 @Composable
 fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
     val prem = isPremiumUi()
     val pal = if (prem) rememberPremiumPalette() else null
+    val pillShape = if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO) RoundedCornerShape(4.dp) else RoundedCornerShape(50)
     Box(
         modifier
             .then(if (prem) Modifier.premiumPressScale() else Modifier)
-            .clip(RoundedCornerShape(50))
+            .clip(pillShape)
             .then(
-                if (prem && pal != null) {
+                if (customOn) {
+                    if (selected) Modifier.background(mSpec.accent)
+                    else Modifier.background(mSpec.surfaceAlt).border(1.dp, mSpec.border, pillShape)
+                } else if (prem && pal != null) {
                     if (selected) Modifier.background(pal.accentBrush)
                     else Modifier.background(pal.pillBg).border(1.dp, pal.pillBorder, RoundedCornerShape(50))
                 } else {
@@ -115,13 +122,16 @@ fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, on
     ) {
         Text(
             text,
-            color = if (prem && pal != null) {
+            color = if (customOn) {
+                if (selected) mSpec.onAccent else mSpec.textSecondary
+            } else if (prem && pal != null) {
                 if (selected) pal.onAccent else cs.onSurfaceVariant
             } else {
                 if (selected) cs.onPrimary else cs.onSurfaceVariant
             },
+            fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
             fontSize = 14.sp,
-            fontWeight = if (prem && selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if ((prem || customOn) && selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -167,19 +177,23 @@ fun MusicActionPill(
 
 @Composable
 fun MusicTopBar(title: String, onMenu: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onMenu) {
-            Icon(Icons.Filled.Menu, contentDescription = "Select provider", tint = MaterialTheme.colorScheme.onBackground)
+            Icon(Icons.Filled.Menu, contentDescription = "Select provider", tint = if (customOn) mSpec.textPrimary else MaterialTheme.colorScheme.onBackground)
         }
         Text(
-            title,
+            if (customOn && mSpec.mono) title.uppercase() else title,
             modifier = Modifier.weight(1f).padding(start = 4.dp),
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
+            fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+            fontWeight = if (customOn) FontWeight.Black else FontWeight.Bold,
+            color = if (customOn) mSpec.textPrimary else MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -190,29 +204,38 @@ fun MusicTopBar(title: String, onMenu: () -> Unit, actions: @Composable RowScope
 @Composable
 fun MusicSectionHeader(title: String, onPlayAll: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (customOn && mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS) {
+            Box(Modifier.width(3.dp).height(14.dp).clip(RoundedCornerShape(2.dp)).background(mSpec.accent))
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             title.uppercase(),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleSmall,
+            fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
             fontWeight = FontWeight.Bold,
-            color = cs.onSurfaceVariant,
+            color = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (onPlayAll != null) {
-            val shape = RoundedCornerShape(50)
+            val shape = if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO) RoundedCornerShape(4.dp) else RoundedCornerShape(50)
             Box(
                 Modifier
                     .clip(shape)
-                    .border(1.dp, cs.outline, shape)
+                    .border(1.dp, if (customOn) mSpec.border else cs.outline, shape)
+                    .background(if (customOn) mSpec.surfaceAlt else Color.Transparent)
                     .clickable(onClick = onPlayAll)
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
-                Text("Play all", fontSize = 13.sp, color = cs.onSurface)
+                Text("Play all", fontSize = 13.sp, color = if (customOn) mSpec.textPrimary else cs.onSurface)
             }
         }
     }
@@ -237,32 +260,55 @@ fun MusicSongRow(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
     val st by MusicPlayer.state.collectAsState()
     val current = st.song?.id == song.id
+    val rowBg = if (customOn) {
+        when (mCfg.musicUiTemplate) {
+            com.hikari.app.customization.MusicUiTemplate.CLICKWHEEL_POD -> if (current) mSpec.surfaceAlt else Color.Transparent
+            com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> Color.Transparent
+            com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY -> if (current) Color.White else Color.Transparent
+            com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO -> mSpec.surface.copy(alpha = if (current) 0.96f else 0.72f)
+            else -> if (current) mSpec.accent.copy(alpha = 0.14f) else background
+        }
+    } else background
+    val coverShape = when {
+        !customOn -> RoundedCornerShape(8.dp)
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.VINYL_STUDIO ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.LYRIC_HALO -> CircleShape
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> RoundedCornerShape(3.dp)
+        else -> RoundedCornerShape((mCfg.musicRoundnessDp / 2).coerceIn(6, 16).dp)
+    }
     Row(
         modifier
             .fillMaxWidth()
-            .background(background)
+            .background(rowBg)
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+            .padding(start = 12.dp, top = if (customOn && mCfg.musicCompactRows) 5.dp else 8.dp, bottom = if (customOn && mCfg.musicCompactRows) 5.dp else 8.dp, end = 4.dp)
             .scrollReveal(RevealAxis.Vertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MusicCover(song.thumb, Modifier.size(52.dp), RoundedCornerShape(8.dp), 200)
+        MusicCover(song.thumb, Modifier.size(if (customOn && mCfg.musicCompactRows) 44.dp else 52.dp), coverShape, 200)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 song.title,
                 fontWeight = FontWeight.SemiBold,
+                fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
                 fontSize = 15.sp,
-                color = if (current) cs.primary else cs.onSurface,
+                color = if (current) (if (customOn) mSpec.accent else cs.primary) else (if (customOn) mSpec.textPrimary else cs.onSurface),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 song.artist,
                 fontSize = 13.sp,
-                color = cs.onSurfaceVariant,
+                fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+                color = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -303,19 +349,42 @@ fun MusicItemRow(item: MItem, onClick: () -> Unit) {
 @Composable
 fun MusicItemCard(item: MItem, size: Dp = 144.dp, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val cardShape = when {
+        !customOn -> if (item.kind == MKind.ARTIST) CircleShape else RoundedCornerShape(14.dp)
+        item.kind == MKind.ARTIST || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.VINYL_STUDIO -> CircleShape
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> RoundedCornerShape(4.dp)
+        else -> RoundedCornerShape(mCfg.musicRoundnessDp.coerceIn(6, 24).dp)
+    }
     Column(
         Modifier.width(size).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(bottom = 4.dp).scrollReveal(RevealAxis.Horizontal),
     ) {
         MusicCover(
             item.thumb,
             Modifier.size(size),
-            if (item.kind == MKind.ARTIST) CircleShape else RoundedCornerShape(14.dp),
+            cardShape,
             400,
         )
         Spacer(Modifier.size(6.dp))
-        Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            item.title,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+            fontSize = 13.sp,
+            color = if (customOn) mSpec.textPrimary else cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (item.subtitle.isNotBlank()) {
-            Text(item.subtitle, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                item.subtitle,
+                fontSize = 12.sp,
+                color = if (customOn) mSpec.textSecondary else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -323,17 +392,45 @@ fun MusicItemCard(item: MItem, size: Dp = 144.dp, onClick: () -> Unit) {
 /** The big rounded feature card at the top of Home. */
 @Composable
 fun MusicHeroCard(item: MItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val mSpec = musicThemeSpec(mCfg)
+    val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val shape = when {
+        !customOn -> RoundedCornerShape(32.dp)
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.LYRIC_HALO -> CircleShape
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY -> RoundedCornerShape(bottomStartPercent = 50, bottomEndPercent = 50, topStartPercent = 8, topEndPercent = 8)
+        mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO ||
+            mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.OLED_FOCUS -> RoundedCornerShape(4.dp)
+        else -> RoundedCornerShape(mCfg.musicRoundnessDp.coerceIn(10, 34).dp)
+    }
     Box(
-        modifier.aspectRatio(1.05f).clip(RoundedCornerShape(32.dp)).clickable(onClick = onClick),
+        modifier
+            .aspectRatio(if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.SCULPTED_SHEET) 0.92f else 1.05f)
+            .clip(shape)
+            .then(if (customOn && mCfg.musicShowArtGlow) Modifier.border(1.5.dp, mSpec.accent.copy(alpha = 0.45f), shape) else Modifier)
+            .clickable(onClick = onClick),
     ) {
         MusicCover(item.thumb, Modifier.fillMaxSize(), RoundedCornerShape(0.dp), 800)
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f)),
+                Brush.verticalGradient(0.48f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.84f)),
             ),
         )
-        Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-            Text(item.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            Modifier.align(if (customOn && (mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY)) Alignment.BottomCenter else Alignment.BottomStart)
+                .padding(20.dp),
+            horizontalAlignment = if (customOn && (mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ORBITAL_ARC || mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.ARCH_GALLERY)) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            Text(
+                item.title,
+                color = Color.White,
+                fontFamily = if (customOn && mSpec.mono) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (item.subtitle.isNotBlank()) {
                 Text(item.subtitle, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

@@ -141,6 +141,19 @@ enum class ExtensionsUiTemplate(val label: String, val subtitle: String) {
     CATALOG_LIST("Editorial Ledger", "KPI masthead, quick pills & numbered rows"),
 }
 
+enum class MusicUiTemplate(val label: String, val subtitle: String) {
+    CLASSIC("Classic Hikari", "Default Hikari Music layout"),
+    ORBITAL_ARC("Orbital Arc", "Circular cover, curved arc seekbar & mood gradient"),
+    CLICKWHEEL_POD("Clickwheel Pod", "Matte graphite iPod wheel & recessed track rows"),
+    SCULPTED_SHEET("Sculpted Sheet", "Big rounded-bottom art, dark dock & Lyrics drawer"),
+    ARCH_GALLERY("Arch Gallery", "Light gallery U-arch cover & curved semi-circle scrub"),
+    LYRIC_HALO("Lyric Halo", "Ambient halo, inline 3-line lyrics & lime play ring"),
+    VINYL_STUDIO("Vinyl Turntable", "Spinning grooved disc, crate shelves & analog bar"),
+    CASSETTE_RETRO("Cassette Tape", "Walkman dual-reel deck & boxy monospace UI"),
+    SPLIT_DECK("Split Studio", "Vertical left nav rail & split-pane player"),
+    OLED_FOCUS("AMOLED Mono", "Pure #000000 minimal rows & hairline lines"),
+}
+
 enum class DetailPageStyle(val label: String, val subtitle: String) {
     MODERN("Modern Detail", "Full-bleed wide dynamic backdrop hero"),
     CLASSIC("Classic Detail", "Compact centered poster card hero"),
@@ -377,6 +390,16 @@ data class HikariCustomConfig(
     val extensionsShowToolsSection: Boolean = true,
     val extensionsCompactTiles: Boolean = false,
     val extensionsCardRadiusDp: Int = 16,
+    val musicUiTemplate: MusicUiTemplate = MusicUiTemplate.CLASSIC,
+    val musicShowMoodChips: Boolean = true,
+    val musicShowRecentlyPlayed: Boolean = true,
+    val musicShowMiniProgress: Boolean = true,
+    val musicShowMiniThumb: Boolean = true,
+    val musicShowArtGlow: Boolean = true,
+    val musicShowNavLabels: Boolean = true,
+    val musicShowQualityHint: Boolean = true,
+    val musicCompactRows: Boolean = false,
+    val musicRoundnessDp: Int = 18,
     val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CLASSIC,
     val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
     val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -614,6 +637,16 @@ object HikariCustomStore {
         extensionsShowToolsSection = true,
         extensionsCompactTiles = false,
         extensionsCardRadiusDp = 16,
+        musicUiTemplate = MusicUiTemplate.CLASSIC,
+        musicShowMoodChips = true,
+        musicShowRecentlyPlayed = true,
+        musicShowMiniProgress = true,
+        musicShowMiniThumb = true,
+        musicShowArtGlow = true,
+        musicShowNavLabels = true,
+        musicShowQualityHint = true,
+        musicCompactRows = false,
+        musicRoundnessDp = 18,
         detailUiTemplate = DetailUiTemplate.CLASSIC,
         detailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
         mangaUiTemplate = MangaUiTemplate.CLASSIC,
@@ -913,6 +946,16 @@ object HikariCustomStore {
         put("extensionsShowToolsSection", cfg.extensionsShowToolsSection)
         put("extensionsCompactTiles", cfg.extensionsCompactTiles)
         put("extensionsCardRadiusDp", cfg.extensionsCardRadiusDp)
+        put("musicUiTemplate", cfg.musicUiTemplate.name)
+        put("musicShowMoodChips", cfg.musicShowMoodChips)
+        put("musicShowRecentlyPlayed", cfg.musicShowRecentlyPlayed)
+        put("musicShowMiniProgress", cfg.musicShowMiniProgress)
+        put("musicShowMiniThumb", cfg.musicShowMiniThumb)
+        put("musicShowArtGlow", cfg.musicShowArtGlow)
+        put("musicShowNavLabels", cfg.musicShowNavLabels)
+        put("musicShowQualityHint", cfg.musicShowQualityHint)
+        put("musicCompactRows", cfg.musicCompactRows)
+        put("musicRoundnessDp", cfg.musicRoundnessDp)
         put("detailUiTemplate", cfg.detailUiTemplate.name)
         put("detailBackdropMode", cfg.detailBackdropMode.name)
         put("mangaUiTemplate", cfg.mangaUiTemplate.name)
@@ -1089,6 +1132,16 @@ object HikariCustomStore {
             extensionsShowToolsSection = o.optBoolean("extensionsShowToolsSection", d.extensionsShowToolsSection),
             extensionsCompactTiles = o.optBoolean("extensionsCompactTiles", d.extensionsCompactTiles),
             extensionsCardRadiusDp = o.optInt("extensionsCardRadiusDp", d.extensionsCardRadiusDp).coerceIn(6, 28),
+            musicUiTemplate = o.optEnum("musicUiTemplate", d.musicUiTemplate),
+            musicShowMoodChips = o.optBoolean("musicShowMoodChips", d.musicShowMoodChips),
+            musicShowRecentlyPlayed = o.optBoolean("musicShowRecentlyPlayed", d.musicShowRecentlyPlayed),
+            musicShowMiniProgress = o.optBoolean("musicShowMiniProgress", d.musicShowMiniProgress),
+            musicShowMiniThumb = o.optBoolean("musicShowMiniThumb", d.musicShowMiniThumb),
+            musicShowArtGlow = o.optBoolean("musicShowArtGlow", d.musicShowArtGlow),
+            musicShowNavLabels = o.optBoolean("musicShowNavLabels", d.musicShowNavLabels),
+            musicShowQualityHint = o.optBoolean("musicShowQualityHint", d.musicShowQualityHint),
+            musicCompactRows = o.optBoolean("musicCompactRows", d.musicCompactRows),
+            musicRoundnessDp = o.optInt("musicRoundnessDp", d.musicRoundnessDp).coerceIn(2, 36),
             detailUiTemplate = o.optEnum("detailUiTemplate", d.detailUiTemplate),
             detailBackdropMode = o.optEnum("detailBackdropMode", d.detailBackdropMode),
             mangaUiTemplate = o.optEnum("mangaUiTemplate", d.mangaUiTemplate),

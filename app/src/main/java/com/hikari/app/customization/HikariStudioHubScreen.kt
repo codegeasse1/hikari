@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
@@ -72,7 +73,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -136,6 +140,9 @@ import com.hikari.app.ui.components.ChoiceItem
 import com.hikari.app.ui.components.HeroStyles
 import com.hikari.app.ui.components.MultiChoiceDialog
 import com.hikari.app.ui.navigation.LocalTaskbarInset
+import com.hikari.app.music.StudioEqualizerHostPage
+import com.hikari.app.music.VxQuality
+import com.hikari.app.music.VxSettings
 import com.hikari.app.ui.screens.DetailHeroStyles
 import com.hikari.app.ui.theme.HikariThemeMode
 import kotlinx.coroutines.flow.first
@@ -165,6 +172,7 @@ private enum class StudioTab(
     SEARCH("search", "Search UI", "6 result + 6 discovery", Icons.Filled.Search),
     SETTINGS("settings", "Settings UI", "6 layouts & controls", Icons.Filled.Settings),
     EXTENSIONS("extensions", "Extensions UI", "6 hub layouts", Icons.Filled.Extension),
+    MUSIC("music", "Music UI", "10 full redesigns & audio", Icons.Filled.MusicNote),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -183,6 +191,7 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "search", "search_ui", "searchui" -> StudioTab.SEARCH
     "settings", "settings_ui", "settingsui" -> StudioTab.SETTINGS
     "extensions", "extensions_ui", "ext", "sources" -> StudioTab.EXTENSIONS
+    "music", "music_ui", "musicui", "hikari_music" -> StudioTab.MUSIC
     "server", "servers" -> StudioTab.SERVER
     "manga" -> StudioTab.MANGA
     "telegram", "tg" -> StudioTab.TELEGRAM
@@ -428,6 +437,7 @@ fun HikariStudioHubScreen(
                 StudioTab.SEARCH -> item { SearchUiSection(cfg) }
                 StudioTab.SETTINGS -> item { SettingsUiSection(cfg) }
                 StudioTab.EXTENSIONS -> item { ExtensionsUiSection(cfg) }
+                StudioTab.MUSIC -> item { MusicUiSection(cfg) }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -3579,6 +3589,284 @@ private fun ExtensionsUiSection(cfg: HikariCustomConfig) {
             StudioToggleRow("Open verification pages", "Allow extensions to open Cloudflare verification WebViews", verifyAllowed) { on ->
                 verifyAllowed = on
                 scope.launch { app?.store?.let { runCatching { it.setExtensionVerifyWebview(on) } } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicUiSection(cfg: HikariCustomConfig) {
+    val ctx = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    var prefer by remember { mutableStateOf(VxQuality.preferLossless(ctx)) }
+    var streamQ by remember { mutableStateOf(VxQuality.streamQuality(ctx)) }
+    var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
+    var wavy by remember { mutableStateOf(VxSettings.wavy(ctx)) }
+    var xfade by remember { mutableStateOf(VxSettings.crossfade(ctx)) }
+    var xsecs by remember { mutableStateOf(VxSettings.xfadeSecs(ctx).toFloat()) }
+    var lyricAnim by remember { mutableStateOf(VxSettings.lyricsAnim(ctx)) }
+    var amoled by remember { mutableStateOf(VxSettings.amoled(ctx)) }
+    var liquid by remember { mutableStateOf(VxSettings.liquidGlass(ctx)) }
+    var dynC by remember { mutableStateOf(VxSettings.dynamicColor(ctx)) }
+    var dynNp by remember { mutableStateOf(VxSettings.dynNowPlaying(ctx)) }
+    var appFont by remember { mutableStateOf(VxSettings.appFont(ctx)) }
+    var musicAccent by remember { mutableStateOf(VxSettings.accent(ctx)) }
+    var showStudioEq by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionCard(
+            "Hikari Music UI (10 Full Redesigns)",
+            "Transforms Home, Search, Library, Detail, Mini Player, Full Player, Nav Bar & Music Settings — not colour swaps",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MusicUiTemplate.entries.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val sel = cfg.musicUiTemplate == tpl
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.34f)
+                            PreviewOptionCard(
+                                title = tpl.label,
+                                subtitle = tpl.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f),
+                                preview = {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(76.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                when (tpl) {
+                                                    MusicUiTemplate.ARCH_GALLERY -> Color(0xFFF3F3F0)
+                                                    MusicUiTemplate.ORBITAL_ARC -> Color(0xFF283C39)
+                                                    MusicUiTemplate.CLICKWHEEL_POD -> Color(0xFF1F1F22)
+                                                    MusicUiTemplate.LYRIC_HALO -> Color(0xFF191614)
+                                                    MusicUiTemplate.VINYL_STUDIO -> Color(0xFF1B120D)
+                                                    MusicUiTemplate.OLED_FOCUS -> Color.Black
+                                                    else -> Color(0xFF0C1016)
+                                                },
+                                            )
+                                            .border(1.dp, hi.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                            .padding(6.dp),
+                                    ) {
+                                        when (tpl) {
+                                            MusicUiTemplate.CLASSIC -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(Modifier.fillMaxWidth().weight(1.3f).clip(RoundedCornerShape(6.dp)).background(hi.copy(alpha = 0.4f)))
+                                                Box(Modifier.fillMaxWidth(0.7f).height(4.dp).background(hi.copy(alpha = 0.55f)))
+                                                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.28f)))
+                                            }
+                                            MusicUiTemplate.ORBITAL_ARC -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE7B87D)))
+                                                Box(Modifier.size(34.dp).clip(CircleShape).border(2.dp, Color(0xFFE7B87D), CircleShape).padding(3.dp).clip(CircleShape).background(Color(0xFF5D7A74)))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.5f)))
+                                                    Box(Modifier.size(12.dp).clip(CircleShape).background(Color.White))
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.5f)))
+                                                }
+                                            }
+                                            MusicUiTemplate.CLICKWHEEL_POD -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.fillMaxWidth(0.82f).height(24.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF34343A)).border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(5.dp)))
+                                                Box(Modifier.fillMaxWidth(0.82f).height(2.dp).background(Color(0xFF7B7D85)))
+                                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF2B2B30)).border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
+                                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF141416)))
+                                                }
+                                            }
+                                            MusicUiTemplate.SCULPTED_SHEET -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Box(Modifier.fillMaxWidth().weight(1.6f).clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp, topStart = 5.dp, topEnd = 5.dp)).background(Color(0xFFFF5A1F).copy(alpha = 0.65f)))
+                                                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1C1C22)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                                                    Box(Modifier.width(18.dp).height(7.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.72f)))
+                                                }
+                                                Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF26262E)))
+                                            }
+                                            MusicUiTemplate.ARCH_GALLERY -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.fillMaxWidth(0.56f).height(34.dp).clip(RoundedCornerShape(bottomStartPercent = 50, bottomEndPercent = 50)).background(Color(0xFF191B22)))
+                                                Box(Modifier.fillMaxWidth(0.5f).height(2.dp).background(Color(0xFF111114)))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF77777D)))
+                                                    Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF111114)))
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF77777D)))
+                                                }
+                                            }
+                                            MusicUiTemplate.LYRIC_HALO -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFC5E84C).copy(alpha = 0.55f)))
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Box(Modifier.fillMaxWidth(0.5f).height(2.5.dp).background(Color.White.copy(alpha = 0.3f)))
+                                                    Box(Modifier.fillMaxWidth(0.75f).height(3.dp).background(Color.White))
+                                                    Box(Modifier.fillMaxWidth(0.45f).height(2.5.dp).background(Color.White.copy(alpha = 0.3f)))
+                                                }
+                                                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFC5E84C)))
+                                            }
+                                            MusicUiTemplate.VINYL_STUDIO -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.size(38.dp).clip(CircleShape).background(Color.Black).border(1.5.dp, Color(0xFFD99152).copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+                                                    Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFFD99152)))
+                                                }
+                                                Box(Modifier.fillMaxWidth(0.7f).height(3.dp).background(Color(0xFFD99152).copy(alpha = 0.65f)))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    repeat(3) { Box(Modifier.size(10.dp).clip(CircleShape).background(if (it == 1) Color(0xFFD99152) else Color.White.copy(alpha = 0.35f))) }
+                                                }
+                                            }
+                                            MusicUiTemplate.CASSETTE_RETRO -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                                                Row(Modifier.fillMaxWidth().weight(1.4f).border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.6f), RoundedCornerShape(3.dp)).padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(13.dp).clip(CircleShape).border(1.5.dp, Color(0xFF38BDF8), CircleShape))
+                                                    Box(Modifier.size(16.dp, 13.dp).background(Color(0xFF38BDF8).copy(alpha = 0.4f)))
+                                                    Box(Modifier.size(13.dp).clip(CircleShape).border(1.5.dp, Color(0xFF38BDF8), CircleShape))
+                                                }
+                                                Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(if (it == 1) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.22f))) }
+                                                }
+                                            }
+                                            MusicUiTemplate.SPLIT_DECK -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Column(Modifier.width(12.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(hi.copy(alpha = 0.24f)).padding(2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    repeat(4) { Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(2.dp)).background(if (it == 0) hi else hi.copy(alpha = 0.28f))) }
+                                                }
+                                                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Box(Modifier.size(22.dp).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.55f)))
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Box(Modifier.fillMaxWidth().height(4.dp).background(hi.copy(alpha = 0.65f)))
+                                                            Box(Modifier.fillMaxWidth(0.6f).height(3.dp).background(hi.copy(alpha = 0.3f)))
+                                                        }
+                                                    }
+                                                    Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp)).background(hi.copy(alpha = 0.2f)))
+                                                }
+                                            }
+                                            MusicUiTemplate.OLED_FOCUS -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                                                Box(Modifier.size(30.dp).background(Color.White.copy(alpha = 0.22f)).border(0.6.dp, Color.White.copy(alpha = 0.65f)))
+                                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.75f)))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    repeat(3) { Box(Modifier.size(if (it == 1) 8.dp else 5.dp).clip(CircleShape).background(Color.White)) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            ) { HikariCustomStore.update { it.copy(musicUiTemplate = tpl) } }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        SectionCard("Music Chrome & Extra Features", "Applies across Home, Search, Library, Detail, Mini Player & Now Playing") {
+            StudioToggleRow("Show mood chips on Home", "Mood filter chip row at top of Music Home", cfg.musicShowMoodChips) { v ->
+                HikariCustomStore.update { it.copy(musicShowMoodChips = v) }
+            }
+            StudioToggleRow("Show Recently Played", "Quick replay list inside Music Home", cfg.musicShowRecentlyPlayed) { v ->
+                HikariCustomStore.update { it.copy(musicShowRecentlyPlayed = v) }
+            }
+            StudioToggleRow("Show Mini Player progress bar", "Thin playback bar along the bottom of mini player", cfg.musicShowMiniProgress) { v ->
+                HikariCustomStore.update { it.copy(musicShowMiniProgress = v) }
+            }
+            StudioToggleRow("Show Mini Player artwork", "Display album thumbnail in mini player", cfg.musicShowMiniThumb) { v ->
+                HikariCustomStore.update { it.copy(musicShowMiniThumb = v) }
+            }
+            StudioToggleRow("Ambient artwork glow rim", "Subtle accent border glow around hero artwork", cfg.musicShowArtGlow) { v ->
+                HikariCustomStore.update { it.copy(musicShowArtGlow = v) }
+            }
+            StudioToggleRow("Show navigation bar labels", "Labels below icons in Music bottom/side nav", cfg.musicShowNavLabels) { v ->
+                HikariCustomStore.update { it.copy(musicShowNavLabels = v) }
+            }
+            StudioToggleRow("Show stream quality hint", "Codec/source badge in Now Playing player", cfg.musicShowQualityHint) { v ->
+                HikariCustomStore.update { it.copy(musicShowQualityHint = v) }
+            }
+            StudioToggleRow("Compact song rows", "Tighter vertical density for playlists & search", cfg.musicCompactRows) { v ->
+                HikariCustomStore.update { it.copy(musicCompactRows = v) }
+            }
+            StudioSliderRow(
+                label = "Artwork & card corner radius",
+                valueText = "${cfg.musicRoundnessDp} dp",
+                value = cfg.musicRoundnessDp.toFloat(),
+                range = 2f..36f,
+                onValueChange = { v -> HikariCustomStore.update { it.copy(musicRoundnessDp = v.roundToInt()) } },
+            )
+        }
+
+        SectionCard("Audio, Playback & Equalizer", "Synced live with Hikari Music VxSettings & VxQuality") {
+            Button(onClick = { showStudioEq = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Open 10-Band Studio Equalizer & 8D Spatial")
+            }
+            StudioToggleRow("Wavy Seekbar", "Multi-layer fluid wavy progress slider", wavy) {
+                wavy = it; VxSettings.setWavy(ctx, it)
+            }
+            StudioToggleRow("Prefer lossless (FLAC)", "Falls back to YouTube / JioSaavn when unavailable", prefer) {
+                prefer = it; VxQuality.setPreferLossless(ctx, it)
+            }
+            StudioToggleRow("Crossfade tracks", "Blend end of track into the next (${xsecs.toInt()}s)", xfade) {
+                xfade = it; VxSettings.setCrossfade(ctx, it)
+            }
+            if (xfade) {
+                StudioSliderRow(
+                    label = "Crossfade duration",
+                    valueText = "${xsecs.toInt()}s",
+                    value = xsecs,
+                    range = 1f..12f,
+                    onValueChange = {
+                        xsecs = it
+                        VxSettings.setXfadeSecs(ctx, it.roundToInt())
+                    },
+                )
+            }
+            Text("Streaming Quality", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(VxQuality.STREAM_OPTIONS, key = { "msq-$it" }) { q ->
+                    StudioChip(
+                        label = if (q == -1) "YouTube / 320k" else VxQuality.shortLabelFor(q),
+                        selected = streamQ == q,
+                    ) { streamQ = q; VxQuality.setStreamQuality(ctx, q) }
+                }
+            }
+            Text("Download Quality", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(VxQuality.DOWNLOAD_OPTIONS, key = { "mdq-$it" }) { q ->
+                    StudioChip(
+                        label = if (q == -1) "YouTube Opus" else VxQuality.shortLabelFor(q),
+                        selected = dlQ == q,
+                    ) { dlQ = q; VxQuality.setDownloadQuality(ctx, q) }
+                }
+            }
+            Text("Lyrics Animation", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(VxSettings.LYRIC_ANIMS, key = { "mla-$it" }) { anim ->
+                    StudioChip(label = anim, selected = lyricAnim == anim) {
+                        lyricAnim = anim; VxSettings.setLyricsAnim(ctx, anim)
+                    }
+                }
+            }
+        }
+
+        SectionCard("Music Appearance (Synced Live)", "Mirrored directly from Hikari Music → Settings → Appearance") {
+            StudioToggleRow("Liquid Glass", "iOS-style translucent materials across Music", liquid) {
+                liquid = it; VxSettings.setLiquidGlass(ctx, it)
+            }
+            StudioToggleRow("AMOLED Mode", "Pure black background for Music", amoled) {
+                amoled = it; VxSettings.setAmoled(ctx, it)
+            }
+            StudioToggleRow("Dynamic Color", "Adapt Music accent from wallpaper colors", dynC) {
+                dynC = it; VxSettings.setDynamicColor(ctx, it)
+            }
+            StudioToggleRow("Dynamic Now Playing", "Match player backdrop blur to artwork", dynNp) {
+                dynNp = it; VxSettings.setDynNowPlaying(ctx, it)
+            }
+            StudioToggleRow("Use Application Font", "Apply bundled custom font across Music", appFont) {
+                appFont = it; VxSettings.setAppFont(ctx, it)
+            }
+            Text("Music Accent", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(VxSettings.ACCENTS, key = { "mac-$it" }) { name ->
+                    StudioChip(label = name, selected = musicAccent == name) {
+                        musicAccent = name; VxSettings.setAccent(ctx, name)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showStudioEq) {
+        Dialog(
+            onDismissRequest = { showStudioEq = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                StudioEqualizerHostPage(onBack = { showStudioEq = false })
             }
         }
     }

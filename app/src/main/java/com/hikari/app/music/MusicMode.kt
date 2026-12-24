@@ -332,9 +332,15 @@ fun MusicRoot() {
     // keeps a solid midnight Glass canvas while Glass cards keep their translucency.
     val isGlassTheme = LocalThemeMode.current == HikariThemeMode.GLASS
     val glassGlow = cs.primary
-    Box(
+    val musicCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val musicTpl = musicCfg.musicUiTemplate
+    val musicSpec = musicThemeSpec(musicCfg)
+    val useMusicRedesign = musicTpl != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+
+    val bgMod = if (useMusicRedesign) {
+        Modifier.background(Brush.verticalGradient(listOf(musicSpec.bgTop, musicSpec.bgBottom)))
+    } else {
         Modifier
-            .fillMaxSize()
             .background(opaquePageBackground())
             .then(
                 if (isGlassTheme) {
@@ -347,51 +353,85 @@ fun MusicRoot() {
                     )
                 } else Modifier,
             )
+    }
+
+    val activeScreenContent: @Composable () -> Unit = {
+        val top = stack.lastOrNull()
+        when {
+            top is MRoute.Remote -> MusicDetailScreen(top, goBack, openItem)
+            top is MRoute.Local -> MusicLocalScreen(top, goBack)
+            tab == 0 -> MusicHomeScreen(
+                state = homeState,
+                onOpen = openItem,
+                onHistory = { openRoute(MRoute.Local("history", "Recently played")) },
+                onMenu = openMenu,
+            )
+            tab == 1 -> MusicSearchScreen(searchState, openItem, openMenu)
+            tab == 2 -> MusicLibraryScreen(libraryState, openRoute, openMenu)
+            else -> MusicSettingsTab(onMenu = openMenu)
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(bgMod)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val top = stack.lastOrNull()
-                when {
-                    top is MRoute.Remote -> MusicDetailScreen(top, goBack, openItem)
-                    top is MRoute.Local -> MusicLocalScreen(top, goBack)
-                    tab == 0 -> MusicHomeScreen(
-                        state = homeState,
-                        onOpen = openItem,
-                        onHistory = { openRoute(MRoute.Local("history", "Recently played")) },
-                        onMenu = openMenu,
-                    )
-                    tab == 1 -> MusicSearchScreen(searchState, openItem, openMenu)
-                    tab == 2 -> MusicLibraryScreen(libraryState, openRoute, openMenu)
-                    else -> MusicSettingsTab(onMenu = openMenu)
+        if (useMusicRedesign && musicTpl == com.hikari.app.customization.MusicUiTemplate.SPLIT_DECK) {
+            Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
+                MusicSplitSideRail(
+                    spec = musicSpec,
+                    activeTab = tab,
+                    stackEmpty = stack.isEmpty(),
+                    showLabels = musicCfg.musicShowNavLabels,
+                    onSelect = { stack.clear(); tab = it },
+                )
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { activeScreenContent() }
+                    MusicMiniPlayer { playerOpen = true }
                 }
             }
-            MusicMiniPlayer { playerOpen = true }
-            NavigationBar(containerColor = cs.surface) {
-                NavigationBarItem(
-                    selected = tab == 0 && stack.isEmpty(),
-                    onClick = { stack.clear(); tab = 0 },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    label = { Text("Home") },
-                )
-                NavigationBarItem(
-                    selected = tab == 1 && stack.isEmpty(),
-                    onClick = { stack.clear(); tab = 1 },
-                    icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    label = { Text("Search") },
-                )
-                NavigationBarItem(
-                    selected = tab == 2 && stack.isEmpty(),
-                    onClick = { stack.clear(); tab = 2 },
-                    icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
-                    label = { Text("Library") },
-                )
-                NavigationBarItem(
-                    selected = tab == 3 && stack.isEmpty(),
-                    onClick = { stack.clear(); tab = 3 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    label = { Text("Settings") },
-                )
+        } else {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { activeScreenContent() }
+                MusicMiniPlayer { playerOpen = true }
+                if (useMusicRedesign) {
+                    MusicThemedBottomNav(
+                        spec = musicSpec,
+                        activeTab = tab,
+                        stackEmpty = stack.isEmpty(),
+                        showLabels = musicCfg.musicShowNavLabels,
+                        onSelect = { stack.clear(); tab = it },
+                    )
+                } else {
+                    NavigationBar(containerColor = cs.surface) {
+                        NavigationBarItem(
+                            selected = tab == 0 && stack.isEmpty(),
+                            onClick = { stack.clear(); tab = 0 },
+                            icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                            label = { Text("Home") },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 1 && stack.isEmpty(),
+                            onClick = { stack.clear(); tab = 1 },
+                            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            label = { Text("Search") },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 2 && stack.isEmpty(),
+                            onClick = { stack.clear(); tab = 2 },
+                            icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
+                            label = { Text("Library") },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 3 && stack.isEmpty(),
+                            onClick = { stack.clear(); tab = 3 },
+                            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                            label = { Text("Settings") },
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(

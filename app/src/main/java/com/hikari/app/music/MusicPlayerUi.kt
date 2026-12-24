@@ -103,6 +103,8 @@ fun MusicMiniPlayer(onOpen: () -> Unit) {
     val wavyOn = VxSettings.wavy(mctx)
     val st by MusicPlayer.state.collectAsState()
     val song = st.song ?: return
+    val musicCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val likedList by MusicStore.liked.collectAsState()
     var frac by remember { mutableStateOf(0f) }
     LaunchedEffect(st.index, st.playing) {
         while (true) {
@@ -110,6 +112,18 @@ fun MusicMiniPlayer(onOpen: () -> Unit) {
             frac = if (d > 0) (MusicPlayer.position().toFloat() / d).coerceIn(0f, 1f) else 0f
             delay(500)
         }
+    }
+    if (musicCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC) {
+        MusicThemedMiniPlayer(
+            spec = musicThemeSpec(musicCfg),
+            cfg = musicCfg,
+            song = song,
+            playing = st.playing,
+            frac = frac,
+            liked = likedList.any { it.id == song.id },
+            onOpen = onOpen,
+        )
+        return
     }
     Column(
         Modifier
@@ -196,6 +210,139 @@ fun MusicFullPlayer(onClose: () -> Unit) {
             lyrics = r
             lyricsState = if (r == null) 2 else 0
         }
+    }
+
+    val fullMusicCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
+    val fullMusicTpl = fullMusicCfg.musicUiTemplate
+    // Auto-preload lyrics for Lyric Halo stage preview
+    LaunchedEffect(song.id, fullMusicTpl) {
+        if (fullMusicTpl == com.hikari.app.customization.MusicUiTemplate.LYRIC_HALO && lyrics == null && lyricsState == 0) {
+            lyricsState = 1
+            val r = runCatching { MusicApi.lyrics(song) }.getOrNull()
+            lyrics = r
+            lyricsState = if (r == null) 2 else 0
+        }
+    }
+    if (fullMusicTpl != com.hikari.app.customization.MusicUiTemplate.CLASSIC) {
+        val mSpec = musicThemeSpec(fullMusicCfg)
+        var showQualityAlt by remember { mutableStateOf(false) }
+        var showAllSettingsAlt by remember { mutableStateOf(false) }
+        var showStudioEqAlt by remember { mutableStateOf(false) }
+        var dlStateAlt by remember(song.id) { mutableStateOf(0) }
+        val dlScopeAlt = rememberCoroutineScope()
+        val secondaryPane: @Composable () -> Unit = {
+            when (if (fullMusicTpl == com.hikari.app.customization.MusicUiTemplate.SPLIT_DECK && mode == 0) 2 else mode) {
+                1 -> {
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(Unit) { listState.scrollToItem(max(0, st.index - 1)) }
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(st.queue) { i, s ->
+                            val current = i == st.index
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(if (current) mSpec.accent.copy(alpha = 0.22f) else Color.Transparent)
+                                    .clickable { MusicPlayer.jumpTo(i) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MusicCover(s.thumb, Modifier.size(42.dp), RoundedCornerShape(8.dp), 180)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.title, color = if (mSpec.isLight && mode != 0) Color.White else mSpec.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(s.artist, color = (if (mSpec.isLight && mode != 0) Color.White else mSpec.textSecondary).copy(alpha = 0.78f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!current) {
+                                    IconButton(onClick = { MusicPlayer.removeAt(i) }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    val l = lyrics
+                    val listState = rememberLazyListState()
+                    val synced = l?.synced.orEmpty()
+                    val active = if (synced.isEmpty()) -1 else synced.indexOfLast { it.ms <= pos }
+                    LaunchedEffect(active) {
+                        if (active >= 0) listState.animateScrollToItem(max(0, active - 2))
+                    }
+                    when {
+                        lyricsState == 1 -> Text("Loading lyrics…", color = Color.White.copy(alpha = 0.7f))
+                        l == null -> Text("No lyrics found for this song", color = Color.White.copy(alpha = 0.7f))
+                        synced.isNotEmpty() -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(synced) { i, line ->
+                                LyricsLine(
+                                    text = line.text.ifBlank { "♪" },
+                                    active = i == active,
+                                    style = lyricStyle,
+                                    accent = mSpec.accent,
+                                    onClick = { MusicPlayer.seekTo(line.ms) },
+                                )
+                            }
+                        }
+                        else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(l.plain.lines()) { _, line ->
+                                Text(line, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                        }
+                    }
+                }
+                3 -> StudioEqPanel(accent = mSpec.accent, onOpenStudio = { showStudioEqAlt = true })
+                else -> Unit
+            }
+        }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
+            MusicThemedFullPlayer(
+                spec = mSpec,
+                cfg = fullMusicCfg,
+                song = song,
+                playing = st.playing,
+                buffering = st.buffering,
+                shuffle = st.shuffle,
+                repeat = st.repeat,
+                liked = liked.any { it.id == song.id },
+                pos = pos,
+                dur = dur,
+                sourceLabel = st.sourceLabel.ifBlank { MusicApi.lastSource },
+                mode = mode,
+                onModeChange = { mode = it },
+                lyrics = lyrics,
+                dlState = dlStateAlt,
+                onDownload = {
+                    if (dlStateAlt != 1) {
+                        dlStateAlt = 1
+                        dlScopeAlt.launch {
+                            val res = runCatching { VxDownload.downloadSong(pctx, song) }.getOrNull()
+                            val ok = res?.isSuccess == true
+                            dlStateAlt = if (ok) 2 else 3
+                            val msg = if (ok) "Saved to Music/HikariMusic" else "Download failed: " + (res?.exceptionOrNull()?.message ?: "no stream")
+                            android.widget.Toast.makeText(pctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                onShowQuality = { showQualityAlt = true },
+                onSeek = { f ->
+                    val target = (f * dur).toLong()
+                    MusicPlayer.seekTo(target)
+                    pos = target
+                },
+                onClose = onClose,
+                secondaryContent = secondaryPane,
+            )
+        }
+        if (showQualityAlt) VxQualityDialogFull(
+            onClose = { showQualityAlt = false },
+            onMore = { showQualityAlt = false; showAllSettingsAlt = true },
+        )
+        if (showAllSettingsAlt) VxSettingsDialog(onClose = { showAllSettingsAlt = false })
+        if (showStudioEqAlt) {
+            Dialog(onDismissRequest = { showStudioEqAlt = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                Surface(Modifier.fillMaxSize()) { StudioEqualizerHostPage(onBack = { showStudioEqAlt = false }) }
+            }
+        }
+        return
     }
 
     Box(Modifier.fillMaxSize().background(if (dynNpOn) Color(0xFF121212) else opaquePageBackground())) {
