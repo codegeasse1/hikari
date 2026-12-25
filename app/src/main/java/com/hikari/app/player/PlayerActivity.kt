@@ -3541,6 +3541,7 @@ class PlayerActivity : ComponentActivity() {
                                 else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                             }
                             syncMpvResizeMode()
+                            upscaleGlView?.updateResizeMode(resizeIndex)
                             updateResizeButton()
                         }
                         5 -> cycleRotation()
@@ -5730,6 +5731,7 @@ class PlayerActivity : ComponentActivity() {
             2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
+        upscaleGlView?.updateResizeMode(resizeIndex)
         syncMpvResizeMode()
         updateResizeButton()
         anchorSubtitlesToScreen()
@@ -7465,14 +7467,9 @@ class PlayerActivity : ComponentActivity() {
         // are the first thing to cut to keep playback + scrolling smooth.
         if (thermalShedEffects) return emptyList()
         val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr) else emptyList()
-        // Same-size live-uniform Anime4K shader pass (zero surface resize/detach):
-        // attaches cleanly only while active so playback stays untouched when off.
-        val withAnime4k = if (Anime4kState.isActive()) {
-            base + Anime4kGlEffect()
-        } else {
-            base
-        }
-        return if (fsr != null) withAnime4k + FsrUpscaler(fsr) else withAnime4k
+        // KizaKu-style HikariUpscaleGlView handles Anime4K directly via
+        // SurfaceTexture -> GLSurfaceView (zero setVideoEffects / zero detach).
+        return if (fsr != null) base + FsrUpscaler(fsr) else base
     }
 
     /** The upscale request for the picture on screen, or null when the feature
@@ -7749,24 +7746,131 @@ class PlayerActivity : ComponentActivity() {
 
     private var anime4kDialog: android.app.Dialog? = null
     private var anime4kAttached = false
+    private var upscaleGlView: HikariUpscaleGlView? = null
+    private var upscaleGlSurface: android.view.Surface? = null
+    private var upscaleGlFailed = false
+
+    private fun attachUpscaleGlIfNeeded() {
+        if (useMpv() || isCurrentVideoHdr() || upscaleGlFailed || !Anime4kState.isActive()) {
+            detachUpscaleGl()
+            return
+        }
+        val p = player ?: return
+        val pv = playerView ?: return
+        val parent = pv.parent as? FrameLayout ?: return
+        if (upscaleGlView == null) {
+            val glv = HikariUpscaleGlView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                        onSurfaceReadyCb = { surface ->
+                    upscaleGlSurface = surface
+                    if (Anime4kState.isActive() && !useMpv() && !isCurrentVideoHdr() && !upscaleGlFailed) {
+                        runCatching {
+                            pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.INVISIBLE
+                            pv.videoSurfaceView?.visibility = View.INVISIBLE
+                            pv.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            player?.setVideoSurface(surface)
+                            val vs = player?.videoSize
+                            if (vs != null && vs.width > 0 && vs.height > 0) {
+                                updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                            }
+                            anime4kAttached = true
+                        }.onFailure {
+                            upscaleGlFailed = true
+                            detachUpscaleGl()
+                        }
+                    }
+                }
+                onSurfaceDestroyedCb = { surface ->
+                    if (upscaleGlSurface === surface) upscaleGlSurface = null
+                    runCatching { player?.clearVideoSurface(surface) }
+                }
+                onGlErrorCb = { err ->
+                    com.hikari.app.data.Logs.log("Anime4K", "GL fallback to PlayerView: $err")
+                    upscaleGlFailed = true
+                    detachUpscaleGl()
+                }
+            }
+            upscaleGlView = glv
+            // Insert behind PlayerView so subtitles, controls and glass overlays stay on top.
+            // Keep PlayerView transparent background while GL view is active.
+            parent.addView(glv, parent.indexOfChild(pv).coerceAtLeast(0))
+        }
+        upscaleGlView?.let { glv ->
+            glv.visibility = View.VISIBLE
+            glv.updateResizeMode(resizeIndex)
+            val vs = p.videoSize
+            if (vs.width > 0 && vs.height > 0) {
+                glv.updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+            }
+            glv.onResume()
+            pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.INVISIBLE
+            pv.videoSurfaceView?.visibility = View.INVISIBLE
+            pv.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            upscaleGlSurface?.takeIf { it.isValid }?.let { s ->
+                runCatching {
+                    p.setVideoSurface(s)
+                    anime4kAttached = true
+                }
+            }
+            glv.requestRender()
+        }
+    }
+
+    private fun detachUpscaleGl() {
+        val glv = upscaleGlView
+        val surf = upscaleGlSurface
+        val p = player
+        val pv = playerView
+        if (surf != null && p != null) {
+            runCatching { p.clearVideoSurface(surf) }
+        }
+        if (pv != null) {
+            pv.setShutterBackgroundColor(android.graphics.Color.BLACK)
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.VISIBLE
+            pv.videoSurfaceView?.visibility = View.VISIBLE
+            pv.setBackgroundColor(android.graphics.Color.BLACK)
+            if (p != null && anime4kAttached) {
+                // Rebind ExoPlayer cleanly to PlayerView's native surface.
+                runCatching {
+                    pv.player = null
+                    pv.player = p
+                }
+            }
+        }
+        anime4kAttached = false
+        if (glv != null) {
+            runCatching { glv.onPause() }
+            glv.visibility = View.GONE
+        }
+    }
+
+    private fun releaseUpscaleGl() {
+        detachUpscaleGl()
+        val glv = upscaleGlView ?: return
+        upscaleGlView = null
+        upscaleGlSurface = null
+        runCatching { glv.releaseResources() }
+        runCatching { (glv.parent as? ViewGroup)?.removeView(glv) }
+    }
 
     private fun applyAnime4kRuntime() {
         if (useMpv()) {
+            detachUpscaleGl()
             val shaders = runCatching {
                 Anime4kState.writeMpvShader(this, Anime4kState.mode, Anime4kState.intensityPct)
             }.getOrDefault(emptyList())
             runCatching { mpv?.setGlslShaders(shaders) }
             return
         }
-        val p = player ?: return
-        val wantAttached = Anime4kState.isActive()
-        if (wantAttached == anime4kAttached) return
-        anime4kAttached = wantAttached
-        runCatching {
-            p.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
-        }.onFailure {
-            anime4kAttached = false
-            runCatching { p.setVideoEffects(emptyList()) }
+        if (Anime4kState.isActive()) {
+            attachUpscaleGlIfNeeded()
+        } else {
+            detachUpscaleGl()
         }
     }
 
@@ -22481,6 +22585,11 @@ class PlayerActivity : ComponentActivity() {
         // rotate button is entirely in the user's hands.
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             onKnownVideoSize(videoSize.width, videoSize.height)
+            upscaleGlView?.updateVideoGeometry(
+                videoSize.width,
+                videoSize.height,
+                videoSize.pixelWidthHeightRatio,
+            )
         }
 
         // The player builds a fresh audio sink whenever the audio track changes,
@@ -22497,6 +22606,12 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onRenderedFirstFrame() {
             commonFirstFrame()
+            if (Anime4kState.isActive() && !useMpv() && !isCurrentVideoHdr() && !upscaleGlFailed) {
+                val vs = player?.videoSize
+                if (vs != null && vs.width > 0 && vs.height > 0) {
+                    upscaleGlView?.updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                }
+            }
         }
 
         // The "Tap to play" hint under the centre play button is visible only
@@ -25420,6 +25535,7 @@ class PlayerActivity : ComponentActivity() {
             runCatching { ContentRepository.cancelAllSearches() }
         }
         runCatching { unregisterThermalListener() }
+        runCatching { releaseUpscaleGl() }
         runCatching { enhanceStudioDialog?.dismiss() }
         enhanceStudioDialog = null
         // Dub audio: free the engine only if it was ever created (it is lazy).

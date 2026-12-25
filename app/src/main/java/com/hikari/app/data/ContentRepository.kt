@@ -2458,22 +2458,47 @@ class ContentRepository(private val manager: ProviderManager) {
                 // installed providers. Results stream in as they land.
                 val late = passScope.filter { it !in have }
                 if (late.isNotEmpty() && onProgress != null) {
-                    HikariApp.instance.appScope.launch(Dispatchers.IO) {
-                        val sem = kotlinx.coroutines.sync.Semaphore(8)
-                        kotlinx.coroutines.coroutineScope {
-                            late.map { id ->
-                                async {
-                                    sem.withPermit {
-                                        val p = manager.byId(id) ?: return@withPermit emptyList()
-                                        runCatching {
-                                            fetchStreams(p, item, episode, -1L)
+                    val lateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                    livePassScopes.add(lateScope)
+                    val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
+                    val cancelHook = callerJob?.invokeOnCompletion { cause ->
+                        if (cause != null) lateScope.cancel()
+                    }
+                    lateScope.launch {
+                        val lateGate = RefundableGate(8)
+                        val progressLock = kotlinx.coroutines.sync.Mutex()
+                        try {
+                            supervisorScope {
+                                late.forEach { id ->
+                                    launch {
+                                        if (!isActive) return@launch
+                                        val got = cancellableCatching {
+                                            gated(
+                                                lateGate,
+                                                id,
+                                                HANG_AFTER_MS,
+                                                softRefundMs = 1_500L,
+                                            ) {
+                                                val p = manager.byId(id)
+                                                    ?: return@gated emptyList<StreamSource>()
+                                                fetchStreams(p, item, episode, -1L)
+                                            }
                                         }.getOrDefault(emptyList())
+                                        if (got.isNotEmpty()) {
+                                            progressLock.lock()
+                                            try {
+                                                cancellableCatching { onProgress(got) }
+                                            } finally {
+                                                progressLock.unlock()
+                                            }
+                                        }
                                     }
                                 }
-                            }.forEach { d ->
-                                val got = runCatching { d.await() }.getOrDefault(emptyList())
-                                if (got.isNotEmpty()) runCatching { onProgress(got) }
                             }
+                        } finally {
+                            cancelHook?.dispose()
+                            livePassScopes.remove(lateScope)
+                            lateScope.cancel()
                         }
                     }
                 }

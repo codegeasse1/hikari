@@ -1,3 +1,10 @@
+## 0.12.267
+- Anime4K on ExoPlayer moves to a dedicated GL surface (new HikariUpscaleGlRenderer/HikariUpscaleGlView): the video renders through a SurfaceTexture GLSurfaceView behind the PlayerView (zero setVideoEffects attach/detach churn), with clean fallback to the normal PlayerView surface on any GL error or HDR; MPV keeps the shader-file path, now with per-mode+intensity filenames, stale shader cleanup, and change-list clearing.
+- Anime4K shader v2 (MPV files): per-mode reach/restore/denoise/line-dark parameters, Sobel edge masking, bilateral denoise for Mode C/CA, wide-kernel deblur for Mode B/BB, and a painterly wide-soft Ghibli style.
+- Detail opens paint progressively (“superfast” pass): shelves start at t=0 from nav args instead of waiting up to 6.5s on the origin name, backdrop/poster artwork paints as soon as TMDB answers, metadata-addon docs and TMDB resolve run concurrently, and TMDB extras publish immediately without waiting for slow addons (3.5s doc budget, merged extras guarded).
+- Late stream sweep is cancellation-safe: it runs in a registered scope tied to the caller job, gated through RefundableGate(8) with soft-refund timeouts and locked progress callbacks.
+- Tachiyomi SManga gains the structured Rating model (value/max/votes, normalized to /10) so newer Keiyoushi/tachiyomix extensions that call setRating(Rating) compile and score correctly alongside the legacy Float rating.
+
 ## 0.12.266
 - Duplicate-episode safety net: seasons whose rows mostly collide on one number (e.g. 26 rows stamped S1E1) now infer numbers from episode names or renumber sequentially, so episodes never collapse or mislabel (ContentRepository.ensureDistinctEpisodeNumbers + EpisodeDubSub exact-ID dedupe). Cs3 episode numbering parses "Ep 12"/"第12集" from names with index fallback.
 - Series-vs-movie evidence: a proven series (2+ episodes seen, or season/part/cour title hints) is never flipped to Movie by a transient 1-row fetch (Models SeriesEvidence/SingleVideoEvidence); Detail notes the evidence when it loads 2+ episodes.

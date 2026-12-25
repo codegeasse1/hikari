@@ -938,8 +938,15 @@ class MpvEngine(private val appCtx: Context) {
         if (!created || destroyed) return
         mpvCalls.execute {
             runCatching {
-                if (files.isEmpty()) MPVLib.command(arrayOf("del", "glsl-shaders"))
-                else MPVLib.setPropertyString("glsl-shaders", files.joinToString(":"))
+                MPVLib.command(arrayOf("change-list", "glsl-shaders", "clr", ""))
+                if (files.isNotEmpty()) {
+                    MPVLib.setPropertyString("glsl-shaders", files.joinToString(":"))
+                }
+            }.onFailure {
+                runCatching {
+                    if (files.isEmpty()) MPVLib.command(arrayOf("del", "glsl-shaders"))
+                    else MPVLib.setPropertyString("glsl-shaders", files.joinToString(":"))
+                }
             }
         }
     }

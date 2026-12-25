@@ -23,6 +23,15 @@ interface SManga : Serializable {
 
     var rating: Float
 
+    /**
+     * Compatibility setter for newer Keiyoushi / tachiyomix 1.7+ extensions that
+     * compile against `SManga.setRating(SManga.Rating)` while keeping
+     * `var rating: Float` (`setRating(F)V`) intact for older extensions.
+     */
+    fun setRating(rating: Rating?) {
+        this.rating = rating?.normalized10() ?: -1f
+    }
+
     var thumbnail_url: String?
 
     var update_strategy: UpdateStrategy
@@ -58,6 +67,46 @@ interface SManga : Serializable {
         it.update_strategy = update_strategy
         it.initialized = initialized
         it.memo = memo
+    }
+
+    /**
+     * Structured rating model expected by newer Keiyoushi / tachiyomix extensions
+     * (`eu.kanade.tachiyomi.source.model.SManga$Rating`).
+     */
+    class Rating(
+        val value: Float,
+        val max: Float = 10f,
+        val votes: Int? = null,
+    ) : Serializable {
+        fun normalized10(): Float {
+            if (!value.isFinite() || value < 0f || !max.isFinite() || max <= 0f) return -1f
+            return ((value / max) * 10f).coerceIn(0f, 10f)
+        }
+
+        override fun toString(): String = "Rating(value=$value, max=$max, votes=$votes)"
+
+        companion object {
+            @JvmStatic
+            @JvmOverloads
+            fun of(value: Float?, max: Float = 10f, votes: Int? = null): Rating? {
+                if (value == null || !value.isFinite() || value < 0f || !max.isFinite() || max <= 0f) return null
+                return Rating(value = value, max = max, votes = votes)
+            }
+
+            @JvmStatic
+            @JvmOverloads
+            fun of(value: Double?, max: Double = 10.0, votes: Int? = null): Rating? {
+                if (value == null || !value.isFinite() || value < 0.0 || !max.isFinite() || max <= 0.0) return null
+                return Rating(value = value.toFloat(), max = max.toFloat(), votes = votes)
+            }
+
+            @JvmStatic
+            @JvmOverloads
+            fun of(value: Int?, max: Int = 10, votes: Int? = null): Rating? {
+                if (value == null || value < 0 || max <= 0) return null
+                return Rating(value = value.toFloat(), max = max.toFloat(), votes = votes)
+            }
+        }
     }
 
     companion object {

@@ -98,64 +98,131 @@ object Anime4kState {
      * so Anime4K works natively on MPV as well as ExoPlayer.
      */
     fun writeMpvShader(context: Context, mode: Anime4kMode = this.mode, intensityPct: Int = this.intensityPct): List<String> {
-        if (mode == Anime4kMode.OFF || intensityPct <= 1) return emptyList()
         return runCatching {
             val dir = java.io.File(context.applicationContext.filesDir, "anime4k_shaders").apply { mkdirs() }
-            val file = java.io.File(dir, "hikari_anime4k_active.glsl")
+            // Delete previous shader files so libmpv never hits a stale path cache.
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("hikari_anime4k_") && f.name.endsWith(".glsl")) {
+                    runCatching { f.delete() }
+                }
+            }
+            if (mode == Anime4kMode.OFF || intensityPct <= 1) return@runCatching emptyList()
+            val file = java.io.File(dir, "hikari_anime4k_${mode.key}_${intensityPct}.glsl")
             val k = (intensityPct / 100f).coerceIn(0.05f, 1f)
+            val reach = when (mode) {
+                Anime4kMode.MODE_AA, Anime4kMode.MODE_BB -> "1.35"
+                Anime4kMode.GHIBLI_STYLE -> "1.65"
+                else -> "1.15"
+            }
+            val styleMode = when (mode) {
+                Anime4kMode.MODE_A, Anime4kMode.MODE_AA -> 0
+                Anime4kMode.MODE_B, Anime4kMode.MODE_BB -> 1
+                Anime4kMode.MODE_C, Anime4kMode.MODE_CA -> 2
+                Anime4kMode.GHIBLI_STYLE -> 3
+                else -> 0
+            }
+            val restore = when (mode) {
+                Anime4kMode.MODE_AA, Anime4kMode.MODE_BB -> 1.15f * k
+                Anime4kMode.MODE_CA -> 0.95f * k
+                else -> 0.90f * k
+            }
+            val denoise = when (mode) {
+                Anime4kMode.MODE_C, Anime4kMode.MODE_CA -> 0.80f * k
+                else -> 0.25f * k
+            }
+            val lineDark = when (mode) {
+                Anime4kMode.MODE_A, Anime4kMode.MODE_AA, Anime4kMode.MODE_CA -> 0.35f * k
+                Anime4kMode.GHIBLI_STYLE -> 0.14f * k
+                else -> 0.10f * k
+            }
+            fun fmt(v: Float) = String.format(java.util.Locale.US, "%.3f", v)
             val glsl = """
 //!HOOK MAIN
 //!BIND HOOKED
-//!DESC Hikari Anime4K (${mode.label})
+//!DESC Hikari Anime4K (${mode.label} ${intensityPct}%)
 
 float hLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec4 hook() {
-    vec2 px = HOOKED_pt;
-    vec4 src = HOOKED_texOff(0.0);
-    vec3 c = src.rgb;
-    vec3 n = HOOKED_texOff(vec2(0.0, -1.0)).rgb;
-    vec3 s = HOOKED_texOff(vec2(0.0,  1.0)).rgb;
-    vec3 w = HOOKED_texOff(vec2(-1.0, 0.0)).rgb;
-    vec3 e = HOOKED_texOff(vec2( 1.0, 0.0)).rgb;
-    vec3 nw = HOOKED_texOff(vec2(-1.0, -1.0)).rgb;
-    vec3 ne = HOOKED_texOff(vec2( 1.0, -1.0)).rgb;
-    vec3 sw = HOOKED_texOff(vec2(-1.0,  1.0)).rgb;
-    vec3 se = HOOKED_texOff(vec2( 1.0,  1.0)).rgb;
-    vec3 blur = (c * 4.0 + (n + s + w + e) * 2.0 + (nw + ne + sw + se)) / 16.0;
-    vec3 detail = c - blur;
-    float lc = hLuma(c);
-    float gx = hLuma(e) - hLuma(w);
-    float gy = hLuma(s) - hLuma(n);
-    float edge = clamp(sqrt(gx * gx + gy * gy) * 3.5, 0.0, 1.0);
-    vec3 minN = min(c, min(min(n, s), min(w, e)));
-    vec3 maxN = max(c, max(max(n, s), max(w, e)));
-    vec3 outC = c;
-    int m = ${mode.id};
-    if (m == 1) {
-        vec3 sharp = clamp(c + detail * 1.45, minN - 0.04, maxN + 0.04);
-        outC = sharp - vec3(edge * (1.0 - smoothstep(0.08, 0.45, lc)) * 0.14);
-    } else if (m == 2) {
-        outC = clamp(c + detail * 1.85, minN - 0.03, maxN + 0.03);
-    } else if (m == 3) {
-        vec3 smoothC = mix(blur, c, smoothstep(0.05, 0.28, edge));
-        outC = clamp(smoothC + detail * (0.4 + edge * 0.9), minN, maxN);
-    } else if (m == 4) {
-        vec3 sharp = clamp(c + detail * 2.15, minN - 0.05, maxN + 0.05);
-        outC = sharp - vec3(edge * (1.0 - smoothstep(0.06, 0.50, lc)) * 0.22);
-    } else if (m == 5) {
-        vec3 glow = max(blur - vec3(0.45), vec3(0.0)) * 0.42;
-        vec3 painterly = mix(blur, c, 0.48 + edge * 0.25) + glow;
-        float gL = hLuma(painterly);
-        outC = mix(vec3(gL), painterly, 1.24) * vec3(1.03, 1.02, 0.97);
-    } else if (m == 6) {
-        outC = clamp(c + detail * 2.35, minN - 0.04, maxN + 0.04);
-    } else {
-        vec3 smoothC = mix(blur, c, smoothstep(0.06, 0.30, edge));
-        vec3 sharp = clamp(smoothC + detail * (0.55 + edge * 1.45), minN - 0.03, maxN + 0.03);
-        outC = sharp - vec3(edge * (1.0 - smoothstep(0.08, 0.45, lc)) * 0.14);
+    vec2 step = vec2($reach, $reach);
+    vec4 src = HOOKED_texOff(vec2(0.0, 0.0));
+    vec3 c  = src.rgb;
+    vec3 n  = HOOKED_texOff(vec2(0.0, -step.y)).rgb;
+    vec3 s  = HOOKED_texOff(vec2(0.0,  step.y)).rgb;
+    vec3 e  = HOOKED_texOff(vec2( step.x, 0.0)).rgb;
+    vec3 w  = HOOKED_texOff(vec2(-step.x, 0.0)).rgb;
+    vec3 nw = HOOKED_texOff(vec2(-step.x, -step.y)).rgb;
+    vec3 ne = HOOKED_texOff(vec2( step.x, -step.y)).rgb;
+    vec3 sw = HOOKED_texOff(vec2(-step.x,  step.y)).rgb;
+    vec3 se = HOOKED_texOff(vec2( step.x,  step.y)).rgb;
+    vec3 avgCross = (n + s + e + w) * 0.25;
+    vec3 avgDiag = (nw + ne + sw + se) * 0.25;
+    vec3 avgAll = (avgCross * 2.0 + avgDiag) / 3.0;
+    vec3 minC = min(c, min(min(min(n, s), min(e, w)), min(min(nw, ne), min(sw, se))));
+    vec3 maxC = max(c, max(max(max(n, s), max(e, w)), max(max(nw, ne), max(sw, se))));
+    float gx = -hLuma(nw) - 2.0 * hLuma(w) - hLuma(sw) + hLuma(ne) + 2.0 * hLuma(e) + hLuma(se);
+    float gy = -hLuma(nw) - 2.0 * hLuma(n) - hLuma(ne) + hLuma(sw) + 2.0 * hLuma(s) + hLuma(se);
+    float gradMag = sqrt(gx * gx + gy * gy) * 0.25;
+    float edgeMask = smoothstep(0.05, 0.24, gradMag);
+    float uRestore = ${fmt(restore)};
+    float uDenoise = ${fmt(denoise)};
+    float uLineDark = ${fmt(lineDark)};
+    vec3 result = c;
+
+    if ($styleMode == 3) {
+        vec2 bStep = step * 2.2;
+        vec3 wideSoft = (
+            HOOKED_texOff(vec2(0.0, -bStep.y)).rgb +
+            HOOKED_texOff(vec2(0.0,  bStep.y)).rgb +
+            HOOKED_texOff(vec2( bStep.x, 0.0)).rgb +
+            HOOKED_texOff(vec2(-bStep.x, 0.0)).rgb
+        ) * 0.25;
+        vec3 painterly = c * 0.20 + avgCross * 0.34 + avgDiag * 0.22 + wideSoft * 0.24;
+        vec3 ghibli = mix(painterly, c, smoothstep(0.12, 0.45, gradMag) * 0.28);
+        vec3 bloom = max(wideSoft - vec3(0.48), vec3(0.0)) * (0.48 * clamp(uRestore, 0.2, 1.0));
+        float lum = hLuma(ghibli);
+        vec3 boosted = mix(vec3(lum), ghibli, 1.18) * vec3(1.03, 1.02, 0.97) + bloom;
+        result = mix(c, boosted, clamp(uRestore * 0.95, 0.15, 0.96));
+        if (uLineDark > 0.01) {
+            float valley = max(0.0, hLuma(avgAll) - hLuma(result));
+            result *= (1.0 - clamp(valley * uLineDark * 1.4, 0.0, 0.24));
+        }
+        return vec4(max(result, vec3(0.0)), src.a);
     }
-    return vec4(max(mix(c, outC, ${String.format(java.util.Locale.US, "%.3f", k)}), vec3(0.0)), src.a);
+
+    if (uDenoise > 0.01) {
+        float inv2Sig = 1.0 / (2.0 * 0.09 * 0.09);
+        vec3 bSum = c; float wSum = 1.0;
+        float wn = exp(-dot(n - c, n - c) * inv2Sig); bSum += n * wn; wSum += wn;
+        float ws = exp(-dot(s - c, s - c) * inv2Sig); bSum += s * ws; wSum += ws;
+        float we = exp(-dot(e - c, e - c) * inv2Sig); bSum += e * we; wSum += we;
+        float ww = exp(-dot(w - c, w - c) * inv2Sig); bSum += w * ww; wSum += ww;
+        result = mix(result, bSum / wSum, uDenoise * (1.0 - edgeMask * 0.65));
+    }
+
+    if ($styleMode == 0) {
+        vec3 detail = result - avgAll;
+        result = clamp(result + detail * (uRestore * (0.90 + 1.40 * edgeMask)), minC - 0.04, maxC + 0.04);
+    } else if ($styleMode == 1) {
+        vec2 wStep = step * 2.1;
+        vec3 wideBlur = (
+            HOOKED_texOff(vec2(0.0, -wStep.y)).rgb +
+            HOOKED_texOff(vec2(0.0,  wStep.y)).rgb +
+            HOOKED_texOff(vec2( wStep.x, 0.0)).rgb +
+            HOOKED_texOff(vec2(-wStep.x, 0.0)).rgb
+        ) * 0.25;
+        vec3 deblur = (result - avgAll) * 0.75 + (result - wideBlur) * 0.75;
+        result = clamp(result + deblur * (uRestore * (1.05 + 1.45 * edgeMask)), minC - 0.06, maxC + 0.06);
+    } else {
+        vec3 detail = result - avgAll;
+        result = clamp(result + detail * (uRestore * (0.55 + 1.35 * edgeMask)), minC - 0.03, maxC + 0.03);
+    }
+
+    if (uLineDark > 0.01) {
+        float valley = max(0.0, hLuma(avgAll) - hLuma(result));
+        result *= (1.0 - clamp(valley * uLineDark * 1.8, 0.0, 0.28));
+    }
+    return vec4(max(result, vec3(0.0)), src.a);
 }
 """.trimIndent()
             file.writeText(glsl)

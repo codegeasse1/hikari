@@ -22,6 +22,10 @@ class SMangaImpl : SManga {
 
     override var rating: Float = -1f
 
+    override fun setRating(rating: SManga.Rating?) {
+        this.rating = rating?.normalized10() ?: -1f
+    }
+
     override var thumbnail_url: String? = null
 
     override var update_strategy: UpdateStrategy = UpdateStrategy.ALWAYS_UPDATE

@@ -983,13 +983,8 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             launch(Dispatchers.IO) {
-                // A detail open is the heaviest transient in the app (origin
-                // /meta + TMDB + shelves + episode art). When the heap is
-                // nearly full, drop the re-fetchable image caches first
-                // (see HikariApp.relieveHeapPressure) — a no-op without
-                // pressure. Off the critical path: under pressure this can
-                // block on a GC, which used to stall the first frame.
-                runCatching { HikariApp.instance.relieveHeapPressure("detail") }
+                // Paint any cached snapshot FIRST before relieving heap pressure
+                // so a GC pause can never stall the first detail frame.
                 runCatching {
                     val snapFamily = manager.byId(base.providerId)?.config?.type
                     val snapAddonsKey = manager.providers.value
@@ -999,9 +994,6 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     com.hikari.app.data.DetailSnapshotCache.get(
                         "${base.providerId}|${base.id}", snapFp,
                     )?.let { snap ->
-                        // A newer generation, or shelves the live pass already
-                        // settled, means fresh data won the race: never paint
-                        // stale over it.
                         if (snapGen == shelvesGeneration && !_shelvesSettled.value) {
                             _extras.value = snap.extras
                             _related.value = snap.related
@@ -1011,29 +1003,39 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
+                runCatching { HikariApp.instance.relieveHeapPressure("detail") }
             }
-            // TMDB shelves from the nav args RIGHT NOW (title/poster are all
-            // TMDB needs to resolve): waiting for the origin's /meta first is
-            // what held the logo, title, ratings and overview back for seconds
-            // on every open. One full pass runs immediately; the origin meta
-            // below only triggers a correction pass when it actually changes
-            // the title's identity (type/year/ids) — see
-            // shelvesIdentityChanged. A second immediate pass used to re-fetch
-            // everything the first one did (double enrichment traffic plus a
-            // full repaint); that is what made the page visibly assemble in
-            // stages.
+            // Start shelves + hero artwork IMMEDIATELY at t=0ms instead of
+            // blocking up to 6.5s on originalNameDeferred before asking TMDB
+            // or metadata addons (fixes slow blank-header opens).
             val fullShelvesJob: Job? = if (!com.hikari.app.data.IptvMark.of(base)) {
-                launch {
-                    val resolvedOrig = runCatching { originalNameDeferred?.await() }.getOrNull()
-                    val shelfItem = if (!resolvedOrig.isNullOrBlank()) {
-                        if (snapGen == shelvesGeneration) {
-                            _meta.value = _meta.value?.let { cur ->
-                                if (cur.originalTitle.isBlank()) cur.copy(originalTitle = resolvedOrig) else cur
+                launch(Dispatchers.IO) {
+                    if (base.backdropUrl.isNullOrBlank()) {
+                        launch {
+                            val art = runCatching {
+                                withTimeoutOrNull(2_500L) { TmdbMeta.artwork(base) }
+                            }.getOrNull()
+                            if (art != null && snapGen == shelvesGeneration) {
+                                _meta.value = _meta.value?.let { cur ->
+                                    cur.copy(
+                                        posterUrl = cur.posterUrl?.takeIf { it.isNotBlank() } ?: art.first,
+                                        backdropUrl = cur.backdropUrl?.takeIf { it.isNotBlank() } ?: art.second,
+                                    )
+                                }
                             }
                         }
-                        base.copy(originalTitle = resolvedOrig)
-                    } else base
-                    loadShelves(shelfItem, newShelvesGeneration())
+                    }
+                    originalNameDeferred?.let { def ->
+                        launch {
+                            val resolvedOrig = runCatching { def.await() }.getOrNull()
+                            if (!resolvedOrig.isNullOrBlank() && snapGen == shelvesGeneration) {
+                                _meta.value = _meta.value?.let { cur ->
+                                    if (cur.originalTitle.isBlank()) cur.copy(originalTitle = resolvedOrig) else cur
+                                }
+                            }
+                        }
+                    }
+                    loadShelves(base, newShelvesGeneration())
                 }
             } else {
                 // IPTV channels get no shelves passes at all: settle now so
@@ -1456,44 +1458,40 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             // merge across ALL docs — any single source going dark can no
             // longer blank a row. A newly installed metadata addon feeds
             // every row with no per-row wiring.
-            val docs = if (externalOn && !fastPass) {
-                // Bounded: a slow metadata addon must not hold the whole shelf
-                // pass — without docs the resolve below still runs, exactly
-                // like a pass with no addon legs.
-                runCatching {
-                    withTimeoutOrNull(7_000L) {
-                        com.hikari.app.data.MetaSources.allDocs(item, metaAddons)
-                    }
-                }.getOrDefault(null) ?: emptyList()
-            } else emptyList()
-            val resolved = if (tmdbOk) runCatching {
-                com.hikari.app.data.MetaSources.resolveForShelves(item, docs)
-            }.getOrNull() else null
-            // Any extension's OWN recommendations in the Related row when
-            // "plugin" is picked; "tmdb" always shows TMDB's Related/Similar;
-            // "both" (TMDB + plugin) shows TMDB's Related and Similar plus a
-            // standalone Recommended row with the extension's own list.
-            // TMDB fills in whenever the extension row is not used. The first
-            // (nav-args) pass leaves the extension shelf to the second one:
-            // the extension's load()/search response is cached by then, so
-            // the site is not asked twice — except in "both" mode, where the
-            // TMDB shelves still load on every pass.
+            // Progressive superfast loading: run metadata addons AND TMDB
+            // extras concurrently at t=0ms — never stall Cast/Trailers/Details
+            // waiting on a slow addon timeout!
+            val docsDeferred = if (externalOn && !fastPass) {
+                async {
+                    runCatching {
+                        withTimeoutOrNull(3_500L) {
+                            com.hikari.app.data.MetaSources.allDocs(item, metaAddons)
+                        }
+                    }.getOrDefault(null) ?: emptyList()
+                }
+            } else null
+            val resolvedDeferred = if (tmdbOk) {
+                async {
+                    runCatching {
+                        com.hikari.app.nuvio.TmdbResolver.resolve(item)
+                    }.getOrNull()
+                }
+            } else null
             val recSrc = runCatching { HikariApp.instance.store.cs3RecommendationsSource() }
                 .getOrDefault("plugin")
             val provider = manager.byId(item.providerId)
-            // Every leg below only shares `resolved`: fan them out
-            // concurrently instead of awaiting each in turn, so one pass
-            // costs ~the slowest leg instead of the sum (instant detail).
-            // The fast plugin pass still skips the TMDB shelves entirely.
             val skipTmdbShelves = fastPass && recSrc == "plugin" && provider != null
             val exD = async {
-                if (tmdbOk) runCatching { TmdbMeta.extras(item, resolved) }.getOrNull() else null
+                val r = resolvedDeferred?.await()
+                if (tmdbOk) runCatching { TmdbMeta.extras(item, r) }.getOrNull() else null
             }
             val relD = if (skipTmdbShelves) null else async {
-                if (tmdbOk) runCatching { TmdbMeta.related(item, 18, resolved) }.getOrDefault(emptyList()) else emptyList()
+                val r = resolvedDeferred?.await()
+                if (tmdbOk) runCatching { TmdbMeta.related(item, 18, r) }.getOrDefault(emptyList()) else emptyList()
             }
             val simTmdbD = if (skipTmdbShelves) null else async {
-                if (tmdbOk) runCatching { TmdbMeta.similar(item, 18, resolved) }.getOrDefault(emptyList()) else emptyList()
+                val r = resolvedDeferred?.await()
+                if (tmdbOk) runCatching { TmdbMeta.similar(item, 18, r) }.getOrDefault(emptyList()) else emptyList()
             }
             val wantPlugin = provider != null && (recSrc == "plugin" || recSrc == "both") && !fastPass
             val cs3D = async {
@@ -1507,21 +1505,32 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     emptyList()
                 }
             }
+            // Publish TMDB extras IMMEDIATELY as soon as they land (no waiting for addons!)
             val ex = exD.await()
-            val addonEx = if (externalOn && !fastPass) {
+            if (ex != null && shelvesGen == shelvesGeneration) {
+                _extras.value = ex
+            }
+            val docs = docsDeferred?.await().orEmpty()
+            val resolved = if (tmdbOk) {
+                if (docs.isNotEmpty()) {
+                    runCatching { com.hikari.app.data.MetaSources.resolveForShelves(item, docs) }.getOrNull()
+                        ?: resolvedDeferred?.await()
+                } else resolvedDeferred?.await()
+            } else null
+            val addonEx = if (externalOn && !fastPass && docs.isNotEmpty()) {
                 runCatching {
                     com.hikari.app.data.MetaSources.addonExtrasDocs(item, docs)
                 }.getOrDefault(null)
             } else null
             if (shelvesGen == shelvesGeneration) _addonLogo.value =
-                if (externalOn && !fastPass) {
+                if (externalOn && !fastPass && docs.isNotEmpty()) {
                     runCatching {
                         com.hikari.app.data.MetaSources.addonLogoDocs(docs)
                     }.getOrDefault(null)
                 } else null
             val merged = mergeShelfExtras(addonEx, ex, item)
             if (shelvesGen != shelvesGeneration) return@withContext
-            _extras.value = merged
+            if (merged != null) _extras.value = merged
             // Ratings need the extras' ids, so they start here — but run
             // alongside the shelf awaits instead of ahead of them.
             val ratingsD = async {
