@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import com.hikari.app.ui.AccentStore
 
@@ -49,7 +50,7 @@ object Anime4kOverlaySheet {
         callbacks: Callbacks,
     ): Dialog {
         Anime4kState.load(activity)
-        val accent = runCatching { AccentStore.current() }.getOrDefault(Color.parseColor("#38BDF8"))
+        val accent = runCatching { AccentStore.app(activity).start.toArgb() }.getOrDefault(Color.parseColor("#38BDF8"))
         val dialog = Dialog(activity)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))

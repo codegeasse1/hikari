@@ -8366,6 +8366,9 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
         var newAddonUrl by remember { mutableStateOf("") }
         var addingAddon by remember { mutableStateOf(false) }
         var addAddonError by remember { mutableStateOf<String?>(null) }
+        val addAddonInvalidMsg = tr("Enter a valid addon manifest URL")
+        val addAddonDupMsg = tr("This addon is already in the list")
+        val stremioAddonName = tr("Stremio addon")
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -8385,7 +8388,7 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                 onClick = {
                     val normalized = com.hikari.app.data.AioMetadata.normalizeManifestUrl(newAddonUrl)
                     if (normalized == null) {
-                        addAddonError = tr("Enter a valid addon manifest URL")
+                        addAddonError = addAddonInvalidMsg
                         return@Button
                     }
                     scope.launch {
@@ -8394,13 +8397,13 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                         val id = com.hikari.app.providers.StremioAddon.providerIdFor(normalized)
                         val existing = runCatching { app.store.providers() }.getOrDefault(emptyList())
                         if (existing.any { it.id == id || com.hikari.app.providers.StremioAddon.providerIdFor(it.url) == id }) {
-                            addAddonError = tr("This addon is already in the list")
+                            addAddonError = addAddonDupMsg
                             addingAddon = false
                             return@launch
                         }
                         val tempCfg = com.hikari.app.data.ProviderConfig(
                             id = id,
-                            name = tr("Stremio addon"),
+                            name = stremioAddonName,
                             type = ProviderType.STREMIO,
                             url = normalized,
                             enabled = true,

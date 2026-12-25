@@ -949,7 +949,7 @@ class HikariApp : Application() {
         runCatching { com.hikari.app.net.Http.evictIdleConnections() }
         if (emergency) {
             runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
-            runCatching { com.hikari.app.data.SearchScope.cancelAllSearches() }
+            runCatching { com.hikari.app.data.ContentRepository.cancelAllSearches() }
         }
         // A nudge, not the fix: the caches above are the memory given back.
         System.gc()

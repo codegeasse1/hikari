@@ -193,7 +193,7 @@ object DonghuaDetails {
      *  this one detail open would re-ask the same details call ~9 times. */
     private val animMem = ConcurrentHashMap<String, Boolean>()
 
-    private suspend fun isTmdbAnimation(item: MediaItem): Boolean =
+    suspend fun isTmdbAnimation(item: MediaItem): Boolean =
         runCatching {
             withContext(Dispatchers.IO) {
                 val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(item)
