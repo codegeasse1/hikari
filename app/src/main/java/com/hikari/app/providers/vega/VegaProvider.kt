@@ -553,7 +553,6 @@ class VegaProvider(override val config: ProviderConfig) : ContentProvider {
         }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? = withContext(Dispatchers.IO) {
-        if (item.type == MediaType.MOVIE) return@withContext emptyList()
         val job = detailJob(item)
         val info = job.info.await() ?: infoCache[item.id] ?: return@withContext null
         val type = info.optString("type").trim().lowercase()

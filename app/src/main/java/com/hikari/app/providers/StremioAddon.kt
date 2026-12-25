@@ -52,6 +52,20 @@ data class SubtitleLookup(
     val note: String = "",
 )
 
+/** Clean manifest summary for Nuvio-style Addons / Integrations cards. */
+data class ManifestMetaInfo(
+    val displayName: String,
+    val version: String,
+    val description: String,
+    val declaresMeta: Boolean,
+    val resourceCount: Int,
+    val resourceNames: List<String>,
+    val catalogCount: Int,
+    val types: List<String>,
+    val idPrefixes: List<String>,
+    val baseUrl: String,
+)
+
 class StremioAddon(override val config: ProviderConfig) : ContentProvider {
 
     companion object {
@@ -676,10 +690,10 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
             val r = resources.opt(i) ?: continue
             val name = if (r is String) r else (r as? JSONObject)?.optString("name").orEmpty()
             if (!name.equals("meta", ignoreCase = true)) continue
-            val types = if (r is JSONObject) metaStrList(r, "types") else metaTypes(m)
-            val prefixes = if (r is JSONObject) metaStrList(r, "idPrefixes") else metaPrefixes(m)
+            val types = if (r is JSONObject) metaStrList(r, "types").ifEmpty { metaTypes(m) } else metaTypes(m)
+            val prefixes = if (r is JSONObject) metaStrList(r, "idPrefixes").ifEmpty { metaPrefixes(m) } else metaPrefixes(m)
             if ((types.isEmpty() || types.any { it.equals(typeSeg, ignoreCase = true) }) &&
-                (prefixes.isEmpty() || prefixes.any { id.startsWith(it) })
+                (prefixes.isEmpty() || prefixes.any { id.startsWith(it, ignoreCase = true) })
             ) return true
         }
         return false
@@ -709,11 +723,101 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
 
     private fun metaPrefixes(m: JSONObject): List<String> = metaStrList(m, "idPrefixes")
 
+    /** Display title for this addon — never returns `"manifest.json"`. */
+    fun cleanDisplayName(manifestName: String? = manifest?.optString("name")): String {
+        fun usable(s: String?): String? {
+            val t = s?.trim().orEmpty()
+            if (t.isBlank()) return null
+            val low = t.lowercase()
+            if (low == "manifest.json" || low == "manifest" || low.endsWith("/manifest.json")) return null
+            return t
+        }
+        usable(manifestName)?.let { return it }
+        usable(config.name)?.let { return it }
+        val host = runCatching { java.net.URI(base).host }.getOrNull()?.removePrefix("www.")
+        if (!host.isNullOrBlank()) return host
+        return config.id
+    }
+
+    private fun buildManifestMetaInfo(m: JSONObject?): ManifestMetaInfo {
+        if (m == null) {
+            return ManifestMetaInfo(
+                displayName = cleanDisplayName(null),
+                version = "",
+                description = "",
+                declaresMeta = false,
+                resourceCount = 0,
+                resourceNames = emptyList(),
+                catalogCount = 0,
+                types = emptyList(),
+                idPrefixes = emptyList(),
+                baseUrl = base,
+            )
+        }
+        val resNames = ArrayList<String>()
+        val resArr = m.optJSONArray("resources")
+        var hasMeta = false
+        val prefixes = LinkedHashSet<String>()
+        val types = LinkedHashSet<String>()
+        metaPrefixes(m).forEach { prefixes += it }
+        metaTypes(m).forEach { types += it }
+        if (resArr == null || resArr.length() == 0) {
+            hasMeta = true
+            resNames += "catalog"
+            resNames += "meta"
+            resNames += "stream"
+        } else {
+            for (i in 0 until resArr.length()) {
+                val r = resArr.opt(i) ?: continue
+                val n = when (r) {
+                    is String -> r.trim()
+                    is JSONObject -> {
+                        metaStrList(r, "idPrefixes").forEach { prefixes += it }
+                        metaStrList(r, "types").forEach { types += it }
+                        r.optString("name").trim()
+                    }
+                    else -> ""
+                }
+                if (n.isNotEmpty() && resNames.none { it.equals(n, ignoreCase = true) }) {
+                    resNames += n
+                }
+                if (n.equals("meta", ignoreCase = true)) hasMeta = true
+            }
+        }
+        val catalogCount = m.optJSONArray("catalogs")?.length() ?: 0
+        return ManifestMetaInfo(
+            displayName = cleanDisplayName(m.optString("name")),
+            version = m.optString("version").trim(),
+            description = m.optString("description").trim(),
+            declaresMeta = hasMeta,
+            resourceCount = resNames.size,
+            resourceNames = resNames,
+            catalogCount = catalogCount,
+            types = types.toList(),
+            idPrefixes = prefixes.toList(),
+            baseUrl = base,
+        )
+    }
+
+    /** Instant cached manifest summary (no network). */
+    fun cachedManifestMetaInfo(): ManifestMetaInfo = buildManifestMetaInfo(manifest)
+
+    /** Load (or force-refresh) this addon's manifest and return its summary. */
+    suspend fun manifestMetaInfo(forceRefresh: Boolean = false): ManifestMetaInfo {
+        if (forceRefresh) {
+            manifest = null
+            manifestFailedAt = 0L
+            manifestFetch = null
+            metaCache.clear()
+        }
+        return buildManifestMetaInfo(loadManifest())
+    }
+
     private fun metaDefaults(m: JSONObject, typeSeg: String, id: String): Boolean {
         val types = metaTypes(m)
         val prefixes = metaPrefixes(m)
         return (types.isEmpty() || types.any { it.equals(typeSeg, ignoreCase = true) }) &&
-            (prefixes.isEmpty() || prefixes.any { id.startsWith(it) })
+            (prefixes.isEmpty() || prefixes.any { id.startsWith(it, ignoreCase = true) })
     }
 
     /** This addon's raw `/meta` document for [typeSeg]/[id], or null. Tried
@@ -756,8 +860,9 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
             val r = resources.optJSONObject(i) ?: continue
             if (!r.optString("name").equals("stream", ignoreCase = true)) continue
             // A resource that names id prefixes answers ONLY those; one that
-            // names none is asked about anything (the protocol's default).
-            val prefixes = r.optJSONArray("idPrefixes")
+            // names none falls back to manifest root `idPrefixes` (Stremio SDK spec).
+            val prefixes = r.optJSONArray("idPrefixes")?.takeIf { it.length() > 0 }
+                ?: m.optJSONArray("idPrefixes")
             if (prefixes != null && prefixes.length() > 0) {
                 var matches = false
                 for (j in 0 until prefixes.length()) {

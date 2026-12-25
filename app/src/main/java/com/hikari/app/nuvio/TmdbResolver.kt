@@ -129,18 +129,17 @@ object TmdbResolver {
         ) {
             return@withContext null
         }
-        // AioMetadata first (all engines): a configured Aio backend that already
-        // knows this title's TMDB row wins over a fuzzy name search — this is
-        // what stops wrong-show / wrong-episode TMDB hits. Miss -> TMDB below.
-        // allowAio=false is AioMetadata's own id lookup (recursion guard).
-        if (allowAio) runCatching { AioMetadata.resolveId(item) }.getOrNull()?.let {
-            if (loggedResolveKeys.add("aio|${it.mediaType}|${it.id}")) {
+        // Unified Nuvio-style metadata addons: resolve known TMDB ids from
+        // whichever addons are enabled in the user's exact list order.
+        // allowAio=false acts as the recursion guard for direct lookups.
+        if (allowAio) runCatching { com.hikari.app.data.MetaSources.resolveIdFromAddons(item) }.getOrNull()?.let {
+            if (loggedResolveKeys.add("addon|${it.mediaType}|${it.tmdbId}")) {
                 com.hikari.app.data.Logs.log(
                     "Meta",
-                    "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.id} via aio",
+                    "resolve \"${item.title.take(50)}\" -> ${it.mediaType}/${it.tmdbId} via meta addon",
                 )
             }
-            return@withContext Resolved(it.id, it.mediaType)
+            return@withContext it
         }
         val start = System.currentTimeMillis()
         val key = cacheKey(item)

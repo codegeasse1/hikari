@@ -972,8 +972,9 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? = withContext(Dispatchers.IO) {
-        // Movies never show Loading episodes.
-        if (item.type == MediaType.MOVIE) return@withContext null
+        // Always inspect the plugin's real LoadResponse instead of trusting a
+        // potentially mislabeled SearchResponse card type (fixes series/donghua
+        // cards arriving tagged as Movie collapsing to 1 stub episode).
         val resp = loadResponse(item.id) ?: return@withContext null
         when (resp) {
             is AnimeLoadResponse -> {
@@ -981,15 +982,27 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
                 if (eps.isEmpty()) null
                 else eps
                     .sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: Int.MAX_VALUE }))
-                    .distinctBy { it.data ?: "${it.season ?: 1}:${it.episode ?: 0}" }
-                    .map { it.toHikari(resp.posterHeaders) }
+                    .mapIndexed { idx, ep -> idx to ep }
+                    .distinctBy { (idx, ep) ->
+                        val d = ep.data?.trim().orEmpty()
+                        if (d.isNotEmpty()) "d:$d"
+                        else if (ep.episode != null) "se:${ep.season ?: 1}:${ep.episode}"
+                        else "i:$idx"
+                    }
+                    .map { (_, ep) -> ep.toHikari(resp.posterHeaders) }
             }
             is TvSeriesLoadResponse -> {
                 if (resp.episodes.isEmpty()) null
                 else resp.episodes
                     .sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: Int.MAX_VALUE }))
-                    .distinctBy { it.data ?: "${it.season ?: 1}:${it.episode ?: 0}" }
-                    .map { it.toHikari(resp.posterHeaders) }
+                    .mapIndexed { idx, ep -> idx to ep }
+                    .distinctBy { (idx, ep) ->
+                        val d = ep.data?.trim().orEmpty()
+                        if (d.isNotEmpty()) "d:$d"
+                        else if (ep.episode != null) "se:${ep.season ?: 1}:${ep.episode}"
+                        else "i:$idx"
+                    }
+                    .map { (_, ep) -> ep.toHikari(resp.posterHeaders) }
             }
             else -> null
         }

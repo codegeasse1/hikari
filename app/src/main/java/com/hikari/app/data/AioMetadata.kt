@@ -107,6 +107,93 @@ object AioMetadata {
         else if (item.rawType.contains("anime", true)) animeEnabled()
         else moviesEnabled()
 
+    @Volatile
+    private var legacyMigrated = false
+
+    /**
+     * Normalize any pasted metadata addon URL (AIOMetadata `/stremio/<id>`,
+     * bare AIOMetadata ID, Cinemeta, TMDB addon, Kitsu, self-hosted `/configure`
+     * or `/manifest.json`) into a clean `https://.../manifest.json` URL.
+     */
+    fun normalizeManifestUrl(rawInput: String): String? {
+        val raw = rawInput.trim().trimEnd('/')
+        if (raw.isBlank()) return null
+        val stremioAt = raw.indexOf("/stremio/")
+        if (stremioAt >= 0) {
+            val tail = raw.substring(stremioAt + "/stremio/".length)
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim()
+            if (tail.length >= 3) {
+                val host = raw.substring(0, stremioAt).trimEnd('/').ifBlank { DEFAULT_HOST }
+                return "$host/stremio/$tail/manifest.json"
+            }
+            return null
+        }
+        if (!raw.contains('/') && !raw.contains('.') && raw.length >= 3 &&
+            raw.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+        ) {
+            return "$DEFAULT_HOST/stremio/$raw/manifest.json"
+        }
+        val withScheme = when {
+            raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.startsWith("stremio://", ignoreCase = true) -> "https://" + raw.removePrefix("stremio://").removePrefix("STREMIO://")
+            raw.contains('.') -> "https://$raw"
+            else -> return null
+        }
+        val qi = withScheme.indexOf('?')
+        val pathPart = (if (qi >= 0) withScheme.substring(0, qi) else withScheme).substringBefore('#').trimEnd('/')
+        val queryPart = if (qi >= 0) withScheme.substring(qi).substringBefore('#') else ""
+        val cleanPath = when {
+            pathPart.lowercase().endsWith("/manifest.json") -> pathPart
+            pathPart.lowercase().endsWith("/configure") -> pathPart.dropLast("/configure".length).trimEnd('/') + "/manifest.json"
+            else -> "$pathPart/manifest.json"
+        }
+        val host = runCatching { java.net.URI(cleanPath).host }.getOrNull()
+        if (host.isNullOrBlank()) return null
+        return cleanPath + queryPart
+    }
+
+    /**
+     * One-time Nuvio-style migration: if the user previously saved a separate
+     * AIOMetadata URL/ID in the legacy `aioBaseUrl` setting, add it into the
+     * unified `providers` list as a normal toggleable/reorderable Stremio addon
+     * (respecting its prior ON/OFF state) and clear the legacy field so nothing
+     * secretly overrides the addon list order.
+     */
+    suspend fun migrateLegacyToProviders() {
+        if (legacyMigrated) return
+        val store = runCatching { HikariApp.instance.store }.getOrNull() ?: return
+        val raw = runCatching { store.aioBaseUrl() }.getOrDefault("").trim()
+        if (raw.isBlank()) {
+            legacyMigrated = true
+            return
+        }
+        val manifestUrl = normalizeManifestUrl(raw)
+        if (manifestUrl != null) {
+            val id = com.hikari.app.providers.StremioAddon.providerIdFor(manifestUrl)
+            val existing = runCatching { store.providers() }.getOrDefault(emptyList())
+            if (existing.none { it.id == id || com.hikari.app.providers.StremioAddon.providerIdFor(it.url) == id }) {
+                val wasOn = runCatching { store.videoAio() || store.animeAio() }.getOrDefault(true)
+                runCatching {
+                    store.addProvider(
+                        ProviderConfig(
+                            id = id,
+                            name = "AIOMetadata",
+                            type = ProviderType.STREMIO,
+                            url = manifestUrl,
+                            enabled = wasOn,
+                        ),
+                    )
+                }
+                runCatching { HikariApp.instance.providers.refresh() }
+            }
+        }
+        runCatching { store.setAioBaseUrl("") }
+        legacyMigrated = true
+    }
+
     /**
      * The per-user addon root, e.g.
      * `https://aiometadata.elfhosted.com/stremio/<userId>`, or null when the
@@ -136,8 +223,20 @@ object AioMetadata {
         ) {
             return "$DEFAULT_HOST/stremio/$raw"
         }
-        // A bare host or URL without /stremio/: not directly usable (the meta
-        // route is per-user), so treat as unconfigured rather than 404-looping.
+        // Self-hosted / custom AIOMetadata or Stremio-compatible metadata addon URL
+        // (e.g. https://my-aio.example.com/manifest.json or /custom/path/configure).
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            val noQuery = raw.substringBefore('?').substringBefore('#').trimEnd('/')
+            val cleaned = when {
+                noQuery.lowercase().endsWith("/manifest.json") ->
+                    noQuery.dropLast("/manifest.json".length).trimEnd('/')
+                noQuery.lowercase().endsWith("/configure") ->
+                    noQuery.dropLast("/configure".length).trimEnd('/')
+                else -> noQuery
+            }
+            val host = runCatching { java.net.URI(cleaned).host }.getOrNull()
+            if (!host.isNullOrBlank()) return cleaned
+        }
         return null
     }
 

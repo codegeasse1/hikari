@@ -187,10 +187,12 @@ class SoraProvider(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? =
-        if (item.type == MediaType.MOVIE) null else
         withContext(Dispatchers.IO) {
             if (item.id.isBlank() || !moduleFile.exists()) return@withContext null
-            episodeCache[item.id]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+            episodeCache[item.id]?.takeIf { it.isNotEmpty() }?.let { cached ->
+                if (item.type == MediaType.MOVIE && cached.size < 2) return@withContext null
+                return@withContext cached
+            }
             val payload = SoraRuntime.episodes(moduleFile, config.id, item.id)
             val data = episodesArray(dataOf(payload)) ?: return@withContext null
             val out = ArrayList<Episode>()

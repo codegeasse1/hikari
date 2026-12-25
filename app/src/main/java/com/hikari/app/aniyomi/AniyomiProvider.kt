@@ -491,11 +491,12 @@ class AniyomiProvider(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? = gate {
-        if (item.type == MediaType.MOVIE) return@gate null
         lockedGet(episodesByAnime, item.id)?.takeIf { it.isNotEmpty() }?.let { return@gate it }
         val src = source() ?: return@gate null
         val anime = animeFor(item)
-        episodesLocked(src, anime, item.id).takeIf { it.isNotEmpty() }
+        val eps = episodesLocked(src, anime, item.id)
+        if (item.type == MediaType.MOVIE && eps.size < 2) return@gate null
+        eps.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun episodesLocked(

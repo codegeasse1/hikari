@@ -229,6 +229,9 @@ object AnimeMetadataRepository {
                 syns?.optString(i)?.trim()?.takeIf { it.isNotBlank() && !isNullWord(it) }?.let { add(it) }
             }
         }
+        // Strict title gate: reject partial/unrelated AniList hits (e.g. a
+        // 1-word query matching an unrelated fantasy anime with a similar word).
+        if (matchAliases(wanted, aliases) < 75) return null
         val score = media.optDouble("averageScore", 0.0).takeIf { it > 0 }?.div(10.0)
         val next = media.optJSONObject("nextAiringEpisode")?.optLong("airingAt", 0L)?.takeIf { it > 0 }
             ?.let { java.time.Instant.ofEpochSecond(it).toString() }

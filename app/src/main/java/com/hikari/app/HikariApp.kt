@@ -946,7 +946,11 @@ class HikariApp : Application() {
         lastReliefAt = now
         val before = runCatching { com.hikari.app.data.MemoryReport.short() }.getOrNull().orEmpty()
         dropMemoryCaches(deep = true)
-        if (emergency) runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        if (emergency) {
+            runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+            runCatching { com.hikari.app.data.SearchScope.cancelAllSearches() }
+        }
         // A nudge, not the fix: the caches above are the memory given back.
         System.gc()
         runCatching {
@@ -984,6 +988,7 @@ class HikariApp : Application() {
         // over HTTP/2). On pressure, unblock their sockets first — withTimeout
         // alone cannot interrupt a parked read; cancelling the Calls can.
         runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
         val onTv = com.hikari.app.data.PerfMode.tvDevice
         val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
@@ -1148,6 +1153,7 @@ class HikariApp : Application() {
             if (generateSequence(t) { it.cause }.take(6).any { it is OutOfMemoryError }) {
                 runCatching { dropMemoryCaches(deep = true) }
                 runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
                 runCatching { System.gc() }
             }
             if (onMain) {

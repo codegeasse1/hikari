@@ -212,13 +212,23 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? = withContext(Dispatchers.IO) {
-        // Movies never show Loading episodes.
-        if (item.type == MediaType.MOVIE) return@withContext null
-        if (item.type != MediaType.SERIES) return@withContext null
         val id = item.id
         if (id.isBlank() || !id.all { it.isDigit() }) return@withContext null
         if (com.hikari.app.data.TrackerAnimeResolver.isTrackerAnime(item)) return@withContext null
+        // Allow UNKNOWN / mislabeled MOVIE items to check TMDB only when /tv/$id
+        // actually matches their title (avoids TMDB movie-vs-tv numeric ID collisions).
+        if (item.type == MediaType.MOVIE) {
+            val rawLower = item.rawType.trim().lowercase()
+            if (rawLower == "movie" || rawLower == "film") return@withContext null
+        }
         val tv = TmdbResolver.apiGet("/tv/$id", emptyMap()) ?: return@withContext null
+        if (item.type != MediaType.SERIES) {
+            val tvName = tv.optString("name").ifBlank { tv.optString("original_name") }
+            val score = if (tvName.isNotBlank() && item.title.isNotBlank()) {
+                com.hikari.app.data.TmdbMeta.titleScore(item.title, tvName)
+            } else 0
+            if (score < 70) return@withContext null
+        }
         val seasons = tv.optJSONArray("seasons") ?: return@withContext null
         val nums = (0 until seasons.length()).mapNotNull { i ->
             val s = seasons.optJSONObject(i) ?: return@mapNotNull null

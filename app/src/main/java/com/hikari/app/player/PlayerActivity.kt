@@ -7450,7 +7450,14 @@ class PlayerActivity : ComponentActivity() {
         // are the first thing to cut to keep playback + scrolling smooth.
         if (thermalShedEffects) return emptyList()
         val base = if (!enhanceIsNatural(key)) enhanceEffects(key, hdr) else emptyList()
-        return if (fsr != null) base + FsrUpscaler(fsr) else base
+        // Same-size live-uniform Anime4K shader pass (zero surface resize/detach):
+        // attaches cleanly only while active so playback stays untouched when off.
+        val withAnime4k = if (Anime4kState.isActive()) {
+            base + Anime4kGlEffect()
+        } else {
+            base
+        }
+        return if (fsr != null) withAnime4k + FsrUpscaler(fsr) else withAnime4k
     }
 
     /** The upscale request for the picture on screen, or null when the feature
@@ -7725,10 +7732,50 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** The Enhance button's menu: opens the compact floating FX Studio panel
-     *  across every player skin so live colour grading stays unobstructed. */
+    private var anime4kDialog: android.app.Dialog? = null
+    private var anime4kAttached = false
+
+    private fun openAnime4kSheet() {
+        Anime4kState.load(this)
+        runCatching { anime4kDialog?.dismiss() }
+        anime4kDialog = Anime4kOverlaySheet.show(
+            activity = this,
+            isMpv = useMpv(),
+            callbacks = object : Anime4kOverlaySheet.Callbacks {
+                override fun onOpenPresetsTab() {
+                    openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
+                }
+                override fun onOpenCustomTab() {
+                    openEnhanceStudio(EnhanceStudioSheet.Tab.PICTURE, null)
+                }
+                override fun onOpenVisualTab() {
+                    openEnhanceStudio(EnhanceStudioSheet.Tab.PICTURE, null)
+                }
+                override fun onShaderChanged() {
+                    if (useMpv()) return
+                    val p = player ?: return
+                    val wantAttached = Anime4kState.isActive()
+                    if (wantAttached == anime4kAttached) return
+                    anime4kAttached = wantAttached
+                    runCatching {
+                        p.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
+                    }.onFailure {
+                        anime4kAttached = false
+                        runCatching { p.setVideoEffects(emptyList()) }
+                    }
+                }
+            },
+        )
+    }
+
+    /** The Enhance button's menu: opens the Anime4K bottom bar directly when
+     *  the user taps FX (with instant tab switches to Presets/Custom/Visual). */
     private fun showEnhanceMenu() {
-        openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
+        if (!useMpv()) {
+            openAnime4kSheet()
+        } else {
+            openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
+        }
     }
 
     /** One-line description of the active upscale choice, used in the menu. */
@@ -17003,10 +17050,10 @@ class PlayerActivity : ComponentActivity() {
                 // the link and the heap for the whole film (the previous
                 // 90s/300s/128 MB figures were over-sized for a 512 MB heap
                 // and caused their own churn).
-                if (isTd) 75_000 else 45_000,    // minBufferMs
-                if (isTd) 150_000 else 120_000,  // maxBufferMs
-                1_000,    // bufferForPlaybackMs — start after ~1s
-                if (isTd) 8_000 else 4_000,      // resume after a real re-fill
+                if (isTd) 30_000 else 15_000,    // minBufferMs (fast + low heap)
+                if (isTd) 90_000 else 60_000,    // maxBufferMs (halved vs 120s to prevent 512MB OOM)
+                500,    // bufferForPlaybackMs — instant start (~0.5s)
+                if (isTd) 4_000 else 1_500,      // snappy resume after rebuffer
             )
             .setBackBuffer(30_000, true)
             .setTargetBufferBytes(
@@ -17216,6 +17263,17 @@ class PlayerActivity : ComponentActivity() {
         )
         if (cached != null) {
             applyProbe(index, src, cached)
+            playDirectInner(index)
+            return
+        }
+        // Instant tap-to-play: when the user taps a direct media stream (.m3u8,
+        // .mpd, .mp4, .mkv, local/TDLib), hand it straight to ExoPlayer with 0ms
+        // blocking probe wait — existing error/fallback logic still handles duds.
+        val lowUrl = src.url.substringBefore('?').lowercase()
+        val looksDirectPlayable = src.local || src.isM3u8 || src.isMpd ||
+            lowUrl.endsWith(".mp4") || lowUrl.endsWith(".mkv") ||
+            lowUrl.endsWith(".webm") || src.url.startsWith("hikari-td:")
+        if (looksDirectPlayable && !StreamProbe.knownBad(src.url)) {
             playDirectInner(index)
             return
         }
@@ -20266,7 +20324,7 @@ class PlayerActivity : ComponentActivity() {
      *  get to spend it in front of the user: past this the raw URL goes to
      *  ExoPlayer and the walk's answer is applied when it lands. Most probes
      *  finish in one round trip, so this is rarely reached. */
-    private val firstProbeWaitMs: Long = 1_500L
+    private val firstProbeWaitMs: Long = 800L
 
     /** How long a committed server may take to draw a picture before it is
      *  treated as a dud (see [recoverNoPicture]). Deliberately the same 20s the

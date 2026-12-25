@@ -99,6 +99,8 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.FolderOpen
@@ -393,7 +395,7 @@ private enum class SettingsFolder(
     INTEGRATIONS_ANIME(
         "integrations.anime",
         "Custom metadata tweaks",
-        "AniList-first titles, episodes & next-airing",
+        "AIOMetadata, Stremio addons, anime & episode sources",
         Icons.Filled.AutoAwesome,
         parent = "integrations",
     ),    // The user's own catalogs (Collections) live here rather than under
@@ -1035,14 +1037,10 @@ fun SettingsScreen(nav: NavHostController) {
                     item { SettingsCard(top = 2.dp) { TrackersCard(app) } }
                 }
                 SettingsFolder.INTEGRATIONS -> {
-                    // TMDB Enrichment + MDBList Ratings stay installed but hidden:
-                    // their switches now live in Custom metadata tweaks.
+                    // Show all integration sub-pages cleanly so TMDB Enrichment,
+                    // MDBList Ratings and Metadata Addons are directly reachable.
                     SettingsFolder.entries
-                        .filter {
-                            it.parent == SettingsFolder.INTEGRATIONS.key &&
-                                it.key != SettingsFolder.INTEGRATIONS_TMDB.key &&
-                                it.key != SettingsFolder.INTEGRATIONS_MDBLIST.key
-                        }
+                        .filter { it.parent == SettingsFolder.INTEGRATIONS.key }
                         .forEach { target ->
                             item {
                                 SettingsFolderRow(
@@ -8251,13 +8249,8 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
     val anilist by remember { app.store.animeAnilistFlow() }.collectAsState(initial = true)
     val animeTmdb by remember { app.store.animeTmdbFlow() }.collectAsState(initial = true)
     val videoTmdb by remember { app.store.videoTmdbFlow() }.collectAsState(initial = true)
-    val animeAio by remember { app.store.animeAioFlow() }.collectAsState(initial = true)
-    val videoAio by remember { app.store.videoAioFlow() }.collectAsState(initial = true)
     val tmdbMaster by remember { app.store.tmdbEnabledFlow() }.collectAsState(initial = true)
     val epOrdering by remember { app.store.episodeOrderingFlow() }.collectAsState(initial = true)
-    val savedAioUrl by remember { app.store.aioBaseUrlFlow() }.collectAsState(initial = "")
-    var draftAioUrl by remember { mutableStateOf("") }
-    LaunchedEffect(savedAioUrl) { draftAioUrl = savedAioUrl }
     val savedSimklId by remember { app.store.animeSimklAppIdFlow() }.collectAsState(initial = "")
     var draftSimklId by remember { mutableStateOf("") }
     LaunchedEffect(savedSimklId) { draftSimklId = savedSimklId }
@@ -8289,7 +8282,7 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
     Column(Modifier.padding(16.dp)) {
         SettingsCardHeading(Icons.Filled.AutoAwesome, tr("Metadata sources"))
         if (!LocalHideHelp.current) Text(
-            tr("Anime metadata merges AioMetadata, then Simkl, then AniList, then TMDB — the first hit wins per field. No logins needed; everything enabled here fetches automatically."),
+            tr("Unified Nuvio-style metadata: every addon you add below works equally in your order. Toggle any addon off and metadata automatically comes from the next enabled addon or source."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(10.dp))
@@ -8311,12 +8304,6 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
             supporting = tr("Anime titles, posters and episode details from TMDB"),
             checked = animeTmdb,
             onCheckedChange = { on -> scope.launch { runCatching { app.store.setAnimeTmdb(on) } } },
-        )
-        SettingsToggle(
-            label = tr("AioMetadata"),
-            supporting = tr("Anime titles, posters and episode details from AioMetadata first"),
-            checked = animeAio,
-            onCheckedChange = { on -> scope.launch { runCatching { app.store.setAnimeAio(on) } } },
         )
         if (simkl) {
             Spacer(Modifier.height(10.dp))
@@ -8355,36 +8342,6 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
             checked = videoTmdb,
             onCheckedChange = { on -> scope.launch { runCatching { app.store.setVideoTmdb(on) } } },
         )
-        SettingsToggle(
-            label = tr("AioMetadata"),
-            supporting = tr("Posters, details and episode names from AioMetadata first"),
-            checked = videoAio,
-            onCheckedChange = { on -> scope.launch { runCatching { app.store.setVideoAio(on) } } },
-        )
-        if (videoAio) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                tr("AioMetadata endpoint"),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                tr("Paste your Install URL from aiometadata.elfhosted.com (the …/stremio/…/manifest.json link) — or just the ID part. Blank means Aio is skipped and TMDB answers as before. No extra key needed."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
-            )
-            ApiKeyEditor(
-                label = "AioMetadata install URL or ID",
-                value = draftAioUrl,
-                savedValue = savedAioUrl,
-                onValueChange = { draftAioUrl = it },
-                onSave = {
-                    scope.launch { runCatching { app.store.setAioBaseUrl(draftAioUrl.trim().trimEnd('/')) } }
-                },
-            )
-
-        }
         Spacer(Modifier.height(14.dp))
         Text(tr("Episodes"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         SettingsToggle(
@@ -8394,73 +8351,419 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
             onCheckedChange = { on -> scope.launch { runCatching { app.store.setEpisodeOrdering(on) } } },
         )
         Spacer(Modifier.height(14.dp))
-        Text(tr("Metadata addons"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(tr("Installed Metadata Addons"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         if (!LocalHideHelp.current) Text(
-            tr("AioMetadata answers first when its endpoint is set above. Every enabled Stremio addon below is asked next, in Extensions order, then TMDB. Toggle an addon off and it is never consulted; reorder in Extensions to change priority."),
+            tr("Add any Stremio/Nuvio metadata addon (Cinemeta, AIOMetadata, TMDB addon, Kitsu, self-hosted). No addon is forced first or last — toggle any one on or off and use the arrows to set your order. If one is off or misses a field, the next enabled addon answers automatically."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "● " + tr("AioMetadata") + " — " + if (savedAioUrl.isNotBlank()) tr("first") else tr("not configured"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        var addonMetaRows by remember { mutableStateOf<List<Triple<String, String, Boolean>>?>(null) }
-        LaunchedEffect(installed) {
-            addonMetaRows = installed
-                .filter { it.config.type == ProviderType.STREMIO }
-                .sortedBy { it.config.name.ifBlank { it.config.id }.lowercase() }
-                .map { p ->
-                    val declares = (p as? com.hikari.app.providers.StremioAddon)?.let {
-                        runCatching { it.declaresMeta() }.getOrDefault(false)
-                    } == true
-                    Triple(
-                        p.config.id,
-                        p.config.name.ifBlank { p.config.id },
-                        declares,
-                    )
-                }
+        Spacer(Modifier.height(8.dp))
+        LaunchedEffect(Unit) {
+            runCatching {
+                com.hikari.app.data.AioMetadata.migrateLegacyToProviders()
+                app.providers.refresh()
+            }
         }
-        val rows = addonMetaRows
+        var newAddonUrl by remember { mutableStateOf("") }
+        var addingAddon by remember { mutableStateOf(false) }
+        var addAddonError by remember { mutableStateOf<String?>(null) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = newAddonUrl,
+                onValueChange = {
+                    newAddonUrl = it
+                    addAddonError = null
+                },
+                placeholder = { Text(tr("Paste addon URL (Cinemeta, AIOMetadata, TMDB…)")) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = {
+                    val normalized = com.hikari.app.data.AioMetadata.normalizeManifestUrl(newAddonUrl)
+                    if (normalized == null) {
+                        addAddonError = tr("Enter a valid addon manifest URL")
+                        return@Button
+                    }
+                    scope.launch {
+                        addingAddon = true
+                        addAddonError = null
+                        val id = com.hikari.app.providers.StremioAddon.providerIdFor(normalized)
+                        val existing = runCatching { app.store.providers() }.getOrDefault(emptyList())
+                        if (existing.any { it.id == id || com.hikari.app.providers.StremioAddon.providerIdFor(it.url) == id }) {
+                            addAddonError = tr("This addon is already in the list")
+                            addingAddon = false
+                            return@launch
+                        }
+                        val tempCfg = com.hikari.app.data.ProviderConfig(
+                            id = id,
+                            name = tr("Stremio addon"),
+                            type = ProviderType.STREMIO,
+                            url = normalized,
+                            enabled = true,
+                        )
+                        val probe = runCatching {
+                            com.hikari.app.providers.StremioAddon(tempCfg).manifestMetaInfo(forceRefresh = true)
+                        }.getOrNull()
+                        val finalName = probe?.displayName?.takeIf {
+                            it.isNotBlank() && !it.equals("manifest.json", ignoreCase = true)
+                        } ?: runCatching { java.net.URI(normalized).host?.removePrefix("www.") }.getOrNull()
+                            ?: "Stremio addon"
+                        runCatching {
+                            app.store.addProvider(tempCfg.copy(name = finalName))
+                            com.hikari.app.data.MetaCache.bumpSourcesEpoch()
+                            app.providers.refresh()
+                        }
+                        newAddonUrl = ""
+                        addingAddon = false
+                    }
+                },
+                enabled = !addingAddon && newAddonUrl.isNotBlank(),
+            ) {
+                if (addingAddon) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(tr("Add"))
+                }
+            }
+        }
+        if (!addAddonError.isNullOrBlank()) {
+            Text(
+                addAddonError.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFEF5350),
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        val stremioAddons = remember(installed) {
+            installed.filter { it.config.type == ProviderType.STREMIO }
+        }
+        val addonInfoMap = remember { mutableStateMapOf<String, com.hikari.app.providers.ManifestMetaInfo>() }
+        val refreshingIds = remember { mutableStateMapOf<String, Boolean>() }
+        var addonsLoaded by remember { mutableStateOf(false) }
+        LaunchedEffect(stremioAddons) {
+            for (p in stremioAddons) {
+                val a = p as? com.hikari.app.providers.StremioAddon ?: continue
+                if (!addonInfoMap.containsKey(a.config.id)) {
+                    addonInfoMap[a.config.id] = a.cachedManifestMetaInfo()
+                }
+            }
+            for (p in stremioAddons) {
+                val a = p as? com.hikari.app.providers.StremioAddon ?: continue
+                val info = runCatching { a.manifestMetaInfo(forceRefresh = false) }.getOrNull()
+                if (info != null) addonInfoMap[a.config.id] = info
+            }
+            addonsLoaded = true
+        }
         val enabledById = remember(installed) {
             installed.associate { it.config.id to it.config.enabled }
         }
-        if (rows == null) {
-            Text(
-                tr("Checking installed addons…"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        } else if (rows.isEmpty()) {
-            Text(
-                tr("No installed Stremio addon — add Cinemeta from Extensions to get descriptions here."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+        if (stremioAddons.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+            ) {
+                Text(
+                    tr("No Stremio addons installed — add Cinemeta or AIOMetadata from Extensions to manage metadata sources here."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else {
-            rows.forEach { (id, name, declares) ->
-                SettingsToggle(
-                    label = name,
-                    supporting = if (declares) tr("Metadata addon — on: answers catalogs + detail")
-                    else tr("No metadata resource — on: answers catalogs + streams"),
-                    checked = enabledById[id] != false,
-                    onCheckedChange = { on ->
-                        scope.launch {
-                            runCatching { app.store.setEnabled(id, on) }
-                            // The switch list reads the in-memory provider list —
-                            // without a refresh the toggle saves but the UI snaps back.
+            val reorderAddon: (String, Int) -> Unit = { id, delta ->
+                scope.launch {
+                    runCatching {
+                        val all = app.store.providers().toMutableList()
+                        val stremioIndices = all.mapIndexedNotNull { idx, cfg ->
+                            if (cfg.type == ProviderType.STREMIO) idx else null
+                        }
+                        val pos = stremioIndices.indexOfFirst { all[it].id == id }
+                        val targetPos = pos + delta
+                        if (pos >= 0 && targetPos in stremioIndices.indices) {
+                            val fromIdx = stremioIndices[pos]
+                            val toIdx = stremioIndices[targetPos]
+                            val tmp = all[fromIdx]
+                            all[fromIdx] = all[toIdx]
+                            all[toIdx] = tmp
+                            app.store.saveProviders(all)
+                            runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
                             runCatching { app.providers.refresh() }
                         }
-                    },
-                )
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                stremioAddons.forEachIndexed { idx, p ->
+                    val id = p.config.id
+                    val addon = p as? com.hikari.app.providers.StremioAddon
+                    val info = addonInfoMap[id] ?: addon?.cachedManifestMetaInfo()
+                    val isEnabled = enabledById[id] != false
+                    val isRefreshing = refreshingIds[id] == true
+                    val displayName = info?.displayName?.takeIf {
+                        it.isNotBlank() && !it.equals("manifest.json", ignoreCase = true)
+                    } ?: p.config.name.takeIf {
+                        it.isNotBlank() && !it.equals("manifest.json", ignoreCase = true)
+                    } ?: tr("Stremio addon")
+                    val accent = if (isEnabled) Color(0xFF4DA3FF) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isEnabled) 0.42f else 0.24f))
+                            .border(
+                                1.dp,
+                                if (isEnabled) accent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                RoundedCornerShape(16.dp),
+                            )
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accent.copy(alpha = if (isEnabled) 0.16f else 0.10f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Extension,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isEnabled) 1f else 0.72f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val ver = info?.version.orEmpty()
+                                if (ver.isNotBlank()) {
+                                    Text(
+                                        tr("Version") + " $ver",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else if (!addonsLoaded) {
+                                    Text(
+                                        tr("Loading manifest…"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isEnabled,
+                                onCheckedChange = { on ->
+                                    scope.launch {
+                                        runCatching { app.store.setEnabled(id, on) }
+                                        runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
+                                        runCatching { app.providers.refresh() }
+                                    }
+                                },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { reorderAddon(id, -1) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = tr("Move up"),
+                                    tint = if (idx > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { reorderAddon(id, 1) },
+                                enabled = idx < stremioAddons.lastIndex,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = tr("Move down"),
+                                    tint = if (idx < stremioAddons.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (addon != null && !isRefreshing) {
+                                        scope.launch {
+                                            refreshingIds[id] = true
+                                            val fresh = runCatching { addon.manifestMetaInfo(forceRefresh = true) }.getOrNull()
+                                            if (fresh != null) addonInfoMap[id] = fresh
+                                            runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
+                                            refreshingIds[id] = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = tr("Refresh manifest"),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { app.store.removeProvider(id) }
+                                        runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
+                                        runCatching { app.providers.refresh() }
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = tr("Remove addon"),
+                                    tint = Color(0xFFEF5350),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val pillBg = if (isEnabled) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                            val pillFg = if (isEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(pillBg)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    if (isEnabled) tr("Active") else tr("Disabled"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pillFg,
+                                )
+                            }
+                            if (info != null && info.declaresMeta) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFF4ADE80).copy(alpha = 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        tr("Meta"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF4ADE80),
+                                    )
+                                }
+                            }
+                            if (info != null && info.resourceCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        "${info.resourceCount} ${tr("resources")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (info != null && info.catalogCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        "${info.catalogCount} ${tr("catalogs")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        val desc = info?.description.orEmpty()
+                        if (desc.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val summaryParts = buildList {
+                            if (info != null && info.types.isNotEmpty()) {
+                                add(info.types.joinToString(" / ") { t -> t.replaceFirstChar { it.uppercase() } })
+                            }
+                            if (info != null && info.resourceNames.isNotEmpty()) {
+                                add(info.resourceNames.joinToString(", "))
+                            }
+                            if (info != null && info.idPrefixes.isNotEmpty()) {
+                                add("${info.idPrefixes.size} ${tr("id rules")}")
+                            }
+                        }
+                        if (summaryParts.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                summaryParts.joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
         Text(tr("Apply external metadata to"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         if (!LocalHideHelp.current) Text(
-            tr("Off keeps that category on its extension's own site metadata only. On lets Aio, your metadata addons and TMDB fill what the site left bare."),
+            tr("Off keeps that category on its extension's own site metadata only. On lets your enabled metadata addons and TMDB fill what the site left bare."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         val extFam by remember { app.store.metaFamilyExternalFlow() }.collectAsState(initial = com.hikari.app.data.MetaSources.EXTERNAL_FAMILY_NAMES.toSet())

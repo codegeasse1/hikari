@@ -568,9 +568,16 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? {
-        if (item.type == MediaType.MOVIE) return null
-        if (isAuto) return getAutoEpisodes(item)
-        if (api != null) return getApiEpisodes(item)
+        val raw = when {
+            isAuto -> getAutoEpisodes(item)
+            api != null -> getApiEpisodes(item)
+            else -> null
+        }
+        if (raw != null) {
+            if (item.type == MediaType.MOVIE && raw.size < 2) return null
+            return raw.takeIf { it.isNotEmpty() }
+        }
+        if (isAuto || api != null) return null
         val e = conf.optJSONObject("episodes") ?: return null
         val tpl = e.optString("url")
         if (tpl.isBlank()) return null
@@ -595,8 +602,10 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 ?.takeIf { it > 0 } ?: seasonDefault.takeIf { it > 0 } ?: 1
             out += Episode(number, href, name?.ifBlank { null }, null, season)
         }
-        return out.sortedWith(compareBy({ it.season }, { it.number }))
+        val sorted = out.sortedWith(compareBy({ it.season }, { it.number }))
             .distinctBy { it.season to it.number }
+        if (item.type == MediaType.MOVIE && sorted.size < 2) return null
+        return sorted.takeIf { it.isNotEmpty() }
     }
 
     override suspend fun getStreams(item: MediaItem, episode: Episode?): List<StreamSource> {

@@ -281,7 +281,7 @@ class ContentRepository(private val manager: ProviderManager) {
             private val sem = Semaphore(limit)
             private val held = java.util.concurrent.atomic.AtomicInteger(0)
             private val softExtra = java.util.concurrent.atomic.AtomicInteger(0)
-            private val maxExtra = maxOf(limit * 3, 96)
+            private val maxExtra = limit.coerceAtLeast(4)
 
             suspend fun acquire() {
                 sem.acquire()
@@ -1171,9 +1171,9 @@ class ContentRepository(private val manager: ProviderManager) {
     )
     private val CROSS_EXT_SEARCH_CONCURRENCY: Int = deviceFanOut()
     private val CROSS_EXT_EXTRACT_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 10 else 28
+        if (com.hikari.app.data.PerfMode.tvDevice) 6 else 10
     private val CROSS_EXT_DETAIL_CONCURRENCY =
-        if (com.hikari.app.data.PerfMode.tvDevice) 12 else 28
+        if (com.hikari.app.data.PerfMode.tvDevice) 8 else 12
     private val CROSS_EXT_SEARCH_GATE = RefundableGate(CROSS_EXT_SEARCH_CONCURRENCY)
     private val CROSS_EXT_EXTRACT_GATE = RefundableGate(CROSS_EXT_EXTRACT_CONCURRENCY)
     private val CROSS_EXT_DETAIL_GATE = RefundableGate(CROSS_EXT_DETAIL_CONCURRENCY)
@@ -1202,10 +1202,11 @@ class ContentRepository(private val manager: ProviderManager) {
         compareBy { p: ContentProvider -> if (p.config.id == originId) 0 else 1 }
 
     private fun deviceFanOut(): Int {
-        val cores = Runtime.getRuntime().availableProcessors()
-        if (com.hikari.app.data.PerfMode.tvDevice) return cores.coerceIn(10, 16)
-        if (com.hikari.app.data.PerfMode.active) return (cores * 4).coerceIn(24, 36)
-        return (cores * 4).coerceIn(24, 36)
+        // Rolling concurrency cap matching KizaKu: still searches ALL enabled
+        // extensions in fast-first order, without choking CPU/Wi-Fi or spiking
+        // the 512 MB Java heap to OOM during 100+ provider sweeps.
+        if (com.hikari.app.data.PerfMode.tvDevice) return 8
+        return 12
     }
 
     private val CROSS_EXT_MAX_TARGETS = 1_024
@@ -5241,32 +5242,36 @@ class ContentRepository(private val manager: ProviderManager) {
         if (cachedPoisoned) runCatching { MetaCache.evictEpisodesKey(epsKey) }
         val cachedSeasoned = if (cachedPoisoned) null else cachedEps?.let { restoreAnimeSeasons(item, it) }
         cachedSeasoned?.let { publish(it) }
-        // AioMetadata FIRST only when the origin does NOT own the numbering
-        // (same gate as the TMDB shortcut below): when Aio already holds this
-        // title's episode list it wins over TMDB's — the reported
-        // wrong-episodes case. Miss or timeout (1.5s) -> TMDB shortcut ->
-        // extension borrow sweep below. Origins that own their numbering
-        // (site-scrapers, Stremio/Nuvio addons, tracker rows — see
-        // [ownsEpisodeNumbering]) skip both shortcuts: their own ids are the
-        // only playable ones, and a foreign list is exactly the "right list,
-        // wrong episode plays" report.
+        // Nuvio-style unified metadata-addon episodes: when the origin does NOT
+        // own the numbering, ask every enabled Stremio metadata addon in the
+        // user's exact list order (no hardcoded "first" addon). Turning an addon
+        // OFF skips it and falls through to the next ON addon, then TMDB.
         if (!ownsEpisodeNumbering(item) && (item.type == MediaType.SERIES || item.type == MediaType.UNKNOWN)) {
-            val aioStart = System.currentTimeMillis()
-            val aioEps = runCatching {
-                withTimeoutOrNull(1_500) { AioMetadata.episodes(item) }
-            }.getOrNull()
-            com.hikari.app.data.Logs.log(
-                "Meta",
-                "aio episodes for \"${item.title.take(50)}\": " +
-                    (if (aioEps == null) "miss/timeout" else "${aioEps.size} rows S${aioEps.minOfOrNull { it.season }}-S${aioEps.maxOfOrNull { it.season }}") +
-                    " in ${System.currentTimeMillis() - aioStart}ms",
-            )
-            if (!aioEps.isNullOrEmpty()) {
-                val aioSorted = aioEps.sortedWith(compareBy({ it.season }, { it.number }))
-                val aioTranslated = publish(translateEpisodes(item.providerId, aioSorted))
-                val aioNamed = withTimeoutOrNull(3_000) { withRealEpisodeNames(item, aioTranslated) }
-                    ?: aioTranslated
-                return@withContext finishEpisodes(item, selKey, epsKey, aioNamed, publish)
+            runCatching { AioMetadata.migrateLegacyToProviders() }
+            val metaAddons = manager.providers.value
+                .filterIsInstance<StremioAddon>()
+                .filter { it.config.enabled }
+            if (metaAddons.isNotEmpty()) {
+                val addonStart = System.currentTimeMillis()
+                val addonEps = runCatching {
+                    withTimeoutOrNull(3_500L) {
+                        val docs = MetaSources.allDocs(item, metaAddons)
+                        MetaSources.addonEpisodesDocs(docs)
+                    }
+                }.getOrNull()
+                if (!addonEps.isNullOrEmpty()) {
+                    com.hikari.app.data.Logs.log(
+                        "Meta",
+                        "addon episodes for \"${item.title.take(50)}\": ${addonEps.size} rows " +
+                            "S${addonEps.minOfOrNull { it.season }}-S${addonEps.maxOfOrNull { it.season }} " +
+                            "in ${System.currentTimeMillis() - addonStart}ms",
+                    )
+                    val addonSorted = addonEps.sortedWith(compareBy({ it.season }, { it.number }))
+                    val addonTranslated = publish(translateEpisodes(item.providerId, addonSorted))
+                    val addonNamed = withTimeoutOrNull(2_500) { withRealEpisodeNames(item, addonTranslated) }
+                        ?: addonTranslated
+                    return@withContext finishEpisodes(item, selKey, epsKey, addonNamed, publish)
+                }
             }
         }
         if (!ownsEpisodeNumbering(item) && !TrackerAnimeResolver.isTrackerAnime(item) && cachedSeasoned == null && runCatching { HikariApp.instance.store.episodeOrdering() }.getOrDefault(false) && (item.type == MediaType.SERIES || item.type == MediaType.UNKNOWN)) {

@@ -3569,51 +3569,58 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             // burst runs; the single refreshProvidersNow below rebuilds once.
             store.beginProviderBurst()
             var ok = 0
-            val failed = mutableListOf<String>()
+            val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val okCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val doneCount = java.util.concurrent.atomic.AtomicInteger(0)
             try {
               try {
                 clearStatus()
-                // Progress text recomposes the header: refresh it at most
-                // twice a second (plus first/last) instead of per row, so a
-                // 1000-row burst cannot stutter the list it is reporting on.
-                var lastMsgAt = 0L
-                for ((i, p) in pending.withIndex()) {
-                    if (installCancelled) break
-                    // Let the UI thread and the GC breathe between rows: a
-                    // 96-row burst with no suspension point is the jank the
-                    // old code produced even before the refresh storm.
-                    kotlinx.coroutines.yield()
-                    val now = System.currentTimeMillis()
-                    if (i == 0 || i == pending.size - 1 || now - lastMsgAt >= 500L) {
-                        lastMsgAt = now
-                        _busyMsg.value = I18n.t("Installing %s (%s/%s)…")
-                            .replaceFirst("%s", p.name)
-                            .replaceFirst("%s", (i + 1).toString())
-                            .replaceFirst("%s", pending.size.toString())
-                    }
-                    val r = runCatching {
-                        // 60s per row inside a burst: a single install may
-                        // wait 5 minutes on a slow host, but a burst must not
-                        // hang 96 times over. Unresponsive rows fail fast and
-                        // are named in the summary.
-                        withTimeoutOrNull(60_000) {
-                            when (effectiveRepoKind(kind, p.url)) {
-                                RepoKind.CS3 -> installCs3Plugin(p)
-                                RepoKind.HIKARI -> installHikiPlugin(p)
-                                RepoKind.NUVIO -> installNuvioPlugin(p)
-                                RepoKind.SKYSTREAM -> installSkyStreamPlugin(p)
-                                RepoKind.ANIYOMI -> installAniyomiPlugin(p)
-                                RepoKind.VEGA -> installVegaPlugin(p)
-                                RepoKind.ZANGETSU -> installZangetsuPlugin(p)
-                                RepoKind.LNREADER -> installLnReaderPlugin(p)
-                                RepoKind.SORA -> installScriptPlugin(p, RepoKind.SORA)
-                                RepoKind.ANYMEX -> installScriptPlugin(p, RepoKind.ANYMEX)
-                                RepoKind.KOTATSU -> installKotatsuPlugin(p)
+                // Parallel batch installer (Semaphore(4), matching KizaKu's fast
+                // rolling batch model) inside one store burst transaction.
+                // Progress text refreshes at most ~3x/sec to keep Compose silky.
+                val lastMsgAt = java.util.concurrent.atomic.AtomicLong(0L)
+                val sem = Semaphore(4)
+                coroutineScope {
+                    pending.map { p ->
+                        async(Dispatchers.IO) {
+                            if (installCancelled) return@async
+                            sem.withPermit {
+                                if (installCancelled) return@withPermit
+                                val now = System.currentTimeMillis()
+                                val prev = lastMsgAt.get()
+                                val doneNow = doneCount.get()
+                                if (doneNow == 0 || now - prev >= 350L) {
+                                    if (lastMsgAt.compareAndSet(prev, now) || doneNow == 0) {
+                                        _busyMsg.value = I18n.t("Installing %s (%s/%s)…")
+                                            .replaceFirst("%s", p.name)
+                                            .replaceFirst("%s", (doneNow + 1).coerceAtMost(pending.size).toString())
+                                            .replaceFirst("%s", pending.size.toString())
+                                    }
+                                }
+                                val r = runCatching {
+                                    withTimeoutOrNull(45_000) {
+                                        when (effectiveRepoKind(kind, p.url)) {
+                                            RepoKind.CS3 -> installCs3Plugin(p)
+                                            RepoKind.HIKARI -> installHikiPlugin(p)
+                                            RepoKind.NUVIO -> installNuvioPlugin(p)
+                                            RepoKind.SKYSTREAM -> installSkyStreamPlugin(p)
+                                            RepoKind.ANIYOMI -> installAniyomiPlugin(p)
+                                            RepoKind.VEGA -> installVegaPlugin(p)
+                                            RepoKind.ZANGETSU -> installZangetsuPlugin(p)
+                                            RepoKind.LNREADER -> installLnReaderPlugin(p)
+                                            RepoKind.SORA -> installScriptPlugin(p, RepoKind.SORA)
+                                            RepoKind.ANYMEX -> installScriptPlugin(p, RepoKind.ANYMEX)
+                                            RepoKind.KOTATSU -> installKotatsuPlugin(p)
+                                        }
+                                    }
+                                }.getOrNull()
+                                doneCount.incrementAndGet()
+                                if (r != null && r.isSuccess) okCount.incrementAndGet() else failed.add(p.name)
                             }
                         }
-                    }.getOrNull()
-                    if (r != null && r.isSuccess) ok++ else failed.add(p.name)
+                    }.awaitAll()
                 }
+                ok = okCount.get()
                 } finally {
                     runCatching { store.endProviderBurst() }
                 }

@@ -198,9 +198,8 @@ class HikariProviderAdapter(override val config: ProviderConfig) : ContentProvid
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? {
-        if (item.type == MediaType.MOVIE) return null
         val p = awaitProvider() ?: return null
-        return p.getEpisodes(item.toExt())?.map { ep ->
+        val eps = p.getEpisodes(item.toExt())?.map { ep ->
             val base = ep.name ?: "Episode ${ep.number}"
             Episode(
                 number = ep.number,
@@ -209,7 +208,11 @@ class HikariProviderAdapter(override val config: ProviderConfig) : ContentProvid
                 image = ep.image,
                 season = ep.season,
             )
-        }
+        }.orEmpty()
+        // Never turn a true single-entry movie into a fake 1-episode list,
+        // while preserving any real multi-episode series even if mislabeled.
+        if (item.type == MediaType.MOVIE && eps.size < 2) return null
+        return eps.takeIf { it.isNotEmpty() }
     }
 
     override suspend fun getStreams(item: MediaItem, episode: Episode?): List<StreamSource> {

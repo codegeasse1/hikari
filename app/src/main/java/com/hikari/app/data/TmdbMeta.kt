@@ -29,11 +29,9 @@ object TmdbMeta {
     }
 
     suspend fun artwork(item: MediaItem): Pair<String?, String?>? {
-        // AioMetadata FIRST — above the TMDB switches: Aio carries its own
-        // Anime/Movies toggles in Metadata sources, so turning TMDB off must
-        // never silence Aio. Miss -> TMDB chain below (or provider art when
-        // TMDB itself is off).
-        runCatching { AioMetadata.artwork(item) }.getOrNull()?.let { return it }
+        // Unified Nuvio-style metadata addons: ask whichever addons are enabled
+        // in the user's exact list order (no hardcoded AioMetadata override).
+        runCatching { MetaSources.artworkFromAddons(item) }.getOrNull()?.let { return it }
         if (!runCatching { HikariApp.instance.store.tmdbEnabled() }.getOrDefault(true) ||
             !runCatching { HikariApp.instance.store.tmdbModule("artwork") }.getOrDefault(true)) return null
         // User order: TMDB first, then the anime sources (AniList -> Bangumi),

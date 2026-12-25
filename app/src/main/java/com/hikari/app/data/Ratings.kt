@@ -163,9 +163,10 @@ object Ratings {
         memory[key] = list
         writeDisk(key, list)
         val done = finish(list + mdb, tmdb ?: side.badge)
-        // Universal fallback (TMDB -> AniList -> Bangumi): nothing anywhere knew
-        // this title, but an anime source does — wear its score, not a bare strip.
-        if (done.isEmpty()) {
+        // Universal fallback: only allow AniList/Bangumi when the title is
+        // plausibly anime/donghua/animation — never hijack unrated live-action
+        // movies/shows with an unrelated anime namesake's score badge.
+        if (done.isEmpty() && (DonghuaDetails.isAnimeCandidate(item) || runCatching { DonghuaDetails.isTmdbAnimation(item) }.getOrDefault(false))) {
             runCatching { DonghuaDetails.load(item) }.getOrNull()?.let { a ->
                 anilistBadge(a)?.let { badge ->
                     memory[key] = listOf(badge)

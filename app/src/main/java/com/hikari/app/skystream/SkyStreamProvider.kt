@@ -303,11 +303,14 @@ class SkyStreamProvider(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? = withContext(Dispatchers.IO) {
-        // Movies never show Loading episodes.
-        if (item.type == MediaType.MOVIE) return@withContext null
-        loadedEpisodes[item.id]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+        loadedEpisodes[item.id]?.takeIf { it.isNotEmpty() }?.let { cached ->
+            if (item.type == MediaType.MOVIE && cached.size < 2) return@withContext null
+            return@withContext cached
+        }
         getMeta(item)
-        loadedEpisodes[item.id]?.takeIf { it.isNotEmpty() }
+        loadedEpisodes[item.id]?.takeIf { list ->
+            list.isNotEmpty() && !(item.type == MediaType.MOVIE && list.size < 2)
+        }
     }
 
     private fun toEpisodes(token: String, arr: JSONArray?): List<Episode> {

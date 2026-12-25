@@ -75,18 +75,17 @@ object DonghuaDetails {
             p in setOf("anilist", "simkl", "mal", "kitsu", "shikimori", "trakt")
         ) return Pick.Tmdb
         if (isTmdbAnimation(item)) return Pick.Tmdb
-        // Live-action veto (see [isConfidentLiveActionTmdb]): a title TMDB
-        // confidently resolves as a NON-Animation entry must not be hijacked
-        // by an exact anime namesake ("Iron Man" 2008 vs Marvel Anime), which
-        // otherwise blanks its cast/trailers/Related rows and wears the
-        // anime's score. True anime films keep the Animation genre, so they
-        // still pick anime below. Fail-closed (unknown -> old behaviour).
+        // Live-action veto: never let an unrelated AniList anime namesake
+        // overwrite a live-action movie or series (including new/unreleased
+        // titles TMDB has not fully populated yet). Only allow AniList if
+        // the item is genuinely anime/donghua/animation or explicitly tagged.
         if (runCatching { isConfidentLiveActionTmdb(item) }.getOrDefault(false)) return Pick.Tmdb
+        if (!isAnimeCandidate(item)) return Pick.Tmdb
         val info = secondChanceAnime(item)
             ?: runCatching { load(item) }.getOrNull()?.takeIf { li ->
                 val qs = (item.allTitles + TmdbMeta.queryVariants(item.searchTitle))
                     .filter { it.isNotBlank() }
-                qs.any { q -> TmdbMeta.titleScore(q, li.title) >= 60 }
+                qs.any { q -> TmdbMeta.titleScore(q, li.title) >= 75 }
             }
             ?: return Pick.None
         return if (isUsable(info)) Pick.Anime(info) else Pick.None

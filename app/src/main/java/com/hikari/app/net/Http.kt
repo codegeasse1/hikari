@@ -30,6 +30,12 @@ object Http {
     /** Same tuning, WITHOUT the Cloudflare interceptor — see [getQuiet]. */
     private lateinit var quietClient: OkHttpClient
 
+    /** Evict idle pooled sockets from both HTTP clients on memory pressure. */
+    fun evictIdleConnections() {
+        if (::client.isInitialized) runCatching { client.connectionPool.evictAll() }
+        if (::quietClient.isInitialized) runCatching { quietClient.connectionPool.evictAll() }
+    }
+
     fun init() {
         // Bulk manga downloads (and provider races) need more than OkHttp's
         // default 5 connections per host; otherwise dozens of parallel page

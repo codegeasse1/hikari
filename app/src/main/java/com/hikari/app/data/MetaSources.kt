@@ -102,58 +102,51 @@ object MetaSources {
     )
 
     /**
-     * Aio first, then installed metadata addons (first trusted hit wins),
-     * applied onto [item]. Never throws; a total miss returns [item] as-is.
+     * Unified Nuvio-style metadata resolution: walk enabled metadata addons in
+     * the user's exact list order (no hardcoded "first" or "last" addon).
+     * Each ON addon fills any still-blank field (`overview`, `genres`, `year`,
+     * `posterUrl`, `backdropUrl`, `rating`); toggling an addon OFF skips it
+     * completely and the next ON addon answers instead. Never throws.
      */
     suspend fun applyExternal(item: MediaItem, addons: List<StremioAddon>): MediaItem =
         withContext(Dispatchers.IO) {
+            runCatching { AioMetadata.migrateLegacyToProviders() }
+            val active = addons.filter { it.config.enabled }
+            if (active.isEmpty()) return@withContext item
             var out = item
+            val base = out
             runCatching {
-                val doc = withTimeoutOrNull(2_000L) { AioMetadata.meta(out) }
-                if (doc != null) {
-                    patchFromDoc(doc, "AioMetadata", out)?.let {
-                        out = applyPatch(out, it)
-                        Logs.log("Meta", "external meta: AioMetadata answered for \"${out.title.take(60)}\"")
-                    }
-                }
-            }
-            if (out.overview.isNullOrBlank() || out.backdropUrl.isNullOrBlank()) {
-                val base = out
-                val hit = runCatching {
-                    coroutineScope {
-                        val jobs = addons.map { addon ->
-                            async {
-                                withTimeoutOrNull(2_500L) { trustedPatch(addon, base) }
-                            }
+                coroutineScope {
+                    val jobs = active.map { addon ->
+                        async {
+                            withTimeoutOrNull(2_500L) { trustedPatch(addon, base) }
                         }
-                        var first: Pair<StremioAddon, MetaPatch>? = null
-                        for (i in addons.indices) {
-                            val p = runCatching { jobs[i].await() }.getOrNull()
-                            if (p != null) {
-                                first = addons[i] to p
-                                break
-                            }
-                        }
-                        jobs.forEach { runCatching { it.cancel() } }
-                        first
                     }
-                }.getOrNull()
-                if (hit != null) {
-                    out = applyPatch(out, hit.second)
-                    Logs.log("Meta", "external meta: ${hit.second.source} answered for \"${out.title.take(60)}\"")
+                    for (i in active.indices) {
+                        val p = runCatching { jobs[i].await() }.getOrNull() ?: continue
+                        val before = out
+                        out = applyPatch(out, p)
+                        if (out != before) {
+                            Logs.log("Meta", "external meta: ${p.source} filled \"${out.title.take(60)}\"")
+                        }
+                        if (!out.overview.isNullOrBlank() &&
+                            !out.posterUrl.isNullOrBlank() &&
+                            !out.backdropUrl.isNullOrBlank() &&
+                            out.genres.isNotEmpty() &&
+                            out.year != null &&
+                            out.rating != null
+                        ) break
+                    }
+                    jobs.forEach { runCatching { it.cancel() } }
                 }
             }
             out
         }
 
     /**
-     * One trusted `/meta` document for the detail shelves. Aio first, then
-     * every enabled installed addon in provider order — ALL trusted docs are
-     * kept (see [addonExtrasDocs]/[addonSimilarDocs]), so every row is a
-     * union across sources instead of winner-takes-all: any single source
-     * going dark (or never installed) can no longer blank a row, and a newly
-     * installed metadata source feeds every row with no per-row wiring.
-     * Never throws; empty means no source answered.
+     * Trusted `/meta` documents from every enabled metadata addon in the
+     * user's exact list order — no hardcoded addon jumps ahead. Never throws;
+     * empty means no enabled addon answered.
      */
     data class ShelfDoc(val source: String, val doc: JSONObject, val providerId: String)
 
@@ -161,33 +154,34 @@ object MetaSources {
         item: MediaItem,
         addons: List<StremioAddon>,
     ): List<ShelfDoc> = withContext(Dispatchers.IO) {
-        val out = ArrayList<ShelfDoc>(addons.size + 1)
-        runCatching {
-            withTimeoutOrNull(2_500L) { AioMetadata.meta(item) }
-        }.getOrNull()?.let { doc ->
-            if (isTrustedDoc(item, doc)) out += ShelfDoc("AioMetadata", doc, "")
-        }
-        if (addons.isNotEmpty()) {
+        runCatching { AioMetadata.migrateLegacyToProviders() }
+        val active = addons.filter { it.config.enabled }
+        val out = ArrayList<ShelfDoc>(active.size)
+        if (active.isNotEmpty()) {
             runCatching {
                 coroutineScope {
-                    val jobs = addons.map { addon ->
+                    val segs = typeSegs(item)
+                    val ids = metaIdCandidates(item)
+                    val jobs = active.map { addon ->
                         async {
                             withTimeoutOrNull(3_000L) {
-                                for (id in metaIdCandidates(item)) {
-                                    val doc = addon.fetchMetaDoc(typeSegs(item).first(), id)
-                                        ?: continue
-                                    if (isTrustedDoc(item, doc)) return@withTimeoutOrNull doc
+                                for (id in ids) {
+                                    for (seg in segs) {
+                                        if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
+                                        val doc = addon.fetchMetaDoc(seg, id) ?: continue
+                                        if (isTrustedDoc(item, doc)) return@withTimeoutOrNull doc
+                                    }
                                 }
                                 null
                             }
                         }
                     }
-                    for (i in addons.indices) {
+                    for (i in active.indices) {
                         val doc = runCatching { jobs[i].await() }.getOrNull()
                         if (doc != null) {
-                            val a = addons[i]
+                            val a = active[i]
                             out += ShelfDoc(
-                                a.config.name.ifBlank { a.config.id },
+                                a.cleanDisplayName(),
                                 doc,
                                 a.config.id,
                             )
@@ -199,6 +193,107 @@ object MetaSources {
         }
         out
     }
+
+    /** Direct-ID-only candidates (never calls TmdbResolver.resolve(), so safe
+     *  for [resolveIdFromAddons] and [artworkFromAddons] with zero recursion). */
+    private fun directMetaIdCandidates(item: MediaItem): List<String> {
+        val out = LinkedHashSet<String>()
+        val id = item.id.trim()
+        if (id.isNotEmpty()) out += id
+        val bare = when {
+            id.startsWith("tmdb:", ignoreCase = true) -> id.substringAfter(':').trim()
+            id.startsWith("tmdb-", ignoreCase = true) -> id.substringAfter('-').trim()
+            id.isNotEmpty() && id.all { it.isDigit() } -> id
+            else -> ""
+        }
+        val digits = bare.takeWhile { it.isDigit() }
+        val explicit = id.startsWith("tmdb:", ignoreCase = true) || id.startsWith("tmdb-", ignoreCase = true)
+        val backed = item.providerId.equals("tmdb", ignoreCase = true) ||
+            item.providerId.startsWith("tmdb|", ignoreCase = true) ||
+            item.rawType.equals("tmdb", ignoreCase = true)
+        if (digits.isNotEmpty() && (explicit || backed)) {
+            out += "tmdb:$digits"
+        }
+        return out.toList().take(3)
+    }
+
+    /** Artwork lookup from enabled metadata addons in the user's exact list
+     *  order (replaces hardcoded AioMetadata-first artwork override). */
+    suspend fun artworkFromAddons(item: MediaItem): Pair<String?, String?>? = withContext(Dispatchers.IO) {
+        runCatching { AioMetadata.migrateLegacyToProviders() }
+        val active = runCatching {
+            HikariApp.instance.providers.providers.value
+                .filterIsInstance<StremioAddon>()
+                .filter { it.config.enabled }
+        }.getOrDefault(emptyList())
+        if (active.isEmpty()) return@withContext null
+        val ids = directMetaIdCandidates(item)
+        if (ids.isEmpty()) return@withContext null
+        val segs = typeSegs(item)
+        for (addon in active) {
+            val hit = runCatching {
+                withTimeoutOrNull(1_800L) {
+                    for (id in ids) {
+                        for (seg in segs) {
+                            if (!addon.supportsMeta(seg, id)) continue
+                            val doc = addon.fetchMetaDoc(seg, id) ?: continue
+                            if (!isTrustedDoc(item, doc)) continue
+                            val poster = doc.optString("poster").trim().takeIf { it.isNotBlank() && it != "null" }
+                            val backdrop = doc.optString("background").trim().takeIf { it.isNotBlank() && it != "null" }
+                                ?: doc.optString("backdrop").trim().takeIf { it.isNotBlank() && it != "null" }
+                            if (poster != null || backdrop != null) return@withTimeoutOrNull poster to backdrop
+                        }
+                    }
+                    null
+                }
+            }.getOrNull()
+            if (hit != null) return@withContext hit
+        }
+        null
+    }
+
+    /** TMDB-ID lookup from enabled metadata addons in the user's exact list
+     *  order using direct IDs only (zero recursion into TmdbResolver). */
+    suspend fun resolveIdFromAddons(item: MediaItem): com.hikari.app.nuvio.TmdbResolver.Resolved? =
+        withContext(Dispatchers.IO) {
+            runCatching { AioMetadata.migrateLegacyToProviders() }
+            val active = runCatching {
+                HikariApp.instance.providers.providers.value
+                    .filterIsInstance<StremioAddon>()
+                    .filter { it.config.enabled }
+            }.getOrDefault(emptyList())
+            if (active.isEmpty()) return@withContext null
+            val ids = directMetaIdCandidates(item)
+            if (ids.isEmpty()) return@withContext null
+            val segs = typeSegs(item)
+            for (addon in active) {
+                val found = runCatching {
+                    withTimeoutOrNull(1_500L) {
+                        for (id in ids) {
+                            for (seg in segs) {
+                                if (!addon.supportsMeta(seg, id)) continue
+                                val doc = addon.fetchMetaDoc(seg, id) ?: continue
+                                if (!isTrustedDoc(item, doc)) continue
+                                val tmdb = listOf("_tmdbId", "tmdb_id", "tmdbId", "moviedb_id", "themoviedb_id")
+                                    .asSequence()
+                                    .map { doc.optString(it).trim() }
+                                    .firstOrNull { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+                                    ?: continue
+                                val mt = when {
+                                    item.type == MediaType.MOVIE -> "movie"
+                                    item.rawType.contains("anime", true) -> "anime"
+                                    else -> "tv"
+                                }
+                                return@withTimeoutOrNull com.hikari.app.nuvio.TmdbResolver.Resolved(tmdb, mt)
+                            }
+                        }
+                        null
+                    }
+                }.getOrNull()
+                if (found != null) return@withContext found
+            }
+            null
+        }
 
     /** Merged shelves across every trusted doc (see [allDocs]): cast trailers
      *  and companies union in provider order, details fill field-wise, so a
@@ -418,13 +513,59 @@ object MetaSources {
         return addonLogoDocs(docs)
     }
 
-    private suspend fun trustedPatch(addon: StremioAddon, item: MediaItem): MetaPatch? {        for (id in metaIdCandidates(item)) {
-            val doc = addon.fetchMetaDoc(typeSegs(item).first(), id) ?: continue
-            patchFromDoc(
-                doc,
-                addon.config.name.ifBlank { addon.config.id },
-                item,
-            )?.let { return it }
+    /** NuvioMobile-style episode fallback: walk trusted metadata-addon docs
+     *  in priority order and return the first non-empty `videos[]` episode
+     *  list (so a higher-priority addon lacking episodes never hides a
+     *  lower-priority addon's complete season/episode list). */
+    fun addonEpisodesDocs(docs: List<ShelfDoc>): List<Episode>? {
+        for ((_, doc, _) in docs) {
+            val videos = doc.optJSONArray("videos") ?: continue
+            if (videos.length() == 0) continue
+            val out = ArrayList<Episode>(videos.length())
+            val seen = HashSet<String>()
+            for (i in 0 until videos.length()) {
+                val v = videos.optJSONObject(i) ?: continue
+                val vid = v.optString("id").trim().ifBlank { continue }
+                if (!seen.add(vid)) continue
+                val season = v.optInt("season", 1).takeIf { it > 0 } ?: 1
+                val epNum = v.optInt("episode", 0).takeIf { it > 0 }
+                    ?: v.optInt("number", 0).takeIf { it > 0 }
+                    ?: (out.size + 1)
+                val title = v.optString("name").ifBlank { v.optString("title") }
+                    .ifBlank { "Episode $epNum" }
+                val img = v.optString("thumbnail").ifBlank { v.optString("image") }.ifBlank { null }
+                val ov = v.optString("overview").ifBlank { v.optString("description") }.ifBlank { null }
+                val rel = v.optString("released").take(10).ifBlank { null }
+                out += Episode(
+                    number = epNum,
+                    id = vid,
+                    name = title,
+                    image = img,
+                    season = season,
+                    overview = ov,
+                    released = rel,
+                )
+            }
+            if (out.isNotEmpty()) {
+                return out.sortedWith(compareBy({ it.season }, { it.number }))
+            }
+        }
+        return null
+    }
+
+    private suspend fun trustedPatch(addon: StremioAddon, item: MediaItem): MetaPatch? {
+        val segs = typeSegs(item)
+        for (id in metaIdCandidates(item)) {
+            for (seg in segs) {
+                if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
+                val doc = addon.fetchMetaDoc(seg, id) ?: continue
+                if (!isTrustedDoc(item, doc)) continue
+                patchFromDoc(
+                    doc,
+                    addon.config.name.ifBlank { addon.config.id },
+                    item,
+                )?.let { return it }
+            }
         }
         return null
     }
@@ -454,8 +595,24 @@ object MetaSources {
                 runCatching { withTimeoutOrNull(2_000L) { TmdbBrowse.imdbId(digits, kind) } }
                     .getOrNull()?.takeIf { it.isNotBlank() }?.let { out += it }
             }
+        } else if (out.none { it.startsWith("tt", ignoreCase = true) || it.startsWith("tmdb:", ignoreCase = true) } &&
+            item.title.isNotBlank() && runCatching { tmdbOn(item) }.getOrDefault(true)
+        ) {
+            // Non-TMDB site scrapers (CloudStream, Hikari, Vega, Sora, Aniyomi):
+            // resolve via TMDB title+year so Cinemeta / AIOMetadata / TMDB addons
+            // receive real tt/tmdb IDs instead of an extension's opaque page URL.
+            runCatching {
+                withTimeoutOrNull(2_000L) {
+                    val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(item) ?: return@withTimeoutOrNull
+                    val rId = resolved.tmdbId.trim()
+                    if (rId.all { it.isDigit() } && rId.isNotEmpty()) {
+                        out += "tmdb:$rId"
+                        TmdbBrowse.imdbId(rId, resolved.mediaType)?.takeIf { it.isNotBlank() }?.let { out += it }
+                    }
+                }
+            }
         }
-        return out.toList().take(3)
+        return out.toList().take(4)
     }
 
     private fun typeSegs(item: MediaItem): List<String> {
@@ -530,43 +687,47 @@ object MetaSources {
     }
 
     /**
-     * Episode thumbnails from the addon legs (Aio first, then installed meta
-     * addons' `/meta` videos), keyed by season+number. Feeds the player sheet
-     * and detail rows when the image CDN is down: a non-TMDB thumbnail beats
-     * a dead TMDB still.
+     * Episode thumbnails from all enabled metadata addons in the user's exact
+     * list order (no hardcoded AioMetadata-first override), keyed by
+     * season+number. Feeds the player sheet and detail rows when the image CDN
+     * is down.
      */
     suspend fun episodeThumbs(item: MediaItem, addons: List<StremioAddon>): Map<Pair<Int, Int>, String> =
         withContext(Dispatchers.IO) {
+            runCatching { AioMetadata.migrateLegacyToProviders() }
+            val active = addons.filter { it.config.enabled }
             val out = LinkedHashMap<Pair<Int, Int>, String>()
-            runCatching {
-                withTimeoutOrNull(2_000L) { AioMetadata.episodes(item) }
-            }.getOrNull().orEmpty().forEach { ep ->
-                val t = ep.image?.takeIf { it.isNotBlank() } ?: return@forEach
-                out.putIfAbsent(ep.season to ep.number, t)
-            }
-            if (out.size < 4) {
+            if (active.isNotEmpty()) {
+                val segs = typeSegs(item)
+                val ids = metaIdCandidates(item)
                 runCatching {
                     coroutineScope {
-                        addons.map { addon ->
+                        active.map { addon ->
                             async {
                                 val got = LinkedHashMap<Pair<Int, Int>, String>()
-                                for (id in metaIdCandidates(item)) {
-                                    val doc = withTimeoutOrNull(2_500L) {
-                                        addon.fetchMetaDoc(typeSegs(item).first(), id)
-                                    } ?: continue
-                                    val videos = doc.optJSONArray("videos") ?: continue
-                                    for (i in 0 until videos.length()) {
-                                        val v = videos.optJSONObject(i) ?: continue
-                                        val s = v.optInt("season", 1).takeIf { it >= 0 } ?: 1
-                                        val e = v.optInt("episode", -1)
-                                        if (e <= 0) continue
-                                        val t = v.optString("thumbnail").trim()
-                                            .takeIf {
-                                                it.isNotBlank() && it != "null" &&
-                                                    !it.contains("missing_thumbnail") &&
-                                                    !it.contains("missing-thumbnail")
-                                            } ?: continue
-                                        got.putIfAbsent(s to e, t)
+                                for (id in ids) {
+                                    for (seg in segs) {
+                                        if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
+                                        val doc = withTimeoutOrNull(2_500L) {
+                                            addon.fetchMetaDoc(seg, id)
+                                        } ?: continue
+                                        if (!isTrustedDoc(item, doc)) continue
+                                        val videos = doc.optJSONArray("videos") ?: continue
+                                        for (i in 0 until videos.length()) {
+                                            val v = videos.optJSONObject(i) ?: continue
+                                            val s = v.optInt("season", 1).takeIf { it >= 0 } ?: 1
+                                            val e = v.optInt("episode", -1).takeIf { it > 0 }
+                                                ?: v.optInt("number", -1)
+                                            if (e <= 0) continue
+                                            val t = v.optString("thumbnail").ifBlank { v.optString("image") }.trim()
+                                                .takeIf {
+                                                    it.isNotBlank() && it != "null" &&
+                                                        !it.contains("missing_thumbnail") &&
+                                                        !it.contains("missing-thumbnail")
+                                                } ?: continue
+                                            got.putIfAbsent(s to e, t)
+                                        }
+                                        if (got.isNotEmpty()) break
                                     }
                                     if (got.isNotEmpty()) break
                                 }

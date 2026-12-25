@@ -151,7 +151,7 @@ class ZangetsuProvider(override val config: ProviderConfig) : ContentProvider {
                 providerId = config.id,
                 id = id,
                 title = title,
-                type = if (anime) MediaType.SERIES else mediaTypeOf(t),
+                type = if (anime && mediaTypeOf(t) != MediaType.MOVIE) MediaType.SERIES else mediaTypeOf(t),
                 posterUrl = o.optString("cover").ifBlank { o.optString("poster") }
                     .ifBlank { o.optString("image") }.ifBlank { null },
                 year = o.optInt("year", 0).takeIf { it > 0 },
@@ -176,7 +176,7 @@ class ZangetsuProvider(override val config: ProviderConfig) : ContentProvider {
             providerId = item.providerId,
             id = item.id,
             title = d.optString("title").trim().ifBlank { item.title },
-            type = if (anime) MediaType.SERIES else mediaTypeOf(t).takeIf { it != MediaType.UNKNOWN } ?: item.type,
+            type = if (anime && mediaTypeOf(t) != MediaType.MOVIE) MediaType.SERIES else mediaTypeOf(t).takeIf { it != MediaType.UNKNOWN } ?: item.type,
             posterUrl = d.optString("cover").ifBlank { d.optString("poster") }
                 .ifBlank { item.posterUrl.orEmpty() }.ifBlank { null },
             year = d.optInt("year", 0).takeIf { it > 0 } ?: item.year,
@@ -226,7 +226,7 @@ class ZangetsuProvider(override val config: ProviderConfig) : ContentProvider {
                 ep = when {
                     eps.isNullOrEmpty() -> null
                     eps.size == 1 -> eps[0]
-                    else -> eps.firstOrNull { isPackedId(it.id) }
+                    else -> eps.firstOrNull { isPackedId(it.id) } ?: eps.firstOrNull()
                 }
             }
             var epUrl = ep?.id?.trim().orEmpty().ifBlank { item.id.trim() }
