@@ -4745,7 +4745,7 @@ class ContentRepository(private val manager: ProviderManager) {
         // this family is external-off (origin stays untouched).
         if (externalOn) {
             val metaAddons = manager.providers.value.filterIsInstance<StremioAddon>()
-                .filter { it.config.enabled && it.config.id != item.providerId }
+                .filter { it.config.enabled }
             val before = result
             result = runCatching { MetaSources.applyExternal(result, metaAddons) }.getOrDefault(result)
             if (result != before) {
@@ -4835,6 +4835,46 @@ class ContentRepository(private val manager: ProviderManager) {
      *  that can list them (some catalog addons serve videos for series via a
      *  different addon, e.g. Cinemeta-backed ids). Non-empty results are cached
      *  so re-opening a detail page doesn't repeat the whole lookup. */
+    /** Universal safety across ALL extension engines: if a season has multiple
+     *  episodes with distinct IDs/URLs that mostly collide on the same number
+     *  (e.g. 26 rows all stamped S1E1), infer number from episode name or
+     *  renumber sequentially 1..N so they never collapse or mislabel as Movie. */
+    private fun ensureDistinctEpisodeNumbers(eps: List<Episode>): List<Episode> {
+        if (eps.size < 2) return eps
+        val epNumRe = Regex("(?i)(?:\\bep(?:isode)?\\.?\\s*|\\be\\s*|第\\s*)(\\d{1,5})(?:\\s*集|\\b)")
+        val out = ArrayList<Episode>(eps.size)
+        for ((_, seasonRows) in eps.groupBy { it.season }) {
+            if (seasonRows.size < 2) {
+                out += seasonRows
+                continue
+            }
+            val distinctIds = seasonRows.map { it.id.trim() }.distinct().size
+            val distinctNums = seasonRows.map { it.number }.distinct().size
+            val mostCommonCount = seasonRows.groupingBy { it.number }.eachCount().values.maxOrNull() ?: 0
+            if (distinctIds >= 2 && (distinctNums == 1 || mostCommonCount > seasonRows.size / 2)) {
+                val parsedNums = seasonRows.map { ep ->
+                    epNumRe.find(ep.name.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+                }
+                val parsedDistinct = parsedNums.filterNotNull().distinct().size
+                seasonRows.forEachIndexed { idx, ep ->
+                    val newNum = if (parsedDistinct >= seasonRows.size / 2 && parsedNums[idx] != null) {
+                        parsedNums[idx]!!
+                    } else {
+                        idx + 1
+                    }
+                    val cleanName = ep.name?.trim().orEmpty()
+                    val fixedName = if (cleanName.isBlank() ||
+                        (cleanName.equals("Episode 1", true) && newNum != 1)
+                    ) "Episode $newNum" else ep.name
+                    out += ep.copy(number = newNum, name = fixedName)
+                }
+            } else {
+                out += seasonRows
+            }
+        }
+        return out.sortedWith(compareBy({ it.season }, { it.number }))
+    }
+
     suspend fun episodesFor(
         // Movies never have episodes: answer instantly so movies never show Loading episodes.
         item: MediaItem,
@@ -4848,6 +4888,7 @@ class ContentRepository(private val manager: ProviderManager) {
         )
         val got = episodesForInner(item, onPartial)
             ?.let { EpisodeDubSub.mergedFor(item.uniqueId, it) }
+            ?.let { ensureDistinctEpisodeNumbers(it) }
         // Addon-leg thumbnails (Aio, then installed metadata addons): a dead
         // image CDN must not black out the list — ids are never touched.
         val thumbs = if (!got.isNullOrEmpty()) {

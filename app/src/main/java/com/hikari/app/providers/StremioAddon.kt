@@ -219,11 +219,36 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
     private val base: String get() = baseAndQuery.first
     private val query: String get() = baseAndQuery.second
 
+    /** Percent-encode a Stremio addon path segment (NuvioMobile parity:
+     *  unreserved chars stay raw; `:`, spaces, etc. encode as UTF-8 `%XX`). */
+    private fun encodePathSeg(s: String): String {
+        val hex = "0123456789ABCDEF"
+        val bytes = s.toByteArray(Charsets.UTF_8)
+        val out = StringBuilder(bytes.size + 8)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            val c = v.toChar()
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
+                c == '-' || c == '_' || c == '.' || c == '~'
+            ) {
+                out.append(c)
+            } else {
+                out.append('%')
+                out.append(hex[v shr 4])
+                out.append(hex[v and 0x0F])
+            }
+        }
+        return out.toString()
+    }
+
     /** Builds a resource URL, optionally appending the extra-args segment
      *  (`search=...&skip=...`) that the protocol puts in the path. */
     private fun resUrl(resource: String, type: String, id: String, extra: String? = null): String {
+        val encId = if (resource.equals("meta", true) || resource.equals("stream", true) || resource.equals("subtitles", true)) {
+            encodePathSeg(id)
+        } else id
         val e = extra?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: ""
-        val s = "$base/$resource/$type/$id$e.json"
+        val s = "$base/$resource/$type/$encId$e.json"
         return if (query.isBlank()) s else "$s?$query"
     }
 
@@ -695,6 +720,19 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
             if ((types.isEmpty() || types.any { it.equals(typeSeg, ignoreCase = true) }) &&
                 (prefixes.isEmpty() || prefixes.any { id.startsWith(it, ignoreCase = true) })
             ) return true
+        }
+        return false
+    }
+
+    /** Instant cached check whether the loaded manifest declares `meta` (null if manifest not loaded yet). */
+    fun cachedDeclaresMeta(): Boolean? {
+        val m = manifest ?: return null
+        val resources = m.optJSONArray("resources") ?: return true
+        if (resources.length() == 0) return true
+        for (i in 0 until resources.length()) {
+            val r = resources.opt(i) ?: continue
+            val name = if (r is String) r else (r as? JSONObject)?.optString("name").orEmpty()
+            if (name.equals("meta", ignoreCase = true)) return true
         }
         return false
     }

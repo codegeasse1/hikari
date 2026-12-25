@@ -164,7 +164,7 @@ object MetaSources {
                     val ids = metaIdCandidates(item)
                     val jobs = active.map { addon ->
                         async {
-                            withTimeoutOrNull(3_000L) {
+                            withTimeoutOrNull(4_500L) {
                                 for (id in ids) {
                                     for (seg in segs) {
                                         if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
@@ -404,7 +404,9 @@ object MetaSources {
                 if (raw.startsWith("tmdb:", ignoreCase = true) || raw.startsWith("tmdb-", ignoreCase = true)) {
                     val v = raw.substringAfter(':').substringAfter('-').trim()
                     if (v.isNotEmpty() && v.all { it.isDigit() }) id = v
-                } else if (source == "AioMetadata" && raw.isNotEmpty() && raw.all { it.isDigit() }) {
+                } else if ((source.contains("aio", ignoreCase = true) || source.contains("tmdb", ignoreCase = true)) &&
+                    raw.isNotEmpty() && raw.all { it.isDigit() }
+                ) {
                     id = raw
                 }
             }
@@ -527,7 +529,7 @@ object MetaSources {
                 val v = videos.optJSONObject(i) ?: continue
                 val vid = v.optString("id").trim().ifBlank { continue }
                 if (!seen.add(vid)) continue
-                val season = v.optInt("season", 1).takeIf { it > 0 } ?: 1
+                val season = v.optInt("season", 1).takeIf { it >= 0 } ?: 1
                 val epNum = v.optInt("episode", 0).takeIf { it > 0 }
                     ?: v.optInt("number", 0).takeIf { it > 0 }
                     ?: (out.size + 1)
@@ -591,18 +593,19 @@ object MetaSources {
         if (digits.isNotEmpty() && (explicit || backed)) {
             out += "tmdb:$digits"
             val kind = if (item.type == MediaType.MOVIE) "movie" else "tv"
-            if (runCatching { tmdbOn(item) }.getOrDefault(true)) {
-                runCatching { withTimeoutOrNull(2_000L) { TmdbBrowse.imdbId(digits, kind) } }
-                    .getOrNull()?.takeIf { it.isNotBlank() }?.let { out += it }
-            }
+            // NuvioMobile parity: ALWAYS translate tmdb:N -> IMDb (tt...) for addon
+            // meta lookups even when TMDB metadata text enrichment is toggled off.
+            // Uses Hikari's existing built-in non-mandatory TMDB key.
+            runCatching { withTimeoutOrNull(2_500L) { TmdbBrowse.imdbId(digits, kind) } }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let { out += it }
         } else if (out.none { it.startsWith("tt", ignoreCase = true) || it.startsWith("tmdb:", ignoreCase = true) } &&
-            item.title.isNotBlank() && runCatching { tmdbOn(item) }.getOrDefault(true)
+            item.title.isNotBlank()
         ) {
-            // Non-TMDB site scrapers (CloudStream, Hikari, Vega, Sora, Aniyomi):
-            // resolve via TMDB title+year so Cinemeta / AIOMetadata / TMDB addons
-            // receive real tt/tmdb IDs instead of an extension's opaque page URL.
+            // Non-TMDB site scrapers (CloudStream, Hikari, Vega, Sora, Aniyomi, Nuvio):
+            // ALWAYS resolve title+year -> tmdb:N / tt... so AIOMetadata, Cinemeta, and
+            // TMDB addons receive valid IDs even when TMDB metadata text is toggled off.
             runCatching {
-                withTimeoutOrNull(2_000L) {
+                withTimeoutOrNull(2_500L) {
                     val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(item) ?: return@withTimeoutOrNull
                     val rId = resolved.tmdbId.trim()
                     if (rId.all { it.isDigit() } && rId.isNotEmpty()) {

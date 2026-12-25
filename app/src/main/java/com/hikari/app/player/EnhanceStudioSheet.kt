@@ -49,7 +49,7 @@ import kotlin.math.min
  */
 internal object EnhanceStudioSheet {
 
-    enum class Tab { LOOKS, PICTURE }
+    enum class Tab { LOOKS, PICTURE, ANIME4K }
 
     interface Callbacks {
         fun onSelectPresetKey(key: String)
@@ -59,6 +59,7 @@ internal object EnhanceStudioSheet {
         fun onDeleteCustom(preset: CustomEnhancePreset)
         fun onRestoreKey(previousKey: String)
         fun onUiStateChanged()
+        fun onOpenAnime4k() {}
     }
 
     private data class SliderDef(
@@ -336,8 +337,10 @@ internal object EnhanceStudioSheet {
 
         val looksTabBtn = makeTabBtn(PaletteGlyphDrawable(density), I18n.t("Looks"))
         val pictureTabBtn = makeTabBtn(SlidersGlyphDrawable(density), I18n.t("Picture"))
+        val anime4kTabBtn = makeTabBtn(SplitCompareDrawable(density), I18n.t("Anime4K"))
         tabBar.addView(looksTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         tabBar.addView(pictureTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tabBar.addView(anime4kTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(tabBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10f) })
@@ -918,8 +921,18 @@ internal object EnhanceStudioSheet {
             }
 
             styleTab(looksTabBtn, looksOn)
-            styleTab(pictureTabBtn, !looksOn)
+            styleTab(pictureTabBtn, !looksOn && tab != Tab.ANIME4K)
+            styleTab(anime4kTabBtn, tab == Tab.ANIME4K)
             updateHeaderStatus()
+        }
+
+        anime4kTabBtn.setOnClickListener {
+            if (hasUnsavedPreview) {
+                hasUnsavedPreview = false
+                callbacks.onRestoreKey(committedKey)
+            }
+            dialog.dismiss()
+            callbacks.onOpenAnime4k()
         }
 
         looksTabBtn.setOnClickListener {

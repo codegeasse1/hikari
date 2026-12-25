@@ -8462,10 +8462,27 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
             }
             addonsLoaded = true
         }
+        // Only show addons that actually declare `meta` (or whose manifest is
+        // still loading) — hides subtitle-only (SubDL, OpenSubtitles) and
+        // stream-only (HdHub) addons from this metadata list, matching Nuvio.
+        val metaAddons = remember(stremioAddons, addonInfoMap.toMap(), addonsLoaded) {
+            stremioAddons.filter { p ->
+                val a = p as? com.hikari.app.providers.StremioAddon
+                val cachedDeclares = a?.cachedDeclaresMeta()
+                val info = addonInfoMap[p.config.id]
+                when {
+                    info != null && info.resourceCount > 0 -> info.declaresMeta
+                    cachedDeclares != null -> cachedDeclares
+                    !addonsLoaded -> true
+                    else -> false
+                }
+            }
+        }
+        val hiddenNonMetaCount = (stremioAddons.size - metaAddons.size).coerceAtLeast(0)
         val enabledById = remember(installed) {
             installed.associate { it.config.id to it.config.enabled }
         }
-        if (stremioAddons.isEmpty()) {
+        if (metaAddons.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -8475,7 +8492,7 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                     .padding(14.dp),
             ) {
                 Text(
-                    tr("No Stremio addons installed — add Cinemeta or AIOMetadata from Extensions to manage metadata sources here."),
+                    tr("No metadata addons installed — paste Cinemeta, AIOMetadata, or a TMDB addon URL above."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -8485,26 +8502,26 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                 scope.launch {
                     runCatching {
                         val all = app.store.providers().toMutableList()
-                        val stremioIndices = all.mapIndexedNotNull { idx, cfg ->
-                            if (cfg.type == ProviderType.STREMIO) idx else null
-                        }
-                        val pos = stremioIndices.indexOfFirst { all[it].id == id }
+                        val visibleIds = metaAddons.map { it.config.id }
+                        val pos = visibleIds.indexOf(id)
                         val targetPos = pos + delta
-                        if (pos >= 0 && targetPos in stremioIndices.indices) {
-                            val fromIdx = stremioIndices[pos]
-                            val toIdx = stremioIndices[targetPos]
-                            val tmp = all[fromIdx]
-                            all[fromIdx] = all[toIdx]
-                            all[toIdx] = tmp
-                            app.store.saveProviders(all)
-                            runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
-                            runCatching { app.providers.refresh() }
+                        if (pos >= 0 && targetPos in visibleIds.indices) {
+                            val fromIdx = all.indexOfFirst { it.id == id }
+                            val toIdx = all.indexOfFirst { it.id == visibleIds[targetPos] }
+                            if (fromIdx >= 0 && toIdx >= 0) {
+                                val tmp = all[fromIdx]
+                                all[fromIdx] = all[toIdx]
+                                all[toIdx] = tmp
+                                app.store.saveProviders(all)
+                                runCatching { com.hikari.app.data.MetaCache.bumpSourcesEpoch() }
+                                runCatching { app.providers.refresh() }
+                            }
                         }
                     }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                stremioAddons.forEachIndexed { idx, p ->
+                metaAddons.forEachIndexed { idx, p ->
                     val id = p.config.id
                     val addon = p as? com.hikari.app.providers.StremioAddon
                     val info = addonInfoMap[id] ?: addon?.cachedManifestMetaInfo()
@@ -8605,13 +8622,13 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                             }
                             IconButton(
                                 onClick = { reorderAddon(id, 1) },
-                                enabled = idx < stremioAddons.lastIndex,
+                                enabled = idx < metaAddons.lastIndex,
                                 modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.KeyboardArrowDown,
                                     contentDescription = tr("Move down"),
-                                    tint = if (idx < stremioAddons.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                    tint = if (idx < metaAddons.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -8762,6 +8779,14 @@ private fun AnimeMetadataIntegrationCard(app: HikariApp) {
                     }
                 }
             }
+        }
+        if (hiddenNonMetaCount > 0) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "$hiddenNonMetaCount ${tr("stream/subtitle-only addon(s) hidden here — manage them in Extensions.")}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            )
         }
         Spacer(Modifier.height(14.dp))
         Text(tr("Apply external metadata to"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)

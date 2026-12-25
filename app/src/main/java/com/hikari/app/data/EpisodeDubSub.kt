@@ -53,16 +53,14 @@ object EpisodeDubSub {
             val kinds = group.map { audioKindOf(it) }.distinct()
             val hasMarker = kinds.any { it != null }
             if (!hasMarker) {
-                val ids = group.map { it.id }.distinct()
-                if (ids.size != 1) {
-                    val names = group.map { (it.name ?: "").trim() }
-                        .filter { it.isNotEmpty() }
-                        .map { it.lowercase() }
-                        .distinct()
-                    if (names.size > 1) {
-                        out += group
-                        continue
-                    }
+                // Universal safety: distinct episode IDs/URLs with NO Dub/Sub
+                // marker (e.g. unnumbered episodes all stamped S1E1 with
+                // "Episode 1" titles) are DIFFERENT episodes — NEVER collapse
+                // them into 1 row. Only deduplicate exact identical IDs.
+                val ids = group.map { it.id.trim() }.distinct()
+                if (ids.size > 1) {
+                    out += group.distinctBy { it.id.trim() }
+                    continue
                 }
             }
             val primary = group.firstOrNull { audioKindOf(it) == "Sub" }

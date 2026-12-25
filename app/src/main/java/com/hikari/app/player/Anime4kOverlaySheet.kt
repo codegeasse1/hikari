@@ -233,7 +233,7 @@ object Anime4kOverlaySheet {
             )
         }
         val titleTv = TextView(activity).apply {
-            text = if (isMpv) "✦ Anime4K (Exo only)" else "✦ Anime4K"
+            text = if (isMpv) "✦ Anime4K · MPV" else "✦ Anime4K"
             textSize = 13.5f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)

@@ -182,9 +182,13 @@ object AddonMetaDetails {
                             character = e.optString("character").trim()
                                 .takeIf { it.isNotBlank() },
                             profileUrl = (e.optString("photo").trim()
-                                .takeIf { it.isNotBlank() }
+                                .takeIf { it.isNotBlank() && it != "null" }
                                 ?: e.optString("profile").trim()
-                                    .takeIf { it.isNotBlank() }),
+                                    .takeIf { it.isNotBlank() && it != "null" }
+                                ?: e.optString("image").trim()
+                                    .takeIf { it.isNotBlank() && it != "null" }
+                                ?: e.optString("avatar").trim()
+                                    .takeIf { it.isNotBlank() && it != "null" }),
                         )
                     }
                     is String -> e.trim().takeIf { it.isNotBlank() }
@@ -245,35 +249,77 @@ object AddonMetaDetails {
     }
 
     private fun trailersOf(doc: JSONObject): List<Trailer> {
-        val arr = doc.optJSONArray("trailers") ?: return emptyList()
         val out = ArrayList<Trailer>(12)
-        for (i in 0 until arr.length()) {
-            if (out.size >= 12) break
-            val t = arr.optJSONObject(i) ?: continue
-            val key = (t.optString("key").trim()
-                .takeIf { it.isNotBlank() }
-                ?: t.optString("source").trim().takeIf { it.isNotBlank() }
-                ?: t.optString("ytId").trim().takeIf { it.isNotBlank() }
-                ?: t.optString("ytid").trim().takeIf { it.isNotBlank() })
+        val seenKeys = LinkedHashSet<String>()
+        fun addTrailer(rawKey: String?, rawName: String?, rawType: String?, rawThumb: String?, rawSite: String?) {
+            if (out.size >= 12) return
+            val key = rawKey?.trim()
+                ?.takeIf { it.isNotBlank() && it != "null" }
                 ?.substringAfter("v=")?.substringBefore("&")
-                ?: continue
-            if (key.isBlank() || key == "null") continue
-            // Only YouTube keys play in-app; a raw URL or other site id
-            // would open a dead player, so keep YouTube (or untagged, which
-            // Stremio addons use for YouTube) and skip the rest.
-            val site = t.optString("site").trim().ifBlank { "YouTube" }
-            if (!site.equals("YouTube", true) && t.optString("site").isNotBlank()) continue
-            val type = t.optString("type").trim().ifBlank { "Trailer" }
+                ?: return
+            if (key.isBlank() || key == "null") return
+            val site = rawSite?.trim().orEmpty()
+            if (site.isNotBlank() && !site.equals("YouTube", true)) return
+            if (!seenKeys.add(key)) return
+            val type = rawType?.trim().orEmpty().ifBlank { "Trailer" }
+            val thumb = rawThumb?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                ?: "https://img.youtube.com/vi/$key/hqdefault.jpg"
             out.add(
                 Trailer(
                     youtubeKey = key,
-                    name = t.optString("name").trim()
-                        .takeIf { it.isNotBlank() } ?: type,
+                    name = rawName?.trim()?.takeIf { it.isNotBlank() && it != "null" } ?: type,
                     type = type,
-                    thumbnailUrl = "https://img.youtube.com/vi/$key/hqdefault.jpg",
+                    thumbnailUrl = thumb,
                 )
             )
         }
+        // Build title lookup from trailerStreams[] (NuvioMobile MetaDetailsParser parity)
+        val streamNames = LinkedHashMap<String, String>()
+        val tsArr = doc.optJSONArray("trailerStreams")
+        if (tsArr != null) {
+            for (i in 0 until tsArr.length()) {
+                val st = tsArr.optJSONObject(i) ?: continue
+                val yt = st.optString("ytId").trim().ifBlank { st.optString("key").trim() }
+                val nm = st.optString("title").trim()
+                    .ifBlank { st.optString("name").trim() }
+                    .ifBlank { st.optString("description").trim() }
+                if (yt.isNotBlank() && nm.isNotBlank()) streamNames.putIfAbsent(yt, nm)
+            }
+        }
+        val arr = doc.optJSONArray("trailers")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i) ?: continue
+                val key = t.optString("key").trim()
+                    .ifBlank { t.optString("source").trim() }
+                    .ifBlank { t.optString("ytId").trim() }
+                    .ifBlank { t.optString("ytid").trim() }
+                addTrailer(
+                    rawKey = key,
+                    rawName = t.optString("name").ifBlank { t.optString("title") }.ifBlank { streamNames[key] },
+                    rawType = t.optString("type"),
+                    rawThumb = t.optString("thumbnail"),
+                    rawSite = t.optString("site"),
+                )
+            }
+        }
+        // Also parse trailerStreams[] directly (used by Cinemeta and Stremio addons!)
+        if (tsArr != null) {
+            for (i in 0 until tsArr.length()) {
+                val st = tsArr.optJSONObject(i) ?: continue
+                val key = st.optString("ytId").trim()
+                    .ifBlank { st.optString("key").trim() }
+                    .ifBlank { st.optString("source").trim() }
+                addTrailer(
+                    rawKey = key,
+                    rawName = st.optString("title").ifBlank { st.optString("name") }.ifBlank { st.optString("description") },
+                    rawType = st.optString("type").ifBlank { "Trailer" },
+                    rawThumb = st.optString("thumbnail"),
+                    rawSite = "YouTube",
+                )
+            }
+        }
+        if (out.isEmpty()) return emptyList()
         // Trailers before teasers, like the TMDB row ordering.
         return out.sortedWith(
             compareByDescending<Trailer> {

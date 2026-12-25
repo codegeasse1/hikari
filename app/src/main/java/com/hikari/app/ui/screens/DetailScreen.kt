@@ -1198,6 +1198,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                             _episodes.value = list
                             val cur = _meta.value
                             if (cur != null) {
+                                if (list.size >= 2) com.hikari.app.data.SeriesEvidence.note(cur.uniqueId)
                                 val fixed = if (list.isEmpty() && com.hikari.app.data.SingleVideoEvidence.isSingle(cur.uniqueId)) MediaType.MOVIE else screenTypeFor(cur, list.size)
                                 if (fixed != cur.type) _meta.value = cur.copy(type = fixed)
                                 else if (list.size >= 2 && cur.type != MediaType.SERIES) {
@@ -1420,8 +1421,10 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun tmdbSectionsAllowed(item: MediaItem): Boolean {
         val store = HikariApp.instance.store
         if (item.providerId in runCatching { store.nativeProviders() }.getOrDefault(emptySet())) return false
-        val anime = AnimeMetadataRepository.isAnimeItem(item, manager.byId(item.providerId)?.config?.type)
-        return runCatching { if (anime) store.animeTmdb() else store.videoTmdb() }.getOrDefault(true)
+        // NuvioMobile parity: obey the master Enable TMDB enrichment switch +
+        // individual Modules switches (credits/trailers/production/artwork/etc.)
+        // instead of letting the duplicate text toggle silently kill all shelves.
+        return runCatching { store.tmdbEnabled() }.getOrDefault(true)
     }
 
     private suspend fun loadShelves(item: MediaItem, shelvesGen: Int, fastPass: Boolean = false) {
@@ -1430,13 +1433,17 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             if (shelvesGen == shelvesGeneration) _tmdbSectionsOk.value = tmdbOk
             // External-metadata switch for this title's engine family: off
             // means the addon legs stay untouched (origin site metadata only).
+            // Unmanaged rows (TMDB Browse / Discovery / Tracker) have null
+            // engineFamily and must still consult enabled metadata addons.
             val engineFamily = manager.byId(item.providerId)?.config?.type
-            val externalOn = engineFamily != null && runCatching {
+            val externalOn = engineFamily == null || runCatching {
                 com.hikari.app.data.MetaSources.familyEnabled(engineFamily)
             }.getOrDefault(true)
+            // Include the item's own addon too (NuvioMobile parity): opening a
+            // title from AIOMetadata/Cinemeta must still fetch full /meta from it.
             val metaAddons = manager.providers.value
                 .filterIsInstance<com.hikari.app.providers.StremioAddon>()
-                .filter { it.config.enabled && it.config.id != item.providerId }
+                .filter { it.config.enabled }
             // Extras first: they are ONE TMDB call (credits+videos+certifications)
             // and carry the details block, so the page fills in fastest this way.
             // The addon legs answer in parallel: Aio's meta doc carries
@@ -1454,7 +1461,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 // pass — without docs the resolve below still runs, exactly
                 // like a pass with no addon legs.
                 runCatching {
-                    withTimeoutOrNull(5_000L) {
+                    withTimeoutOrNull(7_000L) {
                         com.hikari.app.data.MetaSources.allDocs(item, metaAddons)
                     }
                 }.getOrDefault(null) ?: emptyList()

@@ -106,14 +106,45 @@ fun isSiteScraperProviderId(providerId: String): Boolean {
         p.startsWith("anymex|") || p.startsWith("uni|") || p.startsWith("forkvideo|")
 }
 
+private val seriesHintRe = Regex(
+    "(?i)(\\bseason\\s*\\d+\\b|\\bfinal\\s+season\\b|\\bs\\d{1,2}\\b|\\bpart\\s*\\d+\\b|\\bcour\\s*\\d+\\b|\\bep(?:isode)?s?\\b)",
+)
+
 fun screenTypeFor(item: MediaItem, episodeCount: Int?): MediaType {
     if (episodeCount == null || episodeCount <= 0) return item.type
     if (!isSiteScraperProviderId(item.providerId)) return item.type
     return when {
-        episodeCount == 1 && item.type != MediaType.MOVIE -> MediaType.MOVIE
         episodeCount >= 2 && item.type != MediaType.SERIES -> MediaType.SERIES
+        episodeCount == 1 && item.type != MediaType.MOVIE -> {
+            // Never flip a proven/obvious series into Movie just because one
+            // lookup returned 1 episode (ongoing show, transient collapse, etc.).
+            val looksSeries = SeriesEvidence.isSeries(item.uniqueId) ||
+                seriesHintRe.containsMatchIn(item.title) ||
+                item.rawType.contains("series", true) ||
+                item.rawType.contains("tv", true) ||
+                item.rawType.contains("show", true) ||
+                item.rawType.contains("donghua", true)
+            if (!SingleVideoEvidence.isSingle(item.uniqueId) && looksSeries && item.type == MediaType.SERIES) {
+                MediaType.SERIES
+            } else {
+                MediaType.MOVIE
+            }
+        }
         else -> item.type
     }
+}
+
+/** Bounded evidence store for titles confirmed to have >= 2 episodes so a
+ *  subsequent transient 1-row fetch can never flip a series into Movie. */
+object SeriesEvidence {
+    private const val MAX_IDS = 500
+    private val ids = LinkedHashMap<String, Unit>(MAX_IDS, 0.75f, true)
+    @Synchronized fun note(uniqueId: String) {
+        if (uniqueId.isBlank()) return
+        ids[uniqueId] = Unit
+        while (ids.size > MAX_IDS) ids.remove(ids.keys.first())
+    }
+    @Synchronized fun isSeries(uniqueId: String): Boolean = ids.containsKey(uniqueId)
 }
 
 /** Titles proven to play as one single video although they are typed SERIES.

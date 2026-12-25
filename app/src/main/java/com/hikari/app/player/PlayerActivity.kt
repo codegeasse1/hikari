@@ -3492,6 +3492,20 @@ class PlayerActivity : ComponentActivity() {
                             iconRes = R.drawable.ic_settings, marker = RowMarker.ICON,
                             chevron = true,
                         ),
+                        // Anime4K Upscale: accessible from the Player Settings
+                        // gear menu in EVERY player UI / skin & engine (Exo + MPV).
+                        GlassOption(
+                            I18n.t("Anime4K Upscale"),
+                            run {
+                                Anime4kState.load(this@PlayerActivity)
+                                val m = Anime4kState.mode
+                                if (m == Anime4kMode.OFF) I18n.t("Off · Real-time restore, deblur & Ghibli")
+                                else "${m.label} (${Anime4kState.intensityPct}%)" + if (useMpv()) " · MPV GLSL" else ""
+                            },
+                            iconRes = R.drawable.ic_enhance, marker = RowMarker.ICON,
+                            selected = Anime4kState.isActive(),
+                            chevron = true,
+                        ),
                     ) + if (externalPlayerRow) {
                         // Hand-off to VLC & co: the last row, so the existing
                         // rows keep their indices whether it shows or not.
@@ -3548,7 +3562,8 @@ class PlayerActivity : ComponentActivity() {
                         8 -> showDecoderDialog { openOptions() }
                         9 -> showEngineDialog { openOptions() }
                         10 -> showMpvPolicyDialog { openOptions() }
-                        11 -> openExternalPlayer()
+                        11 -> openAnime4kSheet()
+                        12 -> openExternalPlayer()
                     }
                 }
             }
@@ -7735,6 +7750,26 @@ class PlayerActivity : ComponentActivity() {
     private var anime4kDialog: android.app.Dialog? = null
     private var anime4kAttached = false
 
+    private fun applyAnime4kRuntime() {
+        if (useMpv()) {
+            val shaders = runCatching {
+                Anime4kState.writeMpvShader(this, Anime4kState.mode, Anime4kState.intensityPct)
+            }.getOrDefault(emptyList())
+            runCatching { mpv?.setGlslShaders(shaders) }
+            return
+        }
+        val p = player ?: return
+        val wantAttached = Anime4kState.isActive()
+        if (wantAttached == anime4kAttached) return
+        anime4kAttached = wantAttached
+        runCatching {
+            p.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
+        }.onFailure {
+            anime4kAttached = false
+            runCatching { p.setVideoEffects(emptyList()) }
+        }
+    }
+
     private fun openAnime4kSheet() {
         Anime4kState.load(this)
         runCatching { anime4kDialog?.dismiss() }
@@ -7752,30 +7787,16 @@ class PlayerActivity : ComponentActivity() {
                     openEnhanceStudio(EnhanceStudioSheet.Tab.PICTURE, null)
                 }
                 override fun onShaderChanged() {
-                    if (useMpv()) return
-                    val p = player ?: return
-                    val wantAttached = Anime4kState.isActive()
-                    if (wantAttached == anime4kAttached) return
-                    anime4kAttached = wantAttached
-                    runCatching {
-                        p.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
-                    }.onFailure {
-                        anime4kAttached = false
-                        runCatching { p.setVideoEffects(emptyList()) }
-                    }
+                    applyAnime4kRuntime()
                 }
             },
         )
     }
 
-    /** The Enhance button's menu: opens the Anime4K bottom bar directly when
-     *  the user taps FX (with instant tab switches to Presets/Custom/Visual). */
+    /** The Enhance button's menu: opens the Anime4K bottom bar directly on
+     *  both ExoPlayer and MPV (with instant tab switches to Presets/Custom/Visual). */
     private fun showEnhanceMenu() {
-        if (!useMpv()) {
-            openAnime4kSheet()
-        } else {
-            openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
-        }
+        openAnime4kSheet()
     }
 
     /** One-line description of the active upscale choice, used in the menu. */
@@ -7920,6 +7941,9 @@ class PlayerActivity : ComponentActivity() {
             initialCustoms = customEnhanceList,
             editingExisting = existing,
             callbacks = object : EnhanceStudioSheet.Callbacks {
+                override fun onOpenAnime4k() {
+                    openAnime4kSheet()
+                }
                 override fun onSelectPresetKey(key: String) {
                     compareSavedKey = null
                     compareSavedDraft = null
@@ -19612,6 +19636,7 @@ class PlayerActivity : ComponentActivity() {
         },
         selectEnhance = { key ->
             when (key) {
+                -3 -> openAnime4kSheet()
                 -2 -> openEnhanceStudio(EnhanceStudioSheet.Tab.LOOKS, null)
                 -1 -> showCustomEnhanceEditor(null)
                 else -> {

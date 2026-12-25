@@ -91,6 +91,77 @@ object Anime4kState {
     }
 
     fun isActive(): Boolean = mode != Anime4kMode.OFF
+
+    /**
+     * Generates a real, lightweight, HDR-safe MPV GLSL shader file for the
+     * active [mode] and [intensityPct] (using MPV's `//!HOOK MAIN` protocol),
+     * so Anime4K works natively on MPV as well as ExoPlayer.
+     */
+    fun writeMpvShader(context: Context, mode: Anime4kMode = this.mode, intensityPct: Int = this.intensityPct): List<String> {
+        if (mode == Anime4kMode.OFF || intensityPct <= 1) return emptyList()
+        return runCatching {
+            val dir = java.io.File(context.applicationContext.filesDir, "anime4k_shaders").apply { mkdirs() }
+            val file = java.io.File(dir, "hikari_anime4k_active.glsl")
+            val k = (intensityPct / 100f).coerceIn(0.05f, 1f)
+            val glsl = """
+//!HOOK MAIN
+//!BIND HOOKED
+//!DESC Hikari Anime4K (${mode.label})
+
+float hLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec4 hook() {
+    vec2 px = HOOKED_pt;
+    vec4 src = HOOKED_texOff(0.0);
+    vec3 c = src.rgb;
+    vec3 n = HOOKED_texOff(vec2(0.0, -1.0)).rgb;
+    vec3 s = HOOKED_texOff(vec2(0.0,  1.0)).rgb;
+    vec3 w = HOOKED_texOff(vec2(-1.0, 0.0)).rgb;
+    vec3 e = HOOKED_texOff(vec2( 1.0, 0.0)).rgb;
+    vec3 nw = HOOKED_texOff(vec2(-1.0, -1.0)).rgb;
+    vec3 ne = HOOKED_texOff(vec2( 1.0, -1.0)).rgb;
+    vec3 sw = HOOKED_texOff(vec2(-1.0,  1.0)).rgb;
+    vec3 se = HOOKED_texOff(vec2( 1.0,  1.0)).rgb;
+    vec3 blur = (c * 4.0 + (n + s + w + e) * 2.0 + (nw + ne + sw + se)) / 16.0;
+    vec3 detail = c - blur;
+    float lc = hLuma(c);
+    float gx = hLuma(e) - hLuma(w);
+    float gy = hLuma(s) - hLuma(n);
+    float edge = clamp(sqrt(gx * gx + gy * gy) * 3.5, 0.0, 1.0);
+    vec3 minN = min(c, min(min(n, s), min(w, e)));
+    vec3 maxN = max(c, max(max(n, s), max(w, e)));
+    vec3 outC = c;
+    int m = ${mode.id};
+    if (m == 1) {
+        vec3 sharp = clamp(c + detail * 1.45, minN - 0.04, maxN + 0.04);
+        outC = sharp - vec3(edge * (1.0 - smoothstep(0.08, 0.45, lc)) * 0.14);
+    } else if (m == 2) {
+        outC = clamp(c + detail * 1.85, minN - 0.03, maxN + 0.03);
+    } else if (m == 3) {
+        vec3 smoothC = mix(blur, c, smoothstep(0.05, 0.28, edge));
+        outC = clamp(smoothC + detail * (0.4 + edge * 0.9), minN, maxN);
+    } else if (m == 4) {
+        vec3 sharp = clamp(c + detail * 2.15, minN - 0.05, maxN + 0.05);
+        outC = sharp - vec3(edge * (1.0 - smoothstep(0.06, 0.50, lc)) * 0.22);
+    } else if (m == 5) {
+        vec3 glow = max(blur - vec3(0.45), vec3(0.0)) * 0.42;
+        vec3 painterly = mix(blur, c, 0.48 + edge * 0.25) + glow;
+        float gL = hLuma(painterly);
+        outC = mix(vec3(gL), painterly, 1.24) * vec3(1.03, 1.02, 0.97);
+    } else if (m == 6) {
+        outC = clamp(c + detail * 2.35, minN - 0.04, maxN + 0.04);
+    } else {
+        vec3 smoothC = mix(blur, c, smoothstep(0.06, 0.30, edge));
+        vec3 sharp = clamp(smoothC + detail * (0.55 + edge * 1.45), minN - 0.03, maxN + 0.03);
+        outC = sharp - vec3(edge * (1.0 - smoothstep(0.08, 0.45, lc)) * 0.14);
+    }
+    return vec4(max(mix(c, outC, ${String.format(java.util.Locale.US, "%.3f", k)}), vec3(0.0)), src.a);
+}
+""".trimIndent()
+            file.writeText(glsl)
+            listOf(file.absolutePath)
+        }.getOrDefault(emptyList())
+    }
 }
 
 /**

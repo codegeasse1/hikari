@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -1788,6 +1789,50 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
         }
         if (s.enhance.isNotEmpty()) {
             item { TSection("VIDEO ENHANCE") }
+            item {
+                val a4kMode = Anime4kState.mode
+                val a4kLabel = if (a4kMode == Anime4kMode.OFF) "Off" else "${a4kMode.label} (${Anime4kState.intensityPct}%)"
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tSelBg())
+                        .border(1.dp, ac.copy(alpha = if (a4kMode != Anime4kMode.OFF) 0.85f else 0.45f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            onCloseSheet()
+                            act.selectEnhance(-3)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ac, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Anime4K Upscale", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "Shader: $a4kLabel · Restore, Deblur, Ghibli & Compare",
+                            color = TMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (a4kMode != Anime4kMode.OFF) ac else Color(0x33FFFFFF))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            if (a4kMode != Anime4kMode.OFF) "On" else "Open",
+                            color = if (a4kMode != Anime4kMode.OFF) tOnAccent() else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
             item {
                 val activeLabel = s.enhance.firstOrNull { it.selected }?.label ?: "Natural"
                 Row(

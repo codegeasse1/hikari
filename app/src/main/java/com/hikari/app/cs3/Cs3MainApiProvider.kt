@@ -989,7 +989,7 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
                         else if (ep.episode != null) "se:${ep.season ?: 1}:${ep.episode}"
                         else "i:$idx"
                     }
-                    .map { (_, ep) -> ep.toHikari(resp.posterHeaders) }
+                    .map { (idx, ep) -> ep.toHikari(resp.posterHeaders, fallbackNum = idx + 1) }
             }
             is TvSeriesLoadResponse -> {
                 if (resp.episodes.isEmpty()) null
@@ -1002,7 +1002,7 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
                         else if (ep.episode != null) "se:${ep.season ?: 1}:${ep.episode}"
                         else "i:$idx"
                     }
-                    .map { (_, ep) -> ep.toHikari(resp.posterHeaders) }
+                    .map { (idx, ep) -> ep.toHikari(resp.posterHeaders, fallbackNum = idx + 1) }
             }
             else -> null
         }
@@ -1810,14 +1810,25 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
         ).also { recordPosterHeaders(posterUrl, posterHeaders) }
     }
 
+    private fun parseEpisodeNumFromText(text: String?): Int? {
+        val t = text?.trim().orEmpty()
+        if (t.isBlank()) return null
+        val m = Regex("(?i)(?:\\bep(?:isode)?\\.?\\s*|\\be\\s*|第\\s*)(\\d{1,5})(?:\\s*集|\\b)").find(t)
+        return m?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
     private fun com.lagradost.cloudstream3.Episode.toHikari(
         respHeaders: Map<String, String>?,
+        fallbackNum: Int = 1,
     ): Episode {
-        val num = episode ?: data?.substringAfterLast("|")?.toIntOrNull() ?: 1
+        val num = episode?.takeIf { it > 0 }
+            ?: parseEpisodeNumFromText(name)
+            ?: data?.substringAfterLast("|")?.toIntOrNull()?.takeIf { it > 0 }
+            ?: fallbackNum.coerceAtLeast(1)
         return Episode(
             number = num,
             id = data ?: num.toString(),
-            name = name ?: "Episode $num",
+            name = name?.takeIf { it.isNotBlank() } ?: "Episode $num",
             image = posterUrl,
             season = season?.takeIf { it > 0 } ?: 1,
         ).also { recordPosterHeaders(posterUrl, respHeaders) }
