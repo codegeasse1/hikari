@@ -20,11 +20,27 @@ class SMangaImpl : SManga {
 
     override var status: Int = 0
 
+    private var ratingObj: SManga.Rating? = null
+
     override var rating: Float = -1f
+        set(value) {
+            field = value
+            val cur = ratingObj
+            if (cur != null && cur.normalized10() != value) {
+                ratingObj = null
+            }
+        }
 
     override fun setRating(rating: SManga.Rating?) {
+        this.ratingObj = rating
         this.rating = rating?.normalized10() ?: -1f
     }
+
+    /** Called by the build-time bytecode bridge `getRating()LSManga$Rating;` so
+     *  extensions compiled against `tachiyomix 1.7+` receive the original
+     *  `Rating(value, max, votes)` object while older extensions keep `getRating()F`. */
+    fun resolveRatingObj(): SManga.Rating? =
+        ratingObj ?: SManga.Rating.fromNormalized10(rating)
 
     override var thumbnail_url: String? = null
 

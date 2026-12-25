@@ -58,6 +58,11 @@ object Anime4kState {
     @Volatile
     var compareSplit: Float = 0.5f
 
+    /** Live visual/colour-grade preset applied in the same fused OpenGL pass as
+     *  Anime4K on ExoPlayer SDR (zero `setVideoEffects()`, zero stream reopen). */
+    @Volatile
+    var colorGrade: ColorGradeParams = ColorGradeParams()
+
     fun load(context: Context) {
         runCatching {
             val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -91,6 +96,10 @@ object Anime4kState {
     }
 
     fun isActive(): Boolean = mode != Anime4kMode.OFF
+
+    /** True when either an Anime4K shader OR a Visual/Custom colour grade needs
+     *  the direct OpenGL `SurfaceTexture` renderer. */
+    fun needsGlSurface(): Boolean = isActive() || !colorGrade.isNeutral
 
     /**
      * Generates a real, lightweight, HDR-safe MPV GLSL shader file for the

@@ -104,6 +104,14 @@ private class HikariUpscaleGlRenderer(
     private var uDenoiseLoc = -1
     private var uLineDarkLoc = -1
     private var uCompareSplitLoc = -1
+    private var uGradeOnLoc = -1
+    private var uHueCosLoc = -1
+    private var uHueSinLoc = -1
+    private var uSaturationLoc = -1
+    private var uContrastLoc = -1
+    private var uLiftLoc = -1
+    private var uGammaLoc = -1
+    private var uRgbScaleLoc = -1
 
     private val texMatrix = FloatArray(16)
     private val frameAvailable = AtomicBoolean(false)
@@ -164,6 +172,14 @@ private class HikariUpscaleGlRenderer(
             uDenoiseLoc = GLES20.glGetUniformLocation(programId, "uDenoiseStrength")
             uLineDarkLoc = GLES20.glGetUniformLocation(programId, "uLineDarkening")
             uCompareSplitLoc = GLES20.glGetUniformLocation(programId, "uCompareSplit")
+            uGradeOnLoc = GLES20.glGetUniformLocation(programId, "uGradeOn")
+            uHueCosLoc = GLES20.glGetUniformLocation(programId, "uHueCos")
+            uHueSinLoc = GLES20.glGetUniformLocation(programId, "uHueSin")
+            uSaturationLoc = GLES20.glGetUniformLocation(programId, "uSaturation")
+            uContrastLoc = GLES20.glGetUniformLocation(programId, "uContrast")
+            uLiftLoc = GLES20.glGetUniformLocation(programId, "uLift")
+            uGammaLoc = GLES20.glGetUniformLocation(programId, "uGamma")
+            uRgbScaleLoc = GLES20.glGetUniformLocation(programId, "uRgbScale")
 
             val tex = IntArray(1)
             GLES20.glGenTextures(1, tex, 0)
@@ -265,7 +281,9 @@ private class HikariUpscaleGlRenderer(
             }
         }
 
-        val split = if (Anime4kState.compareEnabled && mode != Anime4kMode.OFF) {
+        val grade = Anime4kState.colorGrade
+        val gradeOn = !grade.isNeutral
+        val split = if (Anime4kState.compareEnabled && (mode != Anime4kMode.OFF || gradeOn)) {
             Anime4kState.compareSplit.coerceIn(0.05f, 0.95f)
         } else {
             -1f
@@ -277,6 +295,17 @@ private class HikariUpscaleGlRenderer(
         GLES20.glUniform1f(uDenoiseLoc, denoise)
         GLES20.glUniform1f(uLineDarkLoc, lineDark)
         GLES20.glUniform1f(uCompareSplitLoc, split)
+        GLES20.glUniform1i(uGradeOnLoc, if (gradeOn) 1 else 0)
+        val hueRad = Math.toRadians(grade.hueDeg.toDouble())
+        GLES20.glUniform1f(uHueCosLoc, kotlin.math.cos(hueRad).toFloat())
+        GLES20.glUniform1f(uHueSinLoc, kotlin.math.sin(hueRad).toFloat())
+        GLES20.glUniform1f(uSaturationLoc, (1f + grade.saturationPct / 100f).coerceIn(0f, 3f))
+        GLES20.glUniform1f(uContrastLoc, (1f + grade.contrastPct / 100f).coerceIn(0.2f, 2.5f))
+        val lift = (grade.lightnessPct / 100f * 0.5f + grade.brightness).coerceIn(-0.6f, 0.6f)
+        GLES20.glUniform1f(uLiftLoc, lift)
+        val gammaExp = (1f - (grade.gammaPct / 100f) * 0.45f).coerceIn(0.35f, 2.2f)
+        GLES20.glUniform1f(uGammaLoc, gammaExp)
+        GLES20.glUniform3f(uRgbScaleLoc, grade.redScale, grade.greenScale, grade.blueScale)
 
         vertexBuf.position(0)
         GLES20.glEnableVertexAttribArray(aPosLoc)
@@ -409,9 +438,40 @@ uniform float uDenoiseStrength;
 uniform float uLineDarkening;
 uniform float uCompareSplit;
 uniform int uStyleMode; // -1 = Off, 0 = Crisp Restore (A/A+A), 1 = Deblur (B/B+B), 2 = Denoise+Restore (C/C+A), 3 = Ghibli Soft Blur
+uniform int uGradeOn;
+uniform float uHueCos;
+uniform float uHueSin;
+uniform float uSaturation;
+uniform float uContrast;
+uniform float uLift;
+uniform float uGamma;
+uniform vec3 uRgbScale;
 
 float luma(vec3 c) {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 rotateHue(vec3 col, float cosA, float sinA) {
+    const vec3 k = vec3(0.57735027, 0.57735027, 0.57735027);
+    return col * cosA + cross(k, col) * sinA + k * dot(k, col) * (1.0 - cosA);
+}
+
+vec3 applyGrade(vec3 rgb) {
+    if (uGradeOn == 0) return rgb;
+    rgb = max(rgb, vec3(0.0));
+    if (abs(uHueSin) > 0.0001 || uHueCos < 0.9999) {
+        rgb = rotateHue(rgb, uHueCos, uHueSin);
+    }
+    float lum = luma(rgb);
+    rgb = mix(vec3(lum), rgb, uSaturation);
+    rgb *= uRgbScale;
+    rgb = (rgb - 0.5) * uContrast + 0.5;
+    rgb += vec3(uLift);
+    rgb = max(rgb, vec3(0.0001));
+    if (abs(uGamma - 1.0) > 0.001) {
+        rgb = pow(rgb, vec3(uGamma));
+    }
+    return clamp(rgb, 0.0, 1.0);
 }
 
 void main() {
@@ -424,9 +484,15 @@ void main() {
         return;
     }
 
-    // Native passthrough when Off or on Original (left) side of Compare split
-    if (uStyleMode < 0 || uRestoreStrength <= 0.01 || (uCompareSplit >= 0.0 && vScreenUv.x < uCompareSplit)) {
+    // Original (left) side of Compare split bypasses both Anime4K and Visual grade
+    if (uCompareSplit >= 0.0 && vScreenUv.x < uCompareSplit) {
         gl_FragColor = vec4(c, 1.0);
+        return;
+    }
+
+    // Anime4K off: run Visual / Custom colour grade only (or pure passthrough)
+    if (uStyleMode < 0 || uRestoreStrength <= 0.01) {
+        gl_FragColor = vec4(applyGrade(c), 1.0);
         return;
     }
 
@@ -470,7 +536,7 @@ void main() {
             float valley = max(0.0, luma(avgAll) - luma(outColor));
             outColor *= (1.0 - clamp(valley * uLineDarkening * 1.4, 0.0, 0.24));
         }
-        gl_FragColor = vec4(clamp(outColor, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(applyGrade(clamp(outColor, 0.0, 1.0)), 1.0);
         return;
     }
 
@@ -509,7 +575,7 @@ void main() {
         result *= (1.0 - clamp(valley * uLineDarkening * 1.8, 0.0, 0.28));
     }
 
-    gl_FragColor = vec4(clamp(result, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(applyGrade(clamp(result, 0.0, 1.0)), 1.0);
 }
 """
     }

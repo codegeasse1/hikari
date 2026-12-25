@@ -7549,59 +7549,28 @@ class PlayerActivity : ComponentActivity() {
         return EnhancePreset.fromKey(key).key
     }
 
+    private fun colorGradeForEnhanceKey(key: String): ColorGradeParams =
+        customEnhanceOf(key)?.gradeParams() ?: EnhancePreset.fromKey(key).gradeParams()
+
     private fun applyVideoEnhance(force: Boolean = false) {
         if (useMpv()) { applyMpvGrade(); return }
-        val p = player ?: return
         val key = enhancePresetKey
         val hdr = isCurrentVideoHdr()
-        val fsr = fsrConfig()
-        val sig = "$key|$hdr|${fsr?.targetWidth}x${fsr?.targetHeight}|${fsr?.strength?.key}"
+        val sig = "$key|$hdr|$thermalShedEffects"
         if (!force && sig == appliedEnhanceSig) return
         appliedEnhanceSig = sig
         appliedEnhanceKey = key
         appliedEnhanceHdr = hdr
-        if (fsr != null) {
-            com.hikari.app.data.Logs.log(
-                "Player",
-                "upscaling ${fsr.strength.key} ${currentVideoW}x${currentVideoH} -> " +
-                    "${fsr.targetWidth}x${fsr.targetHeight} (mode=${upscaleMode.key})",
-            )
+        // Route ALL Visual & Custom colour-grade presets directly through
+        // HikariUpscaleGlView's fused OpenGL ES 2.0 SurfaceTexture pass —
+        // zero Media3 setVideoEffects(), zero source reopen, zero "width -1"
+        // FinalShaderProgramWrapper crash, and zero frozen video frame.
+        Anime4kState.colorGrade = if (thermalShedEffects || hdr) {
+            ColorGradeParams()
+        } else {
+            colorGradeForEnhanceKey(key)
         }
-        // Nothing to apply and no pipeline to apply it to: skip the call
-        // entirely, so Natural can never drag an unused GL pass into playback.
-        if (enhanceIsNatural(key) && fsr == null && !videoSinkArmed) return
-        runCatching { p.setVideoEffects(effectiveEnhanceEffects(key, hdr, fsr)) }
-            .onFailure {
-                // Per-video fallback, never a device verdict. Retry once with a
-                // plain native-resolution sharpen (no supersampling, a much
-                // cheaper GL pass); if even that fails, this source plays
-                // plain. The next video starts fresh.
-                effectsFailedForCurrentVideo = true
-                appliedEnhanceSig = null
-                com.hikari.app.data.Logs.logError(
-                    "Player",
-                    "video effects failed for this source — trying a native-resolution pass",
-                    it,
-                )
-                val simple = if (currentVideoW > 0 && currentVideoH > 0) {
-                    runCatching {
-                        p.setVideoEffects(
-                            effectiveEnhanceEffects(
-                                key,
-                                hdr,
-                                FsrConfig(currentVideoW, currentVideoH, upscaleStrength),
-                            )
-                        )
-                    }.isSuccess
-                } else false
-                if (!simple) {
-                    com.hikari.app.data.Logs.log(
-                        "Player",
-                        "native-resolution effects also failed — this source plays plain",
-                    )
-                    runCatching { p.setVideoEffects(emptyList()) }
-                }
-            }
+        applyAnime4kRuntime()
     }
 
     /** True while the stream on screen is HDR (PQ/HLG, or BT.2020 primaries). */
@@ -7633,21 +7602,7 @@ class PlayerActivity : ComponentActivity() {
         enhancePresetKey = key
         editorDraft = null
         val label = enhanceLabel(key)
-        val needsPipeline = !enhanceIsNatural(key) || fsrConfig() != null
-        val p = player
-        if (needsPipeline && !videoSinkArmed &&
-            p != null && currentIndex in sources.indices
-        ) {
-            // The player was opened on Natural, so media3 never created the
-            // effects pipeline — and a running renderer cannot be given one
-            // later (the factory is only consulted while it is being enabled).
-            // Re-open the SAME source with the pipeline armed, keeping the
-            // position in the film, so the preset actually reaches the screen.
-            armPipelineForKey(key, label)
-            persistEnhanceKey(key)
-            return
-        }
-        // A Natural pick while paused cancels a deferred arm from an earlier pick.
+        val needsPipeline = !enhanceIsNatural(key)
         pendingPipelineArm = null
         applyVideoEnhance(force = true)
         if (needsPipeline) {
@@ -7680,27 +7635,8 @@ class PlayerActivity : ComponentActivity() {
             applyMpvGrade()
             return
         }
-        if (player == null || currentIndex !in sources.indices) return
-        // Never rebuild while paused: detaching a held decoder surface while
-        // paused trips ERROR_CODE_TIMEOUT ("Detaching surface timed out"),
-        // which the error handler then misreads as an effects failure.
-        // Remember the key and arm it on the next resume instead.
-        val pausingPlayer = player
-        if (pausingPlayer != null && !pausingPlayer.playWhenReady) {
-            pendingPipelineArm = key
-            com.hikari.app.data.Logs.log(
-                "Player",
-                "deferring video effects pipeline arm for $key until resume (paused)"
-            )
-            Toast.makeText(this, I18n.t("%s applies on resume").replace("%s", label), Toast.LENGTH_SHORT).show()
-            return
-        }
-        com.hikari.app.data.Logs.log(
-            "Player",
-            "arming video effects pipeline for $key (reopening current source)"
-        )
-        Toast.makeText(this, I18n.t("Applying %s…").replace("%s", label), Toast.LENGTH_SHORT).show()
-        rebuildPlayerForEffects()
+        // Direct OpenGL SurfaceTexture pipeline needs no source reopen or rebuild.
+        applyVideoEnhance(force = true)
     }
 
     /**
@@ -7751,7 +7687,7 @@ class PlayerActivity : ComponentActivity() {
     private var upscaleGlFailed = false
 
     private fun attachUpscaleGlIfNeeded() {
-        if (useMpv() || isCurrentVideoHdr() || upscaleGlFailed || !Anime4kState.isActive()) {
+        if (useMpv() || isCurrentVideoHdr() || upscaleGlFailed || !Anime4kState.needsGlSurface()) {
             detachUpscaleGl()
             return
         }
@@ -7766,7 +7702,7 @@ class PlayerActivity : ComponentActivity() {
                 )
                         onSurfaceReadyCb = { surface ->
                     upscaleGlSurface = surface
-                    if (Anime4kState.isActive() && !useMpv() && !isCurrentVideoHdr() && !upscaleGlFailed) {
+                    if (Anime4kState.needsGlSurface() && !useMpv() && !isCurrentVideoHdr() && !upscaleGlFailed) {
                         runCatching {
                             pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                             pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.INVISIBLE
@@ -7778,6 +7714,7 @@ class PlayerActivity : ComponentActivity() {
                                 updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
                             }
                             anime4kAttached = true
+                            upscaleGlView?.requestRender()
                         }.onFailure {
                             upscaleGlFailed = true
                             detachUpscaleGl()
@@ -7867,8 +7804,9 @@ class PlayerActivity : ComponentActivity() {
             runCatching { mpv?.setGlslShaders(shaders) }
             return
         }
-        if (Anime4kState.isActive()) {
+        if (Anime4kState.needsGlSurface()) {
             attachUpscaleGlIfNeeded()
+            upscaleGlView?.requestRender()
         } else {
             detachUpscaleGl()
         }
@@ -7976,10 +7914,8 @@ class PlayerActivity : ComponentActivity() {
                     // The pipeline must exist before the renderer enables. If
                     // this source was opened on Natural it was never armed, so
                     // reopen the same URL once (position kept) with it armed.
-                    if (upscaleMode != FsrMode.OFF && !videoSinkArmed &&
-                        mainReady() && currentIndex in sources.indices
-                    ) {
-                        armPipelineForKey(enhancePresetKey, I18n.t("Upscaling"))
+                    if (upscaleMode != FsrMode.OFF && !useMpv()) {
+                        applyVideoEnhance(force = true)
                         return@showGlassMenu
                     }
                 }
@@ -8181,17 +8117,6 @@ class PlayerActivity : ComponentActivity() {
         previewTask = null
         if (!mainReady()) return
         if (!renderedFirstFrame) return
-        if (!draft.isNeutral() && !effectsFailedForCurrentVideo && !videoSinkArmed &&
-            currentIndex in sources.indices && !previewArmedOnce
-        ) {
-            // Same paused-surface rule as [armPipelineForKey]: never rebuild
-            // while paused — skip this finger lift's arm (a later lift after
-            // resume retries it) instead of tripping the detach timeout.
-            if (!mainPlayWhenReadyNow()) return
-            previewArmedOnce = true
-            rebuildPlayerForEffects()
-            return
-        }
         applyVideoEnhance(force = true)
         watchPreviewStall()
     }
@@ -8217,9 +8142,7 @@ class PlayerActivity : ComponentActivity() {
             if (posMs() - pos0 >= 1000L) return@postDelayed
             runCatching {
                 if (useMpv()) applyMpvGrade()
-                else runCatching {
-                    player?.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, isCurrentVideoHdr()))
-                }
+                else applyVideoEnhance(force = true)
             }
             Toast.makeText(
                 this, I18n.t("Preview stalled the video — re-applied it"), Toast.LENGTH_SHORT
@@ -18209,25 +18132,23 @@ class PlayerActivity : ComponentActivity() {
         runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
         runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         runCatching { ContentRepository.quietFor(30 * 60_000L) }
-        if (!enhanceUnsupported && !effectsFailedForCurrentVideo &&
-            (!enhanceIsNatural(enhancePresetKey) || fsrConfig() != null)
-        ) {
-            runCatching {
-                player.setVideoEffects(effectiveEnhanceEffects(enhancePresetKey, hdr = true))
-                videoSinkArmed = true
-            }.onFailure {
-                videoSinkArmed = false
-                com.hikari.app.data.Logs.logError(
-                    "Player",
-                    "could not arm the video effects pipeline",
-                    it
-                )
-                android.util.Log.w("HikariPlayer", "could not arm video effects", it)
-            }
+        // Never arm Media3 setVideoEffects() on startup — Visual presets and
+        // Anime4K shaders run in HikariUpscaleGlView's direct OpenGL pass so
+        // streams with unset width metadata (e.g. AV1/HLS) never crash with
+        // "width -1 must be positive" or freeze the picture on retry.
+        videoSinkArmed = false
+        detachUpscaleGl()
+        Anime4kState.colorGrade = if (thermalShedEffects || enhanceUnsupported) {
+            ColorGradeParams()
+        } else {
+            colorGradeForEnhanceKey(enhancePresetKey)
         }
 
         player.setMediaItem(itemBuilder.build())
         player.prepare()
+        if (!useMpv()) {
+            applyAnime4kRuntime()
+        }
         player.playWhenReady = true
         applySpeed(SPEEDS[speedIndex])
         // Opened via a "download this" tap: the chooser is put up once a server
@@ -19356,6 +19277,7 @@ class PlayerActivity : ComponentActivity() {
             durMs = dur,
             endsAt = endsAt,
             playing = p?.isPlaying == true,
+            buffering = p?.playbackState == Player.STATE_BUFFERING,
             locked = controlsLocked,
             captionsOn = !textOff,
             servers = servers,
@@ -21954,17 +21876,19 @@ class PlayerActivity : ComponentActivity() {
     /** Engine-agnostic play-state — the onIsPlayingChanged branch. */
     private fun commonPlayingChanged(isPlaying: Boolean) {
         playHint?.visibility = if (isPlaying) View.GONE else View.VISIBLE
-        if (!isPlaying) forceCenterBuffering(false)
+        if (!isPlaying) {
+            val p: Player? = if (useMpv()) mpvBridge else player
+            if (p == null || p.playbackState != Player.STATE_BUFFERING) {
+                forceCenterBuffering(false)
+            }
+        }
+        pokeTesting()
         syncDualAudio()
         if (isPlaying) {
             val pending = pendingPipelineArm
             if (pending != null && currentIndex in sources.indices && mainReady()) {
                 pendingPipelineArm = null
-                if (!videoSinkArmed) {
-                    armPipelineForKey(pending, enhanceLabel(pending))
-                } else {
-                    applyVideoEnhance(force = true)
-                }
+                applyVideoEnhance(force = true)
             }
         }
     }
@@ -21972,6 +21896,7 @@ class PlayerActivity : ComponentActivity() {
     /** Engine-agnostic buffering flag — the onPlaybackStateChanged branch. */
     private fun commonBuffering(buffering: Boolean) {
         forceCenterBuffering(buffering)
+        pokeTesting()
     }
 
     /** Engine-agnostic seek landing — keep the dual-audio pair aligned. */
@@ -22577,6 +22502,7 @@ class PlayerActivity : ComponentActivity() {
         // only shows buffering after the controls hide").
         override fun onPlaybackStateChanged(playbackState: Int) {
             forceCenterBuffering(playbackState == Player.STATE_BUFFERING)
+            pokeTesting()
             tracePlaybackState(playbackState)
         }
 
@@ -25431,7 +25357,9 @@ class PlayerActivity : ComponentActivity() {
             val shed = status >= android.os.PowerManager.THERMAL_STATUS_SEVERE
             if (shed && !thermalShedEffects) {
                 thermalShedEffects = true
-                runCatching { player?.setVideoEffects(emptyList()) }
+                Anime4kState.colorGrade = ColorGradeParams()
+                if (!Anime4kState.isActive()) detachUpscaleGl()
+                upscaleGlView?.requestRender()
                 if (useMpv()) runCatching { mpv?.setColorGrade(0, 0, 0, 0, 0) }
                 runCatching {
                     com.hikari.app.data.Logs.log(

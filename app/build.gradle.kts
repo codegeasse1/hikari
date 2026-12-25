@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
-        versionCode = 656
-        versionName = "0.12.267"
+        versionCode = 657
+        versionName = "0.12.268"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -465,4 +465,91 @@ configurations.configureEach {
 
 configurations.configureEach {
     resolutionStrategy.force("com.squareup.okhttp3:okhttp-dnsoverhttps:${libs.versions.okhttp.get()}")
+}
+
+// ---------------------------------------------------------------------------
+// SManga.getRating() dual-ABI bytecode bridge (float + SManga.Rating?)
+//
+// Older Tachiyomi/Mihon manga extensions call `SManga.getRating()F` while
+// newer Keiyoushi / tachiyomix 1.7+ extensions call
+// `SManga.getRating()Leu/kanade/tachiyomi/source/model/SManga$Rating;`.
+// Kotlin/Java source cannot declare two zero-arg methods differing only by
+// return type, but JVM bytecode, D8, R8 and ART allow it natively (just like
+// covariant return bridges). Injecting the `SManga$Rating` overload directly
+// into compiled `SManga.class` and `SMangaImpl.class` lets BOTH generations of
+// manga extensions load catalog, details, chapters and reader pages cleanly.
+// ---------------------------------------------------------------------------
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    doLast {
+        val modelDir = destinationDirectory.get().asFile.resolve("eu/kanade/tachiyomi/source/model")
+        val ratingDesc = "()Leu/kanade/tachiyomi/source/model/SManga\$Rating;"
+        fun patchClass(file: java.io.File, isImpl: Boolean) {
+            if (!file.isFile) return
+            val bytes = file.readBytes()
+            val cr = org.objectweb.asm.ClassReader(bytes)
+            val cw = org.objectweb.asm.ClassWriter(cr, 0)
+            var found = false
+            val cv = object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, cw) {
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): org.objectweb.asm.MethodVisitor? {
+                    if (name == "getRating" && descriptor == ratingDesc) found = true
+                    return super.visitMethod(access, name, descriptor, signature, exceptions)
+                }
+
+                override fun visitEnd() {
+                    if (!found) {
+                        val mv = super.visitMethod(
+                            org.objectweb.asm.Opcodes.ACC_PUBLIC,
+                            "getRating",
+                            ratingDesc,
+                            null,
+                            null,
+                        )
+                        mv.visitCode()
+                        mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0)
+                        if (isImpl) {
+                            mv.visitMethodInsn(
+                                org.objectweb.asm.Opcodes.INVOKEVIRTUAL,
+                                "eu/kanade/tachiyomi/source/model/SMangaImpl",
+                                "resolveRatingObj",
+                                ratingDesc,
+                                false,
+                            )
+                        } else {
+                            mv.visitMethodInsn(
+                                org.objectweb.asm.Opcodes.INVOKEINTERFACE,
+                                "eu/kanade/tachiyomi/source/model/SManga",
+                                "getRating",
+                                "()F",
+                                true,
+                            )
+                            mv.visitMethodInsn(
+                                org.objectweb.asm.Opcodes.INVOKESTATIC,
+                                "eu/kanade/tachiyomi/source/model/SManga\$Rating",
+                                "fromNormalized10",
+                                "(F)Leu/kanade/tachiyomi/source/model/SManga\$Rating;",
+                                false,
+                            )
+                        }
+                        mv.visitInsn(org.objectweb.asm.Opcodes.ARETURN)
+                        mv.visitMaxs(1, 1)
+                        mv.visitEnd()
+                    }
+                    super.visitEnd()
+                }
+            }
+            cr.accept(cv, 0)
+            if (!found) {
+                file.writeBytes(cw.toByteArray())
+                logger.lifecycle("SMangaRatingBridge: injected getRating()SManga\$Rating into ${file.name}")
+            }
+        }
+        patchClass(modelDir.resolve("SManga.class"), isImpl = false)
+        patchClass(modelDir.resolve("SMangaImpl.class"), isImpl = true)
+    }
 }

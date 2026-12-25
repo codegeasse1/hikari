@@ -2,6 +2,33 @@ package com.hikari.app.player
 
 import androidx.media3.common.Effect
 
+/** Pure colour-grade parameters shared by both Media3 [ColorGradeEffect] and
+ *  Hikari's direct OpenGL [HikariUpscaleGlView] shader pass so visual presets
+ *  and custom sliders apply live without reopening the stream or calling
+ *  `ExoPlayer.setVideoEffects()`. */
+data class ColorGradeParams(
+    val hueDeg: Float = 0f,
+    val saturationPct: Float = 0f,
+    val lightnessPct: Float = 0f,
+    val contrastPct: Float = 0f,
+    val gammaPct: Float = 0f,
+    val brightness: Float = 0f,
+    val redScale: Float = 1f,
+    val greenScale: Float = 1f,
+    val blueScale: Float = 1f,
+) {
+    val isNeutral: Boolean
+        get() = hueDeg == 0f &&
+            saturationPct == 0f &&
+            lightnessPct == 0f &&
+            contrastPct == 0f &&
+            gammaPct == 0f &&
+            brightness == 0f &&
+            redScale == 1f &&
+            greenScale == 1f &&
+            blueScale == 1f
+}
+
 enum class EnhancePreset(
     val key: String,
     val label: String,
@@ -96,6 +123,39 @@ enum class EnhancePreset(
     /** The effects to hand to `ExoPlayer.setVideoEffects`. */
     fun effects(hdr: Boolean): List<Effect> = build(hdr)
 
+    /** Pure shader parameters for Hikari's direct [HikariUpscaleGlView] pass. */
+    fun gradeParams(): ColorGradeParams = when (this) {
+        NATURAL -> ColorGradeParams()
+        VIBRANT -> ColorGradeParams(saturationPct = 22f, lightnessPct = 4f)
+        MOVIE -> ColorGradeParams(saturationPct = -6f, lightnessPct = -6f)
+        CINEMATIC -> ColorGradeParams(
+            hueDeg = -8f,
+            saturationPct = 6f,
+            lightnessPct = -7f,
+            redScale = 1.08f,
+            greenScale = 1f,
+            blueScale = 0.92f,
+        )
+        WARM -> ColorGradeParams(
+            hueDeg = 6f,
+            saturationPct = 6f,
+            lightnessPct = 4f,
+            redScale = 1.08f,
+            greenScale = 1f,
+            blueScale = 0.92f,
+        )
+        COOL -> ColorGradeParams(
+            hueDeg = -6f,
+            saturationPct = 4f,
+            lightnessPct = 2f,
+            redScale = 0.92f,
+            greenScale = 1f,
+            blueScale = 1.08f,
+        )
+        ANIME -> ColorGradeParams(saturationPct = 32f, lightnessPct = 8f)
+        BRIGHT -> ColorGradeParams(saturationPct = 4f, lightnessPct = 14f, brightness = 0.05f)
+    }
+
     companion object {
         val DEFAULT = NATURAL
 
@@ -119,6 +179,18 @@ data class CustomEnhancePreset(
 
     fun isNeutral(): Boolean =
         brightness == 0 && saturation == 0 && contrast == 0 && gamma == 0 && hue == 0
+
+    fun gradeParams(): ColorGradeParams {
+        if (isNeutral()) return ColorGradeParams()
+        return ColorGradeParams(
+            hueDeg = hue.toFloat(),
+            saturationPct = saturation.toFloat(),
+            lightnessPct = (brightness * 0.12f).coerceIn(-100f, 100f),
+            contrastPct = contrast.toFloat(),
+            gammaPct = gamma.toFloat(),
+            brightness = (brightness / 100f * 0.28f).coerceIn(-0.4f, 0.4f),
+        )
+    }
 
     fun effects(hdr: Boolean): List<Effect> {
         if (isNeutral()) return emptyList()

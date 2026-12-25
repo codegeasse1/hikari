@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -140,6 +141,7 @@ data class TState(
     val durMs: Long,
     val endsAt: String,
     val playing: Boolean,
+    val buffering: Boolean = false,
     val locked: Boolean,
     val captionsOn: Boolean,
     val servers: List<TServer>,
@@ -576,12 +578,20 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                         .clickable(onClick = act.togglePlay),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = "Play",
-                        tint = tOnAccent(),
-                        modifier = Modifier.size(40.dp),
-                    )
+                    if (s.buffering) {
+                        CircularProgressIndicator(
+                            color = tOnAccent(),
+                            strokeWidth = 3.5.dp,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    } else {
+                        Icon(
+                            if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = "Play",
+                            tint = tOnAccent(),
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
                 }
                 Box(
                     Modifier

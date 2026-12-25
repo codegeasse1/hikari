@@ -62,7 +62,11 @@ interface SManga : Serializable {
         it.description = description
         it.genre = genre
         it.status = status
-        it.rating = rating
+        if (this is SMangaImpl) {
+            it.setRating(this.resolveRatingObj())
+        } else {
+            it.rating = rating
+        }
         it.thumbnail_url = thumbnail_url
         it.update_strategy = update_strategy
         it.initialized = initialized
@@ -73,7 +77,7 @@ interface SManga : Serializable {
      * Structured rating model expected by newer Keiyoushi / tachiyomix extensions
      * (`eu.kanade.tachiyomi.source.model.SManga$Rating`).
      */
-    class Rating(
+    data class Rating(
         val value: Float,
         val max: Float = 10f,
         val votes: Int? = null,
@@ -86,6 +90,12 @@ interface SManga : Serializable {
         override fun toString(): String = "Rating(value=$value, max=$max, votes=$votes)"
 
         companion object {
+            @JvmStatic
+            fun fromNormalized10(score: Float): Rating? {
+                if (!score.isFinite() || score < 0f) return null
+                return Rating(value = score, max = 10f, votes = null)
+            }
+
             @JvmStatic
             @JvmOverloads
             fun of(value: Float?, max: Float = 10f, votes: Int? = null): Rating? {

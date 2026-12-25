@@ -605,9 +605,11 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             failure = "the site took too long to answer (over ${EXT_CALL_TIMEOUT_MS / 1000}s)"
         }
         // A hung first ask skips the warm-up retry (see the catalogue): the
-        // site already burned the whole ceiling once.
+        // site already burned the whole ceiling once. A LinkageError /
+        // NoSuchMethodError is an extension ABI mismatch, never fixed by warming.
         val episodesHung = raw == null && first.exceptionOrNull() == null
-        if (!episodesHung && (raw == null || raw.isEmpty())) {
+        val episodesLinkageErr = first.exceptionOrNull() is LinkageError
+        if (!episodesHung && !episodesLinkageErr && (raw == null || raw.isEmpty())) {
             if (warmSite()) {
                 val second = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
                 second.exceptionOrNull()?.let {
@@ -785,19 +787,37 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             }
         }
         try {
-            var pageList = runCatching { src.getPageList(ch(chapter.id)) }.getOrNull()
-            if (pageList == null && warmSite()) {
-                pageList = runCatching { src.getPageList(ch(chapter.id)) }.getOrNull()
+            var pageErr: Throwable? = null
+            var pageList = runCatching { src.getPageList(ch(chapter.id)) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    pageErr = it
+                }
+                .getOrNull()
+            if (pageList == null && pageErr !is LinkageError && warmSite()) {
+                pageList = runCatching { src.getPageList(ch(chapter.id)) }
+                    .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        pageErr = it
+                    }
+                    .getOrNull()
             }
-            if (pageList == null) {
+            if (pageList == null && pageErr !is LinkageError) {
                 runCatching {
                     val fresh = updateOf(src, item, details = false, chapters = true).chapters
                     val match = fresh.firstOrNull { it.url == chapter.id }
                         ?: fresh.firstOrNull { it.name == chapter.name && !chapter.name.isNullOrBlank() }
                     if (match != null) pageList = src.getPageList(match)
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    if (pageErr == null) pageErr = it
                 }
             }
-            val pages = pageList ?: return@gate fail("pages failed: Refresh Chapter List", emptyList())
+            val pages = pageList ?: run {
+                val msg = pageErr?.let { "pages failed: ${reason(it)}" }
+                    ?: "pages failed: Refresh Chapter List"
+                return@gate fail(msg, emptyList())
+            }
             val base = sourceHeaders(src)
             val hasRef = base.keys.any { it.equals("Referer", ignoreCase = true) }
             val hasUA = base.keys.any { it.equals("User-Agent", ignoreCase = true) }
@@ -816,10 +836,16 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             val resolvedPages = kotlinx.coroutines.coroutineScope {
                 pages.mapIndexed { i, page ->
                     async {
-                        val url = if (!page.imageUrl.isNullOrBlank()) {
-                            page.imageUrl.orEmpty()
+                        val rawUrl = if (!page.imageUrl.isNullOrBlank()) {
+                            page.imageUrl.orEmpty().trim()
                         } else {
-                            pageSem.withPermit { pageUrl(src, page) }
+                            pageSem.withPermit { pageUrl(src, page) }.trim()
+                        }
+                        val url = when {
+                            rawUrl.startsWith("//") -> "https:$rawUrl"
+                            rawUrl.isNotBlank() && !rawUrl.startsWith("http", ignoreCase = true) && !origin.isNullOrBlank() ->
+                                origin.trimEnd('/') + "/" + rawUrl.trimStart('/')
+                            else -> rawUrl
                         }
                         if (url.isNotBlank()) page.imageUrl = url
                         val headers = run {
