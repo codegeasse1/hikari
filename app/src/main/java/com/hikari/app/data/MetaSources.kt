@@ -114,39 +114,29 @@ object MetaSources {
             val active = addons.filter { it.config.enabled }
             if (active.isEmpty()) return@withContext item
             var out = item
-            val base = out
-            runCatching {
-                coroutineScope {
-                    val jobs = active.map { addon ->
-                        async {
-                            withTimeoutOrNull(2_500L) { trustedPatch(addon, base) }
-                        }
-                    }
-                    for (i in active.indices) {
-                        val p = runCatching { jobs[i].await() }.getOrNull() ?: continue
-                        val before = out
-                        out = applyPatch(out, p)
-                        if (out != before) {
-                            Logs.log("Meta", "external meta: ${p.source} filled \"${out.title.take(60)}\"")
-                        }
-                        if (!out.overview.isNullOrBlank() &&
-                            !out.posterUrl.isNullOrBlank() &&
-                            !out.backdropUrl.isNullOrBlank() &&
-                            out.genres.isNotEmpty() &&
-                            out.year != null &&
-                            out.rating != null
-                        ) break
-                    }
-                    jobs.forEach { runCatching { it.cancel() } }
+            val docs = runCatching { HikariMetaHub.fetchDocs(item, active) }.getOrDefault(emptyList())
+            for ((source, doc, _) in docs) {
+                val p = patchFromDoc(doc, source, item) ?: continue
+                val before = out
+                out = applyPatch(out, p)
+                if (out != before) {
+                    Logs.log("Meta", "external meta: ${p.source} filled \"${out.title.take(60)}\"")
                 }
+                if (!out.overview.isNullOrBlank() &&
+                    !out.posterUrl.isNullOrBlank() &&
+                    !out.backdropUrl.isNullOrBlank() &&
+                    out.genres.isNotEmpty() &&
+                    out.year != null &&
+                    out.rating != null
+                ) break
             }
             out
         }
 
     /**
      * Trusted `/meta` documents from every enabled metadata addon in the
-     * user's exact list order — no hardcoded addon jumps ahead. Never throws;
-     * empty means no enabled addon answered.
+     * user's exact list order — cached + single-flight via [HikariMetaHub].
+     * Never throws; empty means no enabled addon answered.
      */
     data class ShelfDoc(val source: String, val doc: JSONObject, val providerId: String)
 
@@ -155,43 +145,7 @@ object MetaSources {
         addons: List<StremioAddon>,
     ): List<ShelfDoc> = withContext(Dispatchers.IO) {
         runCatching { AioMetadata.migrateLegacyToProviders() }
-        val active = addons.filter { it.config.enabled }
-        val out = ArrayList<ShelfDoc>(active.size)
-        if (active.isNotEmpty()) {
-            runCatching {
-                coroutineScope {
-                    val segs = typeSegs(item)
-                    val ids = metaIdCandidates(item)
-                    val jobs = active.map { addon ->
-                        async {
-                            withTimeoutOrNull(4_500L) {
-                                for (id in ids) {
-                                    for (seg in segs) {
-                                        if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
-                                        val doc = addon.fetchMetaDoc(seg, id) ?: continue
-                                        if (isTrustedDoc(item, doc)) return@withTimeoutOrNull doc
-                                    }
-                                }
-                                null
-                            }
-                        }
-                    }
-                    for (i in active.indices) {
-                        val doc = runCatching { jobs[i].await() }.getOrNull()
-                        if (doc != null) {
-                            val a = active[i]
-                            out += ShelfDoc(
-                                a.cleanDisplayName(),
-                                doc,
-                                a.config.id,
-                            )
-                        }
-                    }
-                    jobs.forEach { runCatching { it.cancel() } }
-                }
-            }
-        }
-        out
+        runCatching { HikariMetaHub.fetchDocs(item, addons) }.getOrDefault(emptyList())
     }
 
     /** Direct-ID-only candidates (never calls TmdbResolver.resolve(), so safe
@@ -439,16 +393,26 @@ object MetaSources {
 
     private fun detailsOf(p: AddonMetaDetails.ParsedMeta): TitleDetails? {
         val d = TitleDetails(
+            status = p.status,
             runtimeMinutes = p.runtimeMinutes,
+            year = p.year,
+            rating = p.imdbRating,
+            voteCount = p.voteCount,
+            certification = p.certification,
+            country = p.country,
+            language = p.language,
+            releaseDate = p.releaseDate,
             director = p.director,
             writers = p.writers,
             imdbId = p.imdbId,
-            rating = p.imdbRating,
-            year = p.year,
+            genres = p.genres,
         )
         return d.takeIf {
-            d.runtimeMinutes != null || d.director != null || d.writers.isNotEmpty() ||
-                d.imdbId != null || d.rating != null || d.year != null
+            d.status != null || d.runtimeMinutes != null || d.year != null ||
+                d.rating != null || d.voteCount != null || d.certification != null ||
+                d.country != null || d.language != null || d.releaseDate != null ||
+                d.director != null || d.writers.isNotEmpty() || d.imdbId != null ||
+                d.genres.isNotEmpty()
         }
     }
 
@@ -535,9 +499,19 @@ object MetaSources {
                     ?: (out.size + 1)
                 val title = v.optString("name").ifBlank { v.optString("title") }
                     .ifBlank { "Episode $epNum" }
-                val img = v.optString("thumbnail").ifBlank { v.optString("image") }.ifBlank { null }
-                val ov = v.optString("overview").ifBlank { v.optString("description") }.ifBlank { null }
-                val rel = v.optString("released").take(10).ifBlank { null }
+                val rawImg = v.optString("thumbnail").ifBlank { v.optString("image") }.trim()
+                val img = rawImg.takeIf {
+                    it.isNotBlank() && it != "null" &&
+                        !it.contains("missing_thumbnail", ignoreCase = true) &&
+                        !it.contains("missing-thumbnail", ignoreCase = true)
+                }
+                val ov = v.optString("overview").ifBlank { v.optString("description") }
+                    .trim().takeIf { it.isNotBlank() && it != "null" }
+                val rel = (v.optString("released").ifBlank { v.optString("firstAired") }
+                    .ifBlank { v.optString("air_date") }).take(10).ifBlank { null }
+                val rating = (v.optString("rating").ifBlank { v.optString("imdbRating") }
+                    .ifBlank { v.optString("vote_average") }).toDoubleOrNull()?.takeIf { it > 0.0 }
+                val runtime = v.optString("runtime").trim().toIntOrNull()?.takeIf { it > 0 }
                 out += Episode(
                     number = epNum,
                     id = vid,
@@ -546,6 +520,8 @@ object MetaSources {
                     season = season,
                     overview = ov,
                     released = rel,
+                    rating = rating,
+                    runtime = runtime,
                 )
             }
             if (out.isNotEmpty()) {
@@ -630,9 +606,9 @@ object MetaSources {
         val backdrop = doc.optString("background").trim().takeIf { it.isNotBlank() && it != "null" }
             ?: doc.optString("backdrop").trim().takeIf { it.isNotBlank() && it != "null" }
         if (desc == null && poster == null && backdrop == null) return null
-        if (!isTrustedDoc(item, doc)) return null
         val year = doc.optString("releaseInfo").take(4).toIntOrNull()
             ?: doc.optString("released").take(4).toIntOrNull()
+            ?: doc.optString("year").take(4).toIntOrNull()
         val genres = doc.optJSONArray("genres")?.let { a ->
             (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
         }.orEmpty()
@@ -701,42 +677,22 @@ object MetaSources {
             val active = addons.filter { it.config.enabled }
             val out = LinkedHashMap<Pair<Int, Int>, String>()
             if (active.isNotEmpty()) {
-                val segs = typeSegs(item)
-                val ids = metaIdCandidates(item)
-                runCatching {
-                    coroutineScope {
-                        active.map { addon ->
-                            async {
-                                val got = LinkedHashMap<Pair<Int, Int>, String>()
-                                for (id in ids) {
-                                    for (seg in segs) {
-                                        if (!runCatching { addon.supportsMeta(seg, id) }.getOrDefault(false)) continue
-                                        val doc = withTimeoutOrNull(2_500L) {
-                                            addon.fetchMetaDoc(seg, id)
-                                        } ?: continue
-                                        if (!isTrustedDoc(item, doc)) continue
-                                        val videos = doc.optJSONArray("videos") ?: continue
-                                        for (i in 0 until videos.length()) {
-                                            val v = videos.optJSONObject(i) ?: continue
-                                            val s = v.optInt("season", 1).takeIf { it >= 0 } ?: 1
-                                            val e = v.optInt("episode", -1).takeIf { it > 0 }
-                                                ?: v.optInt("number", -1)
-                                            if (e <= 0) continue
-                                            val t = v.optString("thumbnail").ifBlank { v.optString("image") }.trim()
-                                                .takeIf {
-                                                    it.isNotBlank() && it != "null" &&
-                                                        !it.contains("missing_thumbnail") &&
-                                                        !it.contains("missing-thumbnail")
-                                                } ?: continue
-                                            got.putIfAbsent(s to e, t)
-                                        }
-                                        if (got.isNotEmpty()) break
-                                    }
-                                    if (got.isNotEmpty()) break
-                                }
-                                got
-                            }
-                        }.awaitAll().forEach { m -> m.forEach { (k, v) -> out.putIfAbsent(k, v) } }
+                val docs = runCatching { HikariMetaHub.fetchDocs(item, active) }.getOrDefault(emptyList())
+                for ((_, doc, _) in docs) {
+                    val videos = doc.optJSONArray("videos") ?: continue
+                    for (i in 0 until videos.length()) {
+                        val v = videos.optJSONObject(i) ?: continue
+                        val s = v.optInt("season", 1).takeIf { it >= 0 } ?: 1
+                        val e = v.optInt("episode", -1).takeIf { it > 0 }
+                            ?: v.optInt("number", -1)
+                        if (e <= 0) continue
+                        val t = v.optString("thumbnail").ifBlank { v.optString("image") }.trim()
+                            .takeIf {
+                                it.isNotBlank() && it != "null" &&
+                                    !it.contains("missing_thumbnail") &&
+                                    !it.contains("missing-thumbnail")
+                            } ?: continue
+                        out.putIfAbsent(s to e, t)
                     }
                 }
             }

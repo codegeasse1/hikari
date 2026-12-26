@@ -469,10 +469,12 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     val tmdbTvId: StateFlow<String?> = _tmdbTvId.asStateFlow()
 
     private val enrichedSeasons = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    @Volatile private var usingCinemetaSeasons = false
 
     /** Lazily fetches TMDB metadata (title, still, overview, air date, rating,
      *  runtime) for any selected season — cached 30 min, no 4-season cap. */
     fun ensureSeasonMeta(seasonNumber: Int) {
+        if (usingCinemetaSeasons) return
         val tvId = _tmdbTvId.value ?: return
         if (seasonNumber in enrichedSeasons) return
         val cur = _episodes.value ?: return
@@ -772,19 +774,19 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         val aDet = addon.details
         val tDet = tmdb.details
         val mergedDetails = if (aDet == null) tDet else if (tDet == null) aDet else TitleDetails(
-            status = tDet.status ?: aDet.status,
-            runtimeMinutes = tDet.runtimeMinutes ?: aDet.runtimeMinutes,
-            year = tDet.year ?: aDet.year,
-            rating = tDet.rating ?: aDet.rating,
-            voteCount = tDet.voteCount ?: aDet.voteCount,
-            certification = tDet.certification ?: aDet.certification,
-            country = tDet.country ?: aDet.country,
-            language = tDet.language ?: aDet.language,
-            releaseDate = tDet.releaseDate ?: aDet.releaseDate,
-            director = tDet.director ?: aDet.director,
-            writers = tDet.writers.ifEmpty { aDet.writers },
-            imdbId = tDet.imdbId ?: aDet.imdbId,
-            genres = tDet.genres.ifEmpty { aDet.genres },
+            status = aDet.status ?: tDet.status,
+            runtimeMinutes = aDet.runtimeMinutes ?: tDet.runtimeMinutes,
+            year = aDet.year ?: tDet.year,
+            rating = aDet.rating ?: tDet.rating,
+            voteCount = aDet.voteCount ?: tDet.voteCount,
+            certification = aDet.certification ?: tDet.certification,
+            country = aDet.country ?: tDet.country,
+            language = aDet.language ?: tDet.language,
+            releaseDate = aDet.releaseDate ?: tDet.releaseDate,
+            director = aDet.director ?: tDet.director,
+            writers = aDet.writers.ifEmpty { tDet.writers },
+            imdbId = aDet.imdbId ?: tDet.imdbId,
+            genres = aDet.genres.ifEmpty { tDet.genres },
         )
         return TitleExtras(
             details = mergedDetails,
@@ -1216,46 +1218,136 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     _tmdbSeasons.value = emptyList()
                     _tmdbTvId.value = null
                     enrichedSeasons.clear()
+                    usingCinemetaSeasons = false
                     try {
                         val rawList = loadEpisodesFor(meta, gen)
+                        val rawSeasonsCount = rawList.map { it.season }.distinct().size
+                        val alreadyAddonGrouped = rawSeasonsCount >= 2 &&
+                            (meta.providerId.startsWith("nuvio|") ||
+                                manager.byId(meta.providerId)?.config?.type == ProviderType.STREMIO) &&
+                            !runCatching { HikariApp.instance.store.tmdbEnabled() }.getOrDefault(true)
                         // Nuvio-style season structure: fetch TMDB seasons once and
                         // regroup flat absolute-numbered extension lists (e.g. Doraemon
                         // 1..1555 all tagged season=1) into real seasons while keeping
                         // every episode's original `id` intact so Play always works.
-                        val list = if (rawList.isNotEmpty()) {
-                            runCatching {
-                                val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(meta)
-                                if (resolved != null && resolved.mediaType == "tv") {
-                                    val tmdbSeasonList = com.hikari.app.data.TmdbMeta.tvSeasons(resolved.tmdbId)
-                                    if (gen == episodeGeneration) {
-                                        _tmdbTvId.value = resolved.tmdbId
-                                        _tmdbSeasons.value = tmdbSeasonList
-                                    }
-                                    val grouped = com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByTmdbSeasons(rawList, tmdbSeasonList)
-                                    val activeSeasons = grouped.map { it.season }.distinct()
-                                        .sortedWith(compareBy({ if (it <= 0) Int.MAX_VALUE else it }))
-                                    val firstSeason = activeSeasons.firstOrNull { it > 0 } ?: activeSeasons.firstOrNull()
-                                    if (firstSeason != null) {
-                                        val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, firstSeason)
-                                        if (sm.isNotEmpty()) {
-                                            enrichedSeasons.add(firstSeason)
-                                            grouped.map { ep ->
-                                                if (ep.season != firstSeason) return@map ep
-                                                val tm = sm[ep.number] ?: return@map ep
-                                                ep.copy(
-                                                    name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
-                                                    overview = ep.overview?.ifBlank { null } ?: tm.overview,
-                                                    image = ep.image?.ifBlank { null } ?: tm.stillUrl,
-                                                    released = ep.released?.ifBlank { null } ?: tm.airDate,
-                                                    rating = ep.rating ?: tm.rating,
-                                                    runtime = ep.runtime ?: tm.runtimeMinutes,
+                        // Unconditional Cinemeta -> TMDB season/episode pipeline
+                        // (KizaKu/Nuvio parity): runs EVEN when the extension returns
+                        // emptyList() (e.g. upcoming shows like Harry Potter 2026).
+                        val list = if (alreadyAddonGrouped) rawList else runCatching {
+                            val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(meta)
+                            if (resolved != null && resolved.mediaType == "tv") {
+                                val tmdbSeasonList = com.hikari.app.data.TmdbMeta.tvSeasons(resolved.tmdbId)
+                                val imdbId = com.hikari.app.data.TmdbMeta.cachedImdbId(resolved.tmdbId)
+                                    ?: com.hikari.app.data.TmdbMeta.tvImdbId(resolved.tmdbId)
+                                val cinemetaEps = if (!imdbId.isNullOrBlank()) {
+                                    com.hikari.app.data.TmdbMeta.cinemetaSeriesEpisodes(imdbId)
+                                } else emptyList()
+                                val cinemetaSeasons = cinemetaEps.map { it.season }.distinct()
+                                if (gen == episodeGeneration) {
+                                    _tmdbTvId.value = resolved.tmdbId
+                                    _tmdbSeasons.value = tmdbSeasonList
+                                }
+                                if (rawList.isEmpty()) {
+                                    if (cinemetaEps.isNotEmpty()) {
+                                        usingCinemetaSeasons = true
+                                        _episodesFailed.value = false
+                                        com.hikari.app.data.Logs.log(
+                                            "Detail",
+                                            "episodes fallback: Cinemeta (${cinemetaSeasons.size} seasons, ${cinemetaEps.size} eps) for \"${meta.title}\"",
+                                        )
+                                        cinemetaEps
+                                    } else {
+                                        // Cinemeta empty: pull seasons directly from TMDB (incl. Specials/upcoming)
+                                        val built = ArrayList<Episode>()
+                                        for (ts in tmdbSeasonList.sortedWith(compareBy({ if (it.seasonNumber <= 0) Int.MAX_VALUE else it.seasonNumber })).take(12)) {
+                                            val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, ts.seasonNumber)
+                                            sm.values.sortedBy { it.number }.forEach { tm ->
+                                                built.add(
+                                                    Episode(
+                                                        number = tm.number,
+                                                        id = "S${tm.season}E${tm.number}",
+                                                        name = tm.name,
+                                                        image = tm.stillUrl,
+                                                        season = tm.season,
+                                                        overview = tm.overview,
+                                                        released = tm.airDate,
+                                                        rating = tm.rating,
+                                                        runtime = tm.runtimeMinutes,
+                                                    ),
                                                 )
                                             }
+                                            enrichedSeasons.add(ts.seasonNumber)
+                                        }
+                                        if (built.isNotEmpty()) {
+                                            _episodesFailed.value = false
+                                            com.hikari.app.data.Logs.log(
+                                                "Detail",
+                                                "episodes fallback: TMDB (${built.map { it.season }.distinct().size} seasons, ${built.size} eps) for \"${meta.title}\"",
+                                            )
+                                        }
+                                        built
+                                    }
+                                } else {
+                                    val rawDistinctSeasons = rawList.map { it.season }.distinct().size
+                                    val isSyntheticTmdbIds = meta.providerId.startsWith("nuvio|") ||
+                                        rawList.all { Regex("""^S\d+E\d+$""", RegexOption.IGNORE_CASE).matches(it.id.trim()) }
+                                    // KizaKu parity: when a Nuvio/TMDB-backed provider returns a
+                                    // flat list (like Doraemon's 1,555 S1Ex rows on TMDB 65733)
+                                    // and Cinemeta has real multi-season TVDB/IMDb numbering
+                                    // (Season 0 Specials, Season 1 (32), Season 2, ...), use
+                                    // Cinemeta's real season+episode structure directly.
+                                    if (isSyntheticTmdbIds && rawDistinctSeasons <= 1 && cinemetaSeasons.size >= 2) {
+                                        usingCinemetaSeasons = true
+                                        com.hikari.app.data.Logs.log(
+                                            "Detail",
+                                            "season structure: Cinemeta (${cinemetaSeasons.size} seasons, ${cinemetaEps.size} eps) for \"${meta.title}\"",
+                                        )
+                                        cinemetaEps
+                                    } else {
+                                        // Extension-backed list (CloudStream / Vega / etc.): keep
+                                        // every ep.id untouched so playback always works.
+                                        var grouped = if (rawDistinctSeasons <= 1 && cinemetaSeasons.count { it > 0 } >= 2) {
+                                            com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByCinemetaSeasons(rawList, cinemetaEps)
+                                        } else {
+                                            com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByTmdbSeasons(rawList, tmdbSeasonList)
+                                        }
+                                        val activeSeasons = grouped.map { it.season }.distinct()
+                                            .sortedWith(compareBy({ if (it <= 0) Int.MAX_VALUE else it }))
+                                        val firstSeason = activeSeasons.firstOrNull { it > 0 } ?: activeSeasons.firstOrNull()
+                                        if (firstSeason != null) {
+                                            val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, firstSeason)
+                                            if (sm.isNotEmpty()) {
+                                                enrichedSeasons.add(firstSeason)
+                                                grouped = grouped.map { ep ->
+                                                    if (ep.season != firstSeason) return@map ep
+                                                    val tm = sm[ep.number] ?: return@map ep
+                                                    ep.copy(
+                                                        name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
+                                                        overview = ep.overview?.ifBlank { null } ?: tm.overview,
+                                                        image = ep.image?.ifBlank { null } ?: tm.stillUrl,
+                                                        released = ep.released?.ifBlank { null } ?: tm.airDate,
+                                                        rating = ep.rating ?: tm.rating,
+                                                        runtime = ep.runtime ?: tm.runtimeMinutes,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        // Last-resort fallback: if a mega-show is flat on both
+                                        // TMDB & Cinemeta, split by TMDB air-date year.
+                                        if (grouped.map { it.season }.distinct().size <= 1) {
+                                            val byYear = com.hikari.app.data.TmdbMeta.groupFlatEpisodesByAirYear(grouped)
+                                            if (byYear.map { it.season }.distinct().size >= 2) {
+                                                com.hikari.app.data.Logs.log(
+                                                    "Detail",
+                                                    "season structure: air-year fallback (${byYear.map { it.season }.distinct().size} seasons) for \"${meta.title}\"",
+                                                )
+                                                byYear
+                                            } else grouped
                                         } else grouped
-                                    } else grouped
-                                } else rawList
-                            }.getOrDefault(rawList)
-                        } else rawList
+                                    }
+                                }
+                            } else rawList
+                        }.getOrDefault(rawList)
                         if (gen == episodeGeneration) {
                             _episodes.value = list
                             val cur = _meta.value
@@ -1524,8 +1616,8 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             val docsDeferred = if (externalOn && !fastPass) {
                 async {
                     runCatching {
-                        withTimeoutOrNull(3_500L) {
-                            com.hikari.app.data.MetaSources.allDocs(item, metaAddons)
+                        withTimeoutOrNull(5_000L) {
+                            com.hikari.app.data.HikariMetaHub.fetchDocs(item, metaAddons)
                         }
                     }.getOrDefault(null) ?: emptyList()
                 }
@@ -1600,7 +1692,33 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                         com.hikari.app.data.MetaSources.addonLogoDocs(docs)
                     }.getOrDefault(null)
                 } else null
-            val merged = mergeShelfExtras(addonEx, ex, item)
+            var merged = mergeShelfExtras(addonEx, ex, item)
+            // KizaKu-parity keyless completion: ONLY fills empty shelves when
+            // enabled addons (+ TMDB if ON) left Trailers or TV Network/Studio
+            // completely blank — never overrides any addon or TMDB value.
+            if (!fastPass && externalOn) {
+                val hintImdb = merged?.details?.imdbId ?: ex?.details?.imdbId
+                val hintTmdb = resolved?.tmdbId ?: initialResolved?.tmdbId
+                val needTrailers = merged?.trailers.isNullOrEmpty()
+                val needCompanies = merged?.companies.isNullOrEmpty() && item.type != MediaType.MOVIE
+                if (needTrailers || needCompanies) {
+                    val extraTrailersD = if (needTrailers) async {
+                        runCatching { com.hikari.app.data.HikariMetaHub.fallbackTrailers(item, hintImdb, hintTmdb) }.getOrDefault(emptyList())
+                    } else null
+                    val extraCompaniesD = if (needCompanies) async {
+                        runCatching { com.hikari.app.data.HikariMetaHub.fallbackCompanies(item, hintImdb) }.getOrDefault(emptyList())
+                    } else null
+                    val fTrailers = extraTrailersD?.await().orEmpty()
+                    val fCompanies = extraCompaniesD?.await().orEmpty()
+                    if (fTrailers.isNotEmpty() || fCompanies.isNotEmpty()) {
+                        val baseEx = merged ?: TitleExtras()
+                        merged = baseEx.copy(
+                            trailers = baseEx.trailers.ifEmpty { fTrailers },
+                            companies = baseEx.companies.ifEmpty { fCompanies },
+                        )
+                    }
+                }
+            }
             if (shelvesGen != shelvesGeneration) return@withContext
             if (merged != null) _extras.value = merged
             // Ratings need the extras' ids, so they start here — but run
@@ -1609,9 +1727,9 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     Ratings.load(
                         item,
-                        ex?.details?.imdbId,
-                        ex?.details?.rating,
-                        ex?.details?.voteCount,
+                        merged?.details?.imdbId ?: ex?.details?.imdbId,
+                        merged?.details?.rating ?: ex?.details?.rating,
+                        merged?.details?.voteCount ?: ex?.details?.voteCount,
                         // A source that had nothing to say just now is re-asked in
                         // the background; when it finally answers, the strip grows
                         // instead of staying frozen on the first attempt's misses.
@@ -1647,6 +1765,18 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 sim = runCatching {
                     com.hikari.app.data.MetaSources.addonSimilarDocs(item, docs)
                 }.getOrDefault(emptyList())
+            }
+            if (sim.isEmpty() && externalOn && !fastPass) {
+                val hintImdb = merged?.details?.imdbId ?: ex?.details?.imdbId
+                if (!hintImdb.isNullOrBlank()) {
+                    sim = runCatching {
+                        com.hikari.app.data.HikariMetaHub.fallbackSimilar(
+                            item,
+                            hintImdb,
+                            metaAddons.firstOrNull()?.config?.id ?: item.providerId,
+                        )
+                    }.getOrDefault(emptyList())
+                }
             }
             if (shelvesGen == shelvesGeneration) _similar.value = sim
             ratingsD.await().let { if (shelvesGen == shelvesGeneration) _ratings.value = it }

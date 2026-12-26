@@ -221,7 +221,7 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
             val rawLower = item.rawType.trim().lowercase()
             if (rawLower == "movie" || rawLower == "film") return@withContext null
         }
-        val tv = TmdbResolver.apiGet("/tv/$id", emptyMap()) ?: return@withContext null
+        val tv = TmdbResolver.apiGet("/tv/$id", mapOf("append_to_response" to "external_ids")) ?: return@withContext null
         if (item.type != MediaType.SERIES) {
             val tvName = tv.optString("name").ifBlank { tv.optString("original_name") }
             val score = if (tvName.isNotBlank() && item.title.isNotBlank()) {
@@ -229,12 +229,26 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
             } else 0
             if (score < 70) return@withContext null
         }
+        // KizaKu/Nuvio parity: prefer Stremio Cinemeta (`v3-cinemeta.strem.io`)
+        // using TMDB's external IMDb id so shows like Doraemon (flat 1,555-ep
+        // Season 1 on TMDB) AND Harry Potter 2026 (upcoming/Specials) immediately
+        // load real multi-season lists (Season 0 Specials, Season 1, Season 2, ...).
+        val imdbId = tv.optJSONObject("external_ids")?.optString("imdb_id")?.trim()
+            ?.takeIf { it.startsWith("tt") }
+        if (!imdbId.isNullOrBlank()) {
+            val cm = runCatching {
+                com.hikari.app.data.TmdbMeta.cinemetaSeriesEpisodes(imdbId)
+            }.getOrDefault(emptyList())
+            if (cm.isNotEmpty()) {
+                return@withContext cm
+            }
+        }
         val seasons = tv.optJSONArray("seasons") ?: return@withContext null
         val nums = (0 until seasons.length()).mapNotNull { i ->
             val s = seasons.optJSONObject(i) ?: return@mapNotNull null
-            val n = s.optInt("season_number")
-            if (n > 0 && s.optInt("episode_count") > 0) n else null
-        }.take(MAX_SEASONS)
+            val n = s.optInt("season_number", -1)
+            if (n >= 0 && s.optInt("episode_count") > 0) n else null
+        }.sortedWith(compareBy({ if (it <= 0) Int.MAX_VALUE else it })).take(MAX_SEASONS)
         // TMDB season endpoints are independent; fetch them concurrently so
         // long-running shows do not consume the entire detail timeout serially.
         val rows = coroutineScope {
@@ -263,25 +277,29 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
         }
         if (rows.isEmpty()) return@withContext null
 
+        // Match KizaKu/Nuvio: never return empty/null when all episodes are
+        // upcoming or TBA (e.g. Harry Potter 2026) — show the full list.
         val today = isoDay(0)
-        var list = rows.filter { it.air == null || it.air <= today }
-        if (list.isEmpty()) return@withContext null
+        val aired = rows.filter { it.air == null || it.air <= today }
+        var list = if (aired.isNotEmpty()) aired else rows
 
         // Donghua rescue: TMDB's long-runner coverage stalls on some titles
         // (Battle Through the Heavens is frozen at its 2018 season). Safe only
         // for the single continuous season these shows use, where the row
         // numbers are the absolute episode numbers the sites actually serve.
-        if (nums.size == 1 && nums[0] == 1) {
+        val regularNums = nums.filter { it > 0 }
+        if (regularNums.size == 1 && regularNums[0] == 1) {
             list = mergeBangumi(item, tv, list)
         }
 
-        list.sortedWith(compareBy({ it.season }, { it.number })).map {
+        list.sortedWith(compareBy({ if (it.season <= 0) Int.MAX_VALUE else it.season }, { it.number })).map {
             Episode(
                 number = it.number,
                 id = "S${it.season}E${it.number}",
                 name = it.name,
                 image = it.image,
                 season = it.season,
+                released = it.air,
             )
         }
     }

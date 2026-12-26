@@ -1045,16 +1045,37 @@ object TmdbMeta {
     )
 
     private val tvSeasonsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<TmdbSeasonSummary>>>()
+    private val tvImdbIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val cinemetaEpsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Episode>>>()
+
+    /** Returns the IMDb id cached by the last [tvSeasons] call for [tmdbTvId], or
+     *  fetches `/tv/{id}?append_to_response=external_ids` if not yet cached. */
+    suspend fun tvImdbId(tmdbTvId: String): String? = withContext(Dispatchers.IO) {
+        if (tmdbTvId.isBlank()) return@withContext null
+        tvImdbIdCache[tmdbTvId]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+        val d = TmdbResolver.apiGet("/tv/$tmdbTvId", mapOf("append_to_response" to "external_ids"))
+            ?: return@withContext null
+        val imdb = d.optJSONObject("external_ids")?.optString("imdb_id")?.trim()
+            ?.takeIf { it.startsWith("tt") }
+        if (!imdb.isNullOrBlank()) tvImdbIdCache[tmdbTvId] = imdb
+        imdb
+    }
+
+    fun cachedImdbId(tmdbTvId: String): String? = tvImdbIdCache[tmdbTvId]?.takeIf { it.isNotBlank() }
 
     /** Fetches all TMDB seasons (including poster art, episode counts, names,
-     *  and Specials) for a TV show in one cached `/tv/{id}` call. */
+     *  Specials, and `external_ids.imdb_id` for Cinemeta) in one cached call. */
     suspend fun tvSeasons(tmdbTvId: String): List<TmdbSeasonSummary> = withContext(Dispatchers.IO) {
         if (tmdbTvId.isBlank()) return@withContext emptyList()
         val now = System.currentTimeMillis()
         tvSeasonsCache[tmdbTvId]?.let { (at, data) ->
             if (now - at < SEASON_META_TTL_MS) return@withContext data
         }
-        val d = TmdbResolver.apiGet("/tv/$tmdbTvId", emptyMap()) ?: return@withContext emptyList()
+        val d = TmdbResolver.apiGet("/tv/$tmdbTvId", mapOf("append_to_response" to "external_ids"))
+            ?: return@withContext emptyList()
+        d.optJSONObject("external_ids")?.optString("imdb_id")?.trim()
+            ?.takeIf { it.startsWith("tt") }
+            ?.let { tvImdbIdCache[tmdbTvId] = it }
         val arr = d.optJSONArray("seasons") ?: return@withContext emptyList()
         val out = ArrayList<TmdbSeasonSummary>(arr.length())
         for (i in 0 until arr.length()) {
@@ -1077,6 +1098,104 @@ object TmdbMeta {
         val sorted = out.sortedWith(compareBy({ if (it.seasonNumber <= 0) Int.MAX_VALUE else it.seasonNumber }))
         if (sorted.isNotEmpty()) tvSeasonsCache[tmdbTvId] = now to sorted
         sorted
+    }
+
+    /** KizaKu/Nuvio parity: fetches Stremio Cinemeta series metadata (free,
+     *  keyless, TVDB/IMDb season numbering!) so long-running shows like Doraemon
+     *  (2005) — which TMDB flattens into 1 giant Season 1 — split cleanly into
+     *  Season 0 (Specials), Season 1, Season 2, ..., Season N with full titles,
+     *  thumbnails, overviews, and air dates. */
+    suspend fun cinemetaSeriesEpisodes(imdbId: String): List<Episode> = withContext(Dispatchers.IO) {
+        val id = imdbId.trim()
+        if (!id.startsWith("tt")) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        cinemetaEpsCache[id]?.let { (at, data) ->
+            if (now - at < SEASON_META_TTL_MS) return@withContext data
+        }
+        val raw = runCatching {
+            Http.getString(
+                "https://v3-cinemeta.strem.io/meta/series/$id.json",
+                mapOf("Accept" to "application/json"),
+            )
+        }.getOrNull() ?: return@withContext emptyList()
+        val metaObj = runCatching { JSONObject(raw).optJSONObject("meta") }.getOrNull()
+            ?: return@withContext emptyList()
+        val videos = metaObj.optJSONArray("videos") ?: return@withContext emptyList()
+        val out = ArrayList<Episode>(videos.length())
+        for (i in 0 until videos.length()) {
+            val v = videos.optJSONObject(i) ?: continue
+            val sn = v.optInt("season", -1)
+            val en = v.optInt("episode", v.optInt("number", -1))
+            if (sn < 0 || en <= 0) continue
+            val name = v.optString("name").ifBlank { v.optString("title") }.trim()
+                .takeIf { it.isNotBlank() && it != "null" }
+            val thumb = v.optString("thumbnail").trim()
+                .takeIf { it.startsWith("http", ignoreCase = true) }
+            val overview = v.optString("overview").ifBlank { v.optString("description") }.trim()
+                .takeIf { it.isNotBlank() && it != "null" }
+            val rel = v.optString("firstAired").ifBlank { v.optString("released") }.trim()
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.take(10)
+            out.add(
+                Episode(
+                    number = en,
+                    id = "S${sn}E${en}",
+                    name = name,
+                    image = thumb,
+                    season = sn,
+                    overview = overview,
+                    released = rel,
+                ),
+            )
+        }
+        val sorted = out.distinctBy { it.season to it.number }
+            .sortedWith(compareBy({ if (it.season <= 0) Int.MAX_VALUE else it.season }, { it.number }))
+        if (sorted.isNotEmpty()) cinemetaEpsCache[id] = now to sorted
+        sorted
+    }
+
+    /** Regroups a flat extension episode list (preserving every `ep.id`) using
+     *  Cinemeta's real regular-season episode counts. */
+    fun regroupFlatEpisodesByCinemetaSeasons(
+        rawList: List<Episode>,
+        cinemetaEps: List<Episode>,
+    ): List<Episode> {
+        if (rawList.size < 2 || cinemetaEps.isEmpty()) return rawList
+        if (rawList.map { it.season }.distinct().size > 1) return rawList
+        val counts = cinemetaEps
+            .filter { it.season > 0 }
+            .groupingBy { it.season }
+            .eachCount()
+            .toSortedMap()
+        if (counts.size < 2) return rawList
+        val pseudoSeasons = counts.map { (sn, cnt) ->
+            TmdbSeasonSummary(sn, "Season $sn", cnt, null, null, null)
+        }
+        return regroupFlatEpisodesByTmdbSeasons(rawList, pseudoSeasons)
+    }
+
+    /** Fallback for mega-shows that are flat on both TMDB and Cinemeta: if
+     *  episodes carry air dates spanning multiple years, split them cleanly by
+     *  broadcast year (Season 1 = first year, Season 2 = next year, ...). */
+    fun groupFlatEpisodesByAirYear(rawList: List<Episode>): List<Episode> {
+        if (rawList.size < 80) return rawList
+        if (rawList.map { it.season }.distinct().size > 1) return rawList
+        val years = rawList.mapNotNull { it.released?.take(4)?.toIntOrNull()?.takeIf { y -> y in 1950..2100 } }
+            .distinct()
+            .sorted()
+        if (years.size < 2) return rawList
+        val yearToSeason = years.withIndex().associate { (idx, y) -> y to (idx + 1) }
+        val lastSeason = years.size
+        var lastKnownSeason = 1
+        val counters = HashMap<Int, Int>()
+        return rawList.sortedBy { it.number }.map { ep ->
+            val y = ep.released?.take(4)?.toIntOrNull()?.takeIf { it in 1950..2100 }
+            val sn = if (y != null) yearToSeason[y] ?: lastKnownSeason else lastKnownSeason.coerceAtMost(lastSeason)
+            lastKnownSeason = sn
+            val en = (counters[sn] ?: 0) + 1
+            counters[sn] = en
+            ep.copy(season = sn, number = en)
+        }
     }
 
     /** Universal Nuvio-style season grouping for extensions that emit a flat

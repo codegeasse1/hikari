@@ -36,6 +36,13 @@ object AddonMetaDetails {
         val runtimeMinutes: Int? = null,
         val imdbId: String? = null,
         val imdbRating: Double? = null,
+        val voteCount: Int? = null,
+        val status: String? = null,
+        val certification: String? = null,
+        val country: String? = null,
+        val language: String? = null,
+        val releaseDate: String? = null,
+        val genres: List<String> = emptyList(),
         val logo: String? = null,
         val description: String? = null,
         val year: Int? = null,
@@ -45,6 +52,38 @@ object AddonMetaDetails {
         val links = linksOf(doc)
         val directors = directorsOf(doc, links)
         val writers = writersOf(doc, links)
+        val extras = appExtras(doc)
+        val rawId = doc.optString("id").trim()
+        val imdb = listOf("imdb_id", "imdbId", "_imdbId")
+            .asSequence()
+            .map { doc.optString(it).trim() }
+            .firstOrNull { it.startsWith("tt", true) && it.length >= 8 }
+            ?: rawId.takeIf { it.startsWith("tt", true) && it.length >= 8 }
+        val status = strField(doc, "status") ?: strField(extras, "status")
+        val cert = strField(doc, "certification")
+            ?: strField(doc, "contentRating")
+            ?: strField(doc, "rated")
+            ?: strField(extras, "certification")
+        val country = strField(doc, "country")
+            ?: strList(doc, "countries").takeIf { it.isNotEmpty() }?.joinToString(", ")
+        val language = strField(doc, "language")
+            ?: strList(doc, "languages").takeIf { it.isNotEmpty() }?.joinToString(", ")
+        val releaseDate = (strField(doc, "released") ?: strField(doc, "firstAired"))
+            ?.take(10)?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+        val voteCount = listOf("votes", "voteCount", "vote_count")
+            .asSequence()
+            .mapNotNull { key ->
+                doc.opt(key)?.toString()?.replace(",", "")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+            }
+            .firstOrNull()
+        val genres = LinkedHashSet<String>()
+        strList(doc, "genres").forEach { genres += it }
+        if (genres.isEmpty()) strList(doc, "genre").forEach { genres += it }
+        if (genres.isEmpty()) {
+            links.filter {
+                it.category.equals("genres", true) || it.category.equals("genre", true)
+            }.forEach { genres += it.name }
+        }
         return ParsedMeta(
             cast = castOf(doc, links),
             director = directors.takeIf { it.isNotEmpty() }?.joinToString(", "),
@@ -52,33 +91,50 @@ object AddonMetaDetails {
             trailers = trailersOf(doc),
             companies = companiesOf(doc),
             runtimeMinutes = runtimeOf(doc),
-            imdbId = doc.optString("imdb_id").trim()
-                .takeIf { it.startsWith("tt") && it.length >= 8 },
+            imdbId = imdb?.lowercase(),
             imdbRating = doc.optString("imdbRating").trim()
                 .toDoubleOrNull()?.takeIf { it > 0.0 },
-            logo = doc.optString("logo").trim()
-                .takeIf { it.isNotBlank() && it != "null" },
-            description = doc.optString("description").trim()
-                .takeIf { it.isNotBlank() && it != "null" },
+            voteCount = voteCount,
+            status = status,
+            certification = cert,
+            country = country,
+            language = language,
+            releaseDate = releaseDate,
+            genres = genres.take(8),
+            logo = strField(doc, "logo"),
+            description = strField(doc, "description") ?: strField(doc, "overview"),
             year = doc.optString("releaseInfo").take(4).toIntOrNull()
-                ?: doc.optString("released").take(4).toIntOrNull(),
+                ?: doc.optString("released").take(4).toIntOrNull()
+                ?: doc.optString("year").take(4).toIntOrNull(),
         )
     }
+
+    private fun strField(o: JSONObject, key: String): String? =
+        o.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
 
     fun toExtras(parsed: ParsedMeta): TitleExtras? {
         if (parsed.cast.isEmpty() && parsed.trailers.isEmpty() &&
             parsed.companies.isEmpty() && parsed.director == null &&
             parsed.writers.isEmpty() && parsed.runtimeMinutes == null &&
-            parsed.imdbId == null
+            parsed.imdbId == null && parsed.status == null &&
+            parsed.certification == null && parsed.country == null &&
+            parsed.language == null && parsed.releaseDate == null
         ) return null
         return TitleExtras(
             details = TitleDetails(
+                status = parsed.status,
                 runtimeMinutes = parsed.runtimeMinutes,
+                year = parsed.year,
+                rating = parsed.imdbRating,
+                voteCount = parsed.voteCount,
+                certification = parsed.certification,
+                country = parsed.country,
+                language = parsed.language,
+                releaseDate = parsed.releaseDate,
                 director = parsed.director,
                 writers = parsed.writers,
                 imdbId = parsed.imdbId,
-                rating = parsed.imdbRating,
-                year = parsed.year,
+                genres = parsed.genres,
             ),
             cast = parsed.cast,
             trailers = parsed.trailers,
@@ -179,16 +235,21 @@ object AddonMetaDetails {
                         val name = e.optString("name").trim()
                         if (name.isBlank()) null else CastMember(
                             name = name,
-                            character = e.optString("character").trim()
-                                .takeIf { it.isNotBlank() },
+                            character = (e.optString("character").trim()
+                                .takeIf { it.isNotBlank() && !it.equals("null", true) }
+                                ?: e.optString("role").trim()
+                                    .takeIf { it.isNotBlank() && !it.equals("null", true) }),
                             profileUrl = (e.optString("photo").trim()
                                 .takeIf { it.isNotBlank() && it != "null" }
                                 ?: e.optString("profile").trim()
                                     .takeIf { it.isNotBlank() && it != "null" }
+                                ?: e.optString("profile_path").trim()
+                                    .takeIf { it.isNotBlank() && it != "null" }
                                 ?: e.optString("image").trim()
                                     .takeIf { it.isNotBlank() && it != "null" }
                                 ?: e.optString("avatar").trim()
-                                    .takeIf { it.isNotBlank() && it != "null" }),
+                                    .takeIf { it.isNotBlank() && it != "null" })
+                                ?.let { fullLogo(it) },
                         )
                     }
                     is String -> e.trim().takeIf { it.isNotBlank() }

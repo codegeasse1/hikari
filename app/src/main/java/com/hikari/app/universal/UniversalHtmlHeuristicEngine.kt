@@ -1538,22 +1538,31 @@ class UniversalHtmlHeuristicEngine constructor(
             }
         }
 
-        // Fast path: if static HTTP already returned a real chapter list (>= 5 chapters)
-        // and no pager URL implies missing JS-only pages, use it immediately instead of
-        // waiting 30s+ inside a headless WebView.
+        // Fast path: only skip WebView when static HTTP returned a real chapter list
+        // (>= 5 chapters) AND either there is no JS pagination bar in the DOM or
+        // static pagination already pulled additional pages beyond page 1.
         val staticMerged = mergeEpisodesByUrl(pagedStaticChapters, initialStaticChapters)
-        val hasStaticChapters = staticMerged.size >= 5
+        val hasJsPager = chapterListing &&
+            pagedStaticChapters.size <= initialStaticChapters.size &&
+            hasChapterPaginationControls(doc)
+        val hasStaticChapters = staticMerged.size >= 5 && !hasJsPager
         if (hasStaticChapters) {
             rawEpisodes = staticMerged
             Logs.log(
                 "UniversalEngine",
                 "fast static chapters hit count=${staticMerged.size} — skipped WebView url=${fetched.finalUrl.take(100)}",
             )
+        } else if (hasJsPager) {
+            Logs.log(
+                "UniversalEngine",
+                "JS pagination detected with ${staticMerged.size} page-1 chapter(s) — hydrating WebView pager url=${fetched.finalUrl.take(100)}",
+            )
         }
 
         // If a Series/Anime page still has 0 episodes statically (JS-rendered episode grid like
-        // GogoAnime.by / AniWaves / HiAnime) or a manga page found < 5 chapters statically,
-        // hydrate via headless WebView DOM renderer once with bounded timeouts so it loads fast.
+        // GogoAnime.by / AniWaves / HiAnime), a manga page found < 5 chapters statically, OR a
+        // JS pagination bar (e.g. mangafire.to `1 2 3 4 5 > >>`) hid pages 2..N from static HTTP,
+        // hydrate via headless WebView DOM renderer once with bounded timeouts.
         val likelySeriesOrAnime = site.mediaTypeHint == MediaType.ANIME ||
             site.mediaTypeHint == MediaType.TV_SERIES ||
             site.mediaTypeHint == MediaType.MANGA ||
@@ -1565,9 +1574,17 @@ class UniversalHtmlHeuristicEngine constructor(
                 targetUrl = playUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                timeoutMs = if (mangaLikePage || chapterListing) 14_000L else 7_500L,
+                timeoutMs = when {
+                    hasJsPager -> 22_000L
+                    mangaLikePage || chapterListing -> 14_000L
+                    else -> 7_500L
+                },
                 scrollRounds = if (mangaLikePage || chapterListing) 1 else 0,
-                paginationPages = if (mangaLikePage || chapterListing) 8 else 0
+                paginationPages = when {
+                    hasJsPager -> 15
+                    mangaLikePage || chapterListing -> 8
+                    else -> 0
+                },
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
@@ -1807,6 +1824,31 @@ class UniversalHtmlHeuristicEngine constructor(
      *  returns the merged chapter anchors. Follows explicit pager links and,
      *  when necessary, the page-URL pattern; never fetches chapter pages
      *  themselves and stops on no progress / loops / page cap. */
+    /** True when the page HTML shows numbered/next pagination controls (e.g.
+     *  mangafire.to's JS-driven `1 2 3 4 5 > >>` bar) so the fast static path
+     *  never drops chapters hiding on pages 2..N. */
+    private fun hasChapterPaginationControls(doc: Document): Boolean {
+        val cssMatch = runCatching {
+            doc.selectFirst(
+                ".pagination, ul.pagination, [class*='pagination'], [class*='pager'], " +
+                    ".page-item, .page-link, a[rel='next']",
+            )
+        }.getOrNull()
+        if (cssMatch != null) return true
+        for (el in doc.select("a[aria-label], button[aria-label]")) {
+            val lbl = el.attr("aria-label").lowercase()
+            if (lbl.contains("next") || lbl.contains("page")) return true
+        }
+        // Catch plain unclassed numbered pager bars (e.g. <div><a>1</a><a>2</a><a>3</a></div>)
+        for (el in doc.select("ul, ol, nav, div")) {
+            val children = el.children()
+            if (children.size !in 2..15) continue
+            val texts = children.map { it.text().trim() }
+            if (texts.contains("1") && texts.contains("2")) return true
+        }
+        return false
+    }
+
     private suspend fun collectPaginatedChapterEpisodes(
         site: UniversalScraperSite,
         firstDoc: Document,

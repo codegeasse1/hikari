@@ -2872,8 +2872,10 @@ class ContentRepository(private val manager: ProviderManager) {
                         val extracted = cancellableCatching {
                             webViewFallbackExtract(origin, item, epResolved, timeoutMs = 18_000L)
                         }.getOrDefault(emptyList())
-                        // Once the sniffer actually ran and found streams, keep them
-                        // even if the origin extension returned servers in the meantime.
+                        if (!sniffAlwaysNow && originJob != null && originJob.isCompleted) {
+                            val originGot = runCatching { originJob.getCompleted() }.getOrDefault(emptyList())
+                            if (originGot.isNotEmpty()) return@async emptyList()
+                        }
                         if (extracted.isEmpty()) emptyList() else {
                             val tagged = tagGroup(extracted, origin)
                             onOriginSettled?.invoke()
@@ -5212,10 +5214,11 @@ class ContentRepository(private val manager: ProviderManager) {
     private fun ownsEpisodeNumbering(item: MediaItem): Boolean {
         if (isSiteScraperOrigin(item)) return true
         if (TrackerAnimeResolver.isTrackerAnime(item)) return true
-        return when (manager.byId(item.providerId)?.config?.type) {
-            ProviderType.STREMIO, ProviderType.NUVIO -> true
-            else -> false
-        }
+        // NUVIO (e.g. 1Shows) and STREMIO providers use standard TMDB/IMDb
+        // season+episode numbering — let enabled metadata addons (Cinemeta,
+        // AIOMetadata, TMDB addon, etc.) supply episodes first in ~0.5s
+        // instead of stalling on a 30s extension fan-out + retry!
+        return false
     }
 
     private fun isTmdbSyntheticList(item: MediaItem, eps: List<Episode>): Boolean {
@@ -5327,15 +5330,17 @@ class ContentRepository(private val manager: ProviderManager) {
         // own the numbering, ask every enabled Stremio metadata addon in the
         // user's exact list order (no hardcoded "first" addon). Turning an addon
         // OFF skips it and falls through to the next ON addon, then TMDB.
+        var triedMetaAddons = false
         if (!ownsEpisodeNumbering(item) && (item.type == MediaType.SERIES || item.type == MediaType.UNKNOWN)) {
             runCatching { AioMetadata.migrateLegacyToProviders() }
             val metaAddons = manager.providers.value
                 .filterIsInstance<StremioAddon>()
                 .filter { it.config.enabled }
             if (metaAddons.isNotEmpty()) {
+                triedMetaAddons = true
                 val addonStart = System.currentTimeMillis()
                 val addonEps = runCatching {
-                    withTimeoutOrNull(3_500L) {
+                    withTimeoutOrNull(5_000L) {
                         val docs = MetaSources.allDocs(item, metaAddons)
                         MetaSources.addonEpisodesDocs(docs)
                     }
@@ -5349,8 +5354,12 @@ class ContentRepository(private val manager: ProviderManager) {
                     )
                     val addonSorted = addonEps.sortedWith(compareBy({ it.season }, { it.number }))
                     val addonTranslated = publish(translateEpisodes(item.providerId, addonSorted))
-                    val addonNamed = withTimeoutOrNull(2_500) { withRealEpisodeNames(item, addonTranslated) }
-                        ?: addonTranslated
+                    val addonNamed = if (MetaSources.tmdbOn(item)) {
+                        withTimeoutOrNull(2_500) { withRealEpisodeNames(item, addonTranslated) }
+                            ?: addonTranslated
+                    } else {
+                        addonTranslated
+                    }
                     return@withContext finishEpisodes(item, selKey, epsKey, addonNamed, publish)
                 }
             }
@@ -5433,7 +5442,9 @@ class ContentRepository(private val manager: ProviderManager) {
             val answers = supervisorScope {
                 val jobs = targets.mapIndexed { index, p ->
                     async(Dispatchers.IO) {
-                        val raw = withTimeoutOrNull(episodesForTimeoutMs(p)) {
+                        val timeoutMs = if (index == 0) episodesForTimeoutMs(p)
+                        else minOf(episodesForTimeoutMs(p), 8_000L)
+                        val raw = withTimeoutOrNull(timeoutMs) {
                             cancellableCatching { p.getEpisodes(item) }.getOrNull().orEmpty()
                         }.orEmpty()
                         val eps = EpisodeDubSub.mergedFor(item.uniqueId, raw)
@@ -5541,7 +5552,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 // pipeline once more with warm caches instead of publishing
                 // an empty page as final. A second miss returns null for
                 // real, and the tracker's own fallback still runs after.
-                if (!isRetry) {
+                if (!isRetry && !triedMetaAddons) {
                     com.hikari.app.data.Logs.log(
                         "Meta",
                         "episodes retry for \"${item.title.take(50)}\" (first pass missed everything)",
