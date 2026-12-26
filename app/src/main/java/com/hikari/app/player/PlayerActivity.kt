@@ -13159,7 +13159,7 @@ class PlayerActivity : ComponentActivity() {
                                 )
                                 val ep = currentEpisode()
                                 val found = runCatching {
-                                    ContentRepository.manualSniff(item, ep)
+                                    contentRepo.manualSniff(item, ep)
                                 }.getOrDefault(emptyList())
                                 if (found.isNotEmpty()) {
                                     val have = sources.map { it.url }.toHashSet()
