@@ -68,6 +68,24 @@ enum class DetailBackdropMode(val label: String, val subtitle: String) {
     PLAIN("No art", "Start directly at the title"),
 }
 
+enum class RatingUiPreset(val label: String, val subtitle: String) {
+    CLASSIC_PILLS("Classic Pills", "Wrapping bordered pills — no right-edge clip"),
+    STAT_TILES("Stat Tiles", "Equal-width vertical glass score cards"),
+    UNIFIED_BAR("Unified Bar", "One segmented capsule with hairline dividers"),
+    CIRCULAR_RINGS("Circular Rings", "Gauge arc ring around each score"),
+    EDITORIAL_SPLIT("Editorial", "Borderless bold numbers & micro tags"),
+    STACKED_METERS("Meter Bars", "2-column compact rows with fill bars"),
+}
+
+enum class SeasonUiPreset(val label: String, val subtitle: String) {
+    POSTER_CARDS("Poster Cards", "Nuvio-style horizontal 2:3 season posters"),
+    COMPACT_CHIPS("Pill Strip", "Rounded horizontal pills with episode counts"),
+    BANNER_CARDS("Wide Banner", "16:9 translucent cards with watermark label"),
+    SEGMENTED_TABS("Underline Tabs", "Clean editorial tabs with active bottom bar"),
+    NUMBER_RAIL("Index Rail", "Compact numbered squares (01, 02, SP)"),
+    DROPDOWN_BAR("Dropdown Bar", "Sleek single row with jump-to-season menu"),
+}
+
 enum class MangaUiTemplate(val label: String, val subtitle: String) {
     CLASSIC("Classic Manga", "Default browse list & grid"),
     SHELF_DECK("Shelf Deck", "Featured horizontal decks & pills"),
@@ -402,6 +420,8 @@ data class HikariCustomConfig(
     val musicRoundnessDp: Int = 18,
     val detailUiTemplate: DetailUiTemplate = DetailUiTemplate.CINEMA_THEATER,
     val detailBackdropMode: DetailBackdropMode = DetailBackdropMode.SIDE,
+    val detailRatingUiPreset: RatingUiPreset = RatingUiPreset.STAT_TILES,
+    val detailSeasonUiPreset: SeasonUiPreset = SeasonUiPreset.POSTER_CARDS,
     val mangaUiTemplate: MangaUiTemplate = MangaUiTemplate.COVER_GRID,
     val telegramUiTemplate: TelegramUiTemplate = TelegramUiTemplate.CHANNEL_GRID,
     val myStuffUiTemplate: MyStuffUiTemplate = MyStuffUiTemplate.WALL_POSTERS,
@@ -475,7 +495,7 @@ data class HikariCustomConfig(
     // 7. Player
     val playerCustomAccentHex: String = "#00B4DB",
     val playerHoldBoostEnabled: Boolean = true,
-    val playerAutoSubSync: Boolean = true,
+    val playerAutoSubSync: Boolean = false,
     val playerAutoFindSubs: Boolean = true,
     val playerAutoApplySubs: Boolean = true,
     val playerSubSyncStepMs: Int = 500,
@@ -652,6 +672,8 @@ object HikariCustomStore {
         musicRoundnessDp = 18,
         detailUiTemplate = DetailUiTemplate.CLASSIC,
         detailBackdropMode = DetailBackdropMode.TEMPLATE_DEFAULT,
+        detailRatingUiPreset = RatingUiPreset.CLASSIC_PILLS,
+        detailSeasonUiPreset = SeasonUiPreset.POSTER_CARDS,
         mangaUiTemplate = MangaUiTemplate.CLASSIC,
         telegramUiTemplate = TelegramUiTemplate.CLASSIC,
         myStuffUiTemplate = MyStuffUiTemplate.CLASSIC,
@@ -710,7 +732,7 @@ object HikariCustomStore {
         serverPageUiPreset = ServerPageUiPreset.CLASSIC,
         serverPageOrientation = ServerPageOrientation.HORIZONTAL,
         playerHoldBoostEnabled = false,
-        playerAutoSubSync = true,
+        playerAutoSubSync = false,
         playerAutoFindSubs = true,
         playerAutoApplySubs = true,
         playerSubSyncStepMs = 500,
@@ -1090,6 +1112,8 @@ object HikariCustomStore {
         put("detailTabOrder", JSONArray(cfg.detailTabOrder))
         put("hiddenDetailSections", JSONArray(cfg.hiddenDetailSections.toList()))
         put("detailBackdropBrightness", cfg.detailBackdropBrightness)
+        put("detailRatingUiPreset", cfg.detailRatingUiPreset.name)
+        put("detailSeasonUiPreset", cfg.detailSeasonUiPreset.name)
         put("detailOled", cfg.detailOled)
         put("detailBackdropPlayTrailer", cfg.detailBackdropPlayTrailer)
         put("episodeUiPreset", cfg.episodeUiPreset.name)
@@ -1265,6 +1289,8 @@ object HikariCustomStore {
             detailTabOrder = o.optStringList("detailTabOrder", d.detailTabOrder),
             hiddenDetailSections = o.optStringList("hiddenDetailSections", emptyList()).toSet(),
             detailBackdropBrightness = o.optInt("detailBackdropBrightness", d.detailBackdropBrightness).coerceIn(22, 100),
+            detailRatingUiPreset = o.optEnum("detailRatingUiPreset", d.detailRatingUiPreset),
+            detailSeasonUiPreset = o.optEnum("detailSeasonUiPreset", d.detailSeasonUiPreset),
             detailOled = o.optBoolean("detailOled", d.detailOled),
             detailBackdropPlayTrailer = o.optBoolean("detailBackdropPlayTrailer", d.detailBackdropPlayTrailer),
             episodeUiPreset = o.optEnum("episodeUiPreset", d.episodeUiPreset),

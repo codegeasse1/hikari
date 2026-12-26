@@ -31,9 +31,9 @@ class AutoSubtitleSync {
         const val MAX_OFFSET_MS = 30_000L
         private const val MAX_LAGS = (MAX_OFFSET_MS / BUCKET_MS).toInt() // 300 buckets each way
         private const val MAX_BUCKETS = 3_000 // 5 minutes of 100 ms audio energy
-        private const val MIN_AUDIO_BUCKETS = 120 // >= 12s of audio before auto-syncing
-        private const val MIN_CONFIDENCE = 0.18f
-        private const val MIN_SNR = 1.25f
+        private const val MIN_AUDIO_BUCKETS = 160 // >= 16s of audio before auto-syncing
+        private const val MIN_CONFIDENCE = 0.28f
+        private const val MIN_SNR = 1.45f
 
         private val SRT_VTT_RANGE = Regex(
             """(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})""",
@@ -271,8 +271,8 @@ class AutoSubtitleSync {
             if (v > secondBest) secondBest = v
         }
         val snr = bestCorr / secondBest.coerceAtLeast(0.05f)
-        val minConf = if (requireStrict) MIN_CONFIDENCE else 0.12f
-        val minSnr = if (requireStrict) MIN_SNR else 1.12f
+        val minConf = if (requireStrict) MIN_CONFIDENCE else 0.18f
+        val minSnr = if (requireStrict) MIN_SNR else 1.22f
         if (bestCorr < minConf || snr < minSnr) return null
 
         val offsetMs = (bestLag * BUCKET_MS).coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)

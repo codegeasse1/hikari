@@ -236,11 +236,39 @@ object HeadlessCapture {
         }
     }
 
+    private fun pickEffectiveReferer(
+        rawUrl: String,
+        reqHdrs: Map<String, String>,
+        frameHref: String?,
+        fallbackPageUrl: String,
+    ): String {
+        val mediaHost = runCatching { URI(rawUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
+        val headerRef = reqHdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        val frameRef = frameHref?.takeIf { it.startsWith("http", true) }
+        val frameHost = frameRef?.let { runCatching { URI(it).host?.lowercase(Locale.ROOT) }.getOrNull() }
+        val headerHost = headerRef?.let { runCatching { URI(it).host?.lowercase(Locale.ROOT) }.getOrNull() }
+        // Cross-origin iframe embeds (e.g. ravok.buzz inside animesalt.in) often
+        // carry the outer parent page in Referer, which causes the CDN to reject
+        // video segments while audio/master behave inconsistently. Prefer the
+        // player iframe URL whenever it matches the media host.
+        if (frameRef != null && mediaHost != null && frameHost == mediaHost && headerHost != mediaHost) {
+            return frameRef
+        }
+        return headerRef ?: frameRef ?: fallbackPageUrl
+    }
+
     private fun isAudioOnlyHlsTrack(url: String, isAdaptive: Boolean): Boolean {
         if (!isAdaptive) return false
+        val low = url.lowercase(Locale.ROOT)
         val path = runCatching { URI(url).path?.lowercase(Locale.ROOT) }.getOrNull()
-            ?: url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
-        return path.contains("/audio/") || path.endsWith("/audio.m3u8") || path.endsWith("/audio-only.m3u8")
+            ?: low.substringBefore('?').substringBefore('#')
+        if (path.contains("/audio/") || path.endsWith("/audio.m3u8") || path.endsWith("/audio-only.m3u8") ||
+            path.contains("/a/") || path.contains("_audio") || path.contains("-audio") ||
+            path.contains("audio_only") || path.endsWith("/a.m3u8") || path.endsWith("/sound.m3u8")
+        ) return true
+        val q = low.substringAfter('?', "")
+        return q.contains("type=audio") || q.contains("rendition=audio") ||
+            q.contains("track=audio") || q.contains("media=audio") || q.contains("audio=1")
     }
 
     private fun headerRichnessScore(headers: Map<String, String>): Int {
@@ -537,9 +565,7 @@ object HeadlessCapture {
                         if (result.isCompleted) return
                         val hdrs = LinkedHashMap<String, String>()
                         reqHdrs.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) hdrs[k] = v }
-                        val effectiveRef = hdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-                            ?: frameHref?.takeIf { it.startsWith("http", true) }
-                            ?: pageUrl
+                        val effectiveRef = pickEffectiveReferer(rawUrl, hdrs, frameHref, pageUrl)
                         hdrs["Referer"] = effectiveRef
                         if (!hdrs.keys.any { it.equals("Origin", true) }) {
                             runCatching { URI(effectiveRef) }.getOrNull()?.let { u ->
@@ -640,7 +666,9 @@ object HeadlessCapture {
                                 return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                             }
                             val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
-                            if (h.isNotEmpty() && engine.enabled) {
+                            val isCoreJsCdn = h == "cdn.jsdelivr.net" || h == "code.jquery.com" ||
+                                h == "cdnjs.cloudflare.com" || h == "unpkg.com"
+                            if (h.isNotEmpty() && engine.enabled && !isCoreJsCdn) {
                                 val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
                                 val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
                                 if (dec.action == AdBlocker.Action.BLOCK) {
@@ -815,9 +843,7 @@ object HeadlessCapture {
                     if (kind == PrismMediaExtractor.MediaKind.SEGMENT || kind == PrismMediaExtractor.MediaKind.SUBTITLE) return
                     val hdrs = LinkedHashMap<String, String>()
                     reqHdrs.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", true)) hdrs[k] = v }
-                    val effectiveRef = hdrs.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-                        ?: frameHref?.takeIf { it.startsWith("http", true) }
-                        ?: effectivePageUrl
+                    val effectiveRef = pickEffectiveReferer(u, hdrs, frameHref, effectivePageUrl)
                     hdrs["Referer"] = effectiveRef
                     if (!hdrs.keys.any { it.equals("Origin", true) }) {
                         runCatching { URI(effectiveRef) }.getOrNull()?.let { parsed ->
@@ -954,7 +980,9 @@ object HeadlessCapture {
                             return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                         }
                         val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
-                        if (h.isNotEmpty() && engine.enabled) {
+                        val isCoreJsCdn = h == "cdn.jsdelivr.net" || h == "code.jquery.com" ||
+                            h == "cdnjs.cloudflare.com" || h == "unpkg.com"
+                        if (h.isNotEmpty() && engine.enabled && !isCoreJsCdn) {
                             val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
                             val dec = engine.evaluate(u, h, pageHost, AdBlocker.requestType(request), request.isForMainFrame, false, isMed)
                             if (dec.action == AdBlocker.Action.BLOCK) {

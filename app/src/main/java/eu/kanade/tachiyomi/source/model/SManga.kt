@@ -82,6 +82,14 @@ interface SManga : Serializable {
         val max: Float = 10f,
         val votes: Int? = null,
     ) : Serializable {
+        /** Compatibility constructor for Mihon/Keiyoushi extensions (e.g. MangaFire)
+         *  compiled against `SManga$Rating.<init>(ILjava/lang/Integer;)V`. */
+        constructor(score: Int, votes: Int?) : this(
+            value = score.toFloat(),
+            max = if (score > 10) 100f else 10f,
+            votes = votes,
+        )
+
         fun normalized10(): Float {
             if (!value.isFinite() || value < 0f || !max.isFinite() || max <= 0f) return -1f
             return ((value / max) * 10f).coerceIn(0f, 10f)

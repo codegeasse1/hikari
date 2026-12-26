@@ -89,11 +89,43 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             return runCatching { JSONObject(raw).optBoolean("renderHome", false) }.getOrDefault(false)
         }
 
+        /** Infers "manga" or "novel" for universal sites whose saved config didn't
+         *  record `uKind` yet (e.g. mangafire.to added straight as an auto site). */
+        private fun inferredKindOf(hostOrUrl: String, name: String = ""): String {
+            val s = (hostOrUrl + " " + name).lowercase()
+            if (s.contains("anime") || s.contains("donghua") || s.contains("movie") ||
+                s.contains("film") || s.contains("kdrama") || s.contains("drama")
+            ) return ""
+            if (listOf(
+                    "manga", "manhwa", "manhua", "comic", "webtoon",
+                    "toongod", "toonily", "comick", "bato.to", "asura",
+                    "reaperscans", "flamecomics", "mangatoto", "mangapark",
+                    "mangadex", "mangakakalot", "manganato", "mangasee", "manga4life",
+                ).any { s.contains(it) }
+            ) return "manga"
+            if (listOf("lightnovel", "webnovel", "novelfire", "royalroad", "wuxiaworld")
+                    .any { s.contains(it) }
+            ) return "novel"
+            return ""
+        }
+
+        private fun isMangaItemUrl(url: String): Boolean {
+            val u = url.lowercase()
+            if (u.contains("/anime/") || u.contains("/episode/") || u.contains("/movie/") || u.contains("/watch/")) {
+                return false
+            }
+            return u.contains("/manga/") || u.contains("/manhwa/") || u.contains("/manhua/") ||
+                u.contains("/comic/") || u.contains("/webtoon/")
+        }
+
         /** Universal-site content kind learned at sync time: "manga", "novel"
          *  or "" (video — the default for every pre-existing auto site). */
         fun universalKind(config: ProviderConfig): String {
             val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: return ""
-            return runCatching { JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
+            val saved = runCatching { JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
+            if (saved.isNotBlank()) return saved
+            val baseUrl = runCatching { JSONObject(raw).optString("baseUrl") }.getOrDefault(config.url)
+            return inferredKindOf(baseUrl.ifBlank { config.url }, config.name)
         }
 
         fun isUniversalManga(config: ProviderConfig): Boolean = universalKind(config) == "manga"
@@ -133,7 +165,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private var learnedPlayTarget: String? = null
     /** "manga"/"novel" for universal sites detected as reading material;
      *  "" = video (every pre-existing auto site). */
-    private val uKind: String get() = conf.optString("uKind").trim().lowercase()
+    private val uKind: String
+        get() {
+            val saved = conf.optString("uKind").trim().lowercase()
+            if (saved.isNotBlank()) return saved
+            return inferredKindOf(base.ifBlank { config.url }, config.name)
+        }
     private val isMangaKind: Boolean get() = uKind == "manga"
     private val isNovelKind: Boolean get() = uKind == "novel"
     private val isReadKind: Boolean get() = isMangaKind || isNovelKind
@@ -717,18 +754,24 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     private fun toAutoMediaItem(s: com.hikari.app.universal.MediaSummary, rawType: String = ""): MediaItem {
         s.posterUrl?.also { recordPosterReferer(it) }
+        val resolvedRawType = when {
+            rawType.isNotBlank() -> rawType
+            isReadKind -> uKind
+            isMangaItemUrl(s.url) -> "manga"
+            else -> ""
+        }
         return MediaItem(
             providerId = config.id,
             id = s.url.ifBlank { s.id },
             title = s.title,
-            type = uTypeOf(s.type),
+            type = if (resolvedRawType == "manga" || resolvedRawType == "novel") MediaType.SERIES else uTypeOf(s.type),
             posterUrl = s.posterUrl?.ifBlank { null },
             year = s.year,
             genres = s.genres,
             backdropUrl = s.backdropUrl,
             rating = s.rating,
             quality = s.qualityLabel,
-            rawType = rawType,
+            rawType = resolvedRawType,
         )
     }
 
@@ -864,12 +907,20 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         chapterUrl: String,
         site: com.hikari.app.universal.UniversalScraperSite,
     ): String {
-        // Fast path: try lightweight HTTP first. If static HTML already contains
-        // real chapter page images (>= 3), skip the slow headless WebView completely!
-        val fastHtml = runCatching { Http.getString(chapterUrl, site.customHeaders) }.getOrNull().orEmpty()
-        if (fastHtml.length > 4_000) {
+        // Fast path: try lightweight HTTP first (with Referer). If static HTML already
+        // contains real chapter page images (>= 3), skip the slow headless WebView completely!
+        val fastHdr = LinkedHashMap<String, String>(site.customHeaders)
+        if (fastHdr.keys.none { it.equals("Referer", true) } && site.baseUrl.isNotBlank()) {
+            fastHdr["Referer"] = site.baseUrl.trimEnd('/') + "/"
+        }
+        val fastHtml = runCatching { Http.getString(chapterUrl, fastHdr) }.getOrNull().orEmpty()
+        if (fastHtml.length > 3_000) {
             val fastDoc = runCatching { Jsoup.parse(fastHtml, chapterUrl) }.getOrNull()
-            val fastImgCount = fastDoc?.select(".reading-content img, #chapter-content img, .chapter-content img, .rpage-page img, .page-break img, .read-content img")?.size ?: 0
+            val fastImgCount = fastDoc?.select(
+                ".reading-content img, #chapter-content img, .chapter-content img, " +
+                    ".rpage-page img, .page-break img, .read-content img, " +
+                    ".entry-content img, img[data-src], img[data-lazy-src], img[data-original]",
+            )?.size ?: 0
             if (fastImgCount >= 3) {
                 Logs.log("Universal", "manga fast HTTP hit ($fastImgCount imgs) — skipped WebView for ${chapterUrl.take(70)}")
                 return fastHtml
@@ -880,7 +931,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 targetUrl = chapterUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                timeoutMs = 24_000L,
+                timeoutMs = 12_000L,
                 scrollRounds = 0,
                 allowImages = true,
                 awaitReaderImages = true
@@ -895,14 +946,14 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
         val site = universalSite()
         var html = chapterHtml(chapterUrl, site)
-        if (html.isBlank() || (html.length < 25_000 && !html.contains("<img", ignoreCase = true))) {
-            // Retry once via WebView DOM render — prevents unhydrated 8KB SPA shells (e.g. comix.li ch44)
+        if (html.isBlank() || (html.length < 10_000 && !html.contains("<img", ignoreCase = true))) {
+            // Bounded retry via WebView DOM render for unhydrated SPA shells
             val retryRendered = runCatching {
                 UniversalDeps.webViewSniffer.renderDomHtml(
                     targetUrl = chapterUrl,
                     referer = site.baseUrl,
                     customHeaders = site.customHeaders,
-                    timeoutMs = 35_000L,
+                    timeoutMs = 15_000L,
                     scrollRounds = 0,
                     allowImages = true,
                     awaitReaderImages = true,
@@ -924,17 +975,46 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         // lazy-loaded real pages hadn't materialised in the DOM yet.
         // Prefer the first scoped selector that yields real pages, and
         // filter ad/network banners out of every tier.
+        fun isTrackerOrJunkUrl(u: String): Boolean {
+            val low = u.lowercase()
+            val badHostsAndTokens = listOf(
+                "whos.amung.us", "amung.us", "histats", "statcounter",
+                "google-analytics", "googletagmanager", "cloudflareinsights",
+                "mc.yandex", "yandex.ru/metrika", "facebook.com/tr", "connect.facebook",
+                "doubleclick", "googlesyndication", "adsbygoogle", "amazon-adsystem",
+                "propellerads", "popads", "exoclick", "trafficjunky", "adsterra",
+                "gotaku", "adhub", "bidvertiser", "scorecardresearch", "hotjar",
+                "clarity.ms", "onesignal", "sentry.io", "disqus", "gravatar",
+                "wp-emoji", "twemoji",
+                "banner", "logo", "avatar", "sponsor", "favicon",
+            )
+            if (badHostsAndTokens.any { low.contains(it) }) return true
+            val pathOnly = low.substringBefore('?').substringBefore('#')
+            if (listOf(
+                    "/pingjs", "/ping", "/beacon", "/collect", "/pixel",
+                    "/analytics", "/counter", "/ads/", "/advert", "/tracker",
+                ).any { pathOnly.contains(it) }
+            ) return true
+            if (Regex("""\.(?:m?js|css|html?|json|xml|svg|ico|woff2?|ttf|eot|php)(\?|$)""")
+                    .containsMatchIn(pathOnly)
+            ) return true
+            return false
+        }
+
         // Fast path: progressively harvested network/DOM chapter images from virtualised readers (e.g. comix.li)
         val harvestedEls = doc.select("img[data-hikari-harvested='1']")
         if (harvestedEls.isNotEmpty()) {
             val hUrls = harvestedEls.mapNotNull { it.attr("abs:src").ifBlank { it.attr("src") }.trim().takeIf { u -> u.startsWith("http") } }
-                .filterNot { u ->
-                    val low = u.lowercase()
-                    low.contains("banner") || low.contains("logo") || low.contains("avatar") ||
-                        low.contains("gotaku") || low.contains("sponsor") || low.contains("favicon")
-                }
+                .filterNot { isTrackerOrJunkUrl(it) }
+                .filterNot { poster.isNotBlank() && it == poster }
                 .distinct()
-            if (hUrls.isNotEmpty()) {
+            val hasRealImageExt = hUrls.any { u ->
+                val p = u.lowercase().substringBefore('?').substringBefore('#')
+                p.endsWith(".jpg") || p.endsWith(".jpeg") || p.endsWith(".png") ||
+                    p.endsWith(".webp") || p.endsWith(".avif")
+            }
+            // Never let 1–2 stray non-image/tracker URLs hijack the real chapter selector path
+            if (hUrls.isNotEmpty() && (hasRealImageExt || hUrls.size >= 3)) {
                 Logs.log("Universal", "manga pages ${chapterUrl.take(80)}: ${hUrls.size} image(s) via (progressive/fetch harvest)")
                 val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
                 return hUrls.mapIndexed { i, u ->
@@ -963,10 +1043,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 for (m in scriptImgRegex.findAll(data)) {
                     val u = m.value.replace("\\/", "/").trim()
                     val low = u.lowercase()
-                    if (low.contains("logo") || low.contains("avatar") || low.contains("banner") ||
-                        low.contains("favicon") || low.contains("thumb") || low.contains("cover") ||
-                        low.contains("sponsor") || low.contains("gotaku")
-                    ) continue
+                    if (isTrackerOrJunkUrl(u) || low.contains("thumb") || low.contains("cover")) continue
                     if (poster.isNotBlank() && u == poster) continue
                     scriptUrls.add(u)
                 }
@@ -1002,13 +1079,8 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             "article img", "main img"
         )
         fun isAdImage(img: org.jsoup.nodes.Element, u: String): Boolean {
+            if (isTrackerOrJunkUrl(u)) return true
             val low = u.lowercase()
-            val adHosts = listOf(
-                "doubleclick", "googlesyndication", "adsbygoogle",
-                "amazon-adsystem", "propellerads", "popads", "exoclick",
-                "trafficjunky", "adsterra", "gotaku", "adhub", "bidvertiser"
-            )
-            if (adHosts.any { low.contains(it) }) return true
             val pathOnly = low.substringBefore('?')
             if (pathOnly.contains("/ads/") || pathOnly.contains("banner") ||
                 pathOnly.contains("advert")

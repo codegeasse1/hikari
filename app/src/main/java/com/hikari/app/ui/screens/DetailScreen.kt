@@ -461,6 +461,49 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _episodes = MutableStateFlow<List<Episode>?>(null)
     val episodes: StateFlow<List<Episode>?> = _episodes.asStateFlow()
 
+    /** TMDB season summaries (posters, counts, names, Specials) for Nuvio-style season cards. */
+    private val _tmdbSeasons = MutableStateFlow<List<com.hikari.app.data.TmdbMeta.TmdbSeasonSummary>>(emptyList())
+    val tmdbSeasons: StateFlow<List<com.hikari.app.data.TmdbMeta.TmdbSeasonSummary>> = _tmdbSeasons.asStateFlow()
+
+    private val _tmdbTvId = MutableStateFlow<String?>(null)
+    val tmdbTvId: StateFlow<String?> = _tmdbTvId.asStateFlow()
+
+    private val enrichedSeasons = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /** Lazily fetches TMDB metadata (title, still, overview, air date, rating,
+     *  runtime) for any selected season — cached 30 min, no 4-season cap. */
+    fun ensureSeasonMeta(seasonNumber: Int) {
+        val tvId = _tmdbTvId.value ?: return
+        if (seasonNumber in enrichedSeasons) return
+        val cur = _episodes.value ?: return
+        if (cur.none { it.season == seasonNumber && (it.image.isNullOrBlank() || it.overview.isNullOrBlank() || it.rating == null || it.released.isNullOrBlank()) }) {
+            enrichedSeasons.add(seasonNumber)
+            return
+        }
+        enrichedSeasons.add(seasonNumber)
+        viewModelScope.launch(Dispatchers.IO) {
+            val sm = runCatching { com.hikari.app.data.TmdbMeta.seasonEpisodes(tvId, seasonNumber) }.getOrNull().orEmpty()
+            if (sm.isEmpty()) {
+                enrichedSeasons.remove(seasonNumber)
+                return@launch
+            }
+            val latest = _episodes.value ?: return@launch
+            val updated = latest.map { ep ->
+                if (ep.season != seasonNumber) return@map ep
+                val tm = sm[ep.number] ?: return@map ep
+                ep.copy(
+                    name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
+                    overview = ep.overview?.ifBlank { null } ?: tm.overview,
+                    image = ep.image?.ifBlank { null } ?: tm.stillUrl,
+                    released = ep.released?.ifBlank { null } ?: tm.airDate,
+                    rating = ep.rating ?: tm.rating,
+                    runtime = ep.runtime ?: tm.runtimeMinutes,
+                )
+            }
+            if (_tmdbTvId.value == tvId) _episodes.value = updated
+        }
+    }
+
     /** True while the origin addon is still listing episodes (so the UI shows
      *  a spinner instead of a misleading "no episodes" for the first seconds). */
     private val _episodesLoading = MutableStateFlow(false)
@@ -1170,29 +1213,46 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     _episodesLoaded.value = true
                 } else {
                     _episodesLoading.value = true
+                    _tmdbSeasons.value = emptyList()
+                    _tmdbTvId.value = null
+                    enrichedSeasons.clear()
                     try {
                         val rawList = loadEpisodesFor(meta, gen)
-                        // Enrich episodes with TMDB season metadata (stills, overview, rating, runtime) when missing
-                        val list = if (rawList.isNotEmpty() && rawList.any { it.image.isNullOrBlank() || it.overview.isNullOrBlank() || it.rating == null }) {
+                        // Nuvio-style season structure: fetch TMDB seasons once and
+                        // regroup flat absolute-numbered extension lists (e.g. Doraemon
+                        // 1..1555 all tagged season=1) into real seasons while keeping
+                        // every episode's original `id` intact so Play always works.
+                        val list = if (rawList.isNotEmpty()) {
                             runCatching {
                                 val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(meta)
                                 if (resolved != null && resolved.mediaType == "tv") {
-                                    val seasonsToFetch = rawList.map { it.season }.distinct().take(4)
-                                    val metaBySeason = HashMap<Int, Map<Int, com.hikari.app.data.TmdbMeta.TmdbEpisodeMeta>>()
-                                    for (sn in seasonsToFetch) {
-                                        val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, sn)
-                                        if (sm.isNotEmpty()) metaBySeason[sn] = sm
+                                    val tmdbSeasonList = com.hikari.app.data.TmdbMeta.tvSeasons(resolved.tmdbId)
+                                    if (gen == episodeGeneration) {
+                                        _tmdbTvId.value = resolved.tmdbId
+                                        _tmdbSeasons.value = tmdbSeasonList
                                     }
-                                    rawList.map { ep ->
-                                        val tm = metaBySeason[ep.season]?.get(ep.number) ?: return@map ep
-                                        ep.copy(
-                                            name = ep.name?.ifBlank { null } ?: tm.name,
-                                            overview = ep.overview?.ifBlank { null } ?: tm.overview,
-                                            image = ep.image?.ifBlank { null } ?: tm.stillUrl,
-                                            rating = ep.rating ?: tm.rating,
-                                            runtime = ep.runtime ?: tm.runtimeMinutes,
-                                        )
-                                    }
+                                    val grouped = com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByTmdbSeasons(rawList, tmdbSeasonList)
+                                    val activeSeasons = grouped.map { it.season }.distinct()
+                                        .sortedWith(compareBy({ if (it <= 0) Int.MAX_VALUE else it }))
+                                    val firstSeason = activeSeasons.firstOrNull { it > 0 } ?: activeSeasons.firstOrNull()
+                                    if (firstSeason != null) {
+                                        val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, firstSeason)
+                                        if (sm.isNotEmpty()) {
+                                            enrichedSeasons.add(firstSeason)
+                                            grouped.map { ep ->
+                                                if (ep.season != firstSeason) return@map ep
+                                                val tm = sm[ep.number] ?: return@map ep
+                                                ep.copy(
+                                                    name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
+                                                    overview = ep.overview?.ifBlank { null } ?: tm.overview,
+                                                    image = ep.image?.ifBlank { null } ?: tm.stillUrl,
+                                                    released = ep.released?.ifBlank { null } ?: tm.airDate,
+                                                    rating = ep.rating ?: tm.rating,
+                                                    runtime = ep.runtime ?: tm.runtimeMinutes,
+                                                )
+                                            }
+                                        } else grouped
+                                    } else grouped
                                 } else rawList
                             }.getOrDefault(rawList)
                         } else rawList
@@ -2034,6 +2094,8 @@ fun DetailScreen(
     val vm: DetailViewModel = viewModel()
     val meta by vm.meta.collectAsState()
     val episodes by vm.episodes.collectAsState()
+    val tmdbSeasons by vm.tmdbSeasons.collectAsState()
+    val tmdbTvId by vm.tmdbTvId.collectAsState()
     val episodesLoading by vm.episodesLoading.collectAsState()
     val episodesLoaded by vm.episodesLoaded.collectAsState()
     val episodesFailed by vm.episodesFailed.collectAsState()
@@ -2339,6 +2401,12 @@ fun DetailScreen(
     val activeSeason = selectedSeason?.takeIf { it in seasons }
         ?: seasons.firstOrNull { it > 0 }
         ?: seasons.firstOrNull() ?: 1
+    // Lazily enrich the selected season with TMDB stills, titles, plots & air dates
+    LaunchedEffect(activeSeason, tmdbTvId, seasons.size) {
+        if (tmdbTvId != null && seasons.isNotEmpty()) {
+            vm.ensureSeasonMeta(activeSeason)
+        }
+    }
     // Only one season → show everything; more than one → show just the picked
     // season, so a 5-season show no longer floods the list with 100+ rows.
     val shownEps = remember(sortedEps, seasons, activeSeason) {
@@ -4864,11 +4932,26 @@ fun DetailScreen(
                                     )
                                 }
                             }
+                            if (seasons.size > 1 && !isTvLayout) {
+                                SeasonsPosterStrip(
+                                    seasons = seasons,
+                                    activeSeason = activeSeason,
+                                    tmdbSeasons = tmdbSeasons,
+                                    fallbackPoster = meta?.posterUrl,
+                                    episodeCounts = remember(sortedEps) { sortedEps.groupingBy { it.season }.eachCount() },
+                                    preset = customCfg.detailSeasonUiPreset,
+                                    onSelect = { s ->
+                                        selectedSeason = s
+                                        rangeStart = 0
+                                    },
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                )
+                            }
                             Row(
                                 Modifier.fillMaxWidth().padding(bottom = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (seasons.size > 1) {
+                                if (seasons.size > 1 && isTvLayout) {
                                     Box {
                                         OutlinedButton(
                                             onClick = { seasonExpanded = true },
@@ -5457,40 +5540,18 @@ fun DetailScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     if (seasons.size > 1) {
-                                        Text(
-                                            tr("Seasons"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White.copy(alpha = 0.72f),
+                                        SeasonsPosterStrip(
+                                            seasons = seasons,
+                                            activeSeason = activeSeason,
+                                            tmdbSeasons = tmdbSeasons,
+                                            fallbackPoster = meta?.posterUrl,
+                                            episodeCounts = remember(sortedEps) { sortedEps.groupingBy { it.season }.eachCount() },
+                                            preset = customCfg.detailSeasonUiPreset,
+                                            onSelect = { s ->
+                                                selectedSeason = s
+                                                rangeStart = 0
+                                            },
                                         )
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            seasons.forEach { s ->
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        selectedSeason = s
-                                                        rangeStart = 0
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                                    modifier = Modifier.tvPress(
-                                                        enabled = isTvLayout,
-                                                        previewPass = true,
-                                                        onClick = {
-                                                            selectedSeason = s
-                                                            rangeStart = 0
-                                                        }
-                                                    ),
-                                                ) {
-                                                    Text(
-                                                        seasonTitle(s),
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                     if (ranges.isNotEmpty()) {
                                         Text(
@@ -6171,6 +6232,27 @@ fun DetailScreen(
                                 onPick = { vm.setVegaPack(vegaPacks[it].index) },
                             )
                             }  // PremiumItem
+                        }
+                    }
+                    if (seasons.size > 1) {
+                        item {
+                            com.hikari.app.ui.premium.PremiumItem {
+                                SeasonsPosterStrip(
+                                    seasons = seasons,
+                                    activeSeason = activeSeason,
+                                    tmdbSeasons = tmdbSeasons,
+                                    fallbackPoster = meta?.posterUrl,
+                                    episodeCounts = remember(sortedEps) { sortedEps.groupingBy { it.season }.eachCount() },
+                                    preset = customCfg.detailSeasonUiPreset,
+                                    onSelect = { s ->
+                                        selectedSeason = s
+                                        rangeStart = 0
+                                    },
+                                    modifier = Modifier
+                                        .background(com.hikari.app.ui.pageFill(0.98f))
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                     item {
@@ -9541,9 +9623,12 @@ private fun DetailsBlock(
         if (dbTpl == com.hikari.app.customization.DetailUiTemplate.POSTER_SPLIT) {
             // Architectural 2-column dossier metadata grid
             if (ratings.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
-                }
+                RatingBadgesGroup(
+                    ratings = ratings,
+                    preset = dbCfg.detailRatingUiPreset,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    onRatingClick = onRatingClick,
+                )
             }
             val pairs = buildList {
                 if (stats.isNotEmpty()) add(tr("Format") to stats.joinToString(" · "))
@@ -9575,11 +9660,16 @@ private fun DetailsBlock(
         }
         if (dbTpl == com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER) {
             if (ratings.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)).padding(8.dp).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
+                    Modifier.fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                        .padding(8.dp),
                 ) {
-                    ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+                    RatingBadgesGroup(
+                        ratings = ratings,
+                        preset = dbCfg.detailRatingUiPreset,
+                        onRatingClick = onRatingClick,
+                    )
                 }
             }
             val rowsList = buildList {
@@ -9614,9 +9704,11 @@ private fun DetailsBlock(
                     }
                 }
                 if (ratings.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
-                    }
+                    RatingBadgesGroup(
+                        ratings = ratings,
+                        preset = dbCfg.detailRatingUiPreset,
+                        onRatingClick = onRatingClick,
+                    )
                 }
                 if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 d.releaseDate?.takeIf { it.isNotBlank() }?.let { Text(tr("Release date: %s").replace("%s", formatReleaseDate(it)), style = MaterialTheme.typography.labelMedium) }
@@ -9634,9 +9726,12 @@ private fun DetailsBlock(
                     }
                 }
                 if (ratings.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
-                    }
+                    RatingBadgesGroup(
+                        ratings = ratings,
+                        preset = dbCfg.detailRatingUiPreset,
+                        centered = true,
+                        onRatingClick = onRatingClick,
+                    )
                 }
                 if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 if (!d.director.isNullOrBlank()) Text(tr("Director: %s").replace("%s", d.director), style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -9644,10 +9739,16 @@ private fun DetailsBlock(
             return@Column
         }
         if (dbTpl == com.hikari.app.customization.DetailUiTemplate.COMPACT_STUDIO) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(bottom = if (ratings.isNotEmpty()) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (stats.isNotEmpty()) Text(stats.joinToString(" · "), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 if (cert != null) AgeChip(cert)
-                ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+            }
+            if (ratings.isNotEmpty()) {
+                RatingBadgesGroup(
+                    ratings = ratings,
+                    preset = dbCfg.detailRatingUiPreset,
+                    onRatingClick = onRatingClick,
+                )
             }
             val oneLine = listOfNotNull(
                 d.releaseDate?.takeIf { it.isNotBlank() }?.let { formatReleaseDate(it) },
@@ -9676,15 +9777,12 @@ private fun DetailsBlock(
             }
         }
         if (ratings.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
-            }
+            RatingBadgesGroup(
+                ratings = ratings,
+                preset = dbCfg.detailRatingUiPreset,
+                modifier = Modifier.padding(top = 8.dp),
+                onRatingClick = onRatingClick,
+            )
         }
         if (meta.isNotEmpty()) {
             Text(
@@ -9838,6 +9936,299 @@ private fun ratingTint(r: TitleRating): Color = when (r.source) {
 
 private fun percentOf(value: String): Int =
     value.trim().removeSuffix("%").trim().toIntOrNull() ?: -1
+
+private fun ratingFraction(r: TitleRating): Float {
+    val clean = r.value.trim().removeSuffix("%").substringBefore("/").trim().toFloatOrNull() ?: 0f
+    return when (r.source) {
+        RatingSource.IMDB, RatingSource.TMDB -> (clean / 10f).coerceIn(0f, 1f)
+        RatingSource.LETTERBOXD -> (clean / 5f).coerceIn(0f, 1f)
+        RatingSource.TOMATOMETER, RatingSource.POPCORN, RatingSource.METACRITIC, RatingSource.ANILIST ->
+            (if (clean <= 10f && !r.value.contains("%") && r.source == RatingSource.ANILIST) clean / 10f else clean / 100f)
+                .coerceIn(0f, 1f)
+    }
+}
+
+private fun ratingShortLabel(source: RatingSource): String = when (source) {
+    RatingSource.IMDB -> "IMDb"
+    RatingSource.TMDB -> "TMDB"
+    RatingSource.ANILIST -> "AL"
+    RatingSource.TOMATOMETER -> "RT"
+    RatingSource.POPCORN -> "AUD"
+    RatingSource.METACRITIC -> "META"
+    RatingSource.LETTERBOXD -> "LBXD"
+}
+
+/** Shared ratings renderer used by every Detail UI style so the Studio Hub
+ *  [RatingUiPreset] applies universally and ratings wrap cleanly without ever
+ *  clipping the last badge (e.g. TMDB) off the right edge. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RatingBadgesGroup(
+    ratings: List<TitleRating>,
+    preset: com.hikari.app.customization.RatingUiPreset,
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+    onRatingClick: (TitleRating) -> Unit,
+) {
+    if (ratings.isEmpty()) return
+    when (preset) {
+        com.hikari.app.customization.RatingUiPreset.CLASSIC_PILLS -> {
+            FlowRow(
+                modifier = modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ratings.forEach { r -> RatingBadge(r) { onRatingClick(r) } }
+            }
+        }
+        com.hikari.app.customization.RatingUiPreset.STAT_TILES -> {
+            FlowRow(
+                modifier = modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ratings.forEach { r ->
+                    val tint = ratingTint(r)
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 60.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tint.copy(alpha = 0.13f))
+                            .clickable { onRatingClick(r) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        RatingMark(r.source, tint)
+                        Text(
+                            r.value,
+                            color = tint,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.RatingUiPreset.UNIFIED_BAR -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ratings.chunked(5).forEach { chunk ->
+                    val barShape = RoundedCornerShape(14.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(barShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), barShape)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        chunk.forEachIndexed { idx, r ->
+                            if (idx > 0) {
+                                Box(
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(26.dp)
+                                        .background(Color.White.copy(alpha = 0.14f)),
+                                )
+                            }
+                            val tint = ratingTint(r)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onRatingClick(r) }
+                                    .padding(horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                RatingMark(r.source, tint)
+                                Text(
+                                    r.value,
+                                    color = tint,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.RatingUiPreset.CIRCULAR_RINGS -> {
+            FlowRow(
+                modifier = modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ratings.forEach { r ->
+                    val tint = ratingTint(r)
+                    val frac = ratingFraction(r)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onRatingClick(r) }
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val sw = 3.6.dp.toPx()
+                                val inset = sw / 2f
+                                val arcSize = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                                val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                                drawArc(
+                                    color = tint.copy(alpha = 0.20f),
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw),
+                                )
+                                drawArc(
+                                    color = tint,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * frac,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = sw,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                    ),
+                                )
+                            }
+                            Text(
+                                r.value,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                            )
+                        }
+                        Text(
+                            ratingShortLabel(r.source),
+                            color = tint,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.RatingUiPreset.EDITORIAL_SPLIT -> {
+            FlowRow(
+                modifier = modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ratings.forEach { r ->
+                    val tint = ratingTint(r)
+                    Row(
+                        modifier = Modifier
+                            .clickable { onRatingClick(r) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            r.value,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                        )
+                        Column(
+                            Modifier.padding(bottom = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(tint),
+                            )
+                            Text(
+                                ratingShortLabel(r.source),
+                                color = tint,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.RatingUiPreset.STACKED_METERS -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ratings.chunked(2).forEach { pair ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { r ->
+                            val tint = ratingTint(r)
+                            val frac = ratingFraction(r)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
+                                    .clickable { onRatingClick(r) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RatingMark(r.source, tint)
+                                    Text(
+                                        r.value,
+                                        color = tint,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(tint.copy(alpha = 0.18f)),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(frac.coerceAtLeast(0.06f))
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(tint),
+                                    )
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** One rating badge: the site's mark, then its number, in the site's colour on
  *  a tinted glass pill — so a row of six still reads as one strip. Tapping it
@@ -11100,6 +11491,415 @@ private fun EpisodeRow(
 @Composable
 private fun seasonTitle(season: Int): String =
     if (season <= 0) tr("Specials") else tr("Season %s").replace("%s", season.toString())
+
+/** Renders the Seasons selector using the chosen Studio Hub [SeasonUiPreset]
+ *  (6 genuinely distinct structural layouts, all supporting Specials & TMDB
+ *  season metadata). */
+@Composable
+private fun SeasonsPosterStrip(
+    seasons: List<Int>,
+    activeSeason: Int,
+    tmdbSeasons: List<com.hikari.app.data.TmdbMeta.TmdbSeasonSummary>,
+    fallbackPoster: String?,
+    episodeCounts: Map<Int, Int>,
+    preset: com.hikari.app.customization.SeasonUiPreset = com.hikari.app.customization.SeasonUiPreset.POSTER_CARDS,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val byNum = remember(tmdbSeasons) { tmdbSeasons.associateBy { it.seasonNumber } }
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    when (preset) {
+        com.hikari.app.customization.SeasonUiPreset.POSTER_CARDS -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    tr("Seasons"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onSurface,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    seasons.forEach { s ->
+                        val selected = s == activeSeason
+                        val meta = byNum[s]
+                        val poster = meta?.posterUrl?.takeIf { it.isNotBlank() } ?: fallbackPoster
+                        val epCount = episodeCounts[s] ?: meta?.episodeCount ?: 0
+                        val label = seasonTitle(s)
+                        val borderColor = if (selected) primary else Color.White.copy(alpha = 0.14f)
+                        Column(
+                            modifier = Modifier
+                                .width(96.dp)
+                                .clickable { onSelect(s) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(10.dp)),
+                            ) {
+                                if (!poster.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = poster,
+                                        contentDescription = label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        if (s <= 0) "SP" else "S$s",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = onVariant,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    )
+                                }
+                                if (epCount > 0) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(5.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            "$epCount",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) onSurface else onVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.SeasonUiPreset.COMPACT_CHIPS -> {
+            Row(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                seasons.forEach { s ->
+                    val selected = s == activeSeason
+                    val epCount = episodeCounts[s] ?: byNum[s]?.episodeCount ?: 0
+                    val text = if (epCount > 0) "${seasonTitle(s)} · $epCount" else seasonTitle(s)
+                    val shape = RoundedCornerShape(999.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(shape)
+                            .background(if (selected) primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(
+                                1.dp,
+                                if (selected) primary else Color.White.copy(alpha = 0.14f),
+                                shape,
+                            )
+                            .clickable { onSelect(s) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text,
+                            color = if (selected) onPrimary else onSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.SeasonUiPreset.BANNER_CARDS -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    tr("Seasons"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onSurface,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    seasons.forEach { s ->
+                        val selected = s == activeSeason
+                        val meta = byNum[s]
+                        val poster = meta?.posterUrl?.takeIf { it.isNotBlank() } ?: fallbackPoster
+                        val epCount = episodeCounts[s] ?: meta?.episodeCount ?: 0
+                        val watermark = if (s <= 0) "SP" else s.toString().padStart(2, '0')
+                        val shape = RoundedCornerShape(14.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(156.dp)
+                                .height(84.dp)
+                                .clip(shape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .border(if (selected) 2.dp else 1.dp, if (selected) primary else Color.White.copy(alpha = 0.14f), shape)
+                                .clickable { onSelect(s) },
+                        ) {
+                            if (!poster.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = poster,
+                                    contentDescription = seasonTitle(s),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                    alpha = if (selected) 0.55f else 0.34f,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f)),
+                                        ),
+                                    ),
+                            )
+                            Text(
+                                watermark,
+                                color = if (selected) primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f),
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(end = 10.dp, top = 2.dp),
+                            )
+                            Column(
+                                Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    seasonTitle(s),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (epCount > 0) {
+                                    Text(
+                                        tr("%s episodes").replace("%s", epCount.toString()),
+                                        color = Color.White.copy(alpha = 0.75f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.SeasonUiPreset.SEGMENTED_TABS -> {
+            Column(modifier = modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    seasons.forEach { s ->
+                        val selected = s == activeSeason
+                        Column(
+                            modifier = Modifier
+                                .clickable { onSelect(s) }
+                                .padding(top = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                seasonTitle(s),
+                                color = if (selected) onSurface else onVariant,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                            Box(
+                                Modifier
+                                    .width(if (selected) 36.dp else 18.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (selected) primary else Color.Transparent),
+                            )
+                        }
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                )
+            }
+        }
+        com.hikari.app.customization.SeasonUiPreset.NUMBER_RAIL -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    tr("Seasons"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = onVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    seasons.forEach { s ->
+                        val selected = s == activeSeason
+                        val epCount = episodeCounts[s] ?: byNum[s]?.episodeCount ?: 0
+                        val code = if (s <= 0) "SP" else s.toString().padStart(2, '0')
+                        val shape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 52.dp)
+                                .clip(shape)
+                                .background(if (selected) primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
+                                .border(
+                                    1.dp,
+                                    if (selected) primary else Color.White.copy(alpha = 0.14f),
+                                    shape,
+                                )
+                                .clickable { onSelect(s) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                code,
+                                color = if (selected) onPrimary else onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                            )
+                            if (epCount > 0) {
+                                Text(
+                                    "${epCount}e",
+                                    color = if (selected) onPrimary.copy(alpha = 0.8f) else onVariant,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        com.hikari.app.customization.SeasonUiPreset.DROPDOWN_BAR -> {
+            var expanded by remember { mutableStateOf(false) }
+            val activeMeta = byNum[activeSeason]
+            val activePoster = activeMeta?.posterUrl?.takeIf { it.isNotBlank() } ?: fallbackPoster
+            val activeCount = episodeCounts[activeSeason] ?: activeMeta?.episodeCount ?: 0
+            val shape = RoundedCornerShape(14.dp)
+            Box(modifier = modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                        .clickable { expanded = true }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 32.dp, height = 44.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surface),
+                    ) {
+                        if (!activePoster.isNullOrBlank()) {
+                            AsyncImage(
+                                model = activePoster,
+                                contentDescription = seasonTitle(activeSeason),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            seasonTitle(activeSeason),
+                            color = onSurface,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        if (activeCount > 0) {
+                            Text(
+                                tr("%s episodes").replace("%s", activeCount.toString()),
+                                color = onVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = tr("Choose season"),
+                        tint = onSurface,
+                    )
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    seasons.forEach { s ->
+                        val epCount = episodeCounts[s] ?: byNum[s]?.episodeCount ?: 0
+                        val itemText = if (epCount > 0) "${seasonTitle(s)} (${epCount})" else seasonTitle(s)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    itemText,
+                                    fontWeight = if (s == activeSeason) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (s == activeSeason) primary else onSurface,
+                                )
+                            },
+                            onClick = {
+                                expanded = false
+                                onSelect(s)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** Press-hold (0.5s) slide-to-mark for episodes: a SMALL popup with Watched on
  *  top and Watching below. Long-press opens it; without lifting the finger the

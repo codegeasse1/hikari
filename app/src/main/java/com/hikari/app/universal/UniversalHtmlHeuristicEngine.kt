@@ -1538,28 +1538,36 @@ class UniversalHtmlHeuristicEngine constructor(
             }
         }
 
+        // Fast path: if static HTTP already returned a real chapter list (>= 5 chapters)
+        // and no pager URL implies missing JS-only pages, use it immediately instead of
+        // waiting 30s+ inside a headless WebView.
+        val staticMerged = mergeEpisodesByUrl(pagedStaticChapters, initialStaticChapters)
+        val hasStaticChapters = staticMerged.size >= 5
+        if (hasStaticChapters) {
+            rawEpisodes = staticMerged
+            Logs.log(
+                "UniversalEngine",
+                "fast static chapters hit count=${staticMerged.size} — skipped WebView url=${fetched.finalUrl.take(100)}",
+            )
+        }
+
         // If a Series/Anime page still has 0 episodes statically (JS-rendered episode grid like
-        // GogoAnime.by / AniWaves / HiAnime), hydrate via headless WebView DOM renderer once!
-        // Manga/novel title pages ALWAYS hydrate too: even when page 1 has static anchors, the
-        // rest of the chapter list may be JS-mounted or paginated.
+        // GogoAnime.by / AniWaves / HiAnime) or a manga page found < 5 chapters statically,
+        // hydrate via headless WebView DOM renderer once with bounded timeouts so it loads fast.
         val likelySeriesOrAnime = site.mediaTypeHint == MediaType.ANIME ||
             site.mediaTypeHint == MediaType.TV_SERIES ||
             site.mediaTypeHint == MediaType.MANGA ||
             site.mediaTypeHint == MediaType.NOVEL ||
             activeUrl.contains("/title/", ignoreCase = true) ||
             Regex("""(season\s*\d|episode|anime|series|tv\b|chapter)""", RegexOption.IGNORE_CASE).containsMatchIn("$title $activeUrl")
-        if (((rawEpisodes.isEmpty() && likelySeriesOrAnime) || chapterListing) && webViewSniffer.isWebViewAvailable()) {
+        if (!hasStaticChapters && ((rawEpisodes.isEmpty() && likelySeriesOrAnime) || chapterListing) && webViewSniffer.isWebViewAvailable()) {
             val rendered = webViewSniffer.renderDomHtml(
                 targetUrl = playUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                // Manga title pages mount their chapter list (and paginate
-                // it) from JS after the shell loads: give the renderer
-                // time to pass the check, then walk every numbered page
-                // (the in-page pager only ever shows ~20 rows at a time).
-                timeoutMs = if (mangaLikePage || chapterListing) 30_000L else 7_500L,
-                scrollRounds = if (mangaLikePage || chapterListing) 3 else 0,
-                paginationPages = if (mangaLikePage || chapterListing) 20 else 0
+                timeoutMs = if (mangaLikePage || chapterListing) 14_000L else 7_500L,
+                scrollRounds = if (mangaLikePage || chapterListing) 1 else 0,
+                paginationPages = if (mangaLikePage || chapterListing) 8 else 0
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
@@ -1573,17 +1581,12 @@ class UniversalHtmlHeuristicEngine constructor(
                         ?: posterFromJsonScripts(renderedDoc, rendered.finalUrl, activeUrl)
                 }
                 val renderedEps = extractAllEpisodes(site, renderedDoc, rendered.html, rendered.finalUrl)
-                // Manga/novel title pages (comix & friends): the chapter
-                // list is plain anchors in the rendered DOM but matches
-                // none of the episode extractors above - take every
-                // same-title chapter href directly, then merge with the
-                // static pages and any server-fetched pagination pages.
                 val chapterEps = extractChapterHrefEpisodes(site, renderedDoc, rendered.finalUrl)
-                val renderedPaged = if (chapterListing && site.baseUrl.isNotBlank()) {
+                val renderedPaged = if (chapterListing && site.baseUrl.isNotBlank() && chapterEps.size < 30 && staticMerged.size < 5) {
                     collectPaginatedChapterEpisodes(site, renderedDoc, rendered.finalUrl)
                 } else emptyList()
                 val chapterPool = mergeEpisodesByUrl(
-                    mergeEpisodesByUrl(pagedStaticChapters, chapterEps),
+                    mergeEpisodesByUrl(staticMerged, chapterEps),
                     renderedPaged,
                 )
                 if (chapterPool.isNotEmpty()) {

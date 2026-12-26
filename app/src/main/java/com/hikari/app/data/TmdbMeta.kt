@@ -1035,6 +1035,93 @@ object TmdbMeta {
         out
     }
 
+    data class TmdbSeasonSummary(
+        val seasonNumber: Int,
+        val name: String?,
+        val episodeCount: Int,
+        val posterUrl: String?,
+        val overview: String?,
+        val airDate: String?,
+    )
+
+    private val tvSeasonsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<TmdbSeasonSummary>>>()
+
+    /** Fetches all TMDB seasons (including poster art, episode counts, names,
+     *  and Specials) for a TV show in one cached `/tv/{id}` call. */
+    suspend fun tvSeasons(tmdbTvId: String): List<TmdbSeasonSummary> = withContext(Dispatchers.IO) {
+        if (tmdbTvId.isBlank()) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        tvSeasonsCache[tmdbTvId]?.let { (at, data) ->
+            if (now - at < SEASON_META_TTL_MS) return@withContext data
+        }
+        val d = TmdbResolver.apiGet("/tv/$tmdbTvId", emptyMap()) ?: return@withContext emptyList()
+        val arr = d.optJSONArray("seasons") ?: return@withContext emptyList()
+        val out = ArrayList<TmdbSeasonSummary>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val sn = o.optInt("season_number", -1)
+            val epCount = o.optInt("episode_count", 0)
+            if (sn < 0 || epCount <= 0) continue
+            val poster = o.tmdbPath("poster_path")?.let { "$IMG$it" }
+            out.add(
+                TmdbSeasonSummary(
+                    seasonNumber = sn,
+                    name = o.optString("name").trim().takeIf { it.isNotBlank() && it != "null" },
+                    episodeCount = epCount,
+                    posterUrl = poster,
+                    overview = o.optString("overview").trim().takeIf { it.isNotBlank() && it != "null" },
+                    airDate = o.optString("air_date").trim().takeIf { it.isNotBlank() && it != "null" },
+                ),
+            )
+        }
+        val sorted = out.sortedWith(compareBy({ if (it.seasonNumber <= 0) Int.MAX_VALUE else it.seasonNumber }))
+        if (sorted.isNotEmpty()) tvSeasonsCache[tmdbTvId] = now to sorted
+        sorted
+    }
+
+    /** Universal Nuvio-style season grouping for extensions that emit a flat
+     *  absolute-numbered list (e.g. Doraemon `1..1555` all marked `season = 1`).
+     *  Maps each episode's absolute number onto the matching TMDB season slot
+     *  while preserving `ep.id` untouched so every episode remains playable. */
+    fun regroupFlatEpisodesByTmdbSeasons(
+        rawList: List<Episode>,
+        tmdbSeasons: List<TmdbSeasonSummary>,
+    ): List<Episode> {
+        if (rawList.size < 2) return rawList
+        if (rawList.map { it.season }.distinct().size > 1) return rawList
+        val regular = tmdbSeasons
+            .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+            .sortedBy { it.seasonNumber }
+        if (regular.size < 2) return rawList
+        val maxEpNum = rawList.maxOfOrNull { it.number } ?: return rawList
+        if (maxEpNum <= regular.first().episodeCount && rawList.size <= regular.first().episodeCount) {
+            return rawList
+        }
+        data class RangeSlot(val season: Int, val startAbs: Int, val endAbs: Int, val count: Int)
+        val slots = ArrayList<RangeSlot>(regular.size)
+        var cursor = 1
+        for (s in regular) {
+            val end = cursor + s.episodeCount - 1
+            slots.add(RangeSlot(s.seasonNumber, cursor, end, s.episodeCount))
+            cursor = end + 1
+        }
+        val last = slots.last()
+        return rawList.map { ep ->
+            val absNum = ep.number
+            if (absNum <= 0) return@map ep
+            val slot = slots.firstOrNull { absNum in it.startAbs..it.endAbs }
+            if (slot != null) {
+                val relNum = absNum - slot.startAbs + 1
+                ep.copy(season = slot.season, number = relNum)
+            } else if (absNum > last.endAbs) {
+                val relNum = last.count + (absNum - last.endAbs)
+                ep.copy(season = last.season, number = relNum)
+            } else {
+                ep
+            }
+        }
+    }
+
     private fun originCountryOf(d: JSONObject): String? {
         d.optJSONArray("origin_country")?.let { arr ->
             for (i in 0 until arr.length()) {

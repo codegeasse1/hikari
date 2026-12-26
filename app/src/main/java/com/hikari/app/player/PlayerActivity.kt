@@ -2203,6 +2203,7 @@ class PlayerActivity : ComponentActivity() {
     private val autoSubSync = AutoSubtitleSync()
     private var autoSubSyncJob: kotlinx.coroutines.Job? = null
     private var autoSubSyncAppliedForLabel: String? = null
+    private val autoSubSyncLockedLabels = mutableSetOf<String>()
     @Volatile private var autoSubAnchorPosMs: Long = 0L
     @Volatile private var autoSubAnchorAtMs: Long = 0L
     @Volatile private var autoSubPlaying: Boolean = false
@@ -2222,36 +2223,29 @@ class PlayerActivity : ComponentActivity() {
         autoSubSync.loadSubtitleText(label, rawText)
         autoSubSyncAppliedForLabel = null
         updateAutoSubClock()
-        val enabled = com.hikari.app.customization.HikariCustomStore.config.value.let {
-            !it.studioHubEnabled || it.playerAutoSubSync
-        }
+        if (label in autoSubSyncLockedLabels) return
+        val enabled = com.hikari.app.customization.HikariCustomStore.config.value.playerAutoSubSync
         if (!enabled) return
         autoSubSyncJob?.cancel()
         autoSubSyncJob = lifecycleScope.launch {
-            // Keep the lock-free audio clock anchor refreshed on the main thread.
-            // Early checks accept a high-confidence quick lock after ~6s of
-            // dialogue; after ~16s the strict thresholds take over. This keeps
-            // badly misaligned subtitles from staying broken for half a minute.
-            repeat(38) { step ->
+            // Wait for genuine dialogue (>=16s) and strict confidence/SNR so
+            // music, intros, and action scenes never randomly shift subtitles.
+            // Never persist sub_offset globally across videos.
+            repeat(45) { step ->
                 kotlinx.coroutines.delay(1_000L)
                 if (isFinishing || isDestroyed) return@launch
+                if (label in autoSubSyncLockedLabels) return@launch
                 updateAutoSubClock()
                 val tick = step + 1
-                if (tick < 4 || tick % 2 != 0) return@repeat
+                if (tick < 16 || tick % 3 != 0) return@repeat
                 if (autoSubSyncAppliedForLabel == label) return@launch
-                val strict = tick >= 16
                 val res = withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    autoSubSync.computeBestOffset(requireStrict = strict)
-                        ?: if (tick >= 6) {
-                            autoSubSync.computeBestOffset(requireStrict = false)
-                                ?.takeIf { it.confidence >= 0.22f && it.snr >= 1.35f }
-                        } else null
+                    autoSubSync.computeBestOffset(requireStrict = true)
                 }
-                if (res != null) {
+                if (res != null && label !in autoSubSyncLockedLabels) {
                     autoSubSyncAppliedForLabel = label
-                    if (kotlin.math.abs(res.offsetMs - subtitleOffsetMs) >= 80L) {
+                    if (kotlin.math.abs(res.offsetMs - subtitleOffsetMs) >= 120L) {
                         subtitleOffsetMs = res.offsetMs
-                        subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
                         attachExternalSubtitles()
                         if (useMpv()) {
                             val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
@@ -3170,7 +3164,10 @@ class PlayerActivity : ComponentActivity() {
         // can be styled the moment it exists.
         skin = PlayerSkins.current()
         subtitleScale = subsPrefs.getFloat("sub_scale", 1f)
-        subtitleOffsetMs = subsPrefs.getLong("sub_offset", 0L)
+        // Always start every new playback cleanly at 0.0s — never leak a
+        // previous movie/episode's offset globally.
+        subtitleOffsetMs = 0L
+        runCatching { subsPrefs.edit().remove("sub_offset").apply() }
         subtitlePosition = subsPrefs.getFloat("sub_pos", subtitlePosition)
         subtitleStyle = SubtitleStyle.load(subsPrefs)
         autoSubtitleSites = subsPrefs.getBoolean("sub_auto_sites", true)
@@ -7685,6 +7682,54 @@ class PlayerActivity : ComponentActivity() {
     private var upscaleGlView: HikariUpscaleGlView? = null
     private var upscaleGlSurface: android.view.Surface? = null
     private var upscaleGlFailed = false
+    private var upscaleGlFrameSeen = false
+    private var upscaleGlWatchdog: Runnable? = null
+
+    private fun cancelUpscaleGlWatchdog() {
+        upscaleGlWatchdog?.let { bufferingWatchdog.removeCallbacks(it) }
+        upscaleGlWatchdog = null
+    }
+
+    private fun armUpscaleGlWatchdog() {
+        cancelUpscaleGlWatchdog()
+        if (!anime4kAttached || upscaleGlFrameSeen || upscaleGlFailed || useMpv()) return
+        val r = Runnable {
+            upscaleGlWatchdog = null
+            if (!anime4kAttached || upscaleGlFrameSeen || upscaleGlFailed || useMpv()) return@Runnable
+            val p = player ?: return@Runnable
+            val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
+            if (hasVideo && p.playbackState == Player.STATE_READY && p.isPlaying) {
+                com.hikari.app.data.Logs.log(
+                    "Anime4K",
+                    "GL watchdog: no GL frame after 3.5s while playing video — falling back to native PlayerView surface",
+                )
+                upscaleGlFailed = true
+                detachUpscaleGl()
+            } else {
+                armUpscaleGlWatchdog()
+            }
+        }
+        upscaleGlWatchdog = r
+        bufferingWatchdog.postDelayed(r, 3_500L)
+    }
+
+    private fun bindUpscaleGlSurface(pv: PlayerView, p: ExoPlayer, surface: android.view.Surface) {
+        if (!surface.isValid) return
+        pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+        pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.GONE
+        pv.videoSurfaceView?.visibility = View.GONE
+        pv.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        p.setVideoSurface(surface)
+        val vs = p.videoSize
+        if (vs.width > 0 && vs.height > 0) {
+            upscaleGlView?.updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+        }
+        anime4kAttached = true
+        upscaleGlFrameSeen = false
+        upscaleGlView?.requestRender()
+        armUpscaleGlWatchdog()
+        com.hikari.app.data.Logs.log("Anime4K", "GL surface bound (mode=${Anime4kState.mode})")
+    }
 
     private fun attachUpscaleGlIfNeeded() {
         if (useMpv() || isCurrentVideoHdr() || upscaleGlFailed || !Anime4kState.needsGlSurface()) {
@@ -7700,28 +7745,31 @@ class PlayerActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                        onSurfaceReadyCb = { surface ->
+                onSurfaceReadyCb = { surface ->
                     upscaleGlSurface = surface
                     if (Anime4kState.needsGlSurface() && !useMpv() && !isCurrentVideoHdr() && !upscaleGlFailed) {
-                        runCatching {
-                            pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.INVISIBLE
-                            pv.videoSurfaceView?.visibility = View.INVISIBLE
-                            pv.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            player?.setVideoSurface(surface)
-                            val vs = player?.videoSize
-                            if (vs != null && vs.width > 0 && vs.height > 0) {
-                                updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                        val curP = player
+                        if (curP != null) {
+                            runCatching {
+                                bindUpscaleGlSurface(pv, curP, surface)
+                            }.onFailure {
+                                com.hikari.app.data.Logs.log("Anime4K", "GL bind failed: ${it.message}")
+                                upscaleGlFailed = true
+                                detachUpscaleGl()
                             }
-                            anime4kAttached = true
-                            upscaleGlView?.requestRender()
-                        }.onFailure {
-                            upscaleGlFailed = true
-                            detachUpscaleGl()
                         }
                     }
                 }
+                onFirstFrameCb = {
+                    upscaleGlFrameSeen = true
+                    cancelUpscaleGlWatchdog()
+                    if (!renderedFirstFrame) {
+                        com.hikari.app.data.Logs.log("Anime4K", "GL first frame drawn")
+                        commonFirstFrame()
+                    }
+                }
                 onSurfaceDestroyedCb = { surface ->
+                    cancelUpscaleGlWatchdog()
                     if (upscaleGlSurface === surface) upscaleGlSurface = null
                     runCatching { player?.clearVideoSurface(surface) }
                 }
@@ -7733,7 +7781,7 @@ class PlayerActivity : ComponentActivity() {
             }
             upscaleGlView = glv
             // Insert behind PlayerView so subtitles, controls and glass overlays stay on top.
-            // Keep PlayerView transparent background while GL view is active.
+            // Only hide PlayerView's native surface once the GL surface is actually valid & bound.
             parent.addView(glv, parent.indexOfChild(pv).coerceAtLeast(0))
         }
         upscaleGlView?.let { glv ->
@@ -7744,14 +7792,10 @@ class PlayerActivity : ComponentActivity() {
                 glv.updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
             }
             glv.onResume()
-            pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-            pv.findViewById<View>(androidx.media3.ui.R.id.exo_shutter)?.visibility = View.INVISIBLE
-            pv.videoSurfaceView?.visibility = View.INVISIBLE
-            pv.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             upscaleGlSurface?.takeIf { it.isValid }?.let { s ->
-                runCatching {
-                    p.setVideoSurface(s)
-                    anime4kAttached = true
+                runCatching { bindUpscaleGlSurface(pv, p, s) }.onFailure {
+                    upscaleGlFailed = true
+                    detachUpscaleGl()
                 }
             }
             glv.requestRender()
@@ -7759,6 +7803,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun detachUpscaleGl() {
+        cancelUpscaleGlWatchdog()
         val glv = upscaleGlView
         val surf = upscaleGlSurface
         val p = player
@@ -7780,6 +7825,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         anime4kAttached = false
+        upscaleGlFrameSeen = false
         if (glv != null) {
             runCatching { glv.onPause() }
             glv.visibility = View.GONE
@@ -14032,7 +14078,6 @@ class PlayerActivity : ComponentActivity() {
         val syncValue = valueLabel(syncLabel(subtitleOffsetMs))
         fun applySync() {
             syncValue.text = syncLabel(subtitleOffsetMs)
-            subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
             attachExternalSubtitles()
             if (useMpv()) {
                 val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
@@ -14063,7 +14108,12 @@ class PlayerActivity : ComponentActivity() {
         posValue.setOnClickListener { subtitlePosition = 0.14f; applyPos() }
         // Tapping the value resets it — cheaper than a whole extra "0" pill,
         // which was what pushed the −/+ buttons off the dialog's edge.
-        syncValue.setOnClickListener { subtitleOffsetMs = 0L; applySync() }
+        syncValue.setOnClickListener {
+            autoSubSyncJob?.cancel()
+            if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
+            subtitleOffsetMs = 0L
+            applySync()
+        }
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun addRow(row: LinearLayout) {
@@ -14088,7 +14138,12 @@ class PlayerActivity : ComponentActivity() {
         val syncStepText = String.format("%.1f", syncStep / 1000.0)
         addRow(controlRow(
             I18n.t("Sync"),
-            pill("−${syncStepText}s ${I18n.t("back")}") { subtitleOffsetMs = (subtitleOffsetMs - syncStep).coerceIn(-30000L, 30000L); applySync() } to 1f,
+            pill("−${syncStepText}s ${I18n.t("back")}") {
+                autoSubSyncJob?.cancel()
+                if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
+                subtitleOffsetMs = (subtitleOffsetMs - syncStep).coerceIn(-30000L, 30000L)
+                applySync()
+            } to 1f,
             syncValue to 1.7f,
             pill("Auto") {
                 if (!autoSubSync.hasSubtitle()) {
@@ -14117,7 +14172,12 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
             } to 0.85f,
-            pill("+${syncStepText}s ${I18n.t("forward")}") { subtitleOffsetMs = (subtitleOffsetMs + syncStep).coerceIn(-30000L, 30000L); applySync() } to 1f,
+            pill("+${syncStepText}s ${I18n.t("forward")}") {
+                autoSubSyncJob?.cancel()
+                if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
+                subtitleOffsetMs = (subtitleOffsetMs + syncStep).coerceIn(-30000L, 30000L)
+                applySync()
+            } to 1f,
         ))
         // Vertical position: "Higher" keeps more of the player's height
         // clear below the captions, lifting them off the bottom edge (and
@@ -17431,9 +17491,18 @@ class PlayerActivity : ComponentActivity() {
             // sniffs the container itself, which is why the raw-URL handover
             // below works), and the walk's own answer is used when it lands:
             // see the re-resolve after [playDirectInner].
-            val probing = async { StreamProbe.resolve(src.url, headers + mapOf("User-Agent" to ua)) }
+            val isWrapper = com.hikari.app.net.StreamProbe.isWrapperCandidate(src.url)
+            val forceProbe = pickedByUser || isWrapper
+            val probeWaitMs = when {
+                pickedByUser && isWrapper -> 12_000L
+                isWrapper -> 6_500L
+                else -> firstProbeWaitMs
+            }
+            val probing = async {
+                StreamProbe.resolve(src.url, headers + mapOf("User-Agent" to ua), forceUserAttempt = forceProbe)
+            }
             val probeT0 = android.os.SystemClock.elapsedRealtime()
-            var resolved = withTimeoutOrNull(firstProbeWaitMs) { probing.await() }
+            var resolved = withTimeoutOrNull(probeWaitMs) { probing.await() }
             if (resolved == null && !StreamProbe.knownBad(src.url) && currentIndex == index &&
                 android.os.SystemClock.elapsedRealtime() - probeT0 < 500L
             ) {
@@ -17446,8 +17515,8 @@ class PlayerActivity : ComponentActivity() {
                     "Player",
                     "probe fast-miss \"${src.name}\" — retrying once before condemning",
                 )
-                resolved = withTimeoutOrNull(firstProbeWaitMs) {
-                    StreamProbe.resolve(src.url, headers + mapOf("User-Agent" to ua))
+                resolved = withTimeoutOrNull(probeWaitMs) {
+                    StreamProbe.resolve(src.url, headers + mapOf("User-Agent" to ua), forceUserAttempt = forceProbe)
                 }
             }
             com.hikari.app.data.Logs.log(
@@ -17461,6 +17530,7 @@ class PlayerActivity : ComponentActivity() {
             probeDialog = null
             if (currentIndex != index || gen != playEpoch) return@launch
             val probeRefused = resolved == null &&
+                !isWrapper &&
                 (StreamProbe.knownBad(src.url) ||
                     StreamProbe.knownChallenge(src.url) ||
                     StreamProbe.knownDeadPage(src.url))
@@ -17813,6 +17883,7 @@ class PlayerActivity : ComponentActivity() {
         autoSubSync.resetAll()
         autoSubSyncJob?.cancel()
         autoSubSyncAppliedForLabel = null
+        autoSubSyncLockedLabels.clear()
         pendingAutoApplySubLabel = null
         pendingAutoApplySubLang = null
         // ...and its decoder is unknown until the new renderer reports it, and
@@ -18272,6 +18343,25 @@ class PlayerActivity : ComponentActivity() {
                     if (noVideoPolls >= 1 && curUrl.isNotBlank() && curUrl != trackDiagLoggedUrl) {
                         trackDiagLoggedUrl = curUrl
                         logTracksDiagnostic("no-video-track", currentTracksObj())
+                    }
+                    val curSrc = sources.getOrNull(index)
+                    // If a Web Extract / HLS sub-playlist starts playing audio with
+                    // ZERO video track (e.g. split audio-only *.m3u8 on ravok.buzz),
+                    // skip straight to the next untried server instead of leaving
+                    // the user on a black screen for 60 seconds.
+                    if (!useMpv() && audioProgressing && now - noVideoSince >= 4_000L &&
+                        curSrc != null && (curSrc.isM3u8 || curSrc.name.contains("Web Extract", true))
+                    ) {
+                        val nextIdx = nextUntriedIndex()
+                        if (nextIdx >= 0 && nextIdx != index) {
+                            com.hikari.app.data.Logs.log(
+                                "Player",
+                                "audio-only HLS/web sub-playlist \"${curSrc.name}\" (no video track after ${(now - noVideoSince) / 1000}s) — skipping to server ${nextIdx + 1}/${sources.size}",
+                            )
+                            triedUrls.add(curSrc.url)
+                            playSource(nextIdx)
+                            return
+                        }
                     }
                     // Manual MPV offer ONLY (never auto-switches): after audio runs
                     // with no decodable video track for ~6s on ExoPlayer, offer a
@@ -19616,16 +19706,22 @@ class PlayerActivity : ComponentActivity() {
             pokeTesting()
         },
         subSyncMinus = {
+            autoSubSyncJob?.cancel()
+            if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
             subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30_000L, 30_000L)
             applyTestingSubSync()
             pokeTesting()
         },
         subSyncPlus = {
+            autoSubSyncJob?.cancel()
+            if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
             subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30_000L, 30_000L)
             applyTestingSubSync()
             pokeTesting()
         },
         subSyncReset = {
+            autoSubSyncJob?.cancel()
+            if (autoSubSync.activeLabel.isNotBlank()) autoSubSyncLockedLabels.add(autoSubSync.activeLabel)
             subtitleOffsetMs = 0L
             applyTestingSubSync()
             pokeTesting()
@@ -19781,9 +19877,12 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applyTestingSubSync() {
-        subsPrefs.edit().putLong("sub_offset", subtitleOffsetMs).apply()
         attachExternalSubtitles()
-        if (subtitleOffsetMs != 0L && pickText != null &&
+        if (useMpv()) {
+            val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
+            mpv?.setSubDelayMs(if (activeExt) 0L else subtitleOffsetMs)
+        }
+        if (!useMpv() && subtitleOffsetMs != 0L && pickText != null &&
             !(pickText?.label?.startsWith(USER_SUB_PREFIX) == true)
         ) {
             Toast.makeText(

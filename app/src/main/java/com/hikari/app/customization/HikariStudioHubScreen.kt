@@ -853,6 +853,36 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
 
     Spacer(Modifier.height(14.dp))
 
+    SectionCard("Rating Pill UI", "Choose how IMDb, RT, Metacritic, Letterboxd, AniList & TMDB ratings appear across all Detail layouts") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            RatingUiPreset.entries.chunked(2).forEach { pair ->
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    pair.forEach { preset ->
+                        val sel = cfg.detailRatingUiPreset == preset
+                        val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
+                        PreviewOptionCard(
+                            title = preset.label,
+                            subtitle = preset.subtitle,
+                            selected = sel,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            preview = {
+                                RatingUiPresetPreview(preset = preset, accent = hi, selected = sel)
+                            },
+                        ) {
+                            HikariCustomStore.update { it.copy(detailRatingUiPreset = preset) }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioCard("Title Artwork & Backdrop Trailer", "Every native Details header control + trailer video") {
             StudioToggleRow(
@@ -924,6 +954,34 @@ private fun DetailsHeaderSection(cfg: HikariCustomConfig) {
                 val next = cfg.hiddenDetailSections.toMutableSet()
                 if (show) next.remove("TABS") else next.add("TABS")
                 HikariCustomStore.update { it.copy(hiddenDetailSections = next) }
+            }
+        }
+
+        StudioCard("Season UI (6 Layouts)", "Choose how Seasons appear above the episodes list") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SeasonUiPreset.entries.chunked(2).forEach { pair ->
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEach { preset ->
+                            val sel = cfg.detailSeasonUiPreset == preset
+                            val hi = if (sel) accent else Color.White.copy(alpha = 0.28f)
+                            PreviewOptionCard(
+                                title = preset.label,
+                                subtitle = preset.subtitle,
+                                selected = sel,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                preview = {
+                                    SeasonUiPresetPreview(preset = preset, accent = hi, selected = sel)
+                                },
+                            ) {
+                                HikariCustomStore.update { it.copy(detailSeasonUiPreset = preset) }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
         }
 
@@ -1801,7 +1859,7 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
                 HikariCustomStore.update { cur -> cur.copy(playerCustomAccentHex = it.uppercase()) }
             }
         }, label = { Text("Player Accent Hex (#RRGGBB)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        StudioToggleRow("Auto-sync subtitles", "Aligns external subtitles to dialogue audio automatically", cfg.playerAutoSubSync) { v -> HikariCustomStore.update { it.copy(playerAutoSubSync = v) } }
+        StudioToggleRow("Auto-sync subtitles", "Off by default — aligns external subs to dialogue when enabled", cfg.playerAutoSubSync) { v -> HikariCustomStore.update { it.copy(playerAutoSubSync = v) } }
         StudioToggleRow("Vertical Edge Swipe", "Swipe edges for brightness & volume", cfg.playerEdgeSwipe) { v -> HikariCustomStore.update { it.copy(playerEdgeSwipe = v) } }
         StudioToggleRow("Hold to Boost Speed", "Press & hold video for fast playback", cfg.playerHoldBoostEnabled) { v -> HikariCustomStore.update { it.copy(playerHoldBoostEnabled = v) } }
         if (cfg.playerHoldBoostEnabled) {
@@ -3953,7 +4011,7 @@ private fun SubtitlesUiSection(cfg: HikariCustomConfig) {
             StudioToggleRow("Auto-apply found subtitle", "Select the best match automatically without opening the picker", cfg.playerAutoApplySubs) { v ->
                 HikariCustomStore.update { it.copy(playerAutoApplySubs = v) }
             }
-            StudioToggleRow("Auto-sync subtitles", "Align external subtitles to dialogue audio automatically", cfg.playerAutoSubSync) { v ->
+            StudioToggleRow("Auto-sync subtitles", "Off by default — aligns external subs to dialogue when enabled", cfg.playerAutoSubSync) { v ->
                 HikariCustomStore.update { it.copy(playerAutoSubSync = v) }
             }
             StudioToggleRow("Subtitles on by default", "Show subtitles automatically when a video opens", subsDefault) { on ->
@@ -6345,5 +6403,461 @@ private fun RecommendationsStudioCard(app: HikariApp) {
                 }
             },
         ) { scope.launch { runCatching { app.store.setCs3RecommendationsSource("both") } } }
+    }
+}
+
+@Composable
+private fun RatingUiPresetPreview(
+    preset: RatingUiPreset,
+    accent: Color,
+    selected: Boolean,
+) {
+    val imdb = Color(0xFFF5C518)
+    val rt = Color(0xFFFA320A)
+    val tmdb = Color(0xFF01B4E4)
+    val meta = Color(0xFF66CC33)
+    val borderColor = if (selected) accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.14f)
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0C1016))
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (preset) {
+            RatingUiPreset.CLASSIC_PILLS -> {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("IMDb 6.9" to imdb, "RT 39%" to rt).forEach { (txt, c) ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.copy(alpha = 0.16f))
+                                    .border(1.dp, c.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            ) {
+                                Text(txt, color = c, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("M 38" to meta, "TMDB 6.8" to tmdb).forEach { (txt, c) ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.copy(alpha = 0.16f))
+                                    .border(1.dp, c.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            ) {
+                                Text(txt, color = c, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            RatingUiPreset.STAT_TILES -> {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("IMDb", "6.9", imdb),
+                        Triple("RT", "39%", rt),
+                        Triple("M", "38", meta),
+                        Triple("TMDB", "6.8", tmdb),
+                    ).forEach { (lbl, valTxt, c) ->
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(c.copy(alpha = 0.16f))
+                                .padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(lbl, color = c.copy(alpha = 0.85f), fontSize = 6.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(valTxt, color = c, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            RatingUiPreset.UNIFIED_BAR -> {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("IMDb", "6.9", imdb),
+                        Triple("RT", "39%", rt),
+                        Triple("M", "38", meta),
+                        Triple("TMDB", "6.8", tmdb),
+                    ).forEachIndexed { idx, (lbl, valTxt, c) ->
+                        if (idx > 0) {
+                            Box(Modifier.width(1.dp).height(20.dp).background(Color.White.copy(alpha = 0.18f)))
+                        }
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(lbl, color = c.copy(alpha = 0.8f), fontSize = 5.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(valTxt, color = c, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            RatingUiPreset.CIRCULAR_RINGS -> {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("6.9", 0.69f, imdb) to "IMDb",
+                        Triple("39%", 0.39f, rt) to "RT",
+                        Triple("6.8", 0.68f, tmdb) to "TMDB",
+                    ).forEach { (data, lbl) ->
+                        val (txt, frac, c) = data
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                    val sw = 2.6.dp.toPx()
+                                    val inset = sw / 2f
+                                    val sz = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                                    val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                                    drawArc(
+                                        color = c.copy(alpha = 0.22f),
+                                        startAngle = 0f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = tl,
+                                        size = sz,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw),
+                                    )
+                                    drawArc(
+                                        color = c,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * frac,
+                                        useCenter = false,
+                                        topLeft = tl,
+                                        size = sz,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                            width = sw,
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                        ),
+                                    )
+                                }
+                                Text(txt, color = Color.White, fontSize = 6.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Text(lbl, color = c, fontSize = 5.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            RatingUiPreset.EDITORIAL_SPLIT -> {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    listOf(
+                        Triple("6.9", "IMDb", imdb),
+                        Triple("39%", "RT", rt),
+                        Triple("6.8", "TMDB", tmdb),
+                    ).forEach { (valTxt, lbl, c) ->
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(valTxt, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                            Column(Modifier.padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Box(Modifier.size(3.5.dp).clip(CircleShape).background(c))
+                                Text(lbl, color = c, fontSize = 5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            RatingUiPreset.STACKED_METERS -> {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    listOf(
+                        listOf(Triple("IMDb", 0.69f, imdb), Triple("RT", 0.39f, rt)),
+                        listOf(Triple("M", 0.38f, meta), Triple("TMDB", 0.68f, tmdb)),
+                    ).forEach { rowItems ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            rowItems.forEach { (lbl, frac, c) ->
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(lbl, color = c, fontSize = 5.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Box(
+                                        Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(c.copy(alpha = 0.2f)),
+                                    ) {
+                                        Box(
+                                            Modifier.fillMaxWidth(frac).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(c),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonUiPresetPreview(
+    preset: SeasonUiPreset,
+    accent: Color,
+    selected: Boolean,
+) {
+    val borderColor = if (selected) accent.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.14f)
+    val ink = if (selected) accent else Color.White.copy(alpha = 0.85f)
+    val dim = Color.White.copy(alpha = 0.22f)
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0C1016))
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (preset) {
+            SeasonUiPreset.POSTER_CARDS -> {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("S1" to false, "S2" to true, "SP" to false).forEach { (lbl, act) ->
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (act) accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f))
+                                    .border(if (act) 1.5.dp else 0.7.dp, if (act) accent else dim, RoundedCornerShape(4.dp)),
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (act) Color.White else Color.White.copy(alpha = 0.5f),
+                                    fontSize = 6.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.align(Alignment.Center),
+                                )
+                            }
+                            Text(
+                                if (lbl == "SP") "Spec" else lbl,
+                                color = if (act) ink else Color.White.copy(alpha = 0.5f),
+                                fontSize = 5.5.sp,
+                                fontWeight = if (act) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            SeasonUiPreset.COMPACT_CHIPS -> {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("S1 · 26" to false, "S2 · 24" to true).forEach { (txt, act) ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (act) accent else Color.White.copy(alpha = 0.1f))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    txt,
+                                    color = if (act) Color(0xFF0A0E14) else Color.White.copy(alpha = 0.78f),
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                    ) {
+                        Text("Specials · 12", color = Color.White.copy(alpha = 0.65f), fontSize = 6.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+            SeasonUiPreset.BANNER_CARDS -> {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(Triple("01", "Season 1", false), Triple("02", "Season 2", true)).forEach { (num, lbl, act) ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        if (act) listOf(accent.copy(alpha = 0.42f), Color(0xFF141B26))
+                                        else listOf(Color.White.copy(alpha = 0.1f), Color(0xFF10151E)),
+                                    ),
+                                )
+                                .border(1.dp, if (act) accent else dim, RoundedCornerShape(7.dp))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                num,
+                                color = if (act) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.align(Alignment.TopEnd),
+                            )
+                            Column(Modifier.align(Alignment.BottomStart)) {
+                                Text(lbl, color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("26 eps", color = Color.White.copy(alpha = 0.65f), fontSize = 5.5.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            SeasonUiPreset.SEGMENTED_TABS -> {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Bottom) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        listOf("S1" to false, "S2" to true, "S3" to false, "SP" to false).forEach { (lbl, act) ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (act) Color.White else Color.White.copy(alpha = 0.48f),
+                                    fontSize = 8.sp,
+                                    fontWeight = if (act) FontWeight.ExtraBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                                Box(
+                                    Modifier
+                                        .width(20.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (act) accent else Color.Transparent),
+                                )
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.16f)))
+                }
+            }
+            SeasonUiPreset.NUMBER_RAIL -> {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(
+                        Triple("01", "26", false),
+                        Triple("02", "24", true),
+                        Triple("03", "18", false),
+                        Triple("SP", "12", false),
+                    ).forEach { (num, cnt, act) ->
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (act) accent else Color.White.copy(alpha = 0.09f))
+                                .border(0.8.dp, if (act) accent else dim, RoundedCornerShape(6.dp))
+                                .padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                num,
+                                color = if (act) Color(0xFF0A0E14) else Color.White,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                            )
+                            Text(
+                                cnt,
+                                color = if (act) Color(0xFF0A0E14).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f),
+                                fontSize = 5.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            SeasonUiPreset.DROPDOWN_BAR -> {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 18.dp, height = 24.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accent.copy(alpha = 0.35f)),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Season 2", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("24 episodes", color = Color.White.copy(alpha = 0.6f), fontSize = 5.5.sp, maxLines = 1)
+                    }
+                    Text("▾", color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

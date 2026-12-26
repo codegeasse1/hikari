@@ -328,28 +328,51 @@ object StreamProbe {
     /** Resolves [url] to its playable form, or null when nothing was found (or
      *  the whole walk exceeded [RESOLVE_TIMEOUT_MS]). Successful results are
      *  cached in memory AND on disk, so the same URL never probes twice.
-     *  Concurrent callers for the same URL share one network walk. */
-    suspend fun resolve(url: String, headers: Map<String, String>): Resolved? =
+     *  Concurrent callers for the same URL share one network walk.
+     *
+     *  When [forceUserAttempt] is true (the user explicitly tapped this server),
+     *  negative caches (`badUrls`, `deadHtmlUrls`, host cooldown) and background
+     *  yield gates are bypassed so wrapper links like `*.sssrr.org/sora/...`
+     *  always get a real resolution attempt (including `yt-dlp`). */
+    suspend fun resolve(
+        url: String,
+        headers: Map<String, String>,
+        forceUserAttempt: Boolean = false,
+    ): Resolved? =
         withContext(Dispatchers.IO) {
             if (url.isBlank()) return@withContext null
             currentCoroutineContext().ensureActive()
-            if (knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url)) return@withContext null
+            // Always consult positive cache FIRST so a successful yt-dlp / embed
+            // resolution is never shadowed by an earlier HTTP 404 hop entry.
+            cached(url)?.let {
+                badUrls.remove(url)
+                deadHtmlUrls.remove(url)
+                return@withContext it
+            }
+            if (!forceUserAttempt && (knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url))) {
+                return@withContext null
+            }
             val startGen = cancelGen.get()
             val t0 = System.currentTimeMillis()
             val host = hostOf(url) ?: "-"
-            cached(url)?.let { return@withContext it }
             val mine = CompletableDeferred<Resolved?>()
             val existing = inflight.putIfAbsent(url, mine)
             if (existing != null) {
-                return@withContext withTimeoutOrNull(SHARED_WAIT_MS) { existing.await() }
+                return@withContext withTimeoutOrNull(if (forceUserAttempt) 12_000L else SHARED_WAIT_MS) { existing.await() }
             }
-            com.hikari.app.data.Logs.log("Probe", "resolve start host=$host urlLen=${url.length}")
+            com.hikari.app.data.Logs.log("Probe", "resolve start host=$host urlLen=${url.length}" + if (forceUserAttempt) " (forced)" else "")
             try {
                 hostLockFor(host).withLock {
                     currentCoroutineContext().ensureActive()
-                    if (startGen != cancelGen.get() ||
+                    cached(url)?.let {
+                        badUrls.remove(url)
+                        deadHtmlUrls.remove(url)
+                        runCatching { mine.complete(it) }
+                        return@withContext it
+                    }
+                    if (!forceUserAttempt && (startGen != cancelGen.get() ||
                         knownDeadPage(url) || knownBad(url) || isDeadHostCooling(url) ||
-                        com.hikari.app.data.ContentRepository.playbackYieldingNow()
+                        com.hikari.app.data.ContentRepository.playbackYieldingNow())
                     ) {
                         runCatching { mine.complete(null) }
                         return@withContext null
@@ -376,6 +399,12 @@ object StreamProbe {
                                 else -> null
                             }
                             val res = Resolved(best.url, mime, best.headers)
+                            badUrls.remove(url)
+                            deadHtmlUrls.remove(url)
+                            hostOf(url)?.lowercase()?.let { h ->
+                                deadHostUntil.remove(h)
+                                deadHostStrikes.remove(h)
+                            }
                             cache[url] = res
                             cacheAt[url] = System.currentTimeMillis()
                             persist()
@@ -411,20 +440,31 @@ object StreamProbe {
                     if (timedOutFollow) {
                         task.cancel()
                         cancelInFlight(url)
-                        badUrls.add(url)
-                        noteDeadHostStrike(url)
+                        if (!isYtDlpCandidate(url)) {
+                            badUrls.add(url)
+                            noteDeadHostStrike(url)
+                        }
                     }
                     currentCoroutineContext().ensureActive()
-                    val aborted = startGen != cancelGen.get() ||
-                        !com.hikari.app.data.SearchScope.serverPageOpen ||
-                        com.hikari.app.data.ContentRepository.playbackYieldingNow() ||
-                        knownDeadPage(url) || knownBad(url) || knownChallenge(url) ||
-                        isDeadHostCooling(url)
+                    // Allow yt-dlp / page extraction to run on unresolved wrapper URLs
+                    // (e.g. *.sssrr.org/sora/...) even if the bare HTTP GET returned 404 —
+                    // only abort if the screen closed or we hit a hard Cloudflare/challenge wall.
+                    val aborted = if (forceUserAttempt) {
+                        false
+                    } else {
+                        startGen != cancelGen.get() ||
+                            !com.hikari.app.data.SearchScope.serverPageOpen ||
+                            com.hikari.app.data.ContentRepository.playbackYieldingNow() ||
+                            knownDeadPage(url) || knownChallenge(url) ||
+                            (knownBad(url) && !isYtDlpCandidate(url)) ||
+                            isDeadHostCooling(url)
+                    }
                     // Bounded quick fallback for unresolved embed/token hosts so we
                     // never block switching to working servers for 35+ seconds.
+                    val ytTimeoutMs = if (forceUserAttempt) 12_000L else 6_000L
                     if (resolved == null && !aborted && isYtDlpCandidate(url)) {
                         val yt = try {
-                            withTimeoutOrNull(6_000L) { YtDlpExtractor.extractBest(url, headers) }
+                            withTimeoutOrNull(ytTimeoutMs) { YtDlpExtractor.extractBest(url, headers) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
@@ -443,9 +483,10 @@ object StreamProbe {
                     // whose player builds the URL in JS. Mine it (and, if needed,
                     // let it run headless once — unless it already proved dead/403).
                     if (resolved == null && !aborted &&
-                        !knownDeadPage(url) && !knownBad(url) && !knownChallenge(url) &&
-                        !isDeadHostCooling(url) &&
-                        !com.hikari.app.data.ContentRepository.playbackYieldingNow() &&
+                        (forceUserAttempt ||
+                            (!knownDeadPage(url) && !knownBad(url) && !knownChallenge(url) &&
+                                !isDeadHostCooling(url) &&
+                                !com.hikari.app.data.ContentRepository.playbackYieldingNow())) &&
                         com.hikari.app.cs3.UniversalExtractor.isPage(url)
                     ) {
                         val srcs = try {
@@ -471,13 +512,26 @@ object StreamProbe {
                             )
                         }
                     }
-                    if (resolved == null && !aborted && !timedOutFollow) {
-                        noteDeadHostStrike(url)
-                    }
                     if (resolved != null) {
+                        // Clear any earlier 404/cooldown poison so future lookups &
+                        // PlayerActivity immediately use the working resolved stream.
+                        badUrls.remove(url)
+                        deadHtmlUrls.remove(url)
+                        hostOf(url)?.lowercase()?.let { h ->
+                            deadHostUntil.remove(h)
+                            deadHostStrikes.remove(h)
+                        }
                         cache[url] = resolved
                         cacheAt[url] = System.currentTimeMillis()
                         persist()
+                    } else if (!aborted && !timedOutFollow) {
+                        // Only mark dead AFTER embedResolve, yt-dlp, and UniversalExtractor
+                        // have all failed on this URL.
+                        if (isYtDlpCandidate(url)) {
+                            badUrls.add(url)
+                            if (badUrls.size > 2000) runCatching { badUrls.clear() }
+                        }
+                        noteDeadHostStrike(url)
                     }
                     runCatching { mine.complete(resolved) }
                     com.hikari.app.data.Logs.log(
@@ -678,7 +732,7 @@ object StreamProbe {
         // hop instead of relying on cancellation.
         if (System.currentTimeMillis() > deadline) return null
         val response = get(url, headers) ?: run {
-            if (depth == 0) badUrls.add(url)
+            if (depth == 0 && !isYtDlpCandidate(url)) badUrls.add(url)
             noteDeadHostStrike(url)
             com.hikari.app.data.Logs.log("Probe", "net-err host=${hostOf(url) ?: "-"}")
             return null
@@ -700,10 +754,11 @@ object StreamProbe {
                 // skips it once the probe confirms the wall.
                 if (r.code == 403 || r.code == 428) noteChallengeHost(url)
                 // Remember a terminal answer (server error, gone) so the player
-                // can skip this URL instead of paying its own prepare + error
-                // timeout to re-discover the same thing. 401/403 are excluded:
-                // they are usually fixed by walking the header set down.
-                if (r.code >= 500 || r.code == 404 || r.code == 410) {
+                // can skip truly dead direct links without burning a prepare
+                // cycle. Wrapper/embed candidates (like *.sssrr.org/sora/...)
+                // often 404 on bare GET yet resolve cleanly via embedResolve or
+                // yt-dlp — so defer badUrls marking until those fallbacks fail.
+                if ((r.code >= 500 || r.code == 404 || r.code == 410) && !isYtDlpCandidate(url)) {
                     badUrls.add(url)
                     if (badUrls.size > 2000) runCatching { badUrls.clear() }
                 }
@@ -925,6 +980,10 @@ object StreamProbe {
         }
         return first
     }
+
+    /** True when [url] looks like a wrapper/embed/token link that may 404 on a
+     *  bare HTTP GET yet still extract cleanly via `yt-dlp` or embed mining. */
+    fun isWrapperCandidate(url: String): Boolean = isYtDlpCandidate(url)
 
     private fun isYtDlpCandidate(url: String): Boolean {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false

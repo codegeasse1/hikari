@@ -1688,14 +1688,14 @@ fun HomeScreen(nav: NavHostController) {
                 val openMedia: (MediaItem) -> Unit = { item ->
                     Routes.safeNavigate(
                         nav,
-                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        if (isReadMediaItem(item)) Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                         else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType),
                     )
                 }
                 val playMedia: (MediaItem) -> Unit = { item ->
                     Routes.safeNavigate(
                         nav,
-                        if (item.rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                        if (isReadMediaItem(item)) Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                         else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType, autoplay = true),
                     )
                 }
@@ -2186,10 +2186,14 @@ fun HomeScreen(nav: NavHostController) {
                             onClick = { item ->
                                 Routes.safeNavigate(
                                     nav,
-                                    Routes.detail(
-                                        item.providerId, item.type, item.id,
-                                        item.title, item.posterUrl, item.rawType
-                                    )
+                                    if (isReadMediaItem(item)) {
+                                        Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                                    } else {
+                                        Routes.detail(
+                                            item.providerId, item.type, item.id,
+                                            item.title, item.posterUrl, item.rawType
+                                        )
+                                    }
                                 )
                             },
                             // Immersive 2's Play pill: same autoplay route
@@ -2197,7 +2201,7 @@ fun HomeScreen(nav: NavHostController) {
                             onPlay = { item ->
                                 Routes.safeNavigate(
                                     nav,
-                                    if (item.rawType == "manga") {
+                                    if (isReadMediaItem(item)) {
                                         Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                                     } else {
                                         Routes.detail(
@@ -2275,12 +2279,17 @@ fun HomeScreen(nav: NavHostController) {
                                         }
                                     }
                                 },
-                                onOpen = { item ->                                    Routes.safeNavigate(
+                                onOpen = { item ->
+                                    Routes.safeNavigate(
                                         nav,
-                                        Routes.detail(
-                                            item.providerId, item.type, item.id,
-                                            item.title, item.posterUrl, item.rawType
-                                        )
+                                        if (isReadMediaItem(item)) {
+                                            Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                                        } else {
+                                            Routes.detail(
+                                                item.providerId, item.type, item.id,
+                                                item.title, item.posterUrl, item.rawType
+                                            )
+                                        }
                                     )
                                 },
                             )
@@ -2300,10 +2309,14 @@ fun HomeScreen(nav: NavHostController) {
                                 onClick = { item ->
                                     Routes.safeNavigate(
                                         nav,
-                                        Routes.detail(
-                                            item.providerId, item.type, item.id,
-                                            item.title, item.posterUrl, item.rawType
-                                        )
+                                        if (isReadMediaItem(item)) {
+                                            Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                                        } else {
+                                            Routes.detail(
+                                                item.providerId, item.type, item.id,
+                                                item.title, item.posterUrl, item.rawType
+                                            )
+                                        }
                                     )
                                 },
                                 // Immersive 2's Play pill: same autoplay route
@@ -2311,7 +2324,7 @@ fun HomeScreen(nav: NavHostController) {
                                 onPlay = { item ->
                                     Routes.safeNavigate(
                                         nav,
-                                        if (item.rawType == "manga") {
+                                        if (isReadMediaItem(item)) {
                                             Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                                         } else {
                                             Routes.detail(
@@ -2398,10 +2411,14 @@ fun HomeScreen(nav: NavHostController) {
                             onOpen = { item ->
                                 Routes.safeNavigate(
                                     nav,
-                                    Routes.detail(
-                                        item.providerId, item.type, item.id,
-                                        item.title, item.posterUrl, item.rawType
-                                    )
+                                    if (isReadMediaItem(item)) {
+                                        Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                                    } else {
+                                        Routes.detail(
+                                            item.providerId, item.type, item.id,
+                                            item.title, item.posterUrl, item.rawType
+                                        )
+                                    }
                                 )
                             },
                             onGrid = { name, media, genresText, lang, sort, votesMin, dateFrom ->
@@ -2472,7 +2489,7 @@ fun HomeScreen(nav: NavHostController) {
                         onClick = { item ->
                             Routes.safeNavigate(
                                 nav,
-                                if (item.rawType == "manga") {
+                                if (isReadMediaItem(item)) {
                                     Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                                 } else {
                                     Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType)
@@ -2482,7 +2499,7 @@ fun HomeScreen(nav: NavHostController) {
                         onQuickPlay = { item ->
                             Routes.safeNavigate(
                                 nav,
-                                if (item.rawType == "manga") {
+                                if (isReadMediaItem(item)) {
                                     Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                                 } else {
                                     Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType, autoplay = true)
@@ -2825,7 +2842,7 @@ fun HomeScreen(nav: NavHostController) {
                 onOpen = { item ->
                     Routes.safeNavigate(
                         nav,
-                        if (item.rawType == "manga") {
+                        if (isReadMediaItem(item)) {
                             Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                         } else {
                             Routes.detail(
@@ -3093,7 +3110,7 @@ fun HomeScreen(nav: NavHostController) {
             onOpenItem = { item ->
                 Routes.safeNavigate(
                     nav,
-                    if (item.rawType == "manga") {
+                    if (isReadMediaItem(item)) {
                         Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                     } else {
                         Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType)
@@ -6900,3 +6917,15 @@ private fun HomeGenresButton(onClick: () -> Unit) {
 }
 
 /** The strip is gone: genres live only behind the Genres button now. */
+
+/** True when a Home card represents reading material (manga/manhwa/novel) —
+ *  covers explicit `rawType` plus Universal Scraper manga URLs/providers that
+ *  loaded before `uKind` was inferred. */
+private fun isReadMediaItem(item: MediaItem): Boolean {
+    if (item.rawType.equals("manga", true) || item.rawType.equals("novel", true)) return true
+    if (item.providerId.startsWith("manga|") || item.providerId.startsWith("lnr|")) return true
+    val u = item.id.lowercase()
+    if (u.contains("/anime/") || u.contains("/episode/") || u.contains("/movie/") || u.contains("/watch/")) return false
+    return u.contains("/manga/") || u.contains("/manhwa/") || u.contains("/manhua/") ||
+        u.contains("/comic/") || u.contains("/webtoon/")
+}
