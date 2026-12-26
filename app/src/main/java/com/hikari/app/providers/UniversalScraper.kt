@@ -173,6 +173,8 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }
     private val isMangaKind: Boolean get() = uKind == "manga"
     private val isNovelKind: Boolean get() = uKind == "novel"
+    private val isMangaFireSite: Boolean
+        get() = com.hikari.app.manga.MangaFireV2Client.isMangaFire(base, config.name)
     private val isReadKind: Boolean get() = isMangaKind || isNovelKind
 
     private fun typeOf(t: String): MediaType = when (t.lowercase()) {
@@ -558,17 +560,80 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         return out
     }
 
+    private val catalogCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaItem>>>()
+    private val CATALOG_CACHE_TTL_MS = 5L * 60_000L
+
+    private fun cleanMangaBadgeTitle(raw: String): String {
+        var s = raw.trim()
+        s = s.replace(Regex("""^(?:Manhua|Manhwa|Manga|Comic|Webtoon|Novel|One-?shot)\s+""", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("""^Ch(?:apter)?\.?\s*\d+(?:\.\d+)?(?:\s*\d+\s*(?:s|sec|m|min|h|hr|hrs|d|day|days|w|wk|mo|yr)s?\s*ago)?\s*""", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("""^\d+\s*(?:s|sec|m|min|h|hr|hrs|d|day|days|w|wk|mo|yr)s?\s*ago\s*""", RegexOption.IGNORE_CASE), "")
+        return s.trim().ifBlank { raw.trim() }
+    }
+
     override suspend fun getCatalog(ref: CatalogRef, page: Int): List<MediaItem> {
-        if (isAuto) return getAutoCatalog(ref, page)
-        if (api != null) return getApiCatalog(ref)
-        val rules = conf.optJSONObject("search") ?: return emptyList()
-        val tpl = conf.optString("catalogUrl").ifBlank { rules.optString("url") }
-        if (tpl.isBlank()) return emptyList()
-        val url = absUrl(tpl.replace("{page}", page.toString()))
-        return scrapeList(url, rules)
+        val cKey = "${config.id}|${ref.id}|$page"
+        val now = System.currentTimeMillis()
+        catalogCache[cKey]?.let { (at, cached) ->
+            if (now - at < CATALOG_CACHE_TTL_MS && cached.isNotEmpty()) return cached
+        }
+        val items = when {
+            isMangaFireSite -> {
+                val mfRes = runCatching {
+                    com.hikari.app.manga.MangaFireV2Client.fetchCatalog(
+                        providerId = config.id,
+                        providerName = config.name,
+                        baseUrl = base,
+                        lang = config.lang,
+                        latest = ref.id.contains("latest", ignoreCase = true),
+                        page = page,
+                    )
+                }
+                mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                mfRes.getOrNull()?.takeIf { it.isNotEmpty() } ?: when {
+                    isAuto -> getAutoCatalog(ref, page)
+                    api != null -> getApiCatalog(ref)
+                    else -> {
+                        val rules = conf.optJSONObject("search") ?: return emptyList()
+                        val tpl = conf.optString("catalogUrl").ifBlank { rules.optString("url") }
+                        if (tpl.isBlank()) return emptyList()
+                        scrapeList(absUrl(tpl.replace("{page}", page.toString())), rules)
+                    }
+                }
+            }
+            isAuto -> getAutoCatalog(ref, page)
+            api != null -> getApiCatalog(ref)
+            else -> {
+                val rules = conf.optJSONObject("search") ?: return emptyList()
+                val tpl = conf.optString("catalogUrl").ifBlank { rules.optString("url") }
+                if (tpl.isBlank()) return emptyList()
+                scrapeList(absUrl(tpl.replace("{page}", page.toString())), rules)
+            }
+        }.let { list ->
+            if (isReadKind) list.map { it.copy(title = cleanMangaBadgeTitle(it.title)) } else list
+        }
+        if (items.isNotEmpty()) {
+            if (catalogCache.size > 48) catalogCache.clear()
+            catalogCache[cKey] = now to items
+        }
+        return items
     }
 
     override suspend fun search(query: String, page: Int): List<MediaItem> {
+        if (isMangaFireSite) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.search(
+                    providerId = config.id,
+                    providerName = config.name,
+                    baseUrl = base,
+                    lang = config.lang,
+                    query = query,
+                    page = page,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.let { return it }
+        }
         if (isAuto) return getAutoSearch(query, page)
         if (api != null) return getApiSearch(query, page)
         val rules = conf.optJSONObject("search") ?: return emptyList()
@@ -583,6 +648,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getMeta(item: MediaItem): MediaItem {
+        if (isMangaFireSite) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.fetchDetails(
+                    item = item,
+                    providerName = config.name,
+                    baseUrl = base,
+                    lang = config.lang,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.let { return it.meta }
+        }
         if (isAuto) return getAutoMeta(item)
         if (api != null) return getApiMeta(item)
         val d = conf.optJSONObject("detail") ?: return item
@@ -605,6 +682,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? {
+        if (isMangaFireSite) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.fetchChapters(
+                    item = item,
+                    providerName = config.name,
+                    baseUrl = base,
+                    lang = config.lang,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
         val raw = when {
             isAuto -> getAutoEpisodes(item)
             api != null -> getApiEpisodes(item)
@@ -868,9 +957,11 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         return results.map { toAutoMediaItem(it, uKind).copy(type = MediaType.SERIES) }
     }
 
-    private val chapterFloatRe = Regex("""(?i)(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)""")
+    private val strictChapterUrlRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
+    private val chapterFloatRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
 
     private fun parseChapterFloat(name: String?, url: String, fallback: Int): Float {
+        strictChapterUrlRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
         chapterFloatRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
         if (!name.isNullOrBlank()) {
             chapterFloatRe.find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
@@ -885,6 +976,21 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         item: MediaItem,
         onChaptersUpdate: (List<Episode>) -> Unit,
     ): List<Episode>? {
+        if (isMangaFireSite) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.fetchChapters(
+                    item = item,
+                    providerName = config.name,
+                    baseUrl = base,
+                    lang = config.lang,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let { eps ->
+                runCatching { onChaptersUpdate(eps) }
+                return eps
+            }
+        }
         if (!isAuto) return getEpisodes(item)
         val pageUrl = (if (item.id.startsWith("http", true)) item.id else absUrl(item.id))
             .substringBefore("#hikari-ep=")
@@ -920,14 +1026,32 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 rating = ep.rating,
                 runtime = ep.runtimeMinutes,
             )
-        }.filter { it.second.id.isNotBlank() }
-            .distinctBy { it.second.id.trimEnd('/').lowercase() }
+        }
+        // Smart float-keyed dedupe: keeps decimal chapters (158.1 vs 158.2) distinct
+        // while collapsing duplicate scanlator uploads (Ch.38Vol.3 / Ch.38) into one clean row.
+        val dedupedMap = LinkedHashMap<String, Pair<Float, Episode>>()
+        for (pair in raw) {
+            val (chNum, ep) = pair
+            if (ep.id.isBlank()) continue
+            val key = "CH:${"%.4f".format(java.util.Locale.US, chNum)}"
+            val existing = dedupedMap[key]
+            if (existing == null) {
+                dedupedMap[key] = pair
+            } else {
+                val exName = existing.second.name.orEmpty()
+                val nwName = ep.name.orEmpty()
+                if (exName.contains("vol.", true) && !nwName.contains("vol.", true)) {
+                    dedupedMap[key] = pair
+                }
+            }
+        }
+        val deduped = dedupedMap.values
             .sortedWith(compareBy({ it.second.season }, { it.first }, { it.second.id }))
-        val out = raw.map { it.second }
+        val out = deduped.map { it.second }
         runCatching {
             com.hikari.app.manga.MangaStore.putChapters(
                 item.providerId.ifBlank { config.id } + "|" + item.id,
-                raw.map { (chNum, ch) ->
+                deduped.map { (chNum, ch) ->
                     com.hikari.app.manga.MangaChapter(
                         url = ch.id,
                         name = ch.name.orEmpty(),
@@ -991,13 +1115,43 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         onPagesUpdate: (List<StreamSource>) -> Unit,
     ): List<StreamSource> {
         val chapter = episode ?: return emptyList()
+        if (isMangaFireSite && com.hikari.app.manga.MangaFireV2Client.isV2ChapterId(chapter.id)) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.fetchPages(
+                    chapter = chapter,
+                    providerId = config.id,
+                    providerName = config.name,
+                    providerGroupLabel = config.type.groupLabel,
+                    baseUrl = base,
+                    lang = config.lang,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let { pages ->
+                runCatching { onPagesUpdate(pages) }
+                return pages
+            }
+            return emptyList()
+        }
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
         val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
         val poster = item.posterUrl?.trim().orEmpty()
         return getMangaChapterPagesInternal(item, episode) { rawUrls ->
             val clean = rawUrls.asSequence()
                 .map { it.trim() }
-                .filter { it.startsWith("http") && (poster.isBlank() || it != poster) }
+                .filter { u ->
+                    if (!u.startsWith("http")) return@filter false
+                    if (poster.isNotBlank() && u == poster) return@filter false
+                    val low = u.lowercase()
+                    val path = low.substringBefore('?').substringBefore('#')
+                    val hasImgExt = path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+                        path.endsWith(".png") || path.endsWith(".webp") || path.endsWith(".avif")
+                    // Block JSON API endpoints like comix.li/api/v1/chapters/11582900 (HTTP 403!)
+                    if (low.contains("/api/") || (low.contains("/chapters/") && !hasImgExt)) return@filter false
+                    if (Regex("""\.(?:m?js|css|html?|json|xml|svg|ico|woff2?|ttf|eot|php)$""").containsMatchIn(path)) return@filter false
+                    if (listOf("whos.amung.us", "histats", "statcounter", "google-analytics", "googletagmanager", "doubleclick", "googlesyndication", "adsbygoogle", "popads", "exoclick", "adsterra", "banner", "logo", "avatar", "favicon").any { low.contains(it) }) return@filter false
+                    true
+                }
                 .distinct()
                 .mapIndexed { i, u ->
                     StreamSource(
@@ -1023,6 +1177,24 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         onReaderImagesUpdate: ((List<String>) -> Unit)?,
     ): List<StreamSource> {
         val chapter = episode ?: return emptyList()
+        if (isMangaFireSite && com.hikari.app.manga.MangaFireV2Client.isV2ChapterId(chapter.id)) {
+            val mfRes = runCatching {
+                com.hikari.app.manga.MangaFireV2Client.fetchPages(
+                    chapter = chapter,
+                    providerId = config.id,
+                    providerName = config.name,
+                    providerGroupLabel = config.type.groupLabel,
+                    baseUrl = base,
+                    lang = config.lang,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let { pages ->
+                onReaderImagesUpdate?.invoke(pages.map { it.url })
+                return pages
+            }
+            return emptyList()
+        }
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
         val site = universalSite()
         var html = chapterHtml(chapterUrl, site, onReaderImagesUpdate)

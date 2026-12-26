@@ -18068,10 +18068,21 @@ class PlayerActivity : ComponentActivity() {
         runCatching { com.hikari.app.ui.PosterLoader.clearTransient() }
         // After a "bind a sample queue" failure, HLS reads real segments to
         // learn the tracks instead of trusting the master playlist.
+        val isHlsPlayback = fullHlsPrepareUrl == src.url ||
+            src.url.contains(".m3u8", ignoreCase = true) ||
+            src.url.contains("mpegurl", ignoreCase = true) ||
+            src.url.contains("/hls/", ignoreCase = true)
         val sourceFactory: androidx.media3.exoplayer.source.MediaSource.Factory =
-            if (fullHlsPrepareUrl == src.url) {
+            if (isHlsPlayback) {
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
-                    .setAllowChunklessPreparation(false)
+                    .setExtractorFactory(
+                        androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory(
+                            androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                                androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+                            true,
+                        )
+                    )
+                    .setAllowChunklessPreparation(fullHlsPrepareUrl != src.url)
                     .setLoadErrorHandlingPolicy(RetryFriendlyLoadErrorPolicy())
                     .also { hls ->
                         if (drmManager != null) {
@@ -22103,6 +22114,13 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         playbackClient = playbackClient.newBuilder()
+            .apply {
+                interceptors().removeAll {
+                    it === com.hikari.app.net.DisguisedHlsMediaInterceptor ||
+                        it === com.hikari.app.net.HlsAdStripInterceptor
+                }
+            }
+            .addInterceptor(com.hikari.app.net.DisguisedHlsMediaInterceptor)
             .addInterceptor(com.hikari.app.net.HlsAdStripInterceptor)
             .build()
         if (!isCs3Source && isWebExtracted(src)) {

@@ -292,8 +292,16 @@ fun MangaReaderScreen(
         }
         fun norm(u: String): String = u.substringBefore("?").substringBefore("#").trim().lowercase()
         fun cleanStreams(raw: List<StreamSource>): List<StreamSource> =
-            raw.filter { it.url.isNotBlank() && it.url != url && !isPreview(it.url) && (poster.isBlank() || (it.url != poster && norm(it.url) != norm(poster))) }
-                .distinctBy { norm(it.url) }
+            raw.filter { s ->
+                val u = s.url
+                val low = u.lowercase()
+                val path = low.substringBefore('?').substringBefore('#')
+                val hasImgExt = path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+                    path.endsWith(".png") || path.endsWith(".webp") || path.endsWith(".avif")
+                val isApiJson = low.contains("/api/") || (low.contains("/chapters/") && !hasImgExt) || path.endsWith(".json")
+                u.isNotBlank() && u != url && !isApiJson && !isPreview(u) &&
+                    (poster.isBlank() || (u != poster && norm(u) != norm(poster)))
+            }.distinctBy { norm(it.url) }
         val out = runCatching {
             when {
                 p is MangaProvider -> p.getReaderStreams(item, ep, forceRefresh)
@@ -535,6 +543,26 @@ fun MangaReaderScreen(
     }
     val pageTotal by remember(isWebtoon, chapter) {
         derivedStateOf { if (isWebtoon) streamPosition.third else pages.size }
+    }
+
+    // KizaKu-style sliding-window reader prefetch: preload the next 6 pages
+    // and 1 page behind concurrently into Coil's cache so flipping feels instant.
+    val readerImageLoader = LocalImageLoader.current
+    LaunchedEffect(pages, currentPage) {
+        if (pages.isEmpty()) return@LaunchedEffect
+        val cur = (currentPage - 1).coerceIn(0, pages.lastIndex)
+        val lo = (cur - 1).coerceAtLeast(0)
+        val hi = (cur + 6).coerceAtMost(pages.lastIndex)
+        for (idx in lo..hi) {
+            val s = pages[idx]
+            if (s.url.isBlank() || s.url.startsWith("/") || s.url.startsWith("file://")) continue
+            val req = ImageRequest.Builder(context)
+                .data(MangaSource.PageDescriptor(pageUrl = s.pageUrl, imageUrl = s.url))
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .build()
+            readerImageLoader.enqueue(req)
+        }
     }
 
     val webtoonInitialPos = remember(streamQueue, streamSegments, openPage, chapter) {

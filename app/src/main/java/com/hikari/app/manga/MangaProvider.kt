@@ -213,6 +213,14 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         RegexOption.IGNORE_CASE,
     )
 
+    private fun isMangaFireSite(src: CatalogueSource? = null): Boolean {
+        val url = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+        return MangaFireV2Client.isMangaFire(url, config.name)
+    }
+
+    private fun mangaFireLang(src: CatalogueSource? = null): String? =
+        config.lang?.takeIf { it.isNotBlank() } ?: runCatching { src?.lang }.getOrNull()
+
     private fun isMangaTimeSite(): Boolean {
         if (siteUrl().orEmpty().contains("mangatime", ignoreCase = true)) return true
         return runCatching { source()?.javaClass?.name }.getOrNull()
@@ -295,19 +303,55 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             lastOutcome[config.id] = "○ text source — no catalogue; open a title to read"
             return@gate emptyList()
         }
-        val src = source() ?: return@gate fail(missingReason(), emptyList())
+        val src = source()
+        if (isMangaFireSite(src)) {
+            val mfBase = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+            val mfRes = runCatching {
+                MangaFireV2Client.fetchCatalog(
+                    providerId = config.id,
+                    providerName = config.name,
+                    baseUrl = mfBase,
+                    lang = mangaFireLang(src),
+                    latest = ref.id == CATALOG_LATEST,
+                    page = page,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val mfItems = mfRes.getOrNull()
+            if (!mfItems.isNullOrEmpty()) {
+                lastOutcome[config.id] = "✓ ${mfItems.size} title(s)"
+                synchronized(catalogRamCache) {
+                    catalogRamCache["${ref.id}|$page"] = System.currentTimeMillis() to mfItems
+                }
+                return@gate mfItems
+            }
+            mfRes.exceptionOrNull()?.let {
+                Logs.log("Manga", "${config.name}: MangaFire v2 catalog failed: ${reason(it)}")
+            }
+        }
+        if (src == null) return@gate fail(missingReason(), emptyList())
         val ask: suspend () -> List<eu.kanade.tachiyomi.source.model.SManga> = {
             when (ref.id) {
                 CATALOG_LATEST -> src.getLatestUpdates(page)
                 else -> src.getPopularManga(page)
             }.mangas
         }
+        val catalogCacheKey = "${ref.id}|$page"
+        val nowCat = System.currentTimeMillis()
+        synchronized(catalogRamCache) {
+            catalogRamCache[catalogCacheKey]?.let { (at, cachedItems) ->
+                if (nowCat - at < CATALOG_CACHE_TTL_MS && cachedItems.isNotEmpty()) {
+                    lastOutcome[config.id] = "✓ ${cachedItems.size} title(s)"
+                    return@gate cachedItems
+                }
+            }
+        }
         val first = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
         var mangas = first.getOrNull()
         var failure = first.exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }
             ?.let { reason(it) }
         if (mangas == null && isRetryableHttp(first.exceptionOrNull())) {
-            kotlinx.coroutines.delay(2_000)
+            kotlinx.coroutines.delay(350)
             val retry = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
             retry.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             if (retry.isSuccess) {
@@ -383,7 +427,13 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         } else {
             lastOutcome[config.id] = "✓ ${mangas.size} title(s)"
         }
-        mangas.map { toItem(it, src) }
+        val mappedItems = mangas.map { toItem(it, src) }
+        if (mappedItems.isNotEmpty()) {
+            synchronized(catalogRamCache) {
+                catalogRamCache[catalogCacheKey] = System.currentTimeMillis() to mappedItems
+            }
+        }
+        mappedItems
     }
 
     override suspend fun search(query: String, page: Int): List<MediaItem> = gate {
@@ -391,7 +441,30 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             lastOutcome[config.id] = "○ text source — no search index; open a title to read"
             return@gate emptyList()
         }
-        val src = source() ?: return@gate fail(missingReason(), emptyList())
+        val src = source()
+        if (isMangaFireSite(src)) {
+            val mfBase = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+            val mfRes = runCatching {
+                MangaFireV2Client.search(
+                    providerId = config.id,
+                    providerName = config.name,
+                    baseUrl = mfBase,
+                    lang = mangaFireLang(src),
+                    query = query,
+                    page = page,
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val mfItems = mfRes.getOrNull()
+            if (mfItems != null) {
+                lastOutcome[config.id] = "✓ ${mfItems.size} result(s)"
+                return@gate mfItems
+            }
+            mfRes.exceptionOrNull()?.let {
+                Logs.log("Manga", "${config.name}: MangaFire v2 search failed: ${reason(it)}")
+            }
+        }
+        if (src == null) return@gate fail(missingReason(), emptyList())
         val ask: suspend () -> List<eu.kanade.tachiyomi.source.model.SManga> = {
             val filters = runCatching { src.getFilterList() }.getOrDefault(FilterList())
             src.getSearchManga(page, query, filters).mangas
@@ -520,6 +593,20 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         chapters: Boolean,
     ) = src.getMangaUpdate(sm(item), emptyList(), details, chapters)
 
+    private val catalogRamCache = object : LinkedHashMap<String, Pair<Long, List<MediaItem>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<MediaItem>>>?) = size > 48
+    }
+    private data class CachedMangaBundle(
+        val atMs: Long,
+        val meta: MediaItem,
+        val chapters: List<SChapter>,
+    )
+    private val bundleCache = object : LinkedHashMap<String, CachedMangaBundle>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMangaBundle>?) = size > 64
+    }
+    private val CATALOG_CACHE_TTL_MS = 5L * 60_000L
+    private val BUNDLE_CACHE_TTL_MS = 2L * 60_000L
+
     override suspend fun getMeta(item: MediaItem): MediaItem = gate {
         // Novel details come straight from the novel source — no combined
         // update call, no catalogue round trip.
@@ -542,21 +629,50 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                 item
             }
         }
-        val src = source() ?: return@gate item
+        val bKey = item.id.trim()
+        val nowB = System.currentTimeMillis()
+        synchronized(bundleCache) {
+            bundleCache[bKey]?.takeIf { nowB - it.atMs < BUNDLE_CACHE_TTL_MS }?.let { return@gate it.meta }
+        }
+        val src = source()
+        if (isMangaFireSite(src)) {
+            val mfBase = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+            val mfRes = runCatching {
+                MangaFireV2Client.fetchDetails(
+                    item = item,
+                    providerName = config.name,
+                    baseUrl = mfBase,
+                    lang = mangaFireLang(src),
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            mfRes.getOrNull()?.let { bundle ->
+                lastOutcome[config.id] = "✓ details"
+                return@gate bundle.meta
+            }
+            mfRes.exceptionOrNull()?.let {
+                Logs.log("Manga", "${config.name}: MangaFire v2 details failed: ${reason(it)}")
+            }
+        }
+        if (src == null) return@gate item
         try {
-            val manga = updateOf(src, item, details = true, chapters = false).manga
-            lastOutcome[config.id] = "✓ details"
-            item.copy(
+            // KizaKu speed pattern: fetch BOTH details AND chapters in ONE single
+            // getMangaUpdate call and share the cached bundle with getEpisodes().
+            val upd = updateOf(src, item, details = true, chapters = true)
+            val manga = upd.manga
+            val enriched = item.copy(
                 title = manga.title.ifBlank { item.title },
                 posterUrl = manga.thumbnail_url?.takeIf { it.isNotBlank() } ?: item.posterUrl,
                 overview = manga.description?.takeIf { it.isNotBlank() } ?: item.overview,
                 genres = manga.getGenres().orEmpty().ifEmpty { item.genres },
-                // The manga "status" rides along as the year-like line the
-                // detail screen already draws; the manga screen shows it as the
-                // published status instead.
                 year = item.year,
                 rating = manga.rating.takeIf { it > 0f }?.toDouble() ?: item.rating,
             )
+            synchronized(bundleCache) {
+                bundleCache[bKey] = CachedMangaBundle(System.currentTimeMillis(), enriched, upd.chapters)
+            }
+            lastOutcome[config.id] = "✓ details"
+            enriched
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             Logs.log("Manga", "${config.name}: details failed: ${reason(t)}")
@@ -582,16 +698,46 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                 )
             }
         }
-        val src = source() ?: return@gate failEpisodes(missingReason())
+        val bKey = item.id.trim()
+        val nowB = System.currentTimeMillis()
+        val cachedBundleChapters = synchronized(bundleCache) {
+            bundleCache[bKey]?.takeIf { nowB - it.atMs < BUNDLE_CACHE_TTL_MS && it.chapters.isNotEmpty() }?.chapters
+        }
+        val src = source()
+        if (isMangaFireSite(src)) {
+            val mfBase = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+            val mfRes = runCatching {
+                MangaFireV2Client.fetchChapters(
+                    item = item,
+                    providerName = config.name,
+                    baseUrl = mfBase,
+                    lang = mangaFireLang(src),
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val mfEps = mfRes.getOrNull()
+            if (!mfEps.isNullOrEmpty()) {
+                lastOutcome[config.id] = "✓ ${mfEps.size} chapter(s)"
+                return@gate mfEps
+            }
+            mfRes.exceptionOrNull()?.let {
+                Logs.log("Manga", "${config.name}: MangaFire v2 chapters failed: ${reason(it)}")
+            }
+        }
+        if (src == null) return@gate failEpisodes(missingReason())
         val ask: suspend () -> List<SChapter> = {
             updateOf(src, item, details = false, chapters = true).chapters
         }
-        val first = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
+        val first = if (cachedBundleChapters != null) {
+            Result.success(cachedBundleChapters)
+        } else {
+            runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
+        }
         first.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
         var raw = first.getOrNull()
         var failure = first.exceptionOrNull()?.let { reason(it) }
         if (raw == null && isRetryableHttp(first.exceptionOrNull())) {
-            kotlinx.coroutines.delay(2_000)
+            kotlinx.coroutines.delay(350)
             val retry = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
             retry.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             if (retry.isSuccess) {
@@ -777,8 +923,30 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                 fail("chapter text failed: ${reason(t)}", emptyList())
             }
         }
-        val src = source() ?: return@gate fail(missingReason(), emptyList())
+        val src = source()
         val chapter = episode ?: return@gate fail("No chapter selected", emptyList())
+        if (isMangaFireSite(src) && MangaFireV2Client.isV2ChapterId(chapter.id)) {
+            val mfBase = siteUrl() ?: runCatching { (src as? HttpSource)?.baseUrl }.getOrNull()
+            val mfRes = runCatching {
+                MangaFireV2Client.fetchPages(
+                    chapter = chapter,
+                    providerId = config.id,
+                    providerName = config.name,
+                    providerGroupLabel = config.type.groupLabel,
+                    baseUrl = mfBase,
+                    lang = mangaFireLang(src),
+                )
+            }
+            mfRes.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val mfPages = mfRes.getOrNull()
+            if (!mfPages.isNullOrEmpty()) {
+                lastOutcome[config.id] = "✓ ${mfPages.size} page(s)"
+                synchronized(chapterPagesCacheLock) { chapterPagesCache[chapter.id] = mfPages }
+                return@gate mfPages
+            }
+            return@gate fail("pages failed: ${mfRes.exceptionOrNull()?.let { reason(it) } ?: "Refresh Chapter List"}", emptyList())
+        }
+        if (src == null) return@gate fail(missingReason(), emptyList())
         if ("webtoons.com" in chapter.id.lowercase() && "viewer" in chapter.id.lowercase()) {
             val native = nativeWebtoonsPages(chapter.id)
             if (native.isNotEmpty()) {

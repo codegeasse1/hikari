@@ -254,13 +254,15 @@ fun MangaDetailScreen(
         // to run back-to-back (plus a getMeta retry), which is why the page
         // took forever to locate. Episodes try the plain base item first and
         // only retry against the enriched meta when that draws a blank.
-        val metaD = async(Dispatchers.IO) {
+        // Always run getMeta first for MangaProvider so its combined getMangaUpdate
+        // cache warms BOTH metadata and chapters in ONE single HTTP/scrape call!
+        val baseMeta = withContext(Dispatchers.IO) {
             runCatching { provider.getMeta(base) }.getOrDefault(base)
         }
         val epsD = async(Dispatchers.IO) {
             runCatching {
                 if (provider is com.hikari.app.providers.UniversalScraper) {
-                    provider.getMangaEpisodesStreaming(base) { _ ->
+                    provider.getMangaEpisodesStreaming(baseMeta) { _ ->
                         val live = MangaStore.chaptersFor(key).orEmpty()
                         if (live.size > chapters.size) {
                             scope.launch(Dispatchers.Main) {
@@ -272,11 +274,10 @@ fun MangaDetailScreen(
                         }
                     }
                 } else {
-                    provider.getEpisodes(base)
+                    provider.getEpisodes(baseMeta)
                 }
             }.getOrNull()
         }
-        val baseMeta = metaD.await()
         meta = baseMeta
         val externalDeferred = async(Dispatchers.IO) {
             runCatching { MangaMetadataRepository.fetchExternal(app, title) }.getOrNull()
@@ -398,7 +399,24 @@ fun MangaDetailScreen(
     }
 
     val shown = remember(chapters, newestFirst) {
-        val ordered = if (newestFirst) chapters.asReversed() else chapters
+        val chNumRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
+        val urlNumRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
+        fun displayChapterNum(ch: MangaChapter): Float {
+            urlNumRe.find(ch.url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+            chNumRe.find(ch.name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+            return ch.number
+        }
+        val normalizedOrdered = chapters
+            .map { displayChapterNum(it) to it }
+            .groupBy { "CH:${"%.4f".format(java.util.Locale.US, it.first)}" }
+            .values
+            .map { group ->
+                // Prefer non-volume-noise label, or one with read/downloaded progress.
+                group.firstOrNull { !it.second.name.contains("vol.", true) } ?: group.first()
+            }
+            .sortedWith(compareBy({ it.first }, { it.second.url }))
+            .map { it.second }
+        val ordered = if (newestFirst) normalizedOrdered.asReversed() else normalizedOrdered
         ordered.distinctBy { it.url }
     }
 

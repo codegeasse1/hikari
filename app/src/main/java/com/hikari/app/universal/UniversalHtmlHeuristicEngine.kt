@@ -1587,15 +1587,16 @@ class UniversalHtmlHeuristicEngine constructor(
                 targetUrl = playUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
+                // Walk all chapter pagination pages until the real end while the user
+                // stays on the Manga Detail screen; leaving the screen cancels the
+                // coroutine and destroys the WebView immediately (zero RAM/heap leak).
                 timeoutMs = when {
-                    hasJsPager -> 35_000L
-                    mangaLikePage || chapterListing -> 18_000L
+                    hasJsPager || mangaLikePage || chapterListing -> 120_000L
                     else -> 7_500L
                 },
                 scrollRounds = if (mangaLikePage || chapterListing) 1 else 0,
                 paginationPages = when {
-                    hasJsPager -> 25
-                    mangaLikePage || chapterListing -> 10
+                    hasJsPager || mangaLikePage || chapterListing -> 200
                     else -> 0
                 },
                 onPaginationHtmlUpdate = if (onChaptersProgress != null && (mangaLikePage || chapterListing)) { partialHtml ->
@@ -1950,10 +1951,13 @@ class UniversalHtmlHeuristicEngine constructor(
             if (!href.any { it.isDigit() }) continue
             if (!slugSeg.isNullOrBlank() && !href.contains("/$slugSeg/") && !href.contains(slugSeg)) continue
             if (seen.containsKey(href)) continue
-            val numInHref = Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+            val strictUrlNum = Regex("""/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
                 .find(href)?.groupValues?.get(1)
+            val numInHref = strictUrlNum
+                ?: Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+                    .find(href)?.groupValues?.get(1)
             val txt = cleanText(a.text())
-            val numInText = Regex("""(?i)(?:ch(?:apter)?\.?\s*)(\d+(?:\.\d+)?)""").find(txt)?.groupValues?.get(1)
+            val numInText = Regex("""(?i)\bch(?:apter)?\.?\s*(\d+(?:\.\d+)?)\b""").find(txt)?.groupValues?.get(1)
             val num = numInHref?.toDoubleOrNull()
                 ?: numInText?.toDoubleOrNull()
                 ?: Regex("""(\d+(?:\.\d+)?)""").find(txt)?.value?.toDoubleOrNull()
@@ -2662,8 +2666,10 @@ class UniversalHtmlHeuristicEngine constructor(
         val nonShortcuts = raw.filterNot(isShortcut)
         val working = if (nonShortcuts.size >= 2) nonShortcuts else raw
 
-        val chapterNumRe = Regex("""(?i)(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)""")
+        val strictChapterUrlRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
+        val chapterNumRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
         fun parseDecimalChapter(ep: Episode): Double? {
+            strictChapterUrlRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
             chapterNumRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
             chapterNumRe.find(ep.name)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
             return ep.episodeNumber?.toDouble()
@@ -2672,9 +2678,13 @@ class UniversalHtmlHeuristicEngine constructor(
         for (ep in working) {
             val isMangaChapterUrl = ep.dataUrl.contains("chapter", ignoreCase = true) ||
                 ep.dataUrl.contains("/read/", ignoreCase = true)
-            // Keep distinct manga chapter URLs (incl. decimals like 158.1 vs 158.2)
-            // instead of collapsing them onto truncated Int keys like S1E158!
-            val key = if (isMangaChapterUrl) {
+            val decNum = parseDecimalChapter(ep)
+            // Dedupe manga chapters by exact FLOAT chapter number (so decimals like
+            // 158.1 vs 158.2 stay distinct, while duplicate scanlator uploads like
+            // `Ch.38Vol.3` / `Ch.38` on comix.li merge into one clean entry!).
+            val key = if (isMangaChapterUrl && decNum != null) {
+                "CH:${"%.4f".format(Locale.US, decNum)}"
+            } else if (isMangaChapterUrl) {
                 "URL:${ep.dataUrl.trimEnd('/').lowercase(Locale.US)}"
             } else if (ep.episodeNumber != null) {
                 "S${ep.season ?: 1}E${ep.episodeNumber}"
@@ -2687,9 +2697,14 @@ class UniversalHtmlHeuristicEngine constructor(
             } else {
                 val existingIsShortcut = isShortcut(existing)
                 val newIsShortcut = isShortcut(ep)
+                val existingIsClean = existing.name.matches(Regex("""(?i)^ch(?:apter)?\.?\s*\d+(?:\.\d+)?$"""))
+                val newIsClean = ep.name.matches(Regex("""(?i)^ch(?:apter)?\.?\s*\d+(?:\.\d+)?$"""))
+                val existingHasVolNoise = existing.name.contains("vol.", ignoreCase = true)
+                val newHasVolNoise = ep.name.contains("vol.", ignoreCase = true)
                 val shouldReplace = (existingIsShortcut && !newIsShortcut) ||
-                    (existing.posterUrl == null && ep.posterUrl != null) ||
-                    (ep.name.length > existing.name.length && !newIsShortcut)
+                    (existingHasVolNoise && !newHasVolNoise) ||
+                    (!existingIsClean && newIsClean && existing.name.contains("vol.", ignoreCase = true)) ||
+                    (existing.posterUrl == null && ep.posterUrl != null)
                 if (shouldReplace) {
                     byKey[key] = ep.copy(
                         posterUrl = ep.posterUrl ?: existing.posterUrl,

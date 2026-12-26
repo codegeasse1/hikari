@@ -1439,7 +1439,7 @@ class UniversalWebViewSniffer constructor(
                             warm++
                             delay(250L)
                         }
-                        while (polls < 75 && !destroyed.get()) {
+                        while (polls < 75 && !destroyed.get() && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
                             val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
                             val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
                             finalCount = count
@@ -1471,7 +1471,11 @@ class UniversalWebViewSniffer constructor(
                                         val arr = org.json.JSONArray(unq)
                                         for (idx in 0 until arr.length()) {
                                             val u = arr.optString(idx)
-                                            if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
+                                            val low = u.lowercase()
+                                            val isApiEndpoint = low.contains("/api/") ||
+                                                low.contains("/chapters/") && !low.contains(".jpg") && !low.contains(".jpeg") && !low.contains(".png") && !low.contains(".webp") && !low.contains(".avif") ||
+                                                low.substringBefore('?').endsWith(".json")
+                                            if (u.startsWith("http") && !isApiEndpoint && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
                                                 harvestedImages.add(u)
                                             }
                                         }
@@ -1576,7 +1580,7 @@ class UniversalWebViewSniffer constructor(
                         }
                         var pagesWalked = 0
                         var stallClicks = 0
-                        while (pagesWalked < paginationPages && !destroyed.get()) {
+                        while (pagesWalked < paginationPages && !destroyed.get() && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
                             val st = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
                             val done = st != null && st.optInt("total", 0) > 0 &&
                                 st.optInt("to", 0) >= st.optInt("total", 0)
