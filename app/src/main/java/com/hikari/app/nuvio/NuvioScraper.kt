@@ -626,8 +626,15 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
         return host == "w3.org" || host.endsWith(".w3.org")
     }
 
+    private val imdbEpRe = Regex("""^tt\d+:(\d+):(\d+)$""", RegexOption.IGNORE_CASE)
+
     private fun seasonOf(ep: Episode): Int {
-        if (ep.season > 0) return ep.season
+        // Season 0 (Specials) is valid — checking `>= 0` stops IMDb-style ids
+        // like `tt13918446:0:1` from falling through and parsing `13918446` as
+        // the season number (`S13918446E0`).
+        if (ep.season >= 0) return ep.season
+        val rawId = ep.id.trim()
+        imdbEpRe.find(rawId)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
         val text = listOfNotNull(ep.id, ep.name).firstOrNull { it.isNotBlank() } ?: return 1
         Regex("""(?i)[sS]\s*(\d+)\s*[eE]\s*(\d+)""").find(text)?.let { m ->
             m.groupValues[1].toIntOrNull()?.let { return it }
@@ -635,22 +642,23 @@ class NuvioScraper(override val config: ProviderConfig) : ContentProvider {
         Regex("""(?i)season\s+(\d+)""").find(text)?.let { m ->
             m.groupValues[1].toIntOrNull()?.let { return it }
         }
-        Regex("""(?:^|[^\d])(\d+)\s*[xX:.\-]\s*\d+(?:$|[^\d])""").find(text)?.let { m ->
+        Regex("""(?:^|[^\d])(\d{1,3})\s*[xX:.\-]\s*\d+(?:$|[^\d])""").find(text)?.let { m ->
             m.groupValues[1].toIntOrNull()?.let { return it }
         }
         return 1
     }
 
-    /** In-season episode number for the engine (e.g. "S2E5" → 5): the id/name
-     *  text first (it names the credential when present), then the curated
-     *  struct field — never below 1, which no engine answers for. */
+    /** In-season episode number for the engine (e.g. "S2E5" or "tt123:0:1" → 5 / 1):
+     *  never below 1, which no engine answers for. */
     private fun epNumberInSeason(ep: Episode): Int {
+        val rawId = ep.id.trim()
+        imdbEpRe.find(rawId)?.groupValues?.getOrNull(2)?.toIntOrNull()?.let { return it.coerceAtLeast(1) }
         val text = listOfNotNull(ep.id, ep.name).firstOrNull { it.isNotBlank() } ?: return ep.number.coerceAtLeast(1)
         Regex("""(?i)[sS]\s*(\d+)\s*[eE]\s*(\d+)""").find(text)?.let { m ->
-            m.groupValues[2].toIntOrNull()?.let { return it }
+            m.groupValues[2].toIntOrNull()?.let { return it.coerceAtLeast(1) }
         }
-        Regex("""(?:^|[^\d])(\d+)\s*[xX:.\-]\s*(\d+)(?:$|[^\d])""").find(text)?.let { m ->
-            m.groupValues[2].toIntOrNull()?.let { return it }
+        Regex("""(?:^|[^\d])\d{1,3}\s*[xX:.\-]\s*(\d+)(?:$|[^\d])""").find(text)?.let { m ->
+            m.groupValues[1].toIntOrNull()?.let { return it.coerceAtLeast(1) }
         }
         return ep.number.coerceAtLeast(1)
     }

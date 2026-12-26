@@ -1425,13 +1425,26 @@ class UniversalHtmlHeuristicEngine constructor(
         return value
     }
 
-    suspend fun loadDetails(site: UniversalScraperSite, url: String): MediaDetails {
+    suspend fun loadDetails(
+        site: UniversalScraperSite,
+        url: String,
+        onChaptersProgress: ((List<Episode>) -> Unit)? = null,
+    ): MediaDetails {
         val cacheKey = "${site.id}|${url.trim().substringBefore('#')}"
-        getCachedDetails(cacheKey)?.let { return it }
-        return loadDetailsUncached(site, url).also { putCachedDetails(cacheKey, it) }
+        getCachedDetails(cacheKey)?.let { cached ->
+            if (onChaptersProgress != null && cached.episodes.isNotEmpty()) {
+                runCatching { onChaptersProgress(cached.episodes) }
+            }
+            return cached
+        }
+        return loadDetailsUncached(site, url, onChaptersProgress).also { putCachedDetails(cacheKey, it) }
     }
 
-    private suspend fun loadDetailsUncached(site: UniversalScraperSite, url: String): MediaDetails {
+    private suspend fun loadDetailsUncached(
+        site: UniversalScraperSite,
+        url: String,
+        onChaptersProgress: ((List<Episode>) -> Unit)? = null,
+    ): MediaDetails {
         if (isYouTubeHost(url) || isYouTubeHost(site.baseUrl)) {
             return loadYouTubeDetails(site, url)
         }
@@ -1575,16 +1588,28 @@ class UniversalHtmlHeuristicEngine constructor(
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
                 timeoutMs = when {
-                    hasJsPager -> 22_000L
-                    mangaLikePage || chapterListing -> 14_000L
+                    hasJsPager -> 35_000L
+                    mangaLikePage || chapterListing -> 18_000L
                     else -> 7_500L
                 },
                 scrollRounds = if (mangaLikePage || chapterListing) 1 else 0,
                 paginationPages = when {
-                    hasJsPager -> 15
-                    mangaLikePage || chapterListing -> 8
+                    hasJsPager -> 25
+                    mangaLikePage || chapterListing -> 10
                     else -> 0
                 },
+                onPaginationHtmlUpdate = if (onChaptersProgress != null && (mangaLikePage || chapterListing)) { partialHtml ->
+                    runCatching {
+                        val partialDoc = if (site.adBlockEnabled) {
+                            UniversalAdBlocker.stripAds(partialHtml, playUrl).document
+                        } else {
+                            Jsoup.parse(partialHtml, playUrl)
+                        }
+                        val partialCh = extractChapterHrefEpisodes(site, partialDoc, playUrl)
+                        val mergedPartial = normalizeAndSortEpisodes(mergeEpisodesByUrl(staticMerged, partialCh))
+                        if (mergedPartial.isNotEmpty()) onChaptersProgress(mergedPartial)
+                    }
+                } else null,
             )
             if (rendered != null && rendered.html.length > 400) {
                 val renderedDoc = if (site.adBlockEnabled) {
@@ -1914,19 +1939,26 @@ class UniversalHtmlHeuristicEngine constructor(
         val slugSeg = Regex("""/(?:title|manga|comic|novel)/([^/?#]+)""")
             .find(pageUrl)?.groupValues?.get(1)?.trimEnd('/')
         val seen = LinkedHashMap<String, Episode>()
+        // Preserve decimal chapter numbers (e.g. 158.1 vs 158.2) for sorting
+        // without truncating them into colliding Int keys.
+        val decimalSort = LinkedHashMap<String, Double>()
         for (a in doc.select("a[href]")) {
             val href = a.attr("abs:href").ifBlank { a.attr("href") }.substringBefore('#')
                 .trim().trimEnd('/')
             if (href.isBlank() || href == pageUrl) continue
             if (!href.contains("chapter", ignoreCase = true)) continue
             if (!href.any { it.isDigit() }) continue
-            if (!slugSeg.isNullOrBlank() && !href.contains("/$slugSeg/")) continue
+            if (!slugSeg.isNullOrBlank() && !href.contains("/$slugSeg/") && !href.contains(slugSeg)) continue
             if (seen.containsKey(href)) continue
             val numInHref = Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
                 .find(href)?.groupValues?.get(1)
+            val txt = cleanText(a.text())
+            val numInText = Regex("""(?i)(?:ch(?:apter)?\.?\s*)(\d+(?:\.\d+)?)""").find(txt)?.groupValues?.get(1)
             val num = numInHref?.toDoubleOrNull()
-                ?: Regex("""(\d+(?:\.\d+)?)""").find(cleanText(a.text()))?.value?.toDoubleOrNull()
-            val label = cleanText(a.text()).ifBlank { "Chapter ${numInHref.orEmpty()}" }
+                ?: numInText?.toDoubleOrNull()
+                ?: Regex("""(\d+(?:\.\d+)?)""").find(txt)?.value?.toDoubleOrNull()
+            val label = txt.ifBlank { "Chapter ${numInHref.orEmpty()}" }
+            decimalSort[href] = num ?: Double.MAX_VALUE
             seen[href] = Episode(
                 id = "${site.id}_${sha1Short(href)}",
                 name = label.ifBlank { "Chapter" },
@@ -1938,7 +1970,7 @@ class UniversalHtmlHeuristicEngine constructor(
         if (seen.isEmpty()) return emptyList()
         Logs.log("UniversalEngine", "chapter hrefs found: " + seen.size + " on " + pageUrl)
         return seen.values.sortedWith(
-            compareBy<Episode> { it.episodeNumber ?: Int.MAX_VALUE }.thenBy { it.dataUrl }
+            compareBy<Episode> { decimalSort[it.dataUrl] ?: Double.MAX_VALUE }.thenBy { it.dataUrl }
         )
     }
 
@@ -2630,9 +2662,21 @@ class UniversalHtmlHeuristicEngine constructor(
         val nonShortcuts = raw.filterNot(isShortcut)
         val working = if (nonShortcuts.size >= 2) nonShortcuts else raw
 
+        val chapterNumRe = Regex("""(?i)(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)""")
+        fun parseDecimalChapter(ep: Episode): Double? {
+            chapterNumRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
+            chapterNumRe.find(ep.name)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
+            return ep.episodeNumber?.toDouble()
+        }
         val byKey = LinkedHashMap<String, Episode>()
         for (ep in working) {
-            val key = if (ep.episodeNumber != null) {
+            val isMangaChapterUrl = ep.dataUrl.contains("chapter", ignoreCase = true) ||
+                ep.dataUrl.contains("/read/", ignoreCase = true)
+            // Keep distinct manga chapter URLs (incl. decimals like 158.1 vs 158.2)
+            // instead of collapsing them onto truncated Int keys like S1E158!
+            val key = if (isMangaChapterUrl) {
+                "URL:${ep.dataUrl.trimEnd('/').lowercase(Locale.US)}"
+            } else if (ep.episodeNumber != null) {
                 "S${ep.season ?: 1}E${ep.episodeNumber}"
             } else {
                 "URL:${ep.dataUrl}"
@@ -2657,7 +2701,12 @@ class UniversalHtmlHeuristicEngine constructor(
 
         val list = byKey.values.toList()
         val sorted = list.sortedWith(
-            compareBy<Episode>({ it.season ?: 1 }, { it.episodeNumber ?: Int.MAX_VALUE }, { it.name })
+            compareBy<Episode>(
+                { it.season ?: 1 },
+                { parseDecimalChapter(it) ?: Double.MAX_VALUE },
+                { it.episodeNumber ?: Int.MAX_VALUE },
+                { it.name },
+            )
         )
         return sorted.mapIndexed { idx, ep ->
             ep.copy(

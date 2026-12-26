@@ -258,7 +258,23 @@ fun MangaDetailScreen(
             runCatching { provider.getMeta(base) }.getOrDefault(base)
         }
         val epsD = async(Dispatchers.IO) {
-            runCatching { provider.getEpisodes(base) }.getOrNull()
+            runCatching {
+                if (provider is com.hikari.app.providers.UniversalScraper) {
+                    provider.getMangaEpisodesStreaming(base) { _ ->
+                        val live = MangaStore.chaptersFor(key).orEmpty()
+                        if (live.size > chapters.size) {
+                            scope.launch(Dispatchers.Main) {
+                                if (live.size > chapters.size) {
+                                    chapters = live
+                                    loading = false
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    provider.getEpisodes(base)
+                }
+            }.getOrNull()
         }
         val baseMeta = metaD.await()
         meta = baseMeta

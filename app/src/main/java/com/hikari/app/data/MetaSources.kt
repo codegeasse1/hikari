@@ -708,7 +708,12 @@ object MetaSources {
         addons: List<StremioAddon>,
     ): List<Episode>? {
         if (eps.isNullOrEmpty()) return eps
-        val need = eps.filter { it.image.isNullOrBlank() || it.image!!.contains("image.tmdb.org") }
+        // Never overwrite a working TMDB still with Cinemeta's frequently-404
+        // episodes.metahub.space URL — only fill blank or broken MetaHub slots.
+        val need = eps.filter {
+            it.image.isNullOrBlank() ||
+                it.image!!.contains("episodes.metahub.space", ignoreCase = true)
+        }
         if (need.isEmpty()) return eps
         val thumbs = runCatching { withTimeoutOrNull(6_000L) { episodeThumbs(item, addons) } }
             .getOrNull().orEmpty()
@@ -717,8 +722,9 @@ object MetaSources {
         val out = eps.map { ep ->
             val t = thumbs[ep.season to ep.number] ?: return@map ep
             val cur = ep.image
-            val better = cur.isNullOrBlank() ||
-                (cur.contains("image.tmdb.org") && !t.contains("image.tmdb.org"))
+            val curIsDeadMetaHub = cur?.contains("episodes.metahub.space", ignoreCase = true) == true
+            val tIsMetaHub = t.contains("episodes.metahub.space", ignoreCase = true)
+            val better = cur.isNullOrBlank() || (curIsDeadMetaHub && !tIsMetaHub)
             if (better && t != cur) {
                 changed = true
                 ep.copy(image = t)

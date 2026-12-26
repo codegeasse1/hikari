@@ -1259,7 +1259,9 @@ class UniversalWebViewSniffer constructor(
         scrollRounds: Int = 0,
         allowImages: Boolean = false,
         awaitReaderImages: Boolean = false,
-        paginationPages: Int = 0
+        paginationPages: Int = 0,
+        onReaderImagesUpdate: ((List<String>) -> Unit)? = null,
+        onPaginationHtmlUpdate: ((String) -> Unit)? = null,
     ): RenderedDomResult? {
         if (!isWebViewAvailable()) return null
 
@@ -1455,12 +1457,29 @@ class UniversalWebViewSniffer constructor(
                             }
                             // Continuously harvest visible reader images, CSS background-images,
                             // and SPA fetch-hooked URLs into window.__hikariHarvested so virtualised
-                            // readers (e.g. comix.li) never lose pages when scrolling.
+                            // readers (e.g. comix.li) never lose pages when scrolling — and stream
+                            // newly discovered page URLs immediately so Page 1 renders right away!
                             runCatching {
-                                evaluateJsValue(
+                                val hJson = evaluateJsValue(
                                     webView,
-                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||i.getAttribute('data-url')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});document.querySelectorAll('[style*=\"background-image\"]').forEach(function(el){var st=el.getAttribute('style')||'';var m=st.match(/url\\([\"']?(https?:\\/\\/[^\"')]+)[\"']?\\)/i);if(m&&m[1])s.add(m[1]);});window.__hikariHarvested=Array.from(s);return s.length;})()",
+                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||i.getAttribute('data-url')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});document.querySelectorAll('[style*=\"background-image\"]').forEach(function(el){var st=el.getAttribute('style')||'';var m=st.match(/url\\([\"']?(https?:\\/\\/[^\"')]+)[\"']?\\)/i);if(m&&m[1])s.add(m[1]);});var arr=Array.from(s);window.__hikariHarvested=arr;return JSON.stringify(arr);})()",
                                 )
+                                if (onReaderImagesUpdate != null && !hJson.isNullOrBlank() && hJson != "null") {
+                                    val unq = JSONObject("{\"v\":$hJson}").optString("v", "")
+                                    if (unq.startsWith("[")) {
+                                        val beforeSize = harvestedImages.size
+                                        val arr = org.json.JSONArray(unq)
+                                        for (idx in 0 until arr.length()) {
+                                            val u = arr.optString(idx)
+                                            if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
+                                                harvestedImages.add(u)
+                                            }
+                                        }
+                                        if (harvestedImages.size > beforeSize) {
+                                            runCatching { onReaderImagesUpdate.invoke(harvestedImages.toList()) }
+                                        }
+                                    }
+                                }
                             }
                             if (count > 0 && !changed) stable++ else stable = 0
                             lastCount = count
@@ -1540,8 +1559,23 @@ class UniversalWebViewSniffer constructor(
                             if (unquoted.isBlank()) return@runCatching null
                             JSONObject(unquoted)
                         }.getOrNull()
+                        fun injectHarvest(baseHtml: String): String {
+                            if (harvested.isEmpty()) return baseHtml
+                            val inject = "<div id=\"hikari-pagination-harvest\" " +
+                                "style=\"display:none\">" +
+                                harvested.values.joinToString("") + "</div>"
+                            return if (baseHtml.contains("</body>", ignoreCase = true)) {
+                                baseHtml.replace(Regex("(?i)</body>")) { inject + "</body>" }
+                            } else {
+                                baseHtml + inject
+                            }
+                        }
                         harvest(bestHtml, latestUrl)
+                        if (onPaginationHtmlUpdate != null && harvested.isNotEmpty()) {
+                            runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
+                        }
                         var pagesWalked = 0
+                        var stallClicks = 0
                         while (pagesWalked < paginationPages && !destroyed.get()) {
                             val st = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
                             val done = st != null && st.optInt("total", 0) > 0 &&
@@ -1553,7 +1587,7 @@ class UniversalWebViewSniffer constructor(
                             pagesWalked++
                             var waited = 0
                             var moved = false
-                            while (waited < 2_500 && !destroyed.get()) {
+                            while (waited < 4_500 && !destroyed.get()) {
                                 delay(250L)
                                 waited += 250
                                 val s2 = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
@@ -1570,27 +1604,29 @@ class UniversalWebViewSniffer constructor(
                                     }
                                 }
                             }
-                            delay(350L)
+                            delay(400L)
                             val ns = evaluateDomSnapshot(webView)
                             if (ns != null && ns.html.isNotBlank()) {
                                 bestHtml = ns.html
                                 harvest(ns.html, latestUrl)
                             }
-                            if (!moved && harvested.size == beforeSize) break
+                            if (onPaginationHtmlUpdate != null && harvested.size > beforeSize) {
+                                runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
+                            }
+                            if (!moved && harvested.size == beforeSize) {
+                                stallClicks++
+                                if (stallClicks >= 2) break
+                                delay(600L)
+                            } else {
+                                stallClicks = 0
+                            }
                         }
                         Logs.log(
                             "UniversalSniff",
                             "pagination walk pages=$pagesWalked harvested=${harvested.size} url=$latestUrl",
                         )
                         if (harvested.isNotEmpty()) {
-                            val inject = "<div id=\"hikari-pagination-harvest\" " +
-                                "style=\"display:none\">" +
-                                harvested.values.joinToString("") + "</div>"
-                            bestHtml = if (bestHtml.contains("</body>", ignoreCase = true)) {
-                                bestHtml.replace(Regex("(?i)</body>")) { inject + "</body>" }
-                            } else {
-                                bestHtml + inject
-                            }
+                            bestHtml = injectHarvest(bestHtml)
                         }
                     }
 

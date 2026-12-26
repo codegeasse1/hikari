@@ -474,11 +474,18 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     /** Lazily fetches TMDB metadata (title, still, overview, air date, rating,
      *  runtime) for any selected season — cached 30 min, no 4-season cap. */
     fun ensureSeasonMeta(seasonNumber: Int) {
-        if (usingCinemetaSeasons) return
         val tvId = _tmdbTvId.value ?: return
         if (seasonNumber in enrichedSeasons) return
         val cur = _episodes.value ?: return
-        if (cur.none { it.season == seasonNumber && (it.image.isNullOrBlank() || it.overview.isNullOrBlank() || it.rating == null || it.released.isNullOrBlank()) }) {
+        val imageOnly = usingCinemetaSeasons
+        val needs = cur.any { ep ->
+            if (ep.season != seasonNumber) return@any false
+            val badImg = ep.image.isNullOrBlank() ||
+                ep.image!!.contains("episodes.metahub.space", ignoreCase = true)
+            if (imageOnly) badImg
+            else badImg || ep.overview.isNullOrBlank() || ep.rating == null || ep.released.isNullOrBlank()
+        }
+        if (!needs) {
             enrichedSeasons.add(seasonNumber)
             return
         }
@@ -493,14 +500,22 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             val updated = latest.map { ep ->
                 if (ep.season != seasonNumber) return@map ep
                 val tm = sm[ep.number] ?: return@map ep
-                ep.copy(
-                    name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
-                    overview = ep.overview?.ifBlank { null } ?: tm.overview,
-                    image = ep.image?.ifBlank { null } ?: tm.stillUrl,
-                    released = ep.released?.ifBlank { null } ?: tm.airDate,
-                    rating = ep.rating ?: tm.rating,
-                    runtime = ep.runtime ?: tm.runtimeMinutes,
-                )
+                val curImg = ep.image?.ifBlank { null }
+                val useStill = if (curImg == null || curImg.contains("episodes.metahub.space", ignoreCase = true)) {
+                    tm.stillUrl ?: curImg
+                } else curImg
+                if (imageOnly) {
+                    if (useStill != ep.image) ep.copy(image = useStill) else ep
+                } else {
+                    ep.copy(
+                        name = ep.name?.ifBlank { null }?.takeIf { !it.matches(Regex("^Episode\\s+\\d+$", RegexOption.IGNORE_CASE)) } ?: tm.name ?: ep.name,
+                        overview = ep.overview?.ifBlank { null } ?: tm.overview,
+                        image = useStill,
+                        released = ep.released?.ifBlank { null } ?: tm.airDate,
+                        rating = ep.rating ?: tm.rating,
+                        runtime = ep.runtime ?: tm.runtimeMinutes,
+                    )
+                }
             }
             if (_tmdbTvId.value == tvId) _episodes.value = updated
         }
@@ -6453,33 +6468,7 @@ fun DetailScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                if (seasons.size > 1) {
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { seasonExpanded = true },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(seasonTitle(activeSeason), maxLines = 1)
-                                        }
-                                        DropdownMenu(
-                                            expanded = seasonExpanded,
-                                            onDismissRequest = { seasonExpanded = false }
-                                        ) {
-                                            seasons.forEach { s ->
-                                                DropdownMenuItem(
-                                                    modifier = Modifier.tvPress(previewPass = true, onClick = { selectedSeason = s; seasonExpanded = false }),
-                                                    text = {
-                                                        Text(seasonTitle(s))
-                                                    },
-                                                    onClick = {
-                                                        selectedSeason = s
-                                                        seasonExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                // Duplicate old season dropdown pill removed: SeasonsPosterStrip above handles season switching.
                                 // Episode page picker — only needed once a single
                                 // season exceeds 30 episodes (e.g. 600-ep donghua).
                                 if (ranges.isNotEmpty()) {
@@ -9345,10 +9334,13 @@ private fun EpisodeCinemaWideCard(
 ) {
     val providerArt = ep.image?.takeIf { it.isNotBlank() }
     val tmdbArt = tmdbStill?.takeIf { it.isNotBlank() }
-    val thumb = PosterLoader.model(
-        if (tmdbFirst) tmdbArt ?: providerArt ?: fallbackImage
-        else providerArt ?: tmdbArt ?: fallbackImage
-    )
+    val primaryUrl = if (tmdbFirst) tmdbArt ?: providerArt ?: fallbackImage else providerArt ?: tmdbArt ?: fallbackImage
+    val backupUrl = when {
+        primaryUrl != tmdbArt && !tmdbArt.isNullOrBlank() -> tmdbArt
+        primaryUrl != providerArt && !providerArt.isNullOrBlank() && !providerArt.contains("episodes.metahub.space", true) -> providerArt
+        primaryUrl != fallbackImage && !fallbackImage.isNullOrBlank() -> fallbackImage
+        else -> null
+    }
     val titleText = if (hideSpoilers) "${tr("Episode")} ${ep.number}" else (ep.name?.takeIf { it.isNotBlank() } ?: "${tr("Episode")} ${ep.number}")
     val overviewText = if (hideSpoilers) null else (ep.overview?.takeIf { it.isNotBlank() } ?: tmdbOverview?.takeIf { it.isNotBlank() })
     Column(
@@ -9365,14 +9357,13 @@ private fun EpisodeCinemaWideCard(
                 .aspectRatio(16f / 9f)
                 .background(Color(0xFF14171D))
         ) {
-            if (thumb != null) {
-                AsyncImage(
-                    model = thumb,
-                    contentDescription = titleText,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            EpisodeThumbImage(
+                primary = primaryUrl,
+                fallback = backupUrl,
+                contentDescription = titleText,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
             Box(
                 Modifier
                     .fillMaxSize()
@@ -10961,19 +10952,21 @@ private fun EpisodePosterCard(
                     ) else Modifier
                 )
         ) {
-            val thumb = PosterLoader.model(
-                if (tmdbFirst) tmdbStill?.takeIf { it.isNotBlank() } ?: ep.image?.takeIf { it.isNotBlank() } ?: fallbackImage
-                else ep.image?.takeIf { it.isNotBlank() } ?: tmdbStill?.takeIf { it.isNotBlank() } ?: fallbackImage
-            )
-            if (thumb != null) {
-                AsyncImage(
-                    model = thumb,
-                    contentDescription = tr("Episode %s").replace("%s", ep.number.toString()),
-                    modifier = Modifier.fillMaxSize()
-                        .then(if (hideSpoilers) Modifier.blur(16.dp) else Modifier),
-                    contentScale = ContentScale.Crop
-                )
+            val pUrl = if (tmdbFirst) tmdbStill?.takeIf { it.isNotBlank() } ?: ep.image?.takeIf { it.isNotBlank() } ?: fallbackImage
+            else ep.image?.takeIf { it.isNotBlank() } ?: tmdbStill?.takeIf { it.isNotBlank() } ?: fallbackImage
+            val bUrl = when {
+                pUrl != tmdbStill && !tmdbStill.isNullOrBlank() -> tmdbStill
+                pUrl != fallbackImage && !fallbackImage.isNullOrBlank() -> fallbackImage
+                else -> null
             }
+            EpisodeThumbImage(
+                primary = pUrl,
+                fallback = bUrl,
+                contentDescription = tr("Episode %s").replace("%s", ep.number.toString()),
+                modifier = Modifier.fillMaxSize()
+                    .then(if (hideSpoilers) Modifier.blur(16.dp) else Modifier),
+                contentScale = ContentScale.Crop,
+            )
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -11188,19 +11181,23 @@ private fun EpisodeBigCard(
                 ep.image?.takeIf { it.isNotBlank() }
                     ?: tmdbStill?.takeIf { it.isNotBlank() } ?: fallbackImage
             }
-            // 16:9 card still: decode at card size, not full resolution (see
-            // PosterLoader.cellModel) — full-size stills per card are part of
-            // what makes the episode list scroll heavy.
-            val thumb = PosterLoader.cellModel(thumbUrl, 640, 360) ?: PosterLoader.model(thumbUrl)
-            if (thumb != null) {
-                AsyncImage(
-                    model = thumb,
-                    contentDescription = tr("Episode %s").replace("%s", ep.number.toString()),
-                    modifier = Modifier.fillMaxSize()
-                        .then(if (hideSpoilers) Modifier.blur(20.dp) else Modifier),
-                    contentScale = ContentScale.Crop
-                )
+            val thumbBackup = when {
+                thumbUrl != tmdbStill && !tmdbStill.isNullOrBlank() -> tmdbStill
+                thumbUrl != fallbackImage && !fallbackImage.isNullOrBlank() -> fallbackImage
+                else -> null
             }
+            // 16:9 card still: decode at card size, not full resolution, with
+            // instant fallback to TMDB still / show backdrop when MetaHub 404s.
+            EpisodeThumbImage(
+                primary = thumbUrl,
+                fallback = thumbBackup,
+                contentDescription = tr("Episode %s").replace("%s", ep.number.toString()),
+                modifier = Modifier.fillMaxSize()
+                    .then(if (hideSpoilers) Modifier.blur(20.dp) else Modifier),
+                contentScale = ContentScale.Crop,
+                cellW = 640,
+                cellH = 360,
+            )
             Box(
                 Modifier
                     .align(Alignment.TopStart)
@@ -11472,17 +11469,23 @@ private fun EpisodeRow(
     ) {
         val providerArt = ep.image?.takeIf { it.isNotBlank() }
         val tmdbArt = tmdbStill?.takeIf { it.isNotBlank() }
-        val thumb = PosterLoader.model(if (tmdbFirst) tmdbArt ?: providerArt ?: fallbackImage else providerArt ?: tmdbArt ?: fallbackImage)
-        if (thumb != null) {
-            AsyncImage(
-                model = thumb,
+        val pRowUrl = if (tmdbFirst) tmdbArt ?: providerArt ?: fallbackImage else providerArt ?: tmdbArt ?: fallbackImage
+        val bRowUrl = when {
+            pRowUrl != tmdbArt && !tmdbArt.isNullOrBlank() -> tmdbArt
+            pRowUrl != fallbackImage && !fallbackImage.isNullOrBlank() -> fallbackImage
+            else -> null
+        }
+        if (!pRowUrl.isNullOrBlank() || !bRowUrl.isNullOrBlank()) {
+            EpisodeThumbImage(
+                primary = pRowUrl,
+                fallback = bRowUrl,
                 contentDescription = null,
                 modifier = Modifier
                     .width((100f * s).dp)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(8.dp))
                     .then(if (hideSpoilers) Modifier.blur(10.dp) else Modifier),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
             )
         } else {
             Box(
@@ -11625,6 +11628,41 @@ private fun seasonTitle(season: Int): String =
 /** Renders the Seasons selector using the chosen Studio Hub [SeasonUiPreset]
  *  (6 genuinely distinct structural layouts, all supporting Specials & TMDB
  *  season metadata). */
+/** Episode thumbnail loader that automatically falls back (e.g. from a 404
+ *  `episodes.metahub.space` URL to a TMDB still or the show's backdrop/poster)
+ *  so episode cards never render as blank black rectangles. */
+@Composable
+private fun EpisodeThumbImage(
+    primary: String?,
+    fallback: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    cellW: Int = 0,
+    cellH: Int = 0,
+) {
+    var primaryFailed by remember(primary, fallback) { mutableStateOf(false) }
+    val activeUrl = if (!primaryFailed && !primary.isNullOrBlank()) primary else fallback
+    val model = if (cellW > 0 && cellH > 0) {
+        PosterLoader.cellModel(activeUrl, cellW, cellH) ?: PosterLoader.model(activeUrl)
+    } else {
+        PosterLoader.model(activeUrl)
+    }
+    if (model != null) {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            onError = {
+                if (!primaryFailed && !fallback.isNullOrBlank() && fallback != primary) {
+                    primaryFailed = true
+                }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SeasonsPosterStrip(
     seasons: List<Int>,

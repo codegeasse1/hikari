@@ -868,13 +868,50 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         return results.map { toAutoMediaItem(it, uKind).copy(type = MediaType.SERIES) }
     }
 
+    private val chapterFloatRe = Regex("""(?i)(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)""")
+
+    private fun parseChapterFloat(name: String?, url: String, fallback: Int): Float {
+        chapterFloatRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+        if (!name.isNullOrBlank()) {
+            chapterFloatRe.find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+            Regex("""(\d+(?:\.\d+)?)""").find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+        }
+        return fallback.toFloat()
+    }
+
+    /** Progressive chapter loader for manga/novel detail screens: emits Page 1
+     *  chapters immediately and updates live as pagination pages finish. */
+    suspend fun getMangaEpisodesStreaming(
+        item: MediaItem,
+        onChaptersUpdate: (List<Episode>) -> Unit,
+    ): List<Episode>? {
+        if (!isAuto) return getEpisodes(item)
+        val pageUrl = (if (item.id.startsWith("http", true)) item.id else absUrl(item.id))
+            .substringBefore("#hikari-ep=")
+        val site = universalSite()
+        val details = runCatching {
+            UniversalDeps.engine.loadDetails(site, pageUrl) { partial ->
+                if (isReadKind && partial.isNotEmpty()) {
+                    val mapped = mangaEpisodesOf(item, partial)
+                    if (mapped.isNotEmpty()) runCatching { onChaptersUpdate(mapped) }
+                }
+            }
+        }.getOrNull() ?: return null
+        if (details.episodes.isEmpty()) return null
+        (details.episodes.firstOrNull()?.dataUrl ?: details.playDataUrl)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { learnedPlayTarget = it }
+        return if (isReadKind) mangaEpisodesOf(item, details.episodes) else getAutoEpisodes(item)
+    }
+
     private fun mangaEpisodesOf(
         item: MediaItem,
         eps: List<com.hikari.app.universal.Episode>,
     ): List<Episode> {
-        val out = eps.mapIndexed { idx, ep ->
-            Episode(
-                number = ep.episodeNumber ?: (idx + 1),
+        val raw = eps.mapIndexed { idx, ep ->
+            val chNum = parseChapterFloat(ep.name, ep.dataUrl, ep.episodeNumber ?: (idx + 1))
+            chNum to Episode(
+                number = chNum.toInt().coerceAtLeast(0),
                 id = ep.dataUrl,
                 name = ep.name?.ifBlank { null },
                 image = ep.posterUrl,
@@ -883,16 +920,18 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 rating = ep.rating,
                 runtime = ep.runtimeMinutes,
             )
-        }.filter { it.id.isNotBlank() }.distinctBy { it.id }
-            .sortedWith(compareBy({ it.season }, { it.number }))
+        }.filter { it.second.id.isNotBlank() }
+            .distinctBy { it.second.id.trimEnd('/').lowercase() }
+            .sortedWith(compareBy({ it.second.season }, { it.first }, { it.second.id }))
+        val out = raw.map { it.second }
         runCatching {
             com.hikari.app.manga.MangaStore.putChapters(
                 item.providerId.ifBlank { config.id } + "|" + item.id,
-                out.map { ch ->
+                raw.map { (chNum, ch) ->
                     com.hikari.app.manga.MangaChapter(
                         url = ch.id,
                         name = ch.name.orEmpty(),
-                        number = ch.number.toFloat(),
+                        number = chNum,
                         dateUpload = 0L,
                         scanlator = null,
                     )
@@ -906,6 +945,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private suspend fun chapterHtml(
         chapterUrl: String,
         site: com.hikari.app.universal.UniversalScraperSite,
+        onReaderImagesUpdate: ((List<String>) -> Unit)? = null,
     ): String {
         // Fast path: try lightweight HTTP first (with Referer). If static HTML already
         // contains real chapter page images (>= 3), skip the slow headless WebView completely!
@@ -934,18 +974,58 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 timeoutMs = 12_000L,
                 scrollRounds = 0,
                 allowImages = true,
-                awaitReaderImages = true
+                awaitReaderImages = true,
+                onReaderImagesUpdate = onReaderImagesUpdate,
             )
         }.getOrNull()
         if (!rendered?.html.isNullOrBlank()) return rendered!!.html
         return fastHtml
     }
 
-    private suspend fun getMangaChapterPages(item: MediaItem, episode: Episode?): List<StreamSource> {
+    /** Progressive manga reader page loader: emits newly discovered image URLs
+     *  live as the WebView harvests them so Page 1 renders immediately instead
+     *  of blocking behind the loading spinner until the entire chapter finishes. */
+    suspend fun getMangaChapterPagesStreaming(
+        item: MediaItem,
+        episode: Episode?,
+        onPagesUpdate: (List<StreamSource>) -> Unit,
+    ): List<StreamSource> {
+        val chapter = episode ?: return emptyList()
+        val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
+        val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
+        val poster = item.posterUrl?.trim().orEmpty()
+        return getMangaChapterPagesInternal(item, episode) { rawUrls ->
+            val clean = rawUrls.asSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("http") && (poster.isBlank() || it != poster) }
+                .distinct()
+                .mapIndexed { i, u ->
+                    StreamSource(
+                        name = "Page ${i + 1}",
+                        url = u,
+                        headers = headers,
+                        pageUrl = chapterUrl,
+                        provider = config.type.groupLabel,
+                        providerId = config.id,
+                        providerName = config.name,
+                    )
+                }.toList()
+            if (clean.isNotEmpty()) runCatching { onPagesUpdate(clean) }
+        }
+    }
+
+    private suspend fun getMangaChapterPages(item: MediaItem, episode: Episode?): List<StreamSource> =
+        getMangaChapterPagesInternal(item, episode, null)
+
+    private suspend fun getMangaChapterPagesInternal(
+        item: MediaItem,
+        episode: Episode?,
+        onReaderImagesUpdate: ((List<String>) -> Unit)?,
+    ): List<StreamSource> {
         val chapter = episode ?: return emptyList()
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
         val site = universalSite()
-        var html = chapterHtml(chapterUrl, site)
+        var html = chapterHtml(chapterUrl, site, onReaderImagesUpdate)
         if (html.isBlank() || (html.length < 10_000 && !html.contains("<img", ignoreCase = true))) {
             // Bounded retry via WebView DOM render for unhydrated SPA shells
             val retryRendered = runCatching {
@@ -957,6 +1037,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                     scrollRounds = 0,
                     allowImages = true,
                     awaitReaderImages = true,
+                    onReaderImagesUpdate = onReaderImagesUpdate,
                 )
             }.getOrNull()
             if (!retryRendered?.html.isNullOrBlank() && retryRendered!!.html.length > html.length) {
