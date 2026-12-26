@@ -12868,6 +12868,9 @@ class PlayerActivity : ComponentActivity() {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         serverChooserDialog = dialog
         var pageRef: ServerStreamsPage? = null
+        var manualSniffing = false
+        var manualSniffStatus: String? = null
+        var manualSniffJob: Job? = null
 
         /** Pulls the live session straight into this page (same dedup as the classic page). */
         fun syncFromSession() {
@@ -12971,7 +12974,7 @@ class PlayerActivity : ComponentActivity() {
             val addons = names.map { n ->
                 ServerStreamsPage.Addon(n, n.lowercase() in runningLower)
             }
-            return ServerStreamsPage.State(items, addons, searching, chooserEmptyNote)
+            return ServerStreamsPage.State(items, addons, searching, chooserEmptyNote, sniffing = manualSniffing, sniffStatus = manualSniffStatus)
         }
 
         fun refresh() {
@@ -13128,6 +13131,56 @@ class PlayerActivity : ComponentActivity() {
             metaLine = tvMetaLine,
             uiStyle = pageStyleKey,
             verticalMode = pageVertical,
+            onSniff = {
+                if (!manualSniffing) {
+                    val provId = originProviderId.ifBlank { sources.firstOrNull()?.providerId.orEmpty() }
+                    val mId = requestMediaId
+                    val mTitle = intent.getStringExtra("title").orEmpty()
+                        .ifBlank { intent.getStringExtra("histTitle").orEmpty() }
+                    if (provId.isBlank() || mId.isBlank()) {
+                        manualSniffStatus = "No web page available for this title"
+                        refresh()
+                    } else {
+                        manualSniffing = true
+                        manualSniffStatus = null
+                        refresh()
+                        manualSniffJob = lifecycleScope.launch {
+                            try {
+                                val mType = when (requestType.uppercase()) {
+                                    "MOVIE" -> MediaType.MOVIE
+                                    "SERIES", "TV", "ANIME" -> MediaType.SERIES
+                                    else -> MediaType.UNKNOWN
+                                }
+                                val item = AppMediaItem(
+                                    id = mId,
+                                    title = mTitle,
+                                    type = mType,
+                                    providerId = provId,
+                                )
+                                val ep = currentEpisode()
+                                val found = runCatching {
+                                    ContentRepository.manualSniff(item, ep)
+                                }.getOrDefault(emptyList())
+                                if (found.isNotEmpty()) {
+                                    val have = sources.map { it.url }.toHashSet()
+                                    val added = found.filter { it.url.isNotBlank() && have.add(it.url) }
+                                        .map { it.toPlayerSource() }
+                                    if (added.isNotEmpty()) {
+                                        sources = sources + added
+                                        chooserEmptyNote = null
+                                    }
+                                    manualSniffStatus = "Found ${added.size} new stream(s)"
+                                } else {
+                                    manualSniffStatus = "No playable stream found on web page"
+                                }
+                            } finally {
+                                manualSniffing = false
+                                if (dialog.isShowing) refresh()
+                            }
+                        }
+                    }
+                }
+            },
         )
         pageRef = page
 
@@ -13147,6 +13200,10 @@ class PlayerActivity : ComponentActivity() {
         var ticker: Job? = null
 
         dialog.setOnDismissListener {
+            manualSniffJob?.cancel()
+            manualSniffJob = null
+            manualSniffing = false
+            runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
             ticker?.cancel()
             uiHandler.removeCallbacks(repaint)
             sourcesWatchers.remove(watcher)
@@ -21926,11 +21983,11 @@ class PlayerActivity : ComponentActivity() {
     // own surface — no second view, no z-order tricks.
 
     private fun isWebExtracted(src: PlayerSource?): Boolean = src != null &&
-        !src.providerId.startsWith("cs3|") &&
-        (src.providerId.isBlank() ||
-            src.providerId.startsWith("uni|auto|") ||
-            src.name.contains("Web Extract", true) ||
-            src.name.contains("Web Embed", true))
+        (src.name.contains("Web Extract", true) ||
+            src.name.contains("Web Embed", true) ||
+            src.name.contains("Web Sniffer", true) ||
+            (!src.providerId.startsWith("cs3|") &&
+                (src.providerId.isBlank() || src.providerId.startsWith("uni|auto|"))))
 
     private fun buildPlaybackClientFor(src: PlayerSource, isCs3Source: Boolean): OkHttpClient {
         val isLoopbackUrl = isLoopbackHost(src.url)
@@ -23066,7 +23123,9 @@ class PlayerActivity : ComponentActivity() {
                     sources[i].url !in triedUrls
             }
             if (startedWhileSearching && !liveSearchDone && !sameServerRelinkUsed &&
-                !hasOtherUntried && !terminalHostFailure && !isLiveSource(sources.getOrNull(currentIndex)) &&
+                !hasOtherUntried && !terminalHostFailure &&
+                !(httpStatus == 403 && isWebFailed) &&
+                !isLiveSource(sources.getOrNull(currentIndex)) &&
                 refreshAttempts < MAX_REFRESH_ATTEMPTS && isIoFailure(code, headerIssue) &&
                 currentIndex < sources.size
             ) {

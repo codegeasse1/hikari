@@ -56,12 +56,58 @@ object WebtoonPageCache {
         runCatching { File(dir, "$key.tmp").delete() }
     }
 
-    private fun isValidImageFile(file: File): Boolean {
+    private fun hasValidImageMagic(file: File): Boolean {
+        return try {
+            java.io.FileInputStream(file).use { fis ->
+                val b = ByteArray(16)
+                val n = fis.read(b)
+                if (n < 4) return false
+                val b0 = b[0].toInt() and 0xFF
+                val b1 = b[1].toInt() and 0xFF
+                val b2 = b[2].toInt() and 0xFF
+                val b3 = b[3].toInt() and 0xFF
+                // JPEG: FF D8 FF
+                if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true
+                // PNG: 89 50 4E 47
+                if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true
+                // GIF: GIF8
+                if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return true
+                // BMP: BM
+                if (b0 == 0x42 && b1 == 0x4D) return true
+                // JXL bare codestream: FF 0A
+                if (b0 == 0xFF && b1 == 0x0A) return true
+                // WEBP: RIFF....WEBP
+                if (n >= 12 &&
+                    b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
+                    (b[8].toInt() and 0xFF) == 0x57 && (b[9].toInt() and 0xFF) == 0x45 &&
+                    (b[10].toInt() and 0xFF) == 0x42 && (b[11].toInt() and 0xFF) == 0x50
+                ) return true
+                // ISO BMFF (AVIF / HEIF / JXL container): ....ftyp
+                if (n >= 12 &&
+                    (b[4].toInt() and 0xFF) == 0x66 && (b[5].toInt() and 0xFF) == 0x74 &&
+                    (b[6].toInt() and 0xFF) == 0x79 && (b[7].toInt() and 0xFF) == 0x70
+                ) {
+                    val brand = String(b, 8, 4, Charsets.US_ASCII).lowercase()
+                    if (brand in setOf("avif", "avis", "heic", "heix", "hevc", "heim", "mif1", "msf1", "jxl ")) {
+                        return true
+                    }
+                }
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isValidImageFile(file: File, key: String? = null): Boolean {
         if (!file.isFile || file.length() < 16L) return false
+        if (!hasValidImageMagic(file)) return false
         return try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, opts)
-            opts.outWidth > 0 && opts.outHeight > 0
+            val ok = opts.outWidth >= 8 && opts.outHeight >= 8
+            if (ok && key != null) dims[key] = Pair(opts.outWidth, opts.outHeight)
+            ok
         } catch (_: Throwable) {
             false
         }
@@ -78,8 +124,10 @@ object WebtoonPageCache {
         if (forceRefresh) {
             invalidate(desc.imageUrl, dir)
         } else if (target.exists()) {
-            if (isValidImageFile(target)) return target
-            // Never return a previously saved HTML/403/corrupt payload as a valid image.
+            // Fast RAM hit when already validated in this session (avoids redundant disk decode).
+            if (dims.containsKey(key) && target.isFile && target.length() >= 16L) return target
+            if (isValidImageFile(target, key)) return target
+            // Never return a previously saved HTML/403/blank/corrupt payload as a valid image.
             invalidate(desc.imageUrl, dir)
         }
 
@@ -109,15 +157,19 @@ object WebtoonPageCache {
                         } catch (e: Throwable) {
                             lastErr = e
                             tmp.delete()
-                            if (attempt == 0) kotlinx.coroutines.delay(350L)
+                            if (attempt == 0) kotlinx.coroutines.delay(180L)
                         }
                     }
                     if (lastErr != null) throw lastErr
+                    if (!hasValidImageMagic(tmp)) {
+                        tmp.delete()
+                        throw IOException("Non-image payload (HTML/blocked/blank) for ${desc.imageUrl.take(80)}")
+                    }
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(tmp.absolutePath, opts)
-                    if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                    if (opts.outWidth < 8 || opts.outHeight < 8) {
                         tmp.delete()
-                        throw IOException("Corrupt or non-image payload for ${desc.imageUrl.take(80)}")
+                        throw IOException("Blank or corrupt image payload for ${desc.imageUrl.take(80)}")
                     }
                     dims[key] = Pair(opts.outWidth, opts.outHeight)
                     if (!tmp.renameTo(target)) {
@@ -148,11 +200,16 @@ object WebtoonPageCache {
         val f = targetFile(key, dir)
         if (!f.exists() || f.length() == 0L) return null
         return withContext(Dispatchers.IO) {
+            if (!hasValidImageMagic(f)) {
+                invalidate(desc.imageUrl, dir)
+                return@withContext null
+            }
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.absolutePath, opts)
-            val d = if (opts.outWidth > 0 && opts.outHeight > 0) {
+            val d = if (opts.outWidth >= 8 && opts.outHeight >= 8) {
                 Pair(opts.outWidth, opts.outHeight)
             } else {
+                invalidate(desc.imageUrl, dir)
                 null
             }
             if (d != null) dims[key] = d
@@ -172,11 +229,16 @@ object WebtoonPageCache {
         val f = targetFile(key, dir)
         if (!f.exists() || f.length() == 0L) return null
         return withContext(Dispatchers.IO) {
+            if (!hasValidImageMagic(f)) {
+                invalidate(desc.imageUrl, dir)
+                return@withContext null
+            }
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.absolutePath, opts)
-            val d = if (opts.outWidth > 0 && opts.outHeight > 0) {
+            val d = if (opts.outWidth >= 8 && opts.outHeight >= 8) {
                 Pair(opts.outWidth, opts.outHeight)
             } else {
+                invalidate(desc.imageUrl, dir)
                 null
             }
             if (d == null) {

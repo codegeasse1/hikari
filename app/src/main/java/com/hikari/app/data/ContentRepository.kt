@@ -2836,9 +2836,10 @@ class ContentRepository(private val manager: ProviderManager) {
                 val alwaysSniffJob = if (sniffEnabledNow && origin != null) {
                     scope.async {
                         if (!sniffAlwaysNow && originJob != null) {
-                            // Fallback-only mode: give the origin extension a brief 2.0s head start
-                            // instead of waiting out 3 failed retries (15-45s) before sniffing starts.
-                            val waitUntil = System.currentTimeMillis() + 2_000L
+                            // Smart fallback: wait up to 5.0s for the origin extension
+                            // before sniffing so healthy extensions never spawn a WebView
+                            // (0 MB native RAM), while stuck extensions still get help.
+                            val waitUntil = System.currentTimeMillis() + 5_000L
                             while (!originJob.isCompleted && System.currentTimeMillis() < waitUntil) {
                                 kotlinx.coroutines.delay(100)
                             }
@@ -2855,10 +2856,8 @@ class ContentRepository(private val manager: ProviderManager) {
                         val extracted = cancellableCatching {
                             webViewFallbackExtract(origin, item, epResolved, timeoutMs = 18_000L)
                         }.getOrDefault(emptyList())
-                        if (!sniffAlwaysNow && originJob != null && originJob.isCompleted) {
-                            val originGot = runCatching { originJob.getCompleted() }.getOrDefault(emptyList())
-                            if (originGot.isNotEmpty()) return@async emptyList()
-                        }
+                        // Once the sniffer actually ran and found streams, keep them
+                        // even if the origin extension returned servers in the meantime.
                         if (extracted.isEmpty()) emptyList() else {
                             val tagged = tagGroup(extracted, origin)
                             onOriginSettled?.invoke()
@@ -6143,6 +6142,32 @@ class ContentRepository(private val manager: ProviderManager) {
         return path.endsWith(".m3u8") && (path.contains("/audio/") || path.endsWith("/audio.m3u8") || path.endsWith("/audio-only.m3u8"))
     }
 
+    /** On-demand WebView sniff triggered from the Server page's "Sniff Web"
+     *  button — never runs automatically for healthy extensions (0 MB RAM until
+     *  tapped or fallback triggers). */
+    suspend fun manualSniff(
+        item: MediaItem,
+        episode: Episode?,
+    ): List<StreamSource> = withContext(Dispatchers.IO) {
+        val origin = manager.byId(item.providerId) ?: return@withContext emptyList()
+        com.hikari.app.web.HeadlessCapture.clearHostCooldowns()
+        val epResolved = if (episode == null && item.type == MediaType.SERIES) {
+            withTimeoutOrNull(4_000L) {
+                resolveOwnEpisode(origin, item, null, isOrigin = true)
+            }
+        } else episode
+        val found = cancellableCatching {
+            webViewFallbackExtract(origin, item, epResolved, timeoutMs = 18_000L)
+        }.getOrDefault(emptyList())
+        if (found.isEmpty()) emptyList() else tagGroup(found, origin).map { s ->
+            val taggedName = if (s.name.contains("Web Sniffer", true) ||
+                s.name.contains("Web Extract", true) ||
+                s.name.contains("Web Embed", true)
+            ) s.name else "${s.name} · Web Sniffer"
+            s.copy(name = taggedName)
+        }
+    }
+
     private suspend fun webViewFallbackExtract(
         p: ContentProvider,
         item: MediaItem,
@@ -6223,6 +6248,10 @@ class ContentRepository(private val manager: ProviderManager) {
                     (s.isM3u8 || s.isMpd) && !isAudioOnlyHlsUrl(s.url)
                 }
                 for ((idx, s) in captured.streams.withIndex()) {
+                    val lowerUrl = s.url.lowercase()
+                    if (lowerUrl.contains("#mp4/r2/") ||
+                        (lowerUrl.contains("storage.googleapis.com/mediastorage/") && lowerUrl.contains("#mp4/"))
+                    ) continue
                     if (isGarbageUrl(s.url) || com.hikari.app.web.PrismMediaExtractor.isHtmlPageUrl(s.url)) continue
                     if (nonAudioAdaptiveCount > 0 && isAudioOnlyHlsUrl(s.url)) continue
                     val qTag = s.quality?.let { " $it" }.orEmpty()

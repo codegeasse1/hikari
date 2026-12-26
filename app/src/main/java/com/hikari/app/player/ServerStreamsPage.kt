@@ -52,6 +52,7 @@ internal class ServerStreamsPage(
     private val metaLine: String = "",
     private val uiStyle: String = ServerScreenStyles.current(),
     private val verticalMode: Boolean = ServerLayouts.isVertical(),
+    private val onSniff: (() -> Unit)? = null,
 ) {
 
     /** One server card. [index] is the position in the player's own source list. */
@@ -71,6 +72,8 @@ internal class ServerStreamsPage(
         val addons: List<Addon>,
         val searching: Boolean,
         val emptyNote: String?,
+        val sniffing: Boolean = false,
+        val sniffStatus: String? = null,
     )
 
     private companion object {
@@ -724,6 +727,7 @@ internal class ServerStreamsPage(
         val st = state ?: return
         val sig = buildString {
             append(chip).append('|').append(st.searching).append('|').append(st.emptyNote)
+            append('|').append(st.sniffing).append('|').append(st.sniffStatus)
             for (a in st.addons) append(a.name).append(if (a.fetching) 'f' else 'd').append(';')
             for (i in st.items) {
                 append(i.index).append(if (i.selected) '*' else '.')
@@ -752,6 +756,10 @@ internal class ServerStreamsPage(
 
         if (effectiveStyle == ServerScreenStyles.SPLIT_CONSOLE) {
             renderSplitSidebar(st)
+        }
+
+        if (all && onSniff != null) {
+            addWebSnifferSection(st)
         }
 
         if (effectiveStyle == ServerScreenStyles.THEATER_DOCK && !verticalMode && shown.isNotEmpty()) {
@@ -875,6 +883,70 @@ internal class ServerStreamsPage(
                 }
             }
         }
+    }
+
+    private fun addWebSnifferSection(st: State) {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), dp(10f), dp(12f), dp(10f))
+            background = GradientDrawable().apply {
+                setColor(if (isTv) TV_CARD else CARD)
+                cornerRadius = dp(12f).toFloat()
+                setStroke(dp(1f), if (st.sniffing) accentColor else if (isTv) TV_PANEL_EDGE else 0x22FFFFFF)
+            }
+        }
+        val textCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(
+            TextView(activity).apply {
+                text = "Web Sniffer"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(TEXT)
+                setTypeface(typeface, Typeface.BOLD)
+                includeFontPadding = false
+            },
+        )
+        val subText = when {
+            st.sniffing -> "Sniffing web page\u2026"
+            !st.sniffStatus.isNullOrBlank() -> st.sniffStatus
+            else -> "Tap Sniff Web to scan for extra streams"
+        }
+        textCol.addView(
+            TextView(activity).apply {
+                text = subText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextColor(if (isTv) TV_TEXT_DIM else TEXT_DIM)
+                includeFontPadding = false
+                setPadding(0, dp(2f), 0, 0)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            },
+        )
+        card.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
+        val btn = TextView(activity).apply {
+            text = if (st.sniffing) "Sniffing\u2026" else "Sniff Web"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(if (st.sniffing) TEXT_DIM else 0xFF0A0A0C.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            background = GradientDrawable().apply {
+                setColor(if (st.sniffing) 0x33FFFFFF else accentColor)
+                cornerRadius = dp(999f).toFloat()
+            }
+            isEnabled = !st.sniffing
+            isFocusable = true
+            setOnClickListener { if (!st.sniffing) onSniff?.invoke() }
+        }
+        card.addView(btn, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10f) })
+        list.addView(
+            card,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = dp(4f)
+                marginEnd = dp(4f)
+                bottomMargin = dp(10f)
+            },
+        )
     }
 
     private fun addInfo(text: String, gravity: Int, topDp: Float = 0f) {

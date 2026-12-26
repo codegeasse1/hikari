@@ -859,7 +859,7 @@ fun MangaReaderScreen(
                     while (seg < segs.size && g >= starts[seg] + segs[seg].size) seg++
                     if (seg >= segs.size) continue
                     val m = segs[seg][g - starts[seg]]
-                    if (downloadFailed.containsKey(m.imageUrl) && now - downloadFailed[m.imageUrl]!! < 8000) continue
+                    if (downloadFailed.containsKey(m.imageUrl) && now - downloadFailed[m.imageUrl]!! < 2000) continue
                     // The viewer's page holder downloads a page the moment it is
                     // shown; this loop just fills the window AHEAD so the pages
                     // are already on disk when the holder asks (single-flighted
@@ -906,7 +906,7 @@ fun MangaReaderScreen(
                 for (d in aheadPages downTo 1) add(globCur + d)
                 for (d in 1..WEBTOON_MEM_HORIZON_BEHIND) add(globCur - d)
             }
-            val slots = if (userScrolling) 0 else (WEBTOON_MEM_WARM_CONCURRENCY - warmInFlight).coerceAtLeast(0)
+            val slots = ((if (userScrolling) 1 else WEBTOON_MEM_WARM_CONCURRENCY) - warmInFlight).coerceAtLeast(0)
             var claimed = 0
             for (g in refreshOrder) {
                 if (claimed >= slots) break
@@ -1086,45 +1086,15 @@ fun MangaReaderScreen(
             }
     ) {
         when {
-            error != null && pages.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = tr("Couldn't load this chapter"),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = textColor,
-                        ),
-                    )
-                    Text(
-                        text = error ?: "",
-                        style = MaterialTheme.typography.bodySmall.copy(color = textColor.copy(alpha = 0.7f)),
-                        maxLines = 3,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { reload++ }) { Text(tr("Retry")) }
-                        if (providerId.isNotBlank() && providerId != com.hikari.app.manga.MangaOffline.OFFLINE_PROVIDER_ID) {
-                            OutlinedButton(
-                                onClick = openVerify,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor),
-                            ) { Text(tr("Verify in WebView")) }
-                        }
-                    }
-                }
-            }
+            error != null && pages.isEmpty() -> ReaderErrorState(
+                error = error ?: "",
+                textColor = textColor,
+                showVerify = providerId.isNotBlank() && providerId != com.hikari.app.manga.MangaOffline.OFFLINE_PROVIDER_ID,
+                onRetry = { reload++ },
+                onVerify = openVerify,
+            )
 
-            loading && pages.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = textColor)
-            }
+            loading && pages.isEmpty() -> ReaderLoadingState(textColor = textColor)
 
             isWebtoon -> YomiWebtoonReader(
                 source = pageSource,
@@ -1196,28 +1166,12 @@ fun MangaReaderScreen(
 
         // Colour/brightness overlays, above the page but below the chrome so the
         // menu stays legible.
-        val blend = ColorFilterMode.entries.getOrElse(settings.colorFilterMode) { ColorFilterMode.DEFAULT }.blendMode
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (settings.customBrightness && settings.customBrightnessValue < 0) {
-                        Modifier.background(
-                            Color.Black.copy(alpha = (-settings.customBrightnessValue / 100f).coerceIn(0f, 1f)),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .then(
-                    if (settings.colorFilter) {
-                        Modifier.drawBehind {
-                            drawRect(color = Color(settings.colorFilterValue), blendMode = blend)
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
+        ReaderColorOverlay(
+            customBrightness = settings.customBrightness,
+            customBrightnessValue = settings.customBrightnessValue,
+            colorFilter = settings.colorFilter,
+            colorFilterValue = settings.colorFilterValue,
+            colorFilterMode = settings.colorFilterMode,
         )
 
         if (TvMode.current() && showHud) {
@@ -1232,41 +1186,15 @@ fun MangaReaderScreen(
         }
 
         if (!showHud && settings.showReadingHud && pageTotal > 0 && pages.isNotEmpty()) {
-            var nowText by remember { mutableStateOf("") }
-            var batPct by remember { mutableIntStateOf(-1) }
-            LaunchedEffect(settings.showClockAndBattery, showHud) {
-                while (!showHud && settings.showClockAndBattery) {
-                    nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-                    val bm = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
-                    batPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
-                    delay(15_000L)
-                }
-            }
-            val cur = currentPage.coerceIn(1, pageTotal)
-            val pct = ((cur.toFloat() / pageTotal.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
-            val hudStr = buildString {
-                append("$cur / $pageTotal ($pct%)")
-                if (settings.showClockAndBattery) {
-                    if (nowText.isNotBlank()) append("  •  $nowText")
-                    if (batPct >= 0) append("  •  $batPct%")
-                }
-            }
-            Surface(
-                color = Color.Black.copy(alpha = 0.56f),
-                shape = RoundedCornerShape(50),
+            ReaderHudPill(
+                currentPage = currentPage,
+                pageTotal = pageTotal,
+                showClockAndBattery = settings.showClockAndBattery,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 10.dp),
-            ) {
-                Text(
-                    text = hudStr,
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
+            )
         }
 
         val dlRev by com.hikari.app.manga.MangaOffline.rev().collectAsState()
@@ -1443,36 +1371,13 @@ fun MangaReaderScreen(
                     Toast.makeText(context, I18n.t("Page not ready"), Toast.LENGTH_SHORT).show()
                 } else {
                     scope.launch {
-                        val savedOk = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val bytes = if (pageSrc.url.startsWith("/")) {
-                                    java.io.File(pageSrc.url).takeIf { it.isFile }?.readBytes()
-                                } else {
-                                    val hdrs = knownHeaders[pageSrc.url] ?: pageSrc.headers
-                                    com.hikari.app.net.Http.getBytes(pageSrc.url, hdrs)
-                                } ?: return@withContext false
-                                val cleanTitle = title.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)
-                                val fileName = "Hikari_${cleanTitle}_p${currentPage}.jpg"
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    val values = ContentValues().apply {
-                                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Hikari")
-                                    }
-                                    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                                        ?: return@withContext false
-                                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                                    true
-                                } else {
-                                    val outDir = java.io.File(
-                                        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                                        "Hikari",
-                                    ).apply { mkdirs() }
-                                    java.io.File(outDir, fileName).writeBytes(bytes)
-                                    true
-                                }
-                            }.getOrDefault(false)
-                        }
+                        val savedOk = saveReaderPageToGallery(
+                            context = context,
+                            pageSrc = pageSrc,
+                            headers = knownHeaders[pageSrc.url] ?: pageSrc.headers,
+                            title = title,
+                            pageNum = currentPage,
+                        )
                         Toast.makeText(
                             context,
                             if (savedOk) I18n.t("Saved page image to Pictures/Hikari")
@@ -1496,13 +1401,176 @@ fun MangaReaderScreen(
     }
 }
 
-private const val WEBTOON_BATCH = 16
+@Composable
+private fun ReaderErrorState(
+    error: String,
+    textColor: Color,
+    showVerify: Boolean,
+    onRetry: () -> Unit,
+    onVerify: () -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = tr("Couldn't load this chapter"),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                ),
+            )
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall.copy(color = textColor.copy(alpha = 0.7f)),
+                maxLines = 3,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRetry) { Text(tr("Retry")) }
+                if (showVerify) {
+                    OutlinedButton(
+                        onClick = onVerify,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor),
+                    ) { Text(tr("Verify in WebView")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderLoadingState(textColor: Color) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(color = textColor)
+    }
+}
+
+@Composable
+private fun ReaderColorOverlay(
+    customBrightness: Boolean,
+    customBrightnessValue: Int,
+    colorFilter: Boolean,
+    colorFilterValue: Int,
+    colorFilterMode: Int,
+) {
+    val blend = ColorFilterMode.entries.getOrElse(colorFilterMode) { ColorFilterMode.DEFAULT }.blendMode
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (customBrightness && customBrightnessValue < 0) {
+                    Modifier.background(
+                        Color.Black.copy(alpha = (-customBrightnessValue / 100f).coerceIn(0f, 1f)),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (colorFilter) {
+                    Modifier.drawBehind {
+                        drawRect(color = Color(colorFilterValue), blendMode = blend)
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    )
+}
+
+@Composable
+private fun ReaderHudPill(
+    currentPage: Int,
+    pageTotal: Int,
+    showClockAndBattery: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var nowText by remember { mutableStateOf("") }
+    var batPct by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(showClockAndBattery) {
+        while (showClockAndBattery) {
+            nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+            val bm = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
+            batPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
+            delay(15_000L)
+        }
+    }
+    val cur = currentPage.coerceIn(1, pageTotal)
+    val pct = ((cur.toFloat() / pageTotal.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+    val hudStr = buildString {
+        append("$cur / $pageTotal ($pct%)")
+        if (showClockAndBattery) {
+            if (nowText.isNotBlank()) append("  •  $nowText")
+            if (batPct >= 0) append("  •  $batPct%")
+        }
+    }
+    Surface(
+        color = Color.Black.copy(alpha = 0.56f),
+        shape = RoundedCornerShape(50),
+        modifier = modifier,
+    ) {
+        Text(
+            text = hudStr,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
+}
+
+private suspend fun saveReaderPageToGallery(
+    context: android.content.Context,
+    pageSrc: StreamSource,
+    headers: Map<String, String>,
+    title: String,
+    pageNum: Int,
+): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val bytes = if (pageSrc.url.startsWith("/")) {
+            java.io.File(pageSrc.url).takeIf { it.isFile }?.readBytes()
+        } else {
+            com.hikari.app.net.Http.getBytes(pageSrc.url, headers)
+        } ?: return@withContext false
+        val cleanTitle = title.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)
+        val fileName = "Hikari_${cleanTitle}_p${pageNum}.jpg"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Hikari")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext false
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            true
+        } else {
+            val outDir = java.io.File(
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                "Hikari",
+            ).apply { mkdirs() }
+            java.io.File(outDir, fileName).writeBytes(bytes)
+            true
+        }
+    }.getOrDefault(false)
+}
+
+private const val WEBTOON_BATCH = 24
 
 private const val WEBTOON_MEM_HORIZON_AHEAD_MIN = 6
 private const val WEBTOON_MEM_HORIZON_AHEAD_MAX = 12
 private const val WEBTOON_MEM_HORIZON_BEHIND = 3
 
-private const val WEBTOON_MEM_WARM_CONCURRENCY = 1
+private const val WEBTOON_MEM_WARM_CONCURRENCY = 2
 
 private const val WEBTOON_MEM_WARM_STALE = 2
 

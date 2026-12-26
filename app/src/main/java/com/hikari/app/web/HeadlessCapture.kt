@@ -71,16 +71,49 @@ object HeadlessCapture {
 
     private val cancelGen = AtomicInteger(0)
     private val activeSignals = ConcurrentHashMap.newKeySet<CompletableDeferred<*>>()
+    private val activeWebViews = ConcurrentHashMap.newKeySet<WebView>()
+    private val activeRunnables = ConcurrentHashMap.newKeySet<Runnable>()
     private val failedHostUntil = ConcurrentHashMap<String, Long>()
     private val hostFailCounts = ConcurrentHashMap<String, Int>()
 
-    private fun destroyWebViewSafely(w: WebView) {
-        main.post {
-            runCatching {
-                w.evaluateJavascript(
-                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){v.pause();v.removeAttribute('src');v.srcObject=null;v.load();});}catch(e){}})()",
-                    null,
-                )
+    private fun postTracked(delayMs: Long, block: () -> Unit): Runnable {
+        lateinit var r: Runnable
+        r = Runnable {
+            activeRunnables.remove(r)
+            runCatching { block() }
+        }
+        activeRunnables.add(r)
+        main.postDelayed(r, delayMs)
+        return r
+    }
+
+    private fun isJsChunkPseudoUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("#mp4/r2/") ||
+            (lower.contains("storage.googleapis.com/mediastorage/") && lower.contains("#mp4/"))
+    }
+
+    private fun isNonStreamEmbedUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("youtube.com/embed") ||
+            lower.contains("youtube-nocookie.com/embed") ||
+            lower.contains("youtu.be/") ||
+            lower.contains("googlesyndication.com") ||
+            lower.contains("googletagmanager.com") ||
+            lower.contains("google-analytics.com") ||
+            lower.contains("doubleclick.net")
+    }
+
+    private fun destroyWebViewSafely(w: WebView, immediate: Boolean = false) {
+        activeWebViews.remove(w)
+        val teardown = {
+            if (!immediate) {
+                runCatching {
+                    w.evaluateJavascript(
+                        "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){v.pause();v.removeAttribute('src');v.srcObject=null;v.load();});}catch(e){}})()",
+                        null,
+                    )
+                }
             }
             runCatching {
                 w.stopLoading()
@@ -92,6 +125,11 @@ object HeadlessCapture {
                 w.removeAllViews()
                 w.destroy()
             }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            teardown()
+        } else {
+            main.post { teardown() }
         }
     }
 
@@ -147,15 +185,14 @@ object HeadlessCapture {
         }
         val spots = listOf(
             1200L to (0.5f to 0.32f),
-            3200L to (0.5f to 0.32f),
-            5800L to (0.5f to 0.5f),
-            9000L to (0.5f to 0.32f),
-            12500L to (0.5f to 0.5f),
+            3400L to (0.5f to 0.5f),
+            6200L to (0.5f to 0.32f),
         ).filter { it.first < deadlineMs }
+        val startGen = cancelGen.get()
         var diagLogged = false
         for ((delayMs, spot) in spots) {
-            main.postDelayed({
-                if (isDone()) return@postDelayed
+            postTracked(delayMs) {
+                if (isDone() || startGen != cancelGen.get()) return@postTracked
                 runCatching {
                     if (!diagLogged) {
                         diagLogged = true
@@ -164,25 +201,26 @@ object HeadlessCapture {
                         }
                     }
                     w.evaluateJavascript(MEASURE_JS) { result ->
+                        if (isDone() || startGen != cancelGen.get()) return@evaluateJavascript
                         val first = parseMeasure(result)
-                        main.postDelayed({
-                            if (isDone()) return@postDelayed
+                        postTracked(350L) {
+                            if (isDone() || startGen != cancelGen.get()) return@postTracked
                             runCatching {
                                 w.evaluateJavascript(MEASURE_JS) { result2 ->
                                     val second = parseMeasure(result2)
                                     val fx = second?.first ?: first?.first ?: spot.first
                                     val fy = second?.second ?: first?.second ?: spot.second
                                     val desc = second?.third ?: first?.third ?: "fallback-spot"
-                                    if (!isDone()) {
+                                    if (!isDone() && startGen == cancelGen.get()) {
                                         Logs.log("HeadlessCapture", "sniff tap fx=$fx fy=$fy target=$desc")
                                         tapWeb(w, fx, fy)
                                     }
                                 }
                             }
-                        }, 350L)
+                        }
                     }
                 }
-            }, delayMs)
+            }
         }
     }
 
@@ -234,14 +272,23 @@ object HeadlessCapture {
         return false
     }
 
-    /** Immediately aborts every in-flight headless WebView capture (called when
-     *  server search is cancelled or playback/sheet closes). */
+    /** Immediately aborts every in-flight headless WebView capture, removes all
+     *  pending tap/JS runnables, and destroys every live WebView so Chromium
+     *  native RAM stops growing the moment the server page closes. */
     fun cancelAll() {
         cancelGen.incrementAndGet()
+        activeRunnables.toList().forEach { r ->
+            main.removeCallbacks(r)
+        }
+        activeRunnables.clear()
         activeSignals.toList().forEach { sig ->
             runCatching { sig.cancel() }
         }
         activeSignals.clear()
+        activeWebViews.toList().forEach { wv ->
+            destroyWebViewSafely(wv, immediate = true)
+        }
+        activeWebViews.clear()
     }
 
     /** Clears dead-host cooldowns (called on explicit fresh-play/refresh). */
@@ -455,6 +502,7 @@ object HeadlessCapture {
                 try {
                     val wv = runCatching { WebView(appCtx) }.getOrNull() ?: return@withContext null
                     web = wv
+                    activeWebViews.add(wv)
                     wv.settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
@@ -504,6 +552,7 @@ object HeadlessCapture {
 
                     fun deliver(rawUrl: String, kind: PrismMediaExtractor.MediaKind, reqHdrs: Map<String, String>, frameHref: String?) {
                         if (result.isCompleted) return
+                        if (isJsChunkPseudoUrl(rawUrl)) return
                         if (PrismMediaExtractor.isIgnoredMediaUrl(rawUrl) || PrismMediaExtractor.looksLikeAdMedia(rawUrl, pageHost)) return
                         if (PrismMediaExtractor.isHtmlPageUrl(rawUrl)) return
                         if (kind == PrismMediaExtractor.MediaKind.SEGMENT || kind == PrismMediaExtractor.MediaKind.SUBTITLE) return
@@ -575,6 +624,9 @@ object HeadlessCapture {
                             val u = request.url.toString()
                             val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
                             if (scheme != "http" && scheme != "https") return null
+                            if (!request.isForMainFrame && isNonStreamEmbedUrl(u)) {
+                                return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                            }
                             val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
                             if (h.isNotEmpty() && engine.enabled) {
                                 val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
@@ -714,6 +766,7 @@ object HeadlessCapture {
                 val wv = runCatching { WebView(appCtx) }.getOrNull()
                     ?: return@withContext PageCapture(emptyList(), emptyList(), emptyList(), false)
                 web = wv
+                activeWebViews.add(wv)
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -742,6 +795,7 @@ object HeadlessCapture {
                 ) {
                     if (done.isCompleted) return
                     val u = com.hikari.app.data.CloneHosts.rewriteGlobal(rawUrl) ?: rawUrl
+                    if (isJsChunkPseudoUrl(u)) return
                     if (PrismMediaExtractor.isIgnoredMediaUrl(u) ||
                         PrismMediaExtractor.isHtmlPageUrl(u) ||
                         PrismMediaExtractor.looksLikeAdMedia(u, pageHost)
@@ -810,7 +864,7 @@ object HeadlessCapture {
                         return
                     }
                     val h = runCatching { URI(u).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
-                    if (h.isBlank() || PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) return
+                    if (h.isBlank() || isNonStreamEmbedUrl(u) || PrismMediaExtractor.looksLikeAdMedia(u, pageHost)) return
                     if (iframes.add(u)) {
                         // Extend wait slightly only if no stream is confirmed yet; still lets server tabs reveal mirrors.
                         scheduleSettle(PROGRESSIVE_SETTLE_MS, fromStream = false, forceDebounce = streams.isEmpty())
@@ -884,6 +938,9 @@ object HeadlessCapture {
                         val u = request.url.toString()
                         val scheme = request.url.scheme?.lowercase(Locale.ROOT) ?: return null
                         if (scheme != "http" && scheme != "https") return null
+                        if (!request.isForMainFrame && isNonStreamEmbedUrl(u)) {
+                            return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
                         val h = request.url.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
                         if (h.isNotEmpty() && engine.enabled) {
                             val isMed = PrismMediaExtractor.shouldProbeUrl(u, request.requestHeaders) || AdBlocker.isMediaLike(request)
@@ -1029,6 +1086,7 @@ object HeadlessCapture {
                     try {
                         val wv = runCatching { WebView(appCtx) }.getOrNull() ?: return@withContext null
                         web = wv
+                        activeWebViews.add(wv)
                         wv.settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
