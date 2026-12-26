@@ -661,7 +661,11 @@ internal class ServerStreamsPage(
         while (chipRow.childCount > 1) chipRow.removeViewAt(1)
         val labels = ArrayList<String>(names.size + 1)
         labels.add(ALL)
-        labels.addAll(names)
+        for (n in names) {
+            if (n.isNotBlank() && !sameName(n, ALL) && labels.none { sameName(it, n) }) {
+                labels.add(n)
+            }
+        }
         for (label in labels) {
             chipRow.addView(
                 makeChip(label, label == chip || (label != ALL && sameName(label, chip))),

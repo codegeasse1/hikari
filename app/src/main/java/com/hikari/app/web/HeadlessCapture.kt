@@ -64,10 +64,22 @@ object HeadlessCapture {
     private const val PROGRESSIVE_SETTLE_MS = 3_600L
     private const val HOST_COOLDOWN_MS = 3 * 60_000L
 
-    /** Serialize off-screen WebView lifecycles so parallel calls never stack
-     *  multiple Chromium renderers (which otherwise spike native RAM to GBs). */
-    private val webSlot = Mutex()
+    /** Global lock shared with [com.hikari.app.universal.UniversalWebViewSniffer]
+     *  so at most ONE off-screen Chromium WebView exists across the whole app
+     *  (matches KizaKu and prevents 3+ GB native RAM spikes). */
+    val globalWebViewMutex = Mutex()
+    private val webSlot get() = globalWebViewMutex
     private val inFlightHtml = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+
+    fun registerExternalWebView(wv: WebView) {
+        activeWebViews.add(wv)
+    }
+
+    fun unregisterExternalWebView(wv: WebView) {
+        activeWebViews.remove(wv)
+    }
+
+    fun currentCancelGen(): Int = cancelGen.get()
 
     private val cancelGen = AtomicInteger(0)
     private val activeSignals = ConcurrentHashMap.newKeySet<CompletableDeferred<*>>()

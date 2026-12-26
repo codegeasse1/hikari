@@ -85,7 +85,7 @@ data class RenderedDomResult(
 class UniversalWebViewSniffer constructor(
     private val context: Context
 ) {
-    private val webViewMutex = Mutex()
+    private val webViewMutex get() = com.hikari.app.web.HeadlessCapture.globalWebViewMutex
 
     companion object {
         private const val CHROME_MOBILE_UA =
@@ -799,6 +799,7 @@ class UniversalWebViewSniffer constructor(
         }
 
         return webViewMutex.withLock {
+            val startGen = com.hikari.app.web.HeadlessCapture.currentCancelGen()
             val effectiveTimeoutMs = timeoutMs.coerceAtLeast(3_000L)
             Logs.log(
                 "UniversalSniff",
@@ -988,6 +989,7 @@ class UniversalWebViewSniffer constructor(
                     withContext(Dispatchers.Main) {
                         val wv = WebView(context.applicationContext)
                         webView = wv
+                        com.hikari.app.web.HeadlessCapture.registerExternalWebView(wv)
                         layoutHeadlessWebView(wv)
                         configureHeadlessSettings(wv, ua, blockImages = false)
 
@@ -1152,7 +1154,7 @@ class UniversalWebViewSniffer constructor(
                     }
                     withTimeoutOrNull(firstWaitBudget) {
                         var waited = 0L
-                        while (isActive && !destroyed.get() && waited < firstWaitBudget) {
+                        while (isActive && !destroyed.get() && waited < firstWaitBudget && com.hikari.app.web.HeadlessCapture.currentCancelGen() == startGen) {
                             if (mediaMap.values.any { it.fromNetworkIntercept }) {
                                 delay(350L)
                                 break
@@ -1191,7 +1193,7 @@ class UniversalWebViewSniffer constructor(
                             val perServerBudget = minOf(1_850L, (hardDeadlineMs - System.currentTimeMillis()).coerceAtLeast(500L))
                             withTimeoutOrNull(perServerBudget) {
                                 var waited = 0L
-                                while (isActive && !destroyed.get() && waited < perServerBudget) {
+                                while (isActive && !destroyed.get() && waited < perServerBudget && com.hikari.app.web.HeadlessCapture.currentCancelGen() == startGen) {
                                     if (sSig.isCompleted || mediaMap.size > prevStreams) {
                                         delay(300L)
                                         break
@@ -1291,6 +1293,7 @@ class UniversalWebViewSniffer constructor(
                     withContext(Dispatchers.Main) {
                         val wv = WebView(context.applicationContext)
                         webView = wv
+                        com.hikari.app.web.HeadlessCapture.registerExternalWebView(wv)
                         layoutHeadlessWebView(wv)
                         configureHeadlessSettings(wv, ua, blockImages = !allowImages)
 
@@ -1766,6 +1769,7 @@ class UniversalWebViewSniffer constructor(
     private suspend fun destroyWebViewSafely(webView: WebView?, destroyed: AtomicBoolean) {
         if (webView == null) return
         if (!destroyed.compareAndSet(false, true)) return
+        com.hikari.app.web.HeadlessCapture.unregisterExternalWebView(webView)
         withContext(NonCancellable + Dispatchers.Main) {
             runCatching {
                 webView.stopLoading()

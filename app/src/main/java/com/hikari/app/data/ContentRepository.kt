@@ -2795,15 +2795,30 @@ class ContentRepository(private val manager: ProviderManager) {
                         val startedJob = System.currentTimeMillis()
                         try {
                             val isOriginTarget = p.config.id == item.providerId
+                            val isUniAuto = p.config.id.startsWith("uni|auto|")
                             gated(
                                 PRIMARY_GATE,
                                 p.config.id,
-                                hangAfterMs = if (isOriginTarget) 28_000L else 18_000L,
+                                hangAfterMs = when {
+                                    isOriginTarget && isUniAuto -> 45_000L
+                                    isOriginTarget -> 28_000L
+                                    else -> 18_000L
+                                },
                                 softRefundMs = 1_500L,
                             ) {
-                                val primaryBudget = if (isOriginTarget) 24_000L else 14_000L
+                                val primaryBudget = when {
+                                    isOriginTarget && isUniAuto -> 40_000L
+                                    isOriginTarget -> 24_000L
+                                    else -> 14_000L
+                                }
                                 val got = withTimeoutOrNull(primaryBudget) {
-                                    fetchStreams(p, item, episode, passSeq, skipWebFallback = sniffEnabledNow && isOriginTarget)
+                                    fetchStreams(
+                                        p,
+                                        item,
+                                        episode,
+                                        passSeq,
+                                        skipWebFallback = sniffEnabledNow && isOriginTarget && !isUniAuto,
+                                    )
                                 }.orEmpty()
                                 val elapsedJob = System.currentTimeMillis() - startedJob
                                 providerFastMs[p.config.id] = elapsedJob
@@ -2833,7 +2848,8 @@ class ContentRepository(private val manager: ProviderManager) {
                 val started = System.currentTimeMillis()
                 val originJob = targets.indexOfFirst { it.config.id == item.providerId }
                     .takeIf { it >= 0 }?.let { jobs[it] }
-                val alwaysSniffJob = if (sniffEnabledNow && origin != null) {
+                val originIsUniAuto = origin?.config?.id?.startsWith("uni|auto|") == true
+                val alwaysSniffJob = if (sniffEnabledNow && origin != null && !originIsUniAuto) {
                     scope.async {
                         if (!sniffAlwaysNow && originJob != null) {
                             // Smart fallback: wait up to 5.0s for the origin extension

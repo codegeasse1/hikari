@@ -1116,38 +1116,44 @@ class UniversalEpisodeStreamResolver constructor(
                 }
                 .take(6)
 
-            for ((embedUrl, embedRef, srvLabel) in iframeTargets) {
-                val leftMs = webViewDeadlineMs - System.currentTimeMillis()
-                if (leftMs < 2_200L) break
-                val perEmbedBudget = minOf(leftMs - 150L, 4_200L)
-                val innerSniff = webViewSniffer.sniffMediaStreams(
-                    targetUrl = embedUrl,
-                    referer = embedRef,
-                    customHeaders = site.customHeaders,
-                    timeoutMs = perEmbedBudget,
-                    maxStreams = 6,
-                    cycleServers = false
-                )
-                innerSniff.media.forEach { cand ->
-                    val prefix = srvLabel.ifBlank { cand.serverLabel }.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
-                    val fmt = when (cand.formatHint) {
-                        "HLS" -> StreamFormat.HLS
-                        "DASH" -> StreamFormat.DASH
-                        "MP4" -> StreamFormat.MP4
-                        else -> classifyFormat(cand.url).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS
-                    }
-                    addStream(
-                        url = cand.url,
-                        extractorName = "${prefix}${hostOf(cand.url)}",
-                        referer = cand.referer,
-                        explicitFormat = fmt,
-                        extraHeaders = cand.headers,
-                        preserveExactHeaders = cand.fromNetworkIntercept,
-                        serverKey = srvLabel.ifBlank { cand.serverLabel }
+            // Fast path (KizaKu parity): once mainSniff already returned >= 2 real
+            // streams, skip chasing extra CloudFront/ad iframes so we return fast
+            // and never trip ContentRepository's hang watchdog.
+            if (mainSniff.media.size < 2 && streams.size < 2) {
+                for ((embedUrl, embedRef, srvLabel) in iframeTargets) {
+                    val leftMs = webViewDeadlineMs - System.currentTimeMillis()
+                    if (leftMs < 2_200L) break
+                    val perEmbedBudget = minOf(leftMs - 150L, 4_200L)
+                    val innerSniff = webViewSniffer.sniffMediaStreams(
+                        targetUrl = embedUrl,
+                        referer = embedRef,
+                        customHeaders = site.customHeaders,
+                        timeoutMs = perEmbedBudget,
+                        maxStreams = 6,
+                        cycleServers = false
                     )
-                }
-                innerSniff.subtitles.forEach { sub ->
-                    addSubtitle(sub.url, "en", "Subtitle", sub.headers)
+                    innerSniff.media.forEach { cand ->
+                        val prefix = srvLabel.ifBlank { cand.serverLabel }.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
+                        val fmt = when (cand.formatHint) {
+                            "HLS" -> StreamFormat.HLS
+                            "DASH" -> StreamFormat.DASH
+                            "MP4" -> StreamFormat.MP4
+                            else -> classifyFormat(cand.url).takeIf { it != StreamFormat.OTHER } ?: StreamFormat.HLS
+                        }
+                        addStream(
+                            url = cand.url,
+                            extractorName = "${prefix}${hostOf(cand.url)}",
+                            referer = cand.referer,
+                            explicitFormat = fmt,
+                            extraHeaders = cand.headers,
+                            preserveExactHeaders = cand.fromNetworkIntercept,
+                            serverKey = srvLabel.ifBlank { cand.serverLabel }
+                        )
+                    }
+                    innerSniff.subtitles.forEach { sub ->
+                        addSubtitle(sub.url, "en", "Subtitle", sub.headers)
+                    }
+                    if (streams.size >= 2) break
                 }
             }
         }

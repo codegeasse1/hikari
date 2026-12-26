@@ -476,7 +476,8 @@ object TmdbResolver {
         val variants = TmdbMeta.queryVariants(item.searchTitle)
         if (variants.isEmpty()) return true
         return variants.all { v ->
-            TmdbMeta.normalizeTitle(v).replace(" ", "").length <= 5
+            val compact = TmdbMeta.normalizeTitle(v).replace(" ", "")
+            compact.length <= 1 || compact.all { it.isDigit() }
         }
     }
 

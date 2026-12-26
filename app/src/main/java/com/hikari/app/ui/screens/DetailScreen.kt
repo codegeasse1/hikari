@@ -1506,7 +1506,8 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             // Publish TMDB extras IMMEDIATELY as soon as they land (no waiting for addons!)
-            val ex = exD.await()
+            val initialResolved = resolvedDeferred?.await()
+            var ex = exD.await()
             if (ex != null && shelvesGen == shelvesGeneration) {
                 _extras.value = ex
             }
@@ -1514,9 +1515,20 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             val resolved = if (tmdbOk) {
                 if (docs.isNotEmpty()) {
                     runCatching { com.hikari.app.data.MetaSources.resolveForShelves(item, docs) }.getOrNull()
-                        ?: resolvedDeferred?.await()
-                } else resolvedDeferred?.await()
+                        ?: initialResolved
+                } else initialResolved
             } else null
+            // If metadata addons resolved a more accurate TMDB/IMDb id than the
+            // initial title search (e.g. short titles like "King"), re-fetch
+            // TMDB extras with that deterministic id so Cast/Production/Trailer
+            // always populate consistently.
+            if (tmdbOk && resolved != null && (ex == null || resolved != initialResolved)) {
+                val refreshed = runCatching { TmdbMeta.extras(item, resolved) }.getOrNull()
+                if (refreshed != null) {
+                    ex = refreshed
+                    if (shelvesGen == shelvesGeneration) _extras.value = refreshed
+                }
+            }
             val addonEx = if (externalOn && !fastPass && docs.isNotEmpty()) {
                 runCatching {
                     com.hikari.app.data.MetaSources.addonExtrasDocs(item, docs)

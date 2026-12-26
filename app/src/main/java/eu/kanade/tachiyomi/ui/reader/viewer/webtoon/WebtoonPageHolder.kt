@@ -209,7 +209,8 @@ class WebtoonPageHolder(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                setError()
+                com.hikari.app.data.Logs.log("Manga", "page load failed: ${item.desc.imageUrl.take(90)} -> ${e.javaClass.simpleName}: ${e.message}")
+                setError(e)
             }
         }
         val syncDt = SystemClock.elapsedRealtime() - syncT0
@@ -483,7 +484,11 @@ class WebtoonPageHolder(
     }
 
     /** Called when the page has an error. */
-    private fun setError() {
+    private fun setError(err: Throwable? = null) {
+        val reasonText = err?.let {
+            val m = it.message?.trim().orEmpty()
+            if (m.isNotBlank()) m.take(96) else it.javaClass.simpleName
+        }
         item?.desc?.imageUrl?.let { WebtoonPageCache.invalidate(it, viewer.cacheDir) }
         progressContainer.isVisible = false
         if (errorLayout == null) {
@@ -495,8 +500,10 @@ class WebtoonPageHolder(
                     (viewer.recycler.height * 0.8).toInt().coerceAtLeast(400),
                 )
                 val msg = TextView(frame.context).apply {
-                    text = "Couldn't load page"
+                    tag = "err_msg"
+                    text = if (reasonText != null) "Couldn't load page\n$reasonText" else "Couldn't load page"
                     textSize = 14f
+                    gravity = Gravity.CENTER
                     setTextColor(viewer.textColor)
                 }
                 addView(msg)
@@ -507,6 +514,9 @@ class WebtoonPageHolder(
                 addView(retry, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             }
             frame.addView(errorLayout)
+        } else {
+            (errorLayout?.findViewWithTag<TextView>("err_msg"))?.text =
+                if (reasonText != null) "Couldn't load page\n$reasonText" else "Couldn't load page"
         }
         // The page retries itself: a transient 403/5xx is the common case, and
         // tapping Retry by hand until it loads is what this replaces. Up to
