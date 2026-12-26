@@ -25,7 +25,9 @@ object Http {
      *  agree on what browser is "visiting" (Cloudflare checks consistency). */
     const val WEBVIEW_UA = UA
 
-    private lateinit var client: OkHttpClient
+    /** Shared base client (internal: HikariPageSource derives its plain
+     *  timeout-tuned client from it). Initialized by [init] at app start. */
+    internal lateinit var client: OkHttpClient
 
     /** Same tuning, WITHOUT the Cloudflare interceptor — see [getQuiet]. */
     private lateinit var quietClient: OkHttpClient
