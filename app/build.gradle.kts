@@ -1,3 +1,5 @@
+import java.io.File
+import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -195,7 +197,7 @@ val stageTdJniLibs = tasks.register("stageTdJniLibs") {
         )
 
         // Collect runtime AARs once (safely at execution time), preferring mpv-android-lib.
-        val runtimeAars = linkedSetOf<java.io.File>()
+        val runtimeAars = linkedSetOf<File>()
         listOf("releaseRuntimeClasspath", "debugRuntimeClasspath").forEach { cfgName ->
             runCatching {
                 configurations.findByName(cfgName)?.files?.forEach { f ->
@@ -206,29 +208,29 @@ val stageTdJniLibs = tasks.register("stageTdJniLibs") {
         val sortedAars = runtimeAars.sortedBy { if (it.name.contains("mpv", ignoreCase = true)) 0 else 1 }
 
         // Collect candidate NDK root directories (newest version first).
-        val ndkRoots = linkedSetOf<java.io.File>()
+        val ndkRoots = linkedSetOf<File>()
         runCatching { android.ndkDirectory }.getOrNull()?.takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
         listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME").forEach { key ->
-            System.getenv(key)?.let { p -> java.io.File(p) }?.takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
+            System.getenv(key)?.let { p -> File(p) }?.takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
         }
-        val sdkRoots = linkedSetOf<java.io.File>()
+        val sdkRoots = linkedSetOf<File>()
         runCatching { android.sdkDirectory }.getOrNull()?.takeIf { it.isDirectory }?.let { sdkRoots.add(it) }
         listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").forEach { key ->
-            System.getenv(key)?.let { p -> java.io.File(p) }?.takeIf { it.isDirectory }?.let { sdkRoots.add(it) }
+            System.getenv(key)?.let { p -> File(p) }?.takeIf { it.isDirectory }?.let { sdkRoots.add(it) }
         }
         sdkRoots.forEach { sdk ->
-            val ndkParent = java.io.File(sdk, "ndk")
+            val ndkParent = File(sdk, "ndk")
             if (ndkParent.isDirectory) {
                 ndkParent.listFiles()
                     ?.filter { it.isDirectory }
                     ?.sortedByDescending { it.name }
                     ?.forEach { ndkRoots.add(it) }
             }
-            java.io.File(sdk, "ndk-bundle").takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
+            File(sdk, "ndk-bundle").takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
         }
 
         for ((abi, triple) in abis) {
-            val dest = java.io.File(outDir, "$abi/libc++_shared.so")
+            val dest = File(outDir, "$abi/libc++_shared.so")
             if (dest.exists()) dest.delete()
 
             // 1) If a runtime AAR (mpv-android-lib first) ships a compatible libc++_shared.so,
@@ -236,7 +238,7 @@ val stageTdJniLibs = tasks.register("stageTdJniLibs") {
             var winningAar: String? = null
             for (aar in sortedAars) {
                 val matched = runCatching {
-                    java.util.zip.ZipFile(aar).use { zf ->
+                    ZipFile(aar).use { zf ->
                         val entry = zf.getEntry("jni/$abi/libc++_shared.so") ?: return@use false
                         val bytes = zf.getInputStream(entry).use { it.readBytes() }
                         hasSymbol(bytes)
@@ -254,13 +256,13 @@ val stageTdJniLibs = tasks.register("stageTdJniLibs") {
 
             // 2) Otherwise prefer a newer Android NDK libc++_shared.so (ABI backwards-compatible
             //    with TDLib and exports __from_chars_floating_point required by libmpv).
-            var winningNdk: java.io.File? = null
+            var winningNdk: File? = null
             for (ndk in ndkRoots) {
-                val prebuilt = java.io.File(ndk, "toolchains/llvm/prebuilt")
+                val prebuilt = File(ndk, "toolchains/llvm/prebuilt")
                 if (!prebuilt.isDirectory) continue
                 val found = prebuilt.listFiles()
                     ?.filter { it.isDirectory }
-                    ?.map { java.io.File(it, "sysroot/usr/lib/$triple/libc++_shared.so") }
+                    ?.map { File(it, "sysroot/usr/lib/$triple/libc++_shared.so") }
                     ?.firstOrNull { cand ->
                         cand.isFile && runCatching { hasSymbol(cand.readBytes()) }.getOrDefault(false)
                     }
@@ -277,7 +279,7 @@ val stageTdJniLibs = tasks.register("stageTdJniLibs") {
             }
 
             // 3) Fallback: keep TDLib's bundled copy so libtdjni.so does not fail with ENOENT.
-            val fallback = java.io.File(jniSrcDir, "$abi/libcxx_shared.so")
+            val fallback = File(jniSrcDir, "$abi/libcxx_shared.so")
             if (fallback.isFile) {
                 dest.parentFile?.mkdirs()
                 fallback.copyTo(dest, overwrite = true)
@@ -604,7 +606,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     doLast {
         val modelDir = destinationDirectory.get().asFile.resolve("eu/kanade/tachiyomi/source/model")
         val ratingDesc = "()Leu/kanade/tachiyomi/source/model/SManga\$Rating;"
-        fun patchClass(file: java.io.File, isImpl: Boolean) {
+        fun patchClass(file: File, isImpl: Boolean) {
             if (!file.isFile) return
             val bytes = file.readBytes()
             val cr = org.objectweb.asm.ClassReader(bytes)
