@@ -65,7 +65,6 @@ import com.hikari.app.debrid.DebridManager
 import com.hikari.app.providers.servers.JellyfinProvider
 import com.hikari.app.providers.servers.PlexProvider
 import com.hikari.app.tv.tvObsidianFocus
-import com.hikari.app.ui.tr
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -196,7 +195,7 @@ fun DebridSettingsDialog(
                             apiKey = ""
                             enabled = false
                             statusError = false
-                            statusText = tr("Cleared")
+                            statusText = com.hikari.app.i18n.I18n.t("Cleared")
                             onSaved()
                         },
                         modifier = Modifier.tvObsidianFocus(),
@@ -609,11 +608,11 @@ fun MediaServersDialog(
                                                     statusText = "Found ${first.first} (${first.second}) — tap Test & Save"
                                                 } else {
                                                     statusError = false
-                                                    statusText = tr("Plex token received — enter server URL and tap Test & Save")
+                                                    statusText = com.hikari.app.i18n.I18n.t("Plex token received — enter server URL and tap Test & Save")
                                                 }
                                             } else {
                                                 statusError = false
-                                                statusText = tr("Plex token received — tap Test & Save")
+                                                statusText = com.hikari.app.i18n.I18n.t("Plex token received — tap Test & Save")
                                             }
                                         }.onFailure { err ->
                                             statusError = true
@@ -662,7 +661,7 @@ fun MediaServersDialog(
                                 val cfg = editingId?.let { built.copy(id = it) } ?: built
                                 onSaveServer(cfg)
                                 statusError = false
-                                statusText = tr("Connected to") + " ${cfg.name}"
+                                statusText = com.hikari.app.i18n.I18n.t("Connected to") + " ${cfg.name}"
                                 mode = "list"
                                 editingId = null
                             }.onFailure { err ->
@@ -694,7 +693,7 @@ fun MediaServersDialog(
                                 val cfg = editingId?.let { built.copy(id = it) } ?: built
                                 onSaveServer(cfg)
                                 statusError = false
-                                statusText = tr("Connected to") + " ${cfg.name}"
+                                statusText = com.hikari.app.i18n.I18n.t("Connected to") + " ${cfg.name}"
                                 mode = "list"
                                 editingId = null
                             }.onFailure { err ->

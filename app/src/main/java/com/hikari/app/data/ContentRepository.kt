@@ -4465,6 +4465,7 @@ class ContentRepository(private val manager: ProviderManager) {
         ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider.streamErrors[p.config.id]
         ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider.streamErrors[p.config.id]
         ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider.streamErrors[p.config.id]
+        else -> null
     }
 
     private suspend fun awaitOriginHeadStart(
@@ -4725,6 +4726,7 @@ class ContentRepository(private val manager: ProviderManager) {
             ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider.streamErrors
             ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider.streamErrors
             ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider.streamErrors
+            else -> com.hikari.app.manga.MangaProvider.lastOutcome
         }
         if (message == null) map.remove(id) else map[id] = message
         com.hikari.app.data.Logs.log(

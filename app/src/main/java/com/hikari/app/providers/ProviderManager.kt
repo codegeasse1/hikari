@@ -245,6 +245,7 @@ class ProviderManager(private val store: AppStore, private val context: Context)
         ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider(c)
         ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider(c)
         ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider(c)
+        else -> null
     }
 
     /**
