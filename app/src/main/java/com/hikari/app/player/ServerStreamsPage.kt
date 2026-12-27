@@ -78,25 +78,27 @@ internal class ServerStreamsPage(
 
     private companion object {
         const val ALL = "All"
-        const val BG = 0xFF0C0C0C.toInt()
-        const val CARD = 0xFF181818.toInt()
-        const val CARD_EDGE = 0xFF111111.toInt()
-        const val CARD_ON = 0xFF262626.toInt()
-        const val CHIP = 0xFF1B1B1B.toInt()
-        const val CHIP_ON = 0xFFF4F4F4.toInt()
-        const val BAR = 0xFF2A2A2A.toInt()
-        const val TEXT = 0xFFFFFFFF.toInt()
-        const val TEXT_DIM = 0xFF9C9C9C.toInt()
+        const val BG = 0xFF07090D.toInt()
+        const val CARD = 0xFF0E121A.toInt()
+        const val CARD_EDGE = 0x24FFFFFF
+        const val CARD_ON = 0xFF142436.toInt()
+        const val CHIP = 0xFF131823.toInt()
+        const val CHIP_ON = 0xFF38BDF8.toInt()
+        const val BAR = 0xFF1F2736.toInt()
+        const val TEXT = 0xFFF8FAFC.toInt()
+        const val TEXT_DIM = 0xFFB8C4D4.toInt()
 
-        // TV look: translucent glass over the title's own backdrop.
-        const val TV_SCRIM = 0x8C000000.toInt()
-        const val TV_PANEL = 0x8C3C4349.toInt()
-        const val TV_PANEL_EDGE = 0x33FFFFFF
-        const val TV_CARD = 0xB3262B30.toInt()
-        const val TV_CARD_ON = 0xCC3B4249.toInt()
-        const val TV_CHIP = 0x59FFFFFF
-        const val TV_TEXT_DIM = 0xFFB9C1C9.toInt()
-        const val TV_OK = 0xFF2ED573.toInt()
+        // Obsidian Glass TV tokens over cinematic backdrop.
+        const val TV_SCRIM = 0xBF07090D.toInt()
+        const val TV_PANEL = 0xE60B0F17.toInt()
+        const val TV_PANEL_EDGE = 0x2BFFFFFF
+        const val TV_CARD = 0xC8131823.toInt()
+        const val TV_CARD_ON = 0xE610263A.toInt()
+        const val TV_CHIP = 0xC8131823.toInt()
+        const val TV_TEXT_DIM = 0xFFB8C4D4.toInt()
+        const val TV_OK = 0xFF4ADE80.toInt()
+        const val TV_ACCENT = 0xFF38BDF8.toInt()
+        const val TV_ON_ACCENT = 0xFF04111D.toInt()
     }
 
     private val density = activity.resources.displayMetrics.density
@@ -126,7 +128,7 @@ internal class ServerStreamsPage(
         } else 0xFF38BDF8.toInt()
     }.getOrDefault(0xFF38BDF8.toInt())
     private val effectiveStyle: String = if (isTv && uiStyle == ServerScreenStyles.CLASSIC) {
-        ServerScreenStyles.STREAMS
+        ServerScreenStyles.SPLIT_CONSOLE
     } else ServerScreenStyles.namespace(uiStyle)
 
     // ── banner height: tall on a portrait phone, shorter in landscape / on TV ──
@@ -447,18 +449,18 @@ internal class ServerStreamsPage(
         val body = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val sideScroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(if (useOledBg) 0xFF07080B.toInt() else 0xFF101319.toInt())
+            setBackgroundColor(if (useOledBg) 0xFF040609.toInt() else 0xFF0B0F17.toInt())
         }
         val sidebar = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6f), dp(10f), dp(6f), dp(24f))
+            setPadding(dp(if (isTv) 12f else 6f), dp(12f), dp(if (isTv) 12f else 6f), dp(24f))
         }
         sideScroll.addView(sidebar, ViewGroup.LayoutParams(-1, -2))
         splitSidebar = sidebar
 
-        val sideWidth = if (verticalMode && !isTv) dp(98f) else dp(126f)
+        val sideWidth = if (isTv) dp(220f) else if (verticalMode) dp(98f) else dp(126f)
         body.addView(sideScroll, LinearLayout.LayoutParams(sideWidth, -1))
-        body.addView(View(activity).apply { setBackgroundColor(0x1EFFFFFF) }, LinearLayout.LayoutParams(dp(1f).coerceAtLeast(1), -1))
+        body.addView(View(activity).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(dp(1f).coerceAtLeast(1), -1))
         body.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
         outer.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(outer, FrameLayout.LayoutParams(-1, -1))
@@ -661,11 +663,7 @@ internal class ServerStreamsPage(
         while (chipRow.childCount > 1) chipRow.removeViewAt(1)
         val labels = ArrayList<String>(names.size + 1)
         labels.add(ALL)
-        for (n in names) {
-            if (n.isNotBlank() && !sameName(n, ALL) && labels.none { sameName(it, n) }) {
-                labels.add(n)
-            }
-        }
+        labels.addAll(names)
         for (label in labels) {
             chipRow.addView(
                 makeChip(label, label == chip || (label != ALL && sameName(label, chip))),
@@ -687,30 +685,53 @@ internal class ServerStreamsPage(
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f
-            setColor(if (focused) 0xFF000000.toInt() else if (selected) CHIP_ON else TV_CHIP)
-            if (focused) setStroke(dp(2f).coerceAtLeast(1), 0xFFFFFFFF.toInt())
+            setColor(
+                when {
+                    focused -> TV_ACCENT
+                    selected -> 0x3338BDF8
+                    else -> TV_CHIP
+                }
+            )
+            setStroke(
+                dp(if (focused) 2f else 1f).coerceAtLeast(1),
+                when {
+                    focused -> 0xFF7DD3FC.toInt()
+                    selected -> TV_ACCENT
+                    else -> 0x2BFFFFFF
+                }
+            )
         }
 
     private fun makeChip(label: String, selected: Boolean): TextView =
         TextView(activity).apply {
             text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             includeFontPadding = false
             isSingleLine = true
             gravity = Gravity.CENTER
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            setTextColor(if (selected) BG else TEXT)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            setTextColor(
+                when {
+                    isTv && selected -> 0xFF7DD3FC.toInt()
+                    selected -> TV_ON_ACCENT
+                    else -> TEXT
+                }
+            )
             setPadding(dp(16f), 0, dp(16f), 0)
             background = if (isTv) tvChipBg(false, selected) else pill(if (selected) CHIP_ON else CHIP)
             isClickable = true
             if (isTv) {
                 tag = label
                 tvFocusable(this)
-                // Focused chip turns black (white text) so the remote's position is
-                // clear; the picked provider stays white when focus moves away.
                 setOnFocusChangeListener { v, has ->
                     v.background = tvChipBg(has, selected)
-                    (v as TextView).setTextColor(if (has || !selected) TEXT else BG)
+                    (v as TextView).setTextColor(
+                        when {
+                            has -> TV_ON_ACCENT
+                            selected -> 0xFF7DD3FC.toInt()
+                            else -> TEXT
+                        }
+                    )
                 }
             }
             setOnClickListener {
@@ -731,7 +752,6 @@ internal class ServerStreamsPage(
         val st = state ?: return
         val sig = buildString {
             append(chip).append('|').append(st.searching).append('|').append(st.emptyNote)
-            append('|').append(st.sniffing).append('|').append(st.sniffStatus)
             for (a in st.addons) append(a.name).append(if (a.fetching) 'f' else 'd').append(';')
             for (i in st.items) {
                 append(i.index).append(if (i.selected) '*' else '.')
@@ -1020,19 +1040,61 @@ internal class ServerStreamsPage(
         }
 
     private fun addTvCard(item: Item) {
+        val quality = extractQualityBadge(item)
+        val qColor = when (quality) {
+            "4K", "HDR", "2K" -> 0xFF38BDF8.toInt()
+            "1080P" -> 0xFF4ADE80.toInt()
+            "CAM" -> 0xFFFBBF24.toInt()
+            else -> 0xFF94A3B8.toInt()
+        }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(72f)
+            minimumHeight = dp(78f)
             setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
             val bg = tvCardBg(item.selected)
-            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, bg)
+            background = RippleDrawable(ColorStateList.valueOf(0x3838BDF8), bg, bg)
             isClickable = true
             tag = item.index
             tvFocusable(this)
+            setOnFocusChangeListener { v, has ->
+                val activeBg = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(16f).toFloat()
+                    setColor(if (has) 0xF015283C.toInt() else if (item.selected) TV_CARD_ON else TV_CARD)
+                    setStroke(
+                        dp(if (has) 2f else if (item.selected) 1.6f else 1f).coerceAtLeast(1),
+                        when {
+                            has -> 0xFF7DD3FC.toInt()
+                            item.selected -> TV_ACCENT
+                            else -> 0x24FFFFFF
+                        }
+                    )
+                }
+                v.background = RippleDrawable(ColorStateList.valueOf(0x3838BDF8), activeBg, activeBg)
+            }
             setOnClickListener { onPick(item.index) }
             setOnLongClickListener { onLongPick(item.index); true }
         }
+
+        // Left: quality pill tile (instant visual scan from the couch)
+        val qTile = TextView(activity).apply {
+            text = quality
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(qColor)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10f).toFloat()
+                setColor((qColor and 0x00FFFFFF) or 0x26000000)
+                setStroke(dp(1f).coerceAtLeast(1), (qColor and 0x00FFFFFF) or 0x66000000)
+            }
+        }
+        card.addView(qTile, LinearLayout.LayoutParams(dp(58f), dp(38f)).apply { marginEnd = dp(14f) })
+
+        // Center: title + metadata details
         val texts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(
             TextView(activity).apply {
@@ -1053,41 +1115,65 @@ internal class ServerStreamsPage(
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTextColor(TV_TEXT_DIM)
                     includeFontPadding = false
-                    maxLines = 3
+                    maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                 },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5f) }
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) }
             )
         }
         card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
 
-        // Right edge: a status dot (green on the playing server) over the provider name.
+        // Right edge: status badge (Playing / Select) + provider pill
         val side = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
-        side.addView(
-            View(activity).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    if (item.selected) setColor(TV_OK) else {
-                        setColor(0x00000000)
-                        setStroke(dp(2f).coerceAtLeast(1), 0x88FFFFFF.toInt())
+        if (item.selected) {
+            side.addView(
+                TextView(activity).apply {
+                    text = "● PLAYING"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    setTextColor(TV_OK)
+                    setTypeface(typeface, Typeface.BOLD)
+                    includeFontPadding = false
+                    setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 999f
+                        setColor(0x264ADE80)
+                        setStroke(dp(1f).coerceAtLeast(1), 0x664ADE80)
                     }
-                }
-            },
-            LinearLayout.LayoutParams(dp(16f), dp(16f))
-        )
+                },
+                LinearLayout.LayoutParams(-2, -2)
+            )
+        } else {
+            side.addView(
+                View(activity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x00000000)
+                        setStroke(dp(1.8f).coerceAtLeast(1), 0x6638BDF8)
+                    }
+                },
+                LinearLayout.LayoutParams(dp(16f), dp(16f))
+            )
+        }
         side.addView(
             TextView(activity).apply {
                 text = item.addon
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                setTextColor(TV_TEXT_DIM)
+                setTextColor(0xFF7DD3FC.toInt())
+                setTypeface(typeface, Typeface.BOLD)
                 includeFontPadding = false
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp(88f)
-                gravity = Gravity.CENTER
+                maxWidth = dp(104f)
+                setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(6f).toFloat()
+                    setColor(0x2238BDF8)
+                }
             },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5f) }
         )
@@ -1098,11 +1184,11 @@ internal class ServerStreamsPage(
     private fun tvCardBg(selected: Boolean): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14f).toFloat()
+            cornerRadius = dp(16f).toFloat()
             setColor(if (selected) TV_CARD_ON else TV_CARD)
             setStroke(
-                if (selected) dp(1.5f).coerceAtLeast(1) else dp(1f).coerceAtLeast(1),
-                if (selected) 0x99FFFFFF.toInt() else 0x1AFFFFFF
+                dp(if (selected) 1.6f else 1f).coerceAtLeast(1),
+                if (selected) TV_ACCENT else 0x24FFFFFF
             )
         }
 
@@ -1322,7 +1408,7 @@ internal class ServerStreamsPage(
             setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(18f).toFloat()
-                setColor(if (item.selected) 0xFF1F2B38.toInt() else 0xCC1B202A.toInt())
+                setColor(if (item.selected) 0xE610263A.toInt() else 0xD90E121A.toInt())
                 setStroke(
                     dp(if (item.selected) 1.5f else 1f).coerceAtLeast(1),
                     if (item.selected) accentColor else 0x26FFFFFF,
@@ -1394,7 +1480,7 @@ internal class ServerStreamsPage(
             setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(16f).toFloat()
-                setColor(if (item.selected) 0xFF1F2A38.toInt() else 0xFF151921.toInt())
+                setColor(if (item.selected) 0xE610263A.toInt() else 0xFF0E121A.toInt())
                 setStroke(
                     dp(if (item.selected) 2f else 1f).coerceAtLeast(1),
                     if (item.selected) accentColor else 0x1FFFFFFF,
@@ -1547,7 +1633,7 @@ internal class ServerStreamsPage(
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(12f).toFloat()
-                setColor(if (item.selected) 0xFF1F2B38.toInt() else 0xFF141820.toInt())
+                setColor(if (item.selected) 0xE610263A.toInt() else 0xFF0E121A.toInt())
                 setStroke(dp(1f).coerceAtLeast(1), if (item.selected) accentColor else 0x1AFFFFFF)
             }
             background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, bg)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -5884,9 +5885,17 @@ private fun ExtThemedCard(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val studioExt by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
-    val tpl = if (com.hikari.app.tv.TvMode.current()) {
-        com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC
-    } else studioExt.extensionsUiTemplate
+    if (com.hikari.app.tv.TvMode.current()) {
+        val tvShape = RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerLarge)
+        val tvMod = modifier
+            .clip(tvShape)
+            .background(com.hikari.app.tv.TvObsidian.SurfaceGlass)
+            .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, tvShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        Column(modifier = tvMod, content = content)
+        return
+    }
+    val tpl = studioExt.extensionsUiTemplate
     if (tpl == com.hikari.app.customization.ExtensionsUiTemplate.CLASSIC) {
         GlassCard(modifier = modifier, onClick = onClick, content = content)
     } else {
@@ -6999,24 +7008,33 @@ private fun SourceLanguageDialog(
     }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 24.dp else 28.dp),
+            color = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+            else MaterialTheme.colorScheme.surface,
+            border = if (com.hikari.app.tv.TvMode.current()) BorderStroke(
+                1.dp,
+                com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+            ) else null,
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(if (com.hikari.app.tv.TvMode.current()) 24.dp else 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (com.hikari.app.tv.TvMode.current()) {
+                        com.hikari.app.tv.TvObsidianSectionLabel(title = title)
+                    } else {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     GlassSearchField(
                         value = langQuery,
                         onValueChange = { langQuery = it },
@@ -7476,6 +7494,14 @@ private sealed interface RepoListEntry {
 /** A section heading inside a repo's listing ("Anime extensions", 84). */
 @Composable
 private fun RepoGroupHeader(title: String, count: Int) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianSectionLabel(
+            title = title,
+            count = count,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        )
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         PremiumSectionHeader(
             title = title,
@@ -7507,6 +7533,32 @@ private fun RepoGroupHeader(title: String, count: Int) {
 /** One of the "All / Manga / Anime" chips above a mixed repo's listing. */
 @Composable
 private fun RepoKindChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        val shape = RoundedCornerShape(999.dp)
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = if (selected) com.hikari.app.tv.TvObsidian.Accent
+            else com.hikari.app.tv.TvObsidian.SurfaceElevated,
+            border = BorderStroke(
+                1.dp,
+                if (selected) com.hikari.app.tv.TvObsidian.AccentGlow
+                else com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+            ),
+            modifier = Modifier.tvPress(onClick = onClick),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (selected) com.hikari.app.tv.TvObsidian.OnAccent
+                else com.hikari.app.tv.TvObsidian.TextPrimary,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
         Box(
@@ -7684,6 +7736,40 @@ private fun RepoPluginsView(
                         contentDescription = tr("Refresh repo"),
                         onClick = onRefresh,
                         size = 38.dp,
+                    )
+                },
+            )
+        } else if (tvRepoPage) {
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · ${repo.kind.name}",
+                title = repo.name,
+                subtitle = repo.description.takeIf { it.isNotBlank() },
+                stats = buildList {
+                    add(unit to plugins.size.toString())
+                    if (installedTotal > 0) add(tr("Installed") to installedTotal.toString())
+                    if (updateTotal > 0) add(tr("Updates") to updateTotal.toString())
+                },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                actions = {
+                    if (notInstalledTotal > 0) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Install all"),
+                            icon = Icons.Filled.Download,
+                            onClick = onInstallAll,
+                            primary = true,
+                        )
+                    }
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Refresh"),
+                        icon = Icons.Filled.Refresh,
+                        onClick = onRefresh,
+                        modifier = Modifier.focusRequester(headerRefreshFocus),
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Back"),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBack,
+                        modifier = Modifier.focusRequester(backFocus),
                     )
                 },
             )
@@ -8611,6 +8697,58 @@ private fun ProviderCard(
                         size = 36.dp,
                     )
                 }
+            } else if (com.hikari.app.tv.TvMode.current()) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (updateAvailable && onUpdate != null) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Update"),
+                            icon = Icons.Filled.Refresh,
+                            primary = true,
+                            onClick = onUpdate,
+                        )
+                    }
+                    if (onReinstall != null) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Repair"),
+                            icon = Icons.Filled.Download,
+                            primary = true,
+                            onClick = onReinstall,
+                        )
+                    }
+                    if (onTest != null) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = if (testing) tr("Testing…") else tr("Test"),
+                            icon = Icons.Filled.PlayArrow,
+                            onClick = { if (!testing) onTest() },
+                        )
+                    }
+                    if (onVerify != null) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Verify"),
+                            icon = Icons.Filled.Public,
+                            onClick = onVerify,
+                        )
+                    }
+                    if (onSettings != null) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Settings"),
+                            icon = Icons.Filled.Settings,
+                            onClick = onSettings,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Delete"),
+                        icon = Icons.Filled.Delete,
+                        destructive = true,
+                        onClick = onDelete,
+                    )
+                }
             } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
             if (updateAvailable && onUpdate != null) {
@@ -8971,6 +9109,57 @@ private fun RepoCard(
                         onClick = onRemoveRepo,
                         tint = MaterialTheme.colorScheme.error,
                         size = 36.dp,
+                    )
+                }
+            } else if (com.hikari.app.tv.TvMode.current()) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Open"),
+                        icon = Icons.Filled.FolderOpen,
+                        onClick = onClick,
+                        primary = true,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Copy"),
+                        icon = Icons.Filled.ContentCopy,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(repo.url))
+                            Toast.makeText(context, I18n.t("Repo link copied"), Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .focusRequester(copyFocus)
+                            .focusProperties {
+                                left = rowFocus
+                                right = refreshFocus
+                            },
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Refresh"),
+                        icon = Icons.Filled.Refresh,
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .focusRequester(refreshFocus)
+                            .focusProperties {
+                                left = copyFocus
+                                right = removeFocus
+                            },
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Remove"),
+                        icon = Icons.Filled.Delete,
+                        onClick = onRemoveRepo,
+                        destructive = true,
+                        modifier = Modifier
+                            .focusRequester(removeFocus)
+                            .focusProperties {
+                                left = refreshFocus
+                            },
                     )
                 }
             } else {
@@ -9352,6 +9541,81 @@ private fun PluginRow(
                     )
                 }
             }
+        } else if (com.hikari.app.tv.TvMode.current()) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (onTest != null) {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = if (testing) tr("Testing…") else tr("Test"),
+                    onClick = { if (!testing) onTest() },
+                    modifier = Modifier
+                        .focusRequester(testFocus)
+                        .focusProperties {
+                            left = cardFocus
+                            up = cardFocus
+                            if (hasPrimaryBtn) right = b1Focus else if (hasUpdateBtn) right = b2Focus
+                        },
+                )
+            }
+            if (installed && onSettings != null) {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Settings"),
+                    icon = Icons.Filled.Settings,
+                    onClick = onSettings,
+                    modifier = Modifier.focusRequester(settingsFocus),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (installed) {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Uninstall"),
+                    destructive = true,
+                    onClick = onUninstall,
+                    modifier = Modifier
+                        .focusRequester(b1Focus)
+                        .focusProperties {
+                            left = if (hasTest) testFocus else cardFocus
+                            up = cardFocus
+                            if (updateAvailable && onUpdate != null) right = b2Focus
+                        },
+                )
+                if (updateAvailable && onUpdate != null) {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Update"),
+                        icon = Icons.Filled.Refresh,
+                        primary = true,
+                        onClick = onUpdate,
+                        modifier = Modifier
+                            .focusRequester(b2Focus)
+                            .focusProperties {
+                                left = b1Focus
+                                up = cardFocus
+                            },
+                    )
+                }
+            } else if (!dartOnly) {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Install"),
+                    icon = Icons.Filled.Download,
+                    primary = true,
+                    onClick = onInstall,
+                    modifier = Modifier
+                        .focusRequester(b1Focus)
+                        .focusProperties {
+                            left = if (hasTest) testFocus else cardFocus
+                            up = cardFocus
+                        },
+                )
+            } else {
+                com.hikari.app.tv.TvObsidianTag(
+                    text = tr("Dart-only"),
+                    color = com.hikari.app.tv.TvObsidian.TextMuted,
+                )
+            }
+        }
         } else {
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -10342,15 +10606,26 @@ private fun AutoSiteCard(
             ) {
                 Box(
                     Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        .size(if (com.hikari.app.tv.TvMode.current()) 46.dp else 40.dp)
+                        .clip(RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 13.dp else 10.dp))
+                        .background(
+                            if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.AccentSoft
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        )
+                        .then(
+                            if (com.hikari.app.tv.TvMode.current()) Modifier.border(
+                                1.dp,
+                                com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.45f),
+                                RoundedCornerShape(13.dp),
+                            ) else Modifier
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.AccentGlow
+                        else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -10395,7 +10670,40 @@ private fun AutoSiteCard(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if (com.hikari.app.tv.TvMode.current()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Edit"),
+                        icon = Icons.Filled.Edit,
+                        primary = true,
+                        onClick = onEdit,
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Copy URL"),
+                        icon = Icons.Filled.ContentCopy,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(siteUrl))
+                            Toast.makeText(context, I18n.t("Site URL copied"), Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    com.hikari.app.tv.TvObsidianTag(
+                        text = if (p.config.enabled) "ACTIVE" else "PAUSED",
+                        color = if (p.config.enabled) com.hikari.app.tv.TvObsidian.Success
+                        else com.hikari.app.tv.TvObsidian.TextMuted,
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Delete"),
+                        icon = Icons.Filled.Delete,
+                        destructive = true,
+                        onClick = onDelete,
+                    )
+                }
+            } else if (isPremiumUi()) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -11047,17 +11355,37 @@ private fun AllReposView(
             )
         } else {
         if (com.hikari.app.tv.TvMode.current()) {
-            com.hikari.app.tv.TvScreenHeader(
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Repositories",
                 title = tr("All sources"),
-                subtitle = I18n.t(if (repos.size == 1) "%s repo added" else "%s repos added").replace("%s", repos.size.toString())
+                subtitle = I18n.t(if (repos.size == 1) "%s repo added" else "%s repos added").replace("%s", repos.size.toString()),
+                stats = listOf(
+                    tr("Repos") to repos.size.toString(),
+                    tr("Extensions") to pluginsByRepo.values.sumOf { it.size }.toString(),
+                ),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                actions = {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Add repo"),
+                        icon = Icons.Filled.Add,
+                        onClick = onAddRepo,
+                        primary = true,
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Back"),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBack,
+                        modifier = Modifier.focusRequester(backFocus),
+                    )
+                },
             )
-        }
+        } else {
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (com.hikari.app.tv.TvMode.current()) 8.dp else 4.dp,
-                    end = if (com.hikari.app.tv.TvMode.current()) 20.dp else 16.dp,
+                    start = 4.dp,
+                    end = 16.dp,
                     top = 4.dp,
                     bottom = 4.dp
                 ),
@@ -11067,26 +11395,25 @@ private fun AllReposView(
                 onClick = onBack,
                 modifier = Modifier
                     .focusRequester(backFocus)
-                    .size(if (com.hikari.app.tv.TvMode.current()) 48.dp else 40.dp)
+                    .size(40.dp)
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = tr("Back"),
-                    modifier = Modifier.size(if (com.hikari.app.tv.TvMode.current()) 26.dp else 24.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Column(Modifier.weight(1f)) {
-                if (!com.hikari.app.tv.TvMode.current()) {
                 Text(tr("All installed repos"), style = MaterialTheme.typography.titleMedium)
                 Text(
                     I18n.t(if (repos.size == 1) "%s repo added" else "%s repos added").replace("%s", repos.size.toString()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                }
             }
         }
         HorizontalDivider()
+        }
         }
         if (!com.hikari.app.tv.TvMode.current()) {
             val extStripCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
@@ -11236,6 +11563,39 @@ private fun InstalledExtensionsView(
                         contentDescription = tr("Clone site"),
                         onClick = onCloneSite,
                         size = 38.dp,
+                    )
+                },
+            )
+        } else if (com.hikari.app.tv.TvMode.current()) {
+            val missingHere = providers.count { isMissingFile(it) }
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Extensions",
+                title = tr("Installed extensions"),
+                subtitle = I18n.t(if (providers.size == 1) "%s extension installed" else "%s extensions installed").replace("%s", providers.size.toString()),
+                stats = buildList {
+                    add(tr("Total") to providers.size.toString())
+                    if (missingHere > 0) add(tr("Missing") to missingHere.toString())
+                },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                actions = {
+                    if (onRepairAllMissing != null && missingHere > 0) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Repair all"),
+                            icon = Icons.Filled.Download,
+                            onClick = onRepairAllMissing,
+                            primary = true,
+                        )
+                    }
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Clone site"),
+                        icon = Icons.Filled.ContentCopy,
+                        onClick = onCloneSite,
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Back"),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBack,
+                        modifier = Modifier.focusRequester(backFocus),
                     )
                 },
             )

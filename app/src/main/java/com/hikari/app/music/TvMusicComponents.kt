@@ -70,11 +70,11 @@ object TvMusicUi {
     var enterContent: (() -> Boolean)? = null
 }
 
-/** Light text on the dark TV music pages. */
-internal val TvMusicMuted = Color.White.copy(alpha = 0.68f)
+/** Light text on the dark Obsidian Glass TV music pages. */
+internal val TvMusicMuted = com.hikari.app.tv.TvObsidian.TextSecondary
 
-/** Ink used on white (selected / filled) controls. */
-internal val TvMusicInk = Color(0xFF0C0C16)
+/** Ink used on cyan / filled controls. */
+internal val TvMusicInk = com.hikari.app.tv.TvObsidian.OnAccent
 
 internal fun MSong.asItem(): MItem = MItem(
     kind = MKind.SONG,

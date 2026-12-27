@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -242,11 +244,27 @@ fun ProfilesScreen(app: HikariApp, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "profiles-header") {
-            SettingsPageHeader(
-                title = tr("Profiles"),
-                subtitle = tr("More than one setup on this device"),
-                onBack = onBack,
-            )
+            if (com.hikari.app.tv.TvMode.current()) {
+                com.hikari.app.tv.TvObsidianBannerHeader(
+                    eyebrow = "Hikari TV · Accounts",
+                    title = tr("Profiles"),
+                    subtitle = tr("More than one setup on this device"),
+                    stats = listOf(tr("Profiles") to profiles.size.toString()),
+                    actions = {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Back"),
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            onClick = onBack,
+                        )
+                    },
+                )
+            } else {
+                SettingsPageHeader(
+                    title = tr("Profiles"),
+                    subtitle = tr("More than one setup on this device"),
+                    onBack = onBack,
+                )
+            }
         }
 
         if (profiles.isEmpty()) {
@@ -472,6 +490,13 @@ fun ProfilesScreen(app: HikariApp, onBack: () -> Unit) {
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+            containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+            else AlertDialogDefaults.containerColor,
+            titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+            else AlertDialogDefaults.titleContentColor,
+            textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+            else AlertDialogDefaults.textContentColor,
             title = { Text(tr("Delete this profile?")) },
             text = {
                 Text(
@@ -603,6 +628,13 @@ fun ProfilesScreen(app: HikariApp, onBack: () -> Unit) {
         val msgRemoved = tr("Password removed from")
         AlertDialog(
             onDismissRequest = { if (!lockBusy) lockSetupTarget = null },
+            shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+            containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+            else AlertDialogDefaults.containerColor,
+            titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+            else AlertDialogDefaults.titleContentColor,
+            textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+            else AlertDialogDefaults.textContentColor,
             title = {
                 Text(
                     if (target.locked) tr("Change the password for") + " \"" + target.name + "\""
@@ -843,6 +875,13 @@ private fun ProfileCreateDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else AlertDialogDefaults.textContentColor,
         title = { Text(title) },
         text = {
             Column {
@@ -973,6 +1012,13 @@ private fun ProfileCropDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else AlertDialogDefaults.textContentColor,
         title = { Text(tr("Crop picture")) },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1045,6 +1091,110 @@ private fun ProfileRow(
     onDelete: () -> Unit,
     onLock: () -> Unit,
 ) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianGlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            strong = active,
+            contentPadding = PaddingValues(18.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    ProfileAvatar(
+                        profile = profile,
+                        name = profile.name,
+                        active = active,
+                        size = 62.dp,
+                    )
+                    if (active) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(com.hikari.app.tv.TvObsidian.Accent)
+                                .border(2.dp, com.hikari.app.tv.TvObsidian.Background, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = com.hikari.app.tv.TvObsidian.OnAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            profile.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        com.hikari.app.tv.TvObsidianTag(
+                            text = if (active) tr("Active") else tr("Standby"),
+                            color = if (active) com.hikari.app.tv.TvObsidian.Success else com.hikari.app.tv.TvObsidian.TextSecondary,
+                        )
+                        if (profile.locked) {
+                            com.hikari.app.tv.TvObsidianTag(
+                                text = tr("Locked"),
+                                color = com.hikari.app.tv.TvObsidian.Warning,
+                            )
+                        }
+                    }
+                    if (summary.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!active) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Switch"),
+                            primary = true,
+                            onClick = { if (!busy) onOpen() },
+                        )
+                    }
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Rename"),
+                        icon = Icons.Filled.Edit,
+                        onClick = { if (!busy) onRename() },
+                    )
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = if (profile.locked) tr("Unlock") else tr("Lock"),
+                        icon = Icons.Filled.Lock,
+                        onClick = { if (!busy) onLock() },
+                    )
+                    if (canDelete) {
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = tr("Delete"),
+                            destructive = true,
+                            onClick = { if (!busy) onDelete() },
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     if (isPremiumUi()) {
         val pal = rememberPremiumPalette()
         // Premium: the active profile is a full-width identity card (large
@@ -1266,6 +1416,13 @@ private fun ProfileLockDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else AlertDialogDefaults.textContentColor,
         title = { Text(title ?: tr("Enter your app-lock password")) },
         text = {
             Column {
@@ -1318,6 +1475,13 @@ private fun ProfileNameDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else AlertDialogDefaults.textContentColor,
         title = { Text(title) },
         text = {
             Column {

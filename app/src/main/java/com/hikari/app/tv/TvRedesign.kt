@@ -77,12 +77,13 @@ fun TvSettingsSourceCard(
   iconRes: Int? = null,
 ) {
   Surface(
-    tonalElevation = 2.dp,
-    shape = RoundedCornerShape(20.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    tonalElevation = 0.dp,
+    shape = RoundedCornerShape(TvObsidian.CornerLarge),
+    color = TvObsidian.SurfaceGlass,
+    border = androidx.compose.foundation.BorderStroke(1.dp, TvObsidian.GlassEdge),
     modifier = modifier
-      .clip(RoundedCornerShape(20.dp))
+      .tvObsidianFocus(corner = TvObsidian.CornerLarge, scaleOnFocus = 1.03f)
+      .clip(RoundedCornerShape(TvObsidian.CornerLarge))
       .clickable(onClick = onClick)
       .tvPress(previewPass = true, onClick = onClick),
   ) {

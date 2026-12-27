@@ -46,6 +46,13 @@ fun AddM3uDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Add M3U playlist")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -133,6 +140,13 @@ fun AddXtreamDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Add Xtream login")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -256,6 +270,13 @@ fun AddEpgDialog(onDone: () -> Unit, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
+        else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
+        else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Add guide source")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {

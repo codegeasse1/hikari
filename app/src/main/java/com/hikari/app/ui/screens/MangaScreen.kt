@@ -524,6 +524,18 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     ) {
         item(key = "manga-header", span = { GridItemSpan(maxLineSpan) }) {
             Column {
+                if (com.hikari.app.tv.TvMode.current()) {
+                    com.hikari.app.tv.TvObsidianBannerHeader(
+                        eyebrow = "Hikari TV · Reader",
+                        title = when {
+                            wantDownloads -> tr("Downloads")
+                            wantNovel -> tr("Novel")
+                            else -> tr("Manga")
+                        },
+                        subtitle = tr("Browse extensions, chapters, and reading lists"),
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
                 val premHead = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
                 if (premHead) {
                     val palHead = rememberPremiumPalette()

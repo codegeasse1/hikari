@@ -79,52 +79,57 @@ import com.hikari.app.ui.components.PosterImage
 
 object Cs3 {
 
-    /** Page background: the reference default Navy. */
-    val Background: Color = Color(0xFF0C0C16)
+    /** Page background: Obsidian Glass deep charcoal-black. */
+    val Background: Color = TvObsidian.Background
 
-    /** Card surface: one step up from the page, like the reference. */
-    val SurfaceCard: Color = Color(0xFF161624)
+    /** Card surface: frosted Obsidian Glass card layer. */
+    val SurfaceCard: Color = TvObsidian.SurfaceCard
 
     /** Elevated surface (dialogs, thumbs, sheets). */
-    val SurfaceElevated: Color = Color(0xFF20202E)
+    val SurfaceElevated: Color = TvObsidian.SurfaceElevated
 
-    val TextPrimary: Color = Color.White
-    val TextMuted: Color = Color.White.copy(alpha = 0.7f)
+    val TextPrimary: Color = TvObsidian.TextPrimary
+    val TextMuted: Color = TvObsidian.TextSecondary
 
     /** Hairline divider/border on the dark surfaces. */
-    val Divider: Color = Color(0xFF2A2A38)
+    val Divider: Color = TvObsidian.Divider
 
     /** Glass hairline for focused cards and floating bars. */
-    val Edge: Color = Color.White.copy(alpha = 0.14f)
+    val Edge: Color = TvObsidian.GlassEdge
 
-    /** The corner language: 8dp cards/posters, 12dp buttons, 20dp panels. */
-    val CornerCard = 8.dp
-    val CornerButton = 12.dp
-    val CornerPanel = 20.dp
-    val CornerPill = 24.dp
+    /** Modern Obsidian Glass corner language. */
+    val CornerCard = TvObsidian.CornerCard
+    val CornerButton = 14.dp
+    val CornerPanel = TvObsidian.CornerPanel
+    val CornerPill = 999.dp
 
-    /** 2:3 posters and 16:9 stills, same as the reference. */
+    /** 2:3 posters and 16:9 stills. */
     const val PosterAspect: Float = 2f / 3f
     const val StillAspect: Float = 16f / 9f
 
-    /** The reference's own purple accent, hardcoded for one-to-one TV. */
-    val Purple: Color = Color(0xFF6C5CE7)
+    /** Obsidian Glass electric cyan-blue accent. */
+    val Purple: Color = TvObsidian.Accent
 
-    /** The accent on TV (the reference purple). */
+    /** The accent on TV (Obsidian Glass electric cyan). */
     val accent: Color
-        @Composable get() = Purple
+        @Composable get() = TvObsidian.Accent
 }
 
 @Composable
 fun Modifier.cs3Focus(corner: androidx.compose.ui.unit.Dp = Cs3.CornerCard): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val accent = Cs3.accent
+    val shape = RoundedCornerShape(corner)
     return this
-        .onFocusChanged { focused = it.isFocused }
+        .onFocusChanged { focused = it.hasFocus }
         .border(
-            width = 1.dp,
-            color = if (focused) accent else Color.Transparent,
-            shape = RoundedCornerShape(corner),
+            width = 3.5.dp,
+            color = if (focused) TvObsidian.AccentGlow.copy(alpha = 0.24f) else Color.Transparent,
+            shape = shape,
+        )
+        .border(
+            width = 2.dp,
+            color = if (focused) TvObsidian.Accent else Color.Transparent,
+            shape = shape,
         )
 }
 
@@ -433,159 +438,145 @@ fun Cs3EpisodeCard(
      *  rides at 0.85 so the 19.5sp title doesn't crowd the still. */
     textScale: Float = 1f,
 ) {
-    val accent = Cs3.accent
     val ts = TvUi.scale() * textScale.coerceIn(0.5f, 1.5f) * TvUi.textScale()
-    Box(
+    val cardShape = RoundedCornerShape(18.dp)
+    // NEW STRUCTURAL LAYOUT: Split Cinema Episode Card — clean full-bleed top
+    // 16:9 thumbnail stage + dedicated Obsidian metadata deck BELOW the image
+    // (no cluttered synopsis piled over the artwork).
+    Column(
         modifier = modifier
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF141518))
-            .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+            .clip(cardShape)
+            .background(TvObsidian.SurfaceCard)
+            .border(1.dp, TvObsidian.GlassEdgeStrong, cardShape)
             .clickable(onClick = onPlay)
-            .cs3Focus(16.dp),
+            .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.04f),
     ) {
-        // Card background image, full-bleed like the reference: a top-anchored
-        // centre crop (the one cinema anchor every 16:9 frame uses), never a
-        // stretch — FillBounds squeezed portrait/odd-size stills into the
-        // frame, which is the "compressed episode thumbnail" report. Same box,
-        // same card size; only the image fit changed.
-        if (art != null) {
-            PosterImage(
-                model = art,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                alignment = Artwork.CINEMA_ALIGNMENT,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (hideSpoilers) Modifier.blur(14.dp) else Modifier),
-            )
-        } else if (fallbackBlur != null) {
-            PosterImage(
-                model = fallbackBlur,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        // Anti-spoiler veil + pill.
-        if (hideSpoilers) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        "Hidden by Anti-spoiler",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-        // Rating badge, top-start (site color + value, like the reference).
-        if (rating10 != null && rating10 > 0.0 && !hideSpoilers) {
-            val siteColor = when (siteLabel) {
-                "IMDb" -> Color(0xFFF5C518)
-                "TMDB" -> Color(0xFF01B4E4)
-                "MAL" -> Color(0xFF02A9FF)
-                else -> Color.White
-            }
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.5.dp, vertical = 3.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.5.dp),
-                ) {
-                    if (!siteLabel.isNullOrBlank()) {
-                        Text(
-                            text = siteLabel,
-                            fontSize = 11.5.sp * ts,
-                            fontWeight = FontWeight.Bold,
-                            color = siteColor,
-                        )
-                    }
-                    Text(
-                        text = String.format(java.util.Locale.US, "%.1f", rating10),
-                        fontSize = 11.5.sp * ts,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                }
-            }
-        }
-        // Watched completion check, top-end.
-        if (watched) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-                    .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
         Box(
             modifier = Modifier
-                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .height(170.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                .aspectRatio(16f / 9f)
+                .background(TvObsidian.SurfaceElevated),
+        ) {
+            if (art != null) {
+                PosterImage(
+                    model = art,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    alignment = Artwork.CINEMA_ALIGNMENT,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (hideSpoilers) Modifier.blur(14.dp) else Modifier),
+                )
+            } else if (fallbackBlur != null) {
+                PosterImage(
+                    model = fallbackBlur,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (hideSpoilers) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    TvObsidianTag(text = "SPOILER HIDDEN", color = TvObsidian.Warning)
+                }
+            }
+            if (rating10 != null && rating10 > 0.0 && !hideSpoilers) {
+                val siteColor = when (siteLabel) {
+                    "IMDb" -> Color(0xFFF5C518)
+                    "TMDB" -> Color(0xFF01B4E4)
+                    "MAL" -> Color(0xFF02A9FF)
+                    else -> TvObsidian.AccentGlow
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xD907090D))
+                        .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (!siteLabel.isNullOrBlank()) {
+                        Text(siteLabel, fontSize = 10.sp * ts, fontWeight = FontWeight.ExtraBold, color = siteColor)
+                    }
+                    Text(String.format(java.util.Locale.US, "%.1f", rating10), fontSize = 10.5.sp * ts, fontWeight = FontWeight.Bold, color = TvObsidian.TextPrimary)
+                }
+            }
+            if (watched) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(TvObsidian.Accent)
+                        .border(1.dp, TvObsidian.AccentGlow, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = TvObsidian.OnAccent, modifier = Modifier.size(15.dp))
+                }
+            }
+            if (duration != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xD907090D))
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                ) {
+                    Text(duration, fontSize = 10.5.sp * ts, fontWeight = FontWeight.Bold, color = TvObsidian.TextPrimary)
+                }
+            }
+            if (progress > 0f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color(0x6607090D)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(TvObsidian.Accent, TvObsidian.AccentGlow))),
                     )
-                ),
-        )
-        // Bottom overlay: code, title, synopsis, duration + date.
+                }
+            }
+        }
+        // Dedicated Obsidian metadata deck BELOW the thumbnail
         Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(
-                    start = 18.dp,
-                    end = 18.dp,
-                    bottom = if (progress > 0f) 20.dp else 14.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(
-                text = code,
-                fontSize = 12.5.sp * ts,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp * ts,
-                color = Color(0xFFE2E8F0).copy(alpha = 0.80f),
-                maxLines = 1,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TvObsidianTag(text = code, color = TvObsidian.Accent)
+                if (dateText != null) {
+                    Text(
+                        text = dateText,
+                        fontSize = 11.sp * ts,
+                        color = TvObsidian.TextMuted,
+                        maxLines = 1,
+                    )
+                }
+            }
             Text(
                 text = if (hideSpoilers) "Episode title hidden" else title,
-                fontSize = 19.5.sp * ts,
-                lineHeight = 24.sp * ts,
+                fontSize = 15.sp * ts,
                 fontWeight = FontWeight.ExtraBold,
+                color = TvObsidian.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = Color.White,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (hideSpoilers) Modifier.blur(2.dp) else Modifier),
+                modifier = Modifier.then(if (hideSpoilers) Modifier.blur(2.dp) else Modifier),
             )
             Text(
                 text = when {
@@ -593,68 +584,14 @@ fun Cs3EpisodeCard(
                     desc.isNotBlank() -> desc
                     else -> "No description available."
                 },
-                fontSize = 14.5.sp * ts,
-                lineHeight = 20.sp * ts,
-                color = Color.White.copy(alpha = if (desc.isNotBlank() && !hideSpoilers) 0.95f else 0.55f),
-                fontWeight = FontWeight.SemiBold,
-                style = androidx.compose.material3.LocalTextStyle.current.copy(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.9f),
-                        offset = Offset(0f, 2f),
-                        blurRadius = 4f,
-                    ),
-                ),
+                fontSize = 12.sp * ts,
+                lineHeight = 16.sp * ts,
+                color = TvObsidian.TextSecondary,
                 minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.then(if (hideSpoilers && desc.isNotBlank()) Modifier.blur(5.dp) else Modifier),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (duration != null) {
-                    Text(
-                        text = duration,
-                        fontSize = 12.5.sp * ts,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.65f),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-                if (dateText != null) {
-                    Text(
-                        text = dateText,
-                        fontSize = 12.5.sp * ts,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.55f),
-                    )
-                }
-            }
-        }
-        // Continue-watching progress, floating above the bottom edge.
-        if (progress > 0f) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
-                    .height(3.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.22f)),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(2.5.dp))
-                        .background(accent),
-                )
-            }
         }
     }
 }
@@ -936,29 +873,52 @@ fun Cs3PluginCard(
     // action button does — install, update, or uninstall.
     val cardAction: () -> Unit = if (!isInstalled || installStatus == "Update available") onInstallClick else (onUninstallClick ?: {})
     val firstCardAction = if (showSettings) settingsFocus else actionFocus
+    val hasUpdate = installStatus == "Update available"
+    val cardShape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 172.dp)
+            .defaultMinSize(minHeight = 188.dp)
             .focusGroup()
             .focusRequester(cardFocus)
             .focusProperties {
                 down = firstCardAction
             }
+            .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.025f)
             .tvPress(previewPass = false, onClick = cardAction),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        shape = cardShape,
+        color = when {
+            hasUpdate -> Color(0xFF0E1B28)
+            isInstalled -> Color(0xFF0D161E)
+            else -> TvObsidian.SurfaceGlass
+        },
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = when {
+                hasUpdate -> TvObsidian.Accent.copy(alpha = 0.52f)
+                isInstalled -> TvObsidian.Success.copy(alpha = 0.35f)
+                else -> TvObsidian.GlassEdgeStrong
+            },
+        ),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cs3PluginIcon(iconUrl = iconUrl, name = name)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TvObsidian.SurfaceHigh)
+                        .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Cs3PluginIcon(iconUrl = iconUrl, name = name)
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -967,51 +927,49 @@ fun Cs3PluginCard(
                     ) {
                         Text(
                             text = name,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
-                            color = Cs3.TextPrimary,
+                            color = TvObsidian.TextPrimary,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (!flagCode.isNullOrBlank()) {
-                            com.hikari.app.ui.FlagIcon(code = flagCode, size = 20.dp)
+                            com.hikari.app.ui.FlagIcon(code = flagCode, size = 19.dp)
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "v$version" + if (!sizeLabel.isNullOrBlank()) " • $sizeLabel" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Cs3.accent,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
+                        TvObsidianTag(
+                            text = "v$version" + if (!sizeLabel.isNullOrBlank()) " · $sizeLabel" else "",
+                            color = TvObsidian.AccentGlow,
                         )
                         if (onRepoClick != null) {
                             Surface(
                                 onClick = onRepoClick,
-                                shape = RoundedCornerShape(6.dp),
-                                color = Cs3.accent.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(8.dp),
+                                color = TvObsidian.AccentSoft,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, TvObsidian.Accent.copy(alpha = 0.35f)),
                                 modifier = Modifier.weight(1f, fill = false),
                             ) {
                                 Text(
                                     text = "$repoName ↗",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Cs3.TextPrimary,
+                                    color = TvObsidian.TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 )
                             }
                         } else {
                             Text(
-                                text = "• $repoName",
+                                text = repoName,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Cs3.TextMuted,
+                                color = TvObsidian.TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -1019,20 +977,40 @@ fun Cs3PluginCard(
                         }
                     }
                 }
+                // Status indicator pill in top-right corner
+                if (hasUpdate || isInstalled || isInstalling) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TvObsidianTag(
+                        text = when {
+                            isInstalling -> "Installing"
+                            hasUpdate -> "Update"
+                            else -> "Installed"
+                        },
+                        color = when {
+                            isInstalling -> TvObsidian.AccentGlow
+                            hasUpdate -> TvObsidian.Warning
+                            else -> TvObsidian.Success
+                        },
+                    )
+                }
             }
             if (!description.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Cs3.TextMuted,
+                    color = TvObsidian.TextSecondary,
                     maxLines = 2,
                     lineHeight = 16.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            if (isInstalling) {
+                Spacer(modifier = Modifier.height(10.dp))
+                TvObsidianProgressStrip(progress = 0.6f, height = 4.dp)
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1045,103 +1023,68 @@ fun Cs3PluginCard(
                 ) {
                     tvTypes.take(3).forEach { type ->
                         val isTorrent = type.contains("Torrent", ignoreCase = true)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isTorrent) Color(0xFFF59E0B).copy(alpha = 0.18f)
-                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                            border = if (isTorrent) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)) else null,
-                        ) {
-                            Text(
-                                text = if (isTorrent) "⚡ $type" else type,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isTorrent) Color(0xFFF59E0B) else Cs3.TextMuted,
-                                fontWeight = if (isTorrent) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        TvObsidianTag(
+                            text = if (isTorrent) "⚡ $type" else type,
+                            color = if (isTorrent) TvObsidian.Warning else TvObsidian.TextSecondary,
+                        )
                     }
                 }
                 if (showSettings) {
                     IconButton(
                         onClick = onSettingsClick,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(TvObsidian.SurfaceHigh)
+                            .border(1.dp, TvObsidian.GlassEdgeStrong, CircleShape)
                             .focusRequester(settingsFocus)
                             .focusProperties {
                                 left = cardFocus
                                 up = cardFocus
                                 right = actionFocus
                             }
+                            .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
                             .tvPress(previewPass = true, onClick = onSettingsClick),
                     ) {
                         Icon(
                             Icons.Filled.Settings,
                             contentDescription = "Plugin settings",
-                            tint = Cs3.TextMuted,
+                            tint = TvObsidian.TextPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 if (onUninstallClick != null && isInstalled) {
-                    androidx.compose.material3.OutlinedButton(
+                    TvObsidianActionButton(
+                        text = "Uninstall",
                         onClick = onUninstallClick,
+                        destructive = true,
                         modifier = Modifier
-                            .height(32.dp)
                             .focusRequester(actionFocus)
                             .focusProperties {
                                 left = if (showSettings) settingsFocus else cardFocus
                                 up = cardFocus
-                            }
-                            .tvPress(previewPass = true, onClick = onUninstallClick),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text("Uninstall", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    }
-                } else if (isInstalled || installStatus == "Installed") {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF1B4D2E).copy(alpha = 0.6f),
-                    ) {
-                        Text(
-                            text = "Installed ✓",
-                            color = Color(0xFF81C784),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
+                            },
+                    )
+                } else if (isInstalled && !hasUpdate) {
+                    TvObsidianTag(text = "Installed ✓", color = TvObsidian.Success)
                 } else {
-                    androidx.compose.material3.FilledTonalButton(
-                        onClick = onInstallClick,
-                        enabled = !isInstalling,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    TvObsidianActionButton(
+                        text = when {
+                            isInstalling -> "Installing…"
+                            hasUpdate -> "Update"
+                            else -> "Install"
+                        },
+                        onClick = { if (!isInstalling) onInstallClick() },
+                        primary = true,
                         modifier = Modifier
-                            .height(32.dp)
                             .focusRequester(actionFocus)
                             .focusProperties {
                                 left = if (showSettings) settingsFocus else cardFocus
                                 up = cardFocus
-                            }
-                            .tvPress(previewPass = true, enabled = !isInstalling, onClick = onInstallClick),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        if (isInstalling) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text("+ Install", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                            },
+                    )
                 }
             }
         }
@@ -1408,17 +1351,23 @@ fun Cs3TrailerCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    // NEW STRUCTURAL LAYOUT: Cinema Screening Trailer Card — clean 16:9 frame
+    // with centered glowing cyan Play disc + dedicated Obsidian title strip BELOW.
+    Column(
         modifier = modifier
             .width(320.dp)
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(TvObsidian.SurfaceCard)
+            .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(18.dp))
+            .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.045f)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = Cs3.SurfaceElevated,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Cs3.accent.copy(alpha = 0.15f)),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(TvObsidian.SurfaceElevated),
+        ) {
             if (!thumbnailUrl.isNullOrBlank()) {
                 PosterImage(
                     model = thumbnailUrl,
@@ -1426,71 +1375,52 @@ fun Cs3TrailerCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else {
-                Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1E1E28)))
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.4f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.88f),
-                            )
-                        )
-                    )
-            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isOfficial) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = Cs3.accent) {
-                        Text(
-                            text = "OFFICIAL",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        )
-                    }
+                    TvObsidianTag(text = "OFFICIAL", color = TvObsidian.Accent)
                 } else {
                     Spacer(modifier = Modifier.size(1.dp))
                 }
-                Surface(shape = RoundedCornerShape(6.dp), color = Color.Black.copy(alpha = 0.7f)) {
-                    Text(
-                        text = type.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
-                        color = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    )
-                }
+                TvObsidianTag(text = type.uppercase(), color = TvObsidian.TextPrimary)
             }
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(52.dp)
+                    .size(54.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                    .background(TvObsidian.Accent)
+                    .border(2.dp, TvObsidian.AccentGlow, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = TvObsidian.OnAccent, modifier = Modifier.size(30.dp))
             }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 3.dp, height = 18.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(TvObsidian.Accent)
+            )
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 2,
+                fontWeight = FontWeight.Bold,
+                color = TvObsidian.TextPrimary,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -1512,26 +1442,29 @@ fun Cs3CastHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = Cs3.TextPrimary,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 3.5.dp, height = 18.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(TvObsidian.Accent)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = TvObsidian.TextPrimary,
+            )
+        }
         if (showViewAll) {
-            Row(
-                modifier = Modifier.clickable(onClick = onViewAll).padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "View All",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Cs3.accent,
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Cs3.accent, modifier = Modifier.size(14.dp))
-            }
+            TvObsidianActionButton(
+                text = "View All",
+                onClick = onViewAll,
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+            )
         }
     }
 }
@@ -1546,14 +1479,22 @@ fun Cs3ActorCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(modifier = modifier.clickable(onClick = onClick)) {
+    // NEW STRUCTURAL LAYOUT: Editorial Spotlight Cast Card — framed portrait
+    // inside a unified Obsidian Glass card + dedicated bottom identity plate.
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(TvObsidian.SurfaceCard)
+            .border(1.dp, TvObsidian.GlassEdgeStrong, shape)
+            .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.045f)
+            .clickable(onClick = onClick)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(shape)
-                .background(Cs3.SurfaceElevated),
+                .background(TvObsidian.SurfaceElevated),
         ) {
             if (!imageUrl.isNullOrBlank()) {
                 PosterImage(
@@ -1563,40 +1504,24 @@ fun Cs3ActorCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
-            )
             if (!roleBadge.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
                         .padding(8.dp)
-                        .align(Alignment.TopStart)
-                        .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(6.dp))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .align(Alignment.TopStart),
                 ) {
-                    Text(
-                        text = roleBadge,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp,
-                        color = Cs3.accent,
-                    )
+                    TvObsidianTag(text = roleBadge.uppercase(), color = TvObsidian.Accent)
                 }
             }
             if (!cornerUrl.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(CircleShape)
-                        .background(Cs3.SurfaceCard)
-                        .padding(2.5.dp)
+                        .background(TvObsidian.Accent)
+                        .padding(2.dp)
                         .clip(CircleShape),
                 ) {
                     PosterImage(
@@ -1608,26 +1533,40 @@ fun Cs3ActorCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = name,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Cs3.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (!sub.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvObsidian.SurfaceCard)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(20.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(TvObsidian.Accent)
+            )
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = sub,
-                fontSize = 12.sp,
-                color = Cs3.TextMuted,
+                text = name,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TvObsidian.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!sub.isNullOrBlank()) {
+                Text(
+                    text = sub,
+                    fontSize = 11.sp,
+                    color = TvObsidian.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

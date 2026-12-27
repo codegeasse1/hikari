@@ -331,6 +331,10 @@ fun VodDetailSheet(item: VodItem, onDismiss: () -> Unit) {
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {

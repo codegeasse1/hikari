@@ -73,6 +73,7 @@ import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.hikari.app.data.AnimeReleaseCalendarRepository
 import com.hikari.app.data.MediaType
+import com.hikari.app.tv.tvObsidianFocus
 import com.hikari.app.tv.tvPress
 import com.hikari.app.data.ReleaseCalendarRepository
 import com.hikari.app.customization.HikariCustomStore
@@ -112,16 +113,29 @@ fun AnimeCalendarScreen(nav: NavHostController) {
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != tab) tab = pager.settledPage
     }
-    val premCal = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    Column(Modifier.fillMaxSize().background(if (premCal) pageBackground() else MaterialTheme.colorScheme.background)) {
-        if (com.hikari.app.tv.TvMode.current()) {
-            com.hikari.app.tv.TvScreenHeader(
+    val isTvCal = com.hikari.app.tv.TvMode.current()
+    val premCal = isPremiumUi() && !isTvCal
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(
+                when {
+                    isTvCal -> com.hikari.app.tv.TvObsidian.Background
+                    premCal -> pageBackground()
+                    else -> MaterialTheme.colorScheme.background
+                }
+            )
+    ) {
+        if (isTvCal) {
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Schedule",
                 title = "Release Calendar",
                 subtitle = when (tab) {
                     TAB_MOVIES -> "Upcoming movies"
                     TAB_SERIES -> "Airing series"
                     else -> "Anime episodes"
                 },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
             )
         }
         if (premCal) {
@@ -136,6 +150,16 @@ fun AnimeCalendarScreen(nav: NavHostController) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        } else if (isTvCal) {
+            com.hikari.app.tv.TvObsidianSegmentedTabs(
+                labels = listOf("Anime", "Movies", "Series"),
+                selectedIndex = tab,
+                onSelect = { target ->
+                    tab = target
+                    scope.launch { runCatching { pager.animateScrollToPage(target) } }
+                },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
             )
         } else {
             Row(
@@ -1209,25 +1233,128 @@ private fun ReleaseCard(
         if (days > 0) days.toString() + "d ago" else (mins / 60).toString() + "h ago"
     }
 
-    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val isTvRel = com.hikari.app.tv.TvMode.current()
+    if (isTvRel) {
+        // NEW STRUCTURAL LAYOUT: 3-column TV Broadcast Schedule Card
+        // [Countdown Column] | [Poster Frame] | [Title + EP Pill + Episode Title]
+        val epLabel = release.episode?.let { "EP $it" } ?: "RELEASE"
+        val upcoming = delta >= 0
+        val cardShape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
+                .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
+                .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.025f)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(126.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (upcoming) com.hikari.app.tv.TvObsidian.AccentSoft else com.hikari.app.tv.TvObsidian.SurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (upcoming) com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.45f)
+                        else com.hikari.app.tv.TvObsidian.GlassEdge,
+                        RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = if (upcoming) "AIRING IN" else "AIRED",
+                    color = if (upcoming) com.hikari.app.tv.TvObsidian.AccentGlow else com.hikari.app.tv.TvObsidian.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = countdown,
+                    color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                )
+            }
+            AsyncImage(
+                model = release.poster,
+                contentDescription = release.title,
+                modifier = Modifier
+                    .size(width = 68.dp, height = 98.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Crop,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    com.hikari.app.tv.TvObsidianTag(
+                        text = epLabel,
+                        color = if (upcoming) com.hikari.app.tv.TvObsidian.Accent else com.hikari.app.tv.TvObsidian.Success,
+                    )
+                    Text(
+                        text = formatter.format(java.time.Instant.ofEpochMilli(release.airAt).atZone(java.time.ZoneId.systemDefault())),
+                        color = com.hikari.app.tv.TvObsidian.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = release.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                release.episodeTitle?.trim()?.takeIf { it.isNotBlank() }?.let { epT ->
+                    Text(
+                        text = epT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
+    val prem = isPremiumUi() && !isTvRel
     val pal = if (prem) rememberPremiumPalette() else null
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(if (isTvRel) 18.dp else 22.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(
+                when {
+                    isTvRel -> Modifier.tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.025f)
+                    prem -> Modifier.premiumPressScale()
+                    else -> Modifier
+                }
+            )
             .clip(cardShape)
             .then(
-                if (prem && pal != null) {
-                    Modifier
+                when {
+                    isTvRel -> Modifier
+                        .background(com.hikari.app.tv.TvObsidian.SurfaceGlass)
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
+                    prem && pal != null -> Modifier
                         .background(pal.cardBrush)
                         .border(1.dp, pal.rimBrush, cardShape)
-                } else {
-                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    else -> Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 }
             )
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(if (isTvRel) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(

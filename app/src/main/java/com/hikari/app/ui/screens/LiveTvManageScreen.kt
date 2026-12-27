@@ -328,6 +328,10 @@ fun LiveTvManageScreen(nav: NavHostController) {
         }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Rename channel")) },
             text = {
                 OutlinedTextField(
@@ -365,6 +369,10 @@ fun LiveTvManageScreen(nav: NavHostController) {
         }
         AlertDialog(
             onDismissRequest = { numberTarget = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Channel number")) },
             text = {
                 OutlinedTextField(
@@ -409,6 +417,10 @@ fun LiveTvManageScreen(nav: NavHostController) {
         }
         AlertDialog(
             onDismissRequest = { groupRename = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Rename group")) },
             text = {
                 OutlinedTextField(
@@ -577,6 +589,10 @@ fun EpgAssignDialog(channel: LiveChannel, onDone: () -> Unit, onDismiss: () -> U
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Guide for %s").replace("%s", channel.name)) },
         text = {
             Column {
@@ -668,6 +684,10 @@ private fun GroupManagerSheet(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Groups")) },
         text = {
             LazyColumn(modifier = Modifier.height(420.dp)) {
@@ -763,6 +783,10 @@ private fun GroupManagerSheet(
         }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Rename group")) },
             text = {
                 OutlinedTextField(
@@ -806,6 +830,10 @@ private fun CustomGroupSheet(onChanged: () -> Unit, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("Custom groups")) },
         text = {
             Column {

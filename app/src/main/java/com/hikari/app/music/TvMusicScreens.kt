@@ -370,7 +370,7 @@ private val TV_SEARCH_FILTERS: List<Pair<String, String?>> = listOf(
 private class TvMood(
     val name: String,
     val cover: Int? = null,
-    val tint: List<Color> = listOf(Color(0xFF3A3F5C), Color(0xFF1C1F33)),
+    val tint: List<Color> = listOf(Color(0xFF10263A), com.hikari.app.tv.TvObsidian.SurfaceCard),
 )
 
 private val TV_MOODS = listOf(
@@ -394,8 +394,9 @@ private fun TvMoodTile(mood: TvMood, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .aspectRatio(1.8f)
-            .tvMusicFocus(RoundedCornerShape(16.dp), onClick = onClick)
-            .background(Color.White.copy(alpha = 0.10f)),
+            .tvMusicFocus(RoundedCornerShape(18.dp), onClick = onClick)
+            .background(com.hikari.app.tv.TvObsidian.SurfaceGlass)
+            .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge, RoundedCornerShape(18.dp)),
         contentAlignment = Alignment.Center,
     ) {
         val cover = mood.cover
@@ -482,7 +483,7 @@ fun TvMusicSearch(
     Column(Modifier.fillMaxSize().padding(top = 20.dp)) {
         Box(Modifier.padding(start = startPad)) { tabs() }
         Spacer(Modifier.height(14.dp))
-        val fieldShape = RoundedCornerShape(28.dp)
+        val fieldShape = RoundedCornerShape(999.dp)
         Row(
             Modifier
                 .padding(start = startPad, end = 40.dp)
@@ -490,14 +491,19 @@ fun TvMusicSearch(
                 .height(56.dp * s)
                 .onFocusChanged { fieldFocused = it.hasFocus }
                 .clip(fieldShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(2.dp, if (fieldFocused) Color.White else Color.Transparent, fieldShape),
+                .background(com.hikari.app.tv.TvObsidian.SurfaceNavCapsule)
+                .border(
+                    if (fieldFocused) 2.dp else 1.dp,
+                    if (fieldFocused) com.hikari.app.tv.TvObsidian.AccentGlow
+                    else com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+                    fieldShape,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
-                tint = TvMusicMuted,
+                tint = if (fieldFocused) com.hikari.app.tv.TvObsidian.AccentGlow else TvMusicMuted,
                 modifier = Modifier.padding(start = 18.dp, end = 10.dp),
             )
             Box(Modifier.weight(1f)) {
@@ -508,8 +514,8 @@ fun TvMusicSearch(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 18.sp * s),
-                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(color = com.hikari.app.tv.TvObsidian.TextPrimary, fontSize = 18.sp * s),
+                    cursorBrush = SolidColor(com.hikari.app.tv.TvObsidian.AccentGlow),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query, filter) }),
                     modifier = Modifier.fillMaxWidth().tvTextFieldKeys(query),
@@ -635,8 +641,9 @@ private fun TvLibraryTile(icon: ImageVector, label: String, onClick: () -> Unit)
     Row(
         Modifier
             .height(60.dp * s)
-            .tvMusicFocus(RoundedCornerShape(16.dp), onClick = onClick)
-            .background(Color.White.copy(alpha = 0.12f))
+            .tvMusicFocus(RoundedCornerShape(18.dp), onClick = onClick)
+            .background(com.hikari.app.tv.TvObsidian.SurfaceGlass)
+            .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge, RoundedCornerShape(18.dp))
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -54,6 +54,8 @@ import com.hikari.app.providers.ContentProvider
 import com.hikari.app.ui.components.GlassSearchField
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.premium.PremiumActionPill
+import com.hikari.app.tv.TvObsidian
+import com.hikari.app.tv.tvObsidianFocus
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumSegmentedBar
 import com.hikari.app.ui.premium.PremiumSubPageHeader
@@ -119,6 +121,49 @@ fun ClonePickScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        } else if (com.hikari.app.tv.TvMode.current()) {
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Domain Clone",
+                title = tr("Clone site"),
+                subtitle = if (tab == 0) tr("Your clones — manage or remove")
+                else tr("Pick the extension whose domain moved"),
+                stats = listOf(
+                    tr("Clones") to clones.size.toString(),
+                    tr("Installed") to all.size.toString(),
+                ),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                actions = {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Back"),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBack,
+                    )
+                },
+            )
+            com.hikari.app.tv.TvObsidianSegmentedTabs(
+                labels = listOf(
+                    tr("Cloned sites") + if (clones.isNotEmpty()) " (${clones.size})" else "",
+                    tr("All extensions"),
+                ),
+                selectedIndex = tab,
+                onSelect = { tab = it },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        if (tab == 0) tr("Search your clones…")
+                        else tr("Search installed extensions…")
+                    )
+                },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
             )
         } else {
             Row(
@@ -242,6 +287,20 @@ fun ClonePickScreen(
                     ) {
                         rowInner()
                     }
+                } else if (com.hikari.app.tv.TvMode.current()) {
+                    Surface(
+                        onClick = { if (tab == 1) onPick(p.config) },
+                        enabled = tab == 1,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(TvObsidian.CornerLarge),
+                        color = TvObsidian.SurfaceGlass,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, TvObsidian.GlassEdgeStrong),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 5.dp)
+                            .tvObsidianFocus(corner = TvObsidian.CornerLarge, scaleOnFocus = 1.025f),
+                    ) {
+                        rowInner()
+                    }
                 } else {
                     Surface(
                         onClick = { if (tab == 1) onPick(p.config) },
@@ -288,7 +347,21 @@ fun CloneEditScreen(
 
     val premEdit = isPremiumUi()
     Column(Modifier.fillMaxSize()) {
-        if (premEdit) {
+        if (com.hikari.app.tv.TvMode.current()) {
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Domain Clone",
+                title = tr("Clone site"),
+                subtitle = orig.name.ifBlank { orig.id },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                actions = {
+                    com.hikari.app.tv.TvObsidianActionButton(
+                        text = tr("Back"),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onBack,
+                    )
+                },
+            )
+        } else if (premEdit) {
             PremiumSubPageHeader(
                 title = tr("Clone site"),
                 onBack = onBack,
@@ -412,7 +485,19 @@ fun CloneEditScreen(
                 ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (premEdit) {
+            if (com.hikari.app.tv.TvMode.current()) {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Cancel"),
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f),
+                )
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = if (saving) tr("Saving…") else tr("Save clone"),
+                    primary = true,
+                    onClick = { if (canSave) saveCloneAction() },
+                    modifier = Modifier.weight(1f),
+                )
+            } else if (premEdit) {
                 PremiumActionPill(
                     label = tr("Cancel"),
                     primary = false,

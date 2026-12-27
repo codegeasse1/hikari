@@ -378,6 +378,24 @@ data class UniversalThemeColors(
 object UniversalTvTheme {
     val colors: UniversalThemeColors
         @Composable get() {
+            if (com.hikari.app.tv.TvMode.current()) {
+                return UniversalThemeColors(
+                    surfaceLow = com.hikari.app.tv.TvObsidian.SurfaceCard,
+                    surface = com.hikari.app.tv.TvObsidian.SurfaceElevated,
+                    surfaceHigh = com.hikari.app.tv.TvObsidian.SurfaceHigh,
+                    canvas = com.hikari.app.tv.TvObsidian.Background,
+                    accent = com.hikari.app.tv.TvObsidian.Accent,
+                    borderSubtle = com.hikari.app.tv.TvObsidian.GlassEdge,
+                    textPrimary = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    onAccent = com.hikari.app.tv.TvObsidian.OnAccent,
+                    textSecondary = com.hikari.app.tv.TvObsidian.TextSecondary,
+                    statusError = com.hikari.app.tv.TvObsidian.Error,
+                    borderStrong = com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+                    accentDim = com.hikari.app.tv.TvObsidian.AccentSoft,
+                    textMuted = com.hikari.app.tv.TvObsidian.TextMuted,
+                    statusSuccess = com.hikari.app.tv.TvObsidian.Success
+                )
+            }
             val cs = MaterialTheme.colorScheme
             return UniversalThemeColors(
                 surfaceLow = cs.surfaceVariant,

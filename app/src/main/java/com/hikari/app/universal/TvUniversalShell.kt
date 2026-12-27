@@ -266,16 +266,17 @@ internal fun TvRepositoryPluginsShell(
 
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.accent),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(colors.accent)
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(13.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = headerIcon,
                             contentDescription = null,
                             tint = colors.onAccent,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -283,25 +284,27 @@ internal fun TvRepositoryPluginsShell(
                         Text(
                             text = title,
                             color = colors.textPrimary,
-                            fontSize = 18.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.3.sp,
                             maxLines = 1
                         )
                         Text(
                             text = if (activeTab == TvRepoShellTab.REPOSITORIES) exploreSubtitle else installedSubtitle,
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
+                            color = colors.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1
                         )
                     }
                 }
 
-                // Center Segmented Switcher: Repositories | Plugins
+                // Center Segmented Switcher: Repositories | Plugins (floating Obsidian capsule)
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .background(panelBg)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
+                        .border(1.dp, colors.borderStrong, RoundedCornerShape(999.dp))
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -397,9 +400,9 @@ internal fun TvRepositoryPluginsShell(
                         modifier = Modifier
                             .weight(0.35f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(panelBg)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -575,9 +578,9 @@ internal fun TvRepositoryPluginsShell(
                         modifier = Modifier
                             .weight(0.65f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(panelBg)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

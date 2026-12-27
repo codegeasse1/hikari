@@ -83,12 +83,18 @@ private fun TvTopBarFrame(
             modifier = modifier
                 .fillMaxWidth()
                 .height(TvUi.TOP_BAR_BASE_DP.dp)
-                .padding(horizontal = 32.dp),
+                .background(TvObsidian.TopBarGradient)
+                .padding(horizontal = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // ---- left: brand mark + clock ----
+            // ---- left floating glass island: brand mark + live clock ----
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(TvObsidian.SurfaceNavCapsule)
+                    .border(1.dp, TvObsidian.GlassEdge, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
@@ -96,19 +102,23 @@ private fun TvTopBarFrame(
                     contentDescription = "hikari",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .size(26.dp)
+                        .clip(CircleShape),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 TvHomeClock(1f)
             }
 
-            // ---- middle: the tab pill ----
+            // ---- center floating glass island: nav pill ----
             TvHomeTabPill(activeRoute = tvTopBarHighlight(activeRoute), onNavigate = onNavigate, ts = 1f)
 
-            // ---- right: icon buttons + avatar ----
+            // ---- right floating glass island: action buttons + avatar ----
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(TvObsidian.SurfaceNavCapsule)
+                    .border(1.dp, TvObsidian.GlassEdge, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
                 content = right,
@@ -330,9 +340,9 @@ private fun TvHomeTabPill(activeRoute: String?, onNavigate: (String) -> Unit, ts
     Row(
         modifier = Modifier
             .clip(shape)
-            .background(Color.Black.copy(alpha = 0.38f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .background(TvObsidian.SurfaceNavCapsule)
+            .border(1.dp, TvObsidian.GlassEdgeStrong, shape)
+            .padding(horizontal = 5.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (tab in TvTopTextTabs) {
@@ -371,24 +381,30 @@ private fun TvTopTabItem(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
     val bg = when {
-        focused -> Color.White
-        selected -> Color.White.copy(alpha = 0.20f)
+        focused -> TvObsidian.Accent
+        selected -> TvObsidian.AccentSoft
         else -> Color.Transparent
     }
     val fg = when {
-        focused -> Color(0xFF0A0B10)
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.78f)
+        focused -> TvObsidian.OnAccent
+        selected -> TvObsidian.TextPrimary
+        else -> TvObsidian.TextSecondary
+    }
+    val ring = when {
+        focused -> TvObsidian.AccentGlow
+        selected -> TvObsidian.Accent.copy(alpha = 0.42f)
+        else -> Color.Transparent
     }
     Box(
         modifier = Modifier
-            .height(30.dp)
+            .height(32.dp)
             .onFocusChanged { focused = it.hasFocus }
             .clip(shape)
             .background(bg)
+            .border(1.dp, ring, shape)
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick)
-            .padding(horizontal = if (tab.label != null) 14.dp else 9.dp),
+            .padding(horizontal = if (tab.label != null) 15.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (tab.label != null) {
@@ -426,17 +442,22 @@ private fun TvNavCircle(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .padding(horizontal = 2.dp)
+            .padding(horizontal = 3.dp)
             .size(36.dp)
             .semantics { contentDescription = description }
             .onFocusChanged { focused = it.hasFocus }
             .clip(CircleShape)
-            .background(if (focused) Color.White else Color.Transparent)
+            .background(if (focused) TvObsidian.Accent else TvObsidian.SurfaceNavCapsule)
+            .border(
+                width = 1.dp,
+                color = if (focused) TvObsidian.AccentGlow else TvObsidian.GlassEdge,
+                shape = CircleShape,
+            )
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        content(if (focused) Color(0xFF0A0B10) else Color.White)
+        content(if (focused) TvObsidian.OnAccent else TvObsidian.TextPrimary)
     }
 }
 
@@ -446,26 +467,26 @@ private fun TvNavAvatar(name: String?, onClick: () -> Unit) {
     val initial = name?.trim()?.firstOrNull()?.uppercase() ?: "M"
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .onFocusChanged { focused = it.hasFocus }
             .clip(CircleShape)
             .border(
-                width = 2.dp,
-                color = if (focused) Color.White else Color.Transparent,
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) TvObsidian.AccentGlow else TvObsidian.GlassEdgeStrong,
                 shape = CircleShape,
             )
             .padding(2.dp)
             .clip(CircleShape)
-            .background(Cs3.accent)
+            .background(TvObsidian.Accent)
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = initial,
-            color = Color.White,
+            color = TvObsidian.OnAccent,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
         )
     }

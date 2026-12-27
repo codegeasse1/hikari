@@ -137,9 +137,17 @@ fun SearchFilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (prem && pal != null) pal.sheetBottom else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = if (prem) 28.dp else 20.dp, topEnd = if (prem) 28.dp else 20.dp),
+        containerColor = when {
+            com.hikari.app.tv.TvMode.current() -> com.hikari.app.tv.TvObsidian.SurfaceElevated
+            prem && pal != null -> pal.sheetBottom
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
+        else MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(
+            topStart = if (prem || com.hikari.app.tv.TvMode.current()) 28.dp else 20.dp,
+            topEnd = if (prem || com.hikari.app.tv.TvMode.current()) 28.dp else 20.dp,
+        ),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),

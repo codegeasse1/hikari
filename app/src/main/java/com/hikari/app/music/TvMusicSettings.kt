@@ -277,7 +277,7 @@ private fun TvSetSwitchRow(title: String, subtitle: String, checked: Boolean, on
         Modifier
             .widthIn(max = TvSetRowMax)
             .fillMaxWidth()
-            .tvMusicFocus(RoundedCornerShape(12.dp), focusedScale = 1.02f) { onChange(!checked) }
+            .tvMusicFocus(RoundedCornerShape(16.dp), focusedScale = 1.025f) { onChange(!checked) }
             .background(Color.White.copy(alpha = 0.07f))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -297,7 +297,7 @@ private fun TvSetChoiceRow(label: String, selected: Boolean, indent: Boolean = f
             .padding(start = if (indent) 20.dp else 0.dp)
             .widthIn(max = TvSetRowMax)
             .fillMaxWidth()
-            .tvMusicFocus(RoundedCornerShape(12.dp), focusedScale = 1.02f, onClick = onClick)
+            .tvMusicFocus(RoundedCornerShape(16.dp), focusedScale = 1.025f, onClick = onClick)
             .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.07f))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +322,7 @@ private fun TvSetNavRow(title: String, subtitle: String, expanded: Boolean, onCl
         Modifier
             .widthIn(max = TvSetRowMax)
             .fillMaxWidth()
-            .tvMusicFocus(RoundedCornerShape(12.dp), focusedScale = 1.02f, onClick = onClick)
+            .tvMusicFocus(RoundedCornerShape(16.dp), focusedScale = 1.025f, onClick = onClick)
             .background(Color.White.copy(alpha = 0.07f))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -356,7 +356,7 @@ private fun TvSetStepRow(
                     true
                 }
             }
-            .tvMusicFocus(RoundedCornerShape(12.dp), focusedScale = 1.02f, onClick = onPress)
+            .tvMusicFocus(RoundedCornerShape(16.dp), focusedScale = 1.025f, onClick = onPress)
             .background(Color.White.copy(alpha = 0.07f))
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -570,7 +570,28 @@ private fun SettingsSection(
         targetValue = if (expanded) 180f else 0f,
         label = "section-chevron",
     )
-    Column(Modifier.fillMaxWidth()) {
+    val isTvSection = com.hikari.app.tv.TvMode.current()
+    val sectionShape = RoundedCornerShape(if (isTvSection) 18.dp else 0.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (isTvSection) Modifier
+                    .padding(vertical = 4.dp)
+                    .clip(sectionShape)
+                    .background(
+                        if (expanded) com.hikari.app.tv.TvObsidian.SurfaceHigh
+                        else com.hikari.app.tv.TvObsidian.SurfaceGlass
+                    )
+                    .border(
+                        1.dp,
+                        if (expanded) com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.5f)
+                        else com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+                        sectionShape,
+                    )
+                else Modifier
+            )
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -578,14 +599,16 @@ private fun SettingsSection(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (premium && expanded) {
-                val pal = rememberPremiumPalette()
+            if ((premium || isTvSection) && expanded) {
                 Box(
                     Modifier
-                        .width(3.dp)
-                        .height(26.dp)
+                        .width(3.5.dp)
+                        .height(28.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(pal.accentBrush)
+                        .background(
+                            if (isTvSection) com.hikari.app.tv.TvObsidian.Accent
+                            else rememberPremiumPalette().accentStart
+                        )
                 )
                 Spacer(Modifier.width(10.dp))
             }
@@ -2055,28 +2078,40 @@ fun SettingsScreen(nav: NavHostController) {
             }
         }
     }
-    // Television draws the categories and the folder side by side; the phone
-    // keeps its single column. Both read the same body above.
+    // Television renders a flagship dual-pane Obsidian Glass master-detail console.
     if (isTv) {
-        Row(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .background(com.hikari.app.tv.TvObsidian.Background)
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             LazyColumn(
                 state = tvLeftState,
                 modifier = Modifier
-                    .weight(0.36f)
-                    .fillMaxHeight(),
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+                    .weight(0.34f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerPanel))
+                    .background(com.hikari.app.tv.TvObsidian.SurfaceGlass)
+                    .border(
+                        1.dp,
+                        com.hikari.app.tv.TvObsidian.GlassEdge,
+                        RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerPanel),
+                    ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
             ) {
                 item(key = "tv-left-title") {
                     Text(
                         tr("Settings"),
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = com.hikari.app.tv.TvDesktop.TextPrimary,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                        modifier = Modifier.padding(start = 6.dp, bottom = 10.dp),
                     )
                 }
-                // The television rail has only five tabs, so the pages that are
-                // no longer on it are opened from here.
+                // The television bar has focused top-level destinations, so the
+                // companion hubs remain one click away in the master rail.
                 item(key = "tv-left-extensions") {
                     TvLeftRow(
                         icon = Icons.Filled.Extension,
@@ -2133,9 +2168,16 @@ fun SettingsScreen(nav: NavHostController) {
             LazyColumn(
                 state = folderState,
                 modifier = Modifier
-                    .weight(0.64f)
-                    .fillMaxHeight(),
-                contentPadding = PaddingValues(start = 8.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+                    .weight(0.66f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerPanel))
+                    .background(com.hikari.app.tv.TvObsidian.SurfaceGlassStrong)
+                    .border(
+                        1.dp,
+                        com.hikari.app.tv.TvObsidian.GlassEdge,
+                        RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerPanel),
+                    ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
             ) {
                 settingsListBody()
             }
@@ -2751,9 +2793,23 @@ private fun FolderHeader(
     onBack: () -> Unit,
 ) {
     val studioCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
-    val tpl = if (com.hikari.app.tv.TvMode.current()) {
-        com.hikari.app.customization.SettingsUiTemplate.CLASSIC
-    } else studioCfg.settingsUiTemplate
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianBannerHeader(
+            eyebrow = parentTitle?.let { tr(it) } ?: "Hikari TV · Settings",
+            title = tr(folder.title),
+            subtitle = tr(folder.subtitle),
+            modifier = Modifier.padding(bottom = 12.dp),
+            actions = {
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Back"),
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onClick = onBack,
+                )
+            },
+        )
+        return
+    }
+    val tpl = studioCfg.settingsUiTemplate
     if (tpl != com.hikari.app.customization.SettingsUiTemplate.CLASSIC) {
         SettingsSubPageStyledHeader(
             template = tpl,
@@ -2787,9 +2843,18 @@ private fun SettingsFolderRow(
     onClick: () -> Unit,
 ) {
     val studioCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
-    val tpl = if (com.hikari.app.tv.TvMode.current()) {
-        com.hikari.app.customization.SettingsUiTemplate.CLASSIC
-    } else studioCfg.settingsUiTemplate
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianRailItem(
+            icon = folder.icon,
+            title = tr(folder.title),
+            subtitle = if (studioCfg.settingsShowSubtitles && helpShown()) tr(folder.subtitle) else null,
+            selected = selected,
+            onClick = onClick,
+            modifier = Modifier.padding(top = top),
+        )
+        return
+    }
+    val tpl = studioCfg.settingsUiTemplate
     if (tpl != com.hikari.app.customization.SettingsUiTemplate.CLASSIC) {
         SettingsSubPageCard(
             template = tpl,
@@ -2964,36 +3029,13 @@ private fun SettingsFolderRow(
  *  the same shape as a folder row, without a folder behind it. */
 @Composable
 private fun TvLeftRow(icon: ImageVector, title: String, onClick: () -> Unit) {
-    GlassCard(
+    com.hikari.app.tv.TvObsidianRailItem(
+        icon = icon,
+        title = title,
+        selected = false,
         onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SettingsThemeTile(icon, title)
-            Spacer(Modifier.width(16.dp))
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = com.hikari.app.tv.TvDesktop.TextPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(10.dp))
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = com.hikari.app.tv.TvDesktop.TextMuted,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
+        modifier = Modifier.padding(top = 8.dp),
+    )
 }
 
 @Composable
@@ -3526,6 +3568,20 @@ private fun RoadmapCard() {
 
 @Composable
 private fun AboutCard() {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianGlassPanel(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            contentPadding = PaddingValues(18.dp),
+        ) {
+            com.hikari.app.tv.TvObsidianSectionLabel(title = tr("About"))
+            Text(
+                tr("A universal streaming app built from scratch."),
+                style = MaterialTheme.typography.bodyMedium,
+                color = com.hikari.app.tv.TvObsidian.TextSecondary,
+            )
+        }
+        return
+    }
     Column(Modifier.padding(16.dp)) {
         Text(
             tr("About"),
@@ -3543,6 +3599,52 @@ private fun AboutCard() {
 
 @Composable
 private fun ClearDataCard(onClear: () -> Unit) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianGlassPanel(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            contentPadding = PaddingValues(18.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(com.hikari.app.tv.TvObsidian.Error.copy(alpha = 0.16f))
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.Error.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.DeleteForever,
+                        contentDescription = null,
+                        tint = com.hikari.app.tv.TvObsidian.Error,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("Clear all data"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    )
+                    Text(
+                        tr("Every setting, account, catalog, favorite and history entry this app has stored"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                    )
+                }
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Clear"),
+                    destructive = true,
+                    onClick = onClear,
+                )
+            }
+        }
+        return
+    }
     Column(Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -4800,6 +4902,16 @@ private fun SettingsToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianToggleCard(
+            title = label,
+            subtitle = if (supporting.isNotBlank() && helpShown()) supporting else null,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
     // Long explanations are cut at one line — tap the description to expand
     // it to full text (tap again to collapse), so nothing is only readable
     // as "AioMeta...".
@@ -4843,6 +4955,13 @@ private fun SettingsToggle(
 /** A card's leading row: the brand tile plus the card's own heading. */
 @Composable
 private fun SettingsCardHeading(icon: ImageVector, title: String, brandKey: String = title) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianSectionLabel(
+            title = title,
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+        )
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         SettingsThemeTile(icon, brandKey, size = 34.dp)
         Spacer(Modifier.width(12.dp))
@@ -10612,6 +10731,17 @@ private fun CustomEnhanceSliderRow(
     max: Int,
     onChange: (Int) -> Unit,
 ) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianSliderCard(
+            title = title,
+            valueLabel = (if (value >= 0) "+" else "") + value,
+            value = value.toFloat(),
+            valueRange = min.toFloat()..max.toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(min, max)) },
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             title,

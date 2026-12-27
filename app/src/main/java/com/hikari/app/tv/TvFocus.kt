@@ -105,46 +105,50 @@ private class TvFocusNode(
         val radius = CornerRadius(cornerRadius.toPx().coerceAtMost(inner.minDimension / 2f))
 
         drawRoundRect(
-            color = ring.copy(alpha = if (pressed) 0.15f else 0.07f),
+            color = ring.copy(alpha = if (pressed) 0.18f else 0.08f),
             topLeft = spot,
             size = inner,
             cornerRadius = radius,
         )
-        // 2. A narrow, soft halo: the reason the ring survives busy artwork.
+        // Soft wide Obsidian cyan halo so the active focus reads over bright artwork.
         drawRoundRect(
-            color = ring.copy(alpha = 0.15f),
+            color = TvObsidian.AccentGlow.copy(alpha = 0.24f),
             topLeft = spot,
             size = inner,
             cornerRadius = radius,
-            style = Stroke(width = stroke * 1.5f),
+            style = Stroke(width = stroke * 2.4f),
         )
-        // 3. The crisp ring.
+        // Crisp inner rim.
         drawRoundRect(
             color = ring,
             topLeft = spot,
             size = inner,
             cornerRadius = radius,
-            style = Stroke(width = stroke),
+            style = Stroke(width = stroke * 1.15f),
         )
     }
 }
 
 @Composable
 fun Modifier.tvFocusRing(
-    corner: Dp = 12.dp,
-    // Thin like the indication above: 2dp stacked next to a component's own
-    // border read as a double frame (the Stremio-chip photo).
-    width: Dp = 1.dp,
-    color: Color = Cs3.accent,
+    corner: Dp = TvObsidian.CornerCard,
+    width: Dp = 1.8.dp,
+    color: Color = TvObsidian.Accent,
 ): Modifier {
     if (!TvMode.isTv) return this
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(corner)
     return this
-        .onFocusChanged { focused = it.isFocused }
+        .onFocusChanged { focused = it.hasFocus }
+        .border(
+            width = width + 2.dp,
+            color = if (focused) TvObsidian.AccentGlow.copy(alpha = 0.22f) else Color.Transparent,
+            shape = shape,
+        )
         .border(
             width = width,
             color = if (focused) color else Color.Transparent,
-            shape = RoundedCornerShape(corner),
+            shape = shape,
         )
 }
 

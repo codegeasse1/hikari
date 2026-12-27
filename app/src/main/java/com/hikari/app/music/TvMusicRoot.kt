@@ -113,7 +113,7 @@ fun TvMusicRoot(startPad: Dp = TvUi.RAIL_WIDTH + 24.dp) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(TvDesktop.Background)) {
+    Box(Modifier.fillMaxSize().background(com.hikari.app.tv.TvObsidian.Background)) {
         // The pages are taken out of composition (not just covered) while the player is open, so the
         // D-pad can never wander onto a card hidden under it. Their saved state (scroll position,
         // search text, library tab) is kept and comes back with them.

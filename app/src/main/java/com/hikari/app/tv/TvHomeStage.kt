@@ -1,10 +1,16 @@
 package com.hikari.app.tv
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,7 +39,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Surface
@@ -303,7 +315,7 @@ private fun TvStageArtLayer(art: TvStageArt?, title: String?) {
 @Composable
 fun TvHomeBackdropLayer(item: MediaItem?, modifier: Modifier = Modifier) {
     val tvBgCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
-    val bg = if (tvBgCfg.oledPitchBlack || tvBgCfg.pureBlackSurfaces) Color.Black else Color(0xFF090A0F)
+    val bg = if (tvBgCfg.oledPitchBlack || tvBgCfg.pureBlackSurfaces) Color.Black else TvObsidian.Background
     val heroPad = if (tvBgCfg.fullscreenHeroBackdrop) 0.dp else 18.dp
     val context = LocalContext.current
     Box(modifier = modifier.fillMaxSize().background(bg).padding(horizontal = heroPad)) {
@@ -484,6 +496,7 @@ fun TvHomeHeroInfo(
     dotActive: Int = -1,
     onDiscover: (() -> Unit)? = null,
     onToggleBookmark: (() -> Unit)? = null,
+    onPrev: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
     onActionsFocused: (() -> Unit)? = null,
 ) {
@@ -539,14 +552,55 @@ fun TvHomeHeroInfo(
     CompositionLocalProvider(
         LocalDensity provides Density(baseDensity.density * heroScale, baseDensity.fontScale)
     ) {
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(
+    var slideDir by remember { mutableStateOf(1) }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown ||
+                    ev.nativeKeyEvent.repeatCount != 0
+                ) {
+                    return@onPreviewKeyEvent false
+                }
+                when (ev.key) {
+                    Key.DirectionLeft -> {
+                        if (onPrev != null) {
+                            slideDir = -1
+                            onPrev()
+                            true
+                        } else false
+                    }
+                    Key.DirectionRight -> {
+                        if (onNext != null) {
+                            slideDir = 1
+                            onNext()
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+    ) {
+        AnimatedContent(
+            targetState = item,
+            transitionSpec = {
+                val enter = slideInHorizontally(tween(260)) { w -> slideDir * (w / 4) } + fadeIn(tween(240))
+                val exit = slideOutHorizontally(tween(220)) { w -> -slideDir * (w / 4) } + fadeOut(tween(180))
+                enter togetherWith exit
+            },
+            contentKey = { it?.uniqueId ?: "__empty__" },
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.52f)
+                .fillMaxWidth(0.54f),
+            label = "tvHeroSlide",
+        ) { shownHero ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
                 .padding(start = 32.dp, end = 12.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
+            val item = shownHero
             if (item != null) {
                 val details = meta?.extras?.details
 
@@ -670,19 +724,21 @@ fun TvHomeHeroInfo(
                     )
                 }
 
-                // 6. Discover / bookmark / next.
-                if (onDiscover != null) {
+                // 6. Obsidian Glass Discover / Bookmark / Prev / Next controls (remote L/R also slides).
+                if (onDiscover != null || onPrev != null || onNext != null) {
                     Spacer(Modifier.height(12.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TvHeroPillButton(
-                            label = tr("Discover"),
-                            ts = ts,
-                            onClick = onDiscover,
-                            onFocused = onActionsFocused,
-                        )
+                        if (onDiscover != null) {
+                            TvHeroPillButton(
+                                label = tr("Discover"),
+                                ts = ts,
+                                onClick = onDiscover,
+                                onFocused = onActionsFocused,
+                            )
+                        }
                         if (onToggleBookmark != null) {
                             TvHeroCircleButton(
                                 icon = if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
@@ -691,17 +747,26 @@ fun TvHomeHeroInfo(
                                 onFocused = onActionsFocused,
                             )
                         }
+                        if (onPrev != null) {
+                            TvHeroCircleButton(
+                                icon = Icons.Filled.ChevronLeft,
+                                description = tr("Previous"),
+                                onClick = { slideDir = -1; onPrev() },
+                                onFocused = onActionsFocused,
+                            )
+                        }
                         if (onNext != null) {
                             TvHeroCircleButton(
                                 icon = Icons.Filled.ChevronRight,
                                 description = tr("Next"),
-                                onClick = onNext,
+                                onClick = { slideDir = 1; onNext() },
                                 onFocused = onActionsFocused,
                             )
                         }
                     }
                 }
             }
+        }
         }
 
         // The "Starring …" credit, bottom right (never for anime, where the
@@ -822,18 +887,22 @@ private fun TvHeroPillButton(
                 }
             }
             .clip(shape)
-            .background(if (focused) Color.White else Color.Black.copy(alpha = 0.50f))
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.20f), shape)
+            .background(if (focused) TvObsidian.Accent else TvObsidian.SurfaceGlass)
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) TvObsidian.AccentGlow else TvObsidian.GlassEdgeStrong,
+                shape = shape,
+            )
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (focused) Color(0xFF0A0B10) else Color.White,
+            color = if (focused) TvObsidian.OnAccent else TvObsidian.TextPrimary,
             fontSize = 13.5.sp * ts,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
     }
@@ -859,8 +928,12 @@ private fun TvHeroCircleButton(
                 }
             }
             .clip(CircleShape)
-            .background(if (focused) Color.White else Color.Black.copy(alpha = 0.50f))
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.20f), CircleShape)
+            .background(if (focused) TvObsidian.Accent else TvObsidian.SurfaceGlass)
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) TvObsidian.AccentGlow else TvObsidian.GlassEdgeStrong,
+                shape = CircleShape,
+            )
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -868,7 +941,7 @@ private fun TvHeroCircleButton(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = if (focused) Color(0xFF0A0B10) else Color.White,
+            tint = if (focused) TvObsidian.OnAccent else TvObsidian.TextPrimary,
             modifier = Modifier.size(19.dp),
         )
     }
@@ -884,7 +957,7 @@ private fun TvHomeHeroDots(count: Int, active: Int, modifier: Modifier = Modifie
                     .size(width = if (i == active) 14.dp else 4.dp, height = 4.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(
-                        if (i == active) Color.White else Color.White.copy(alpha = 0.35f)
+                        if (i == active) TvObsidian.Accent else Color.White.copy(alpha = 0.30f)
                     )
             )
         }
@@ -938,37 +1011,44 @@ fun TvExpandingMediaRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(30.dp)
                 .padding(start = 18.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 3.5.dp, height = 15.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(TvObsidian.Accent)
+            )
             Text(
                 text = if (providerName.isNotBlank() && !title.contains(providerName, ignoreCase = true)) {
-                    "$providerName - $title"
+                    "$providerName · $title"
                 } else {
                     title
                 },
-                color = Color.White,
-                fontSize = 16.sp * ts,
-                fontWeight = FontWeight.Bold,
+                color = TvObsidian.TextPrimary,
+                fontSize = 15.5.sp * ts,
+                fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (showViewAll && onShowAll != null) {
-                // A plain focusable label instead of a TextButton: the Material
-                // button forces a 40-48dp touch target, which made every shelf
-                // header tall and pushed the next shelf off screen.
                 Text(
                     text = tr("Show all"),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp * ts,
+                    color = TvObsidian.AccentGlow,
+                    fontSize = 11.5.sp * ts,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier
-                        .tvFocusRing(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(TvObsidian.AccentSoft)
+                        .border(1.dp, TvObsidian.Accent.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
                         .clickable(onClick = onShowAll)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                        .padding(horizontal = 11.dp, vertical = 3.dp),
                 )
             }
         }
@@ -1103,10 +1183,15 @@ private fun TvExpandingPosterCard(
                 }
             }
             .clip(shape)
-            .background(Color(0xFF161822))
+            .background(TvObsidian.SurfaceElevated)
+            .border(
+                width = if (focused) 4.dp else 0.dp,
+                color = if (focused) TvObsidian.AccentGlow.copy(alpha = 0.24f) else Color.Transparent,
+                shape = shape,
+            )
             .border(
                 width = if (focused) 2.2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.10f),
+                color = if (focused) TvObsidian.Accent else TvObsidian.GlassEdge,
                 shape = shape,
             )
             .tvPress(onClick = onClick, onHold = onQuickPlay)
@@ -1178,7 +1263,7 @@ private fun TvExpandingPosterCard(
 
 @Composable
 fun TvHomeBottomFade(modifier: Modifier = Modifier) {
-    val bg = Color(0xFF090A0F)
+    val bg = TvObsidian.Background
     Box(
         modifier
             .fillMaxWidth()

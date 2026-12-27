@@ -97,8 +97,7 @@ fun TvCinematicHero(
         }
     }
     val heroLogo = heroLogos[heroId]
-    val scheme = MaterialTheme.colorScheme
-    val bg = scheme.background
+    val bg = TvObsidian.Background
     // Adaptive TV type (see TvUi.scale): 1.0 on phones, so the phone hero
     // never moves.
     val ts = TvUi.scale()
@@ -245,33 +244,35 @@ fun TvCinematicHero(
                 ) {
                     Button(
                         onClick = { onOpen(item) },
-                        modifier = Modifier.tvFocusRing(24.dp),
+                        modifier = Modifier.tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
+                            containerColor = TvObsidian.Accent,
+                            contentColor = TvObsidian.OnAccent,
                         ),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(tr("Watch Now"), fontWeight = FontWeight.Bold)
+                        Text(tr("Watch Now"), fontWeight = FontWeight.ExtraBold)
                     }
                     if (onToggleBookmark != null) {
                         val saved = item.uniqueId in bookmarkedIds
                         OutlinedButton(
                             onClick = { onToggleBookmark(item) },
-                            modifier = Modifier.tvFocusRing(24.dp),
-                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f),
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = Color.White,
+                                containerColor = TvObsidian.SurfaceGlass,
+                                contentColor = if (saved) TvObsidian.Accent else TvObsidian.TextPrimary,
                             ),
                             border = BorderStroke(
                                 1.dp,
-                                Color.White.copy(alpha = 0.5f),
+                                if (saved) TvObsidian.Accent.copy(alpha = 0.65f) else TvObsidian.GlassEdgeStrong,
                             ),
                             contentPadding = PaddingValues(
-                                horizontal = 14.dp,
-                                vertical = 8.dp,
+                                horizontal = 16.dp,
+                                vertical = 10.dp,
                             ),
                         ) {
                             Icon(
@@ -282,8 +283,13 @@ fun TvCinematicHero(
                     } else {
                         OutlinedButton(
                             onClick = { onOpen(item) },
-                            modifier = Modifier.tvFocusRing(24.dp),
-                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = TvObsidian.SurfaceGlass,
+                                contentColor = TvObsidian.TextPrimary,
+                            ),
+                            border = BorderStroke(1.dp, TvObsidian.GlassEdgeStrong),
                         ) {
                             Text(tr("View Details"), fontWeight = FontWeight.Bold)
                         }
@@ -291,13 +297,39 @@ fun TvCinematicHero(
                 }
             }
             if (items.size > 1) {
-                TvHeroDots(
-                    count = items.size,
-                    active = index,
+                // NEW STRUCTURAL LAYOUT: Floating right-side Obsidian Telemetry Card
+                // (slide counter + genres + active dot bar) turning the hero into an
+                // asymmetric 2-column Apple TV+ showcase.
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 24.dp, bottom = 24.dp),
-                )
+                        .padding(end = 24.dp, bottom = 22.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(TvObsidian.SurfaceNavCapsule)
+                        .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${(index + 1).toString().padStart(2, '0')} / ${items.size.coerceAtMost(8).toString().padStart(2, '0')}",
+                        color = TvObsidian.AccentGlow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.4.sp,
+                    )
+                    if (item.genres.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item.genres.take(2).forEach { g ->
+                                TvObsidianTag(text = g, color = TvObsidian.TextSecondary)
+                            }
+                        }
+                    }
+                    TvHeroDots(
+                        count = items.size,
+                        active = index,
+                    )
+                }
             }
         }
     }
@@ -337,8 +369,8 @@ private fun TvHeroDots(count: Int, active: Int, modifier: Modifier = Modifier) {
                     .size(width = if (i == active) 18.dp else 6.dp, height = 6.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(
-                        if (i == active) Color.White
-                        else Color.White.copy(alpha = 0.4f)
+                        if (i == active) TvObsidian.Accent
+                        else Color.White.copy(alpha = 0.32f)
                     )
             )
         }

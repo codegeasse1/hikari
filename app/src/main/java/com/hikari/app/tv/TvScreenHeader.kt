@@ -22,36 +22,11 @@ fun TvScreenHeader(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    // Adaptive TV type (see TvUi.scale): 1.0 on phones, so the phone header
-    // never moves.
-    val ts = TvUi.scale()
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontSize = MaterialTheme.typography.headlineSmall.fontSize * ts,
-                fontWeight = FontWeight.Bold,
-                color = TvDesktop.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TvDesktop.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        actions()
-    }
+    TvObsidianBannerHeader(
+        eyebrow = "Hikari TV",
+        title = title,
+        subtitle = subtitle,
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+        actions = actions,
+    )
 }

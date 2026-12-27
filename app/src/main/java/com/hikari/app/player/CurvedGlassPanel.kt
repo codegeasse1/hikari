@@ -127,15 +127,15 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 flatBorderPx = 1.4f * density
             }
             PlayerSkins.TV -> {
-                // TV Player is a calm elevated sheet: enough contrast to read
-                // from the sofa, but no border/curve/glow fighting the focus state.
+                // Obsidian Glass slide-over drawer: deep translucent charcoal-black
+                // with crisp hairline glass edge so electric cyan focus states pop.
                 flat = true
-                flatCornerPx = 18f * density
-                flatFill = 0xEB15171D.toInt()
-                flatBorder = 0x18FFFFFF
-                flatBorderPx = 0.8f * density
-                flatSideGapPx = 18f * density
-                flatTopGapPx = 14f * density
+                flatCornerPx = 22f * density
+                flatFill = 0xE60B0F17.toInt()
+                flatBorder = 0x2BFFFFFF
+                flatBorderPx = 1.2f * density
+                flatSideGapPx = 20f * density
+                flatTopGapPx = 16f * density
             }
             PlayerSkins.TESTING -> {
                 // Hikari Player sheet: deep obsidian surface with crisp hairline

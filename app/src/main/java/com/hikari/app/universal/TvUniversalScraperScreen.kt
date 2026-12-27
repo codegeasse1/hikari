@@ -297,20 +297,21 @@ private fun TvScraperSiteConfigDialog(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = colors.surfaceLow,
-                border = BorderStroke(1.dp, colors.borderStrong),
-                modifier = Modifier.width(520.dp)
+                shape = RoundedCornerShape(com.hikari.app.tv.TvObsidian.CornerPanel),
+                color = com.hikari.app.tv.TvObsidian.SurfaceGlassStrong,
+                border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
+                modifier = Modifier.width(560.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    com.hikari.app.tv.TvObsidianSectionLabel(title = "Universal Scraper · Site Config")
                     Text(
-                        text = "${site.name} — Scraper Settings",
-                        color = colors.textPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
+                        text = site.name,
+                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                     OutlinedTextField(
                         value = name,
@@ -346,43 +347,26 @@ private fun TvScraperSiteConfigDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .tvFocusable(
-                                    shape = RoundedCornerShape(12.dp),
-                                    focusedBorderColor = colors.accent,
-                                    focusedBackground = colors.surfaceHigh,
-                                    unfocusedBackground = colors.surface,
-                                    onClick = onDismiss
-                                )
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        ) {
-                            Text("Cancel", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = "Cancel",
+                            onClick = onDismiss,
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .tvFocusable(
-                                    shape = RoundedCornerShape(12.dp),
-                                    focusedBorderColor = Color.White,
-                                    focusedBackground = colors.accent,
-                                    unfocusedBackground = colors.accent,
-                                    onClick = {
-                                        onSave(
-                                            site.copy(
-                                                name = name.trim().ifBlank { site.name },
-                                                baseUrl = baseUrl.trim().ifBlank { site.baseUrl },
-                                                adBlockEnabled = adBlock,
-                                                stripRedirects = stripRedirects,
-                                                useWpJsonFallback = wpFallback
-                                            )
-                                        )
-                                    }
+                        com.hikari.app.tv.TvObsidianActionButton(
+                            text = "Save Settings",
+                            primary = true,
+                            onClick = {
+                                onSave(
+                                    site.copy(
+                                        name = name.trim().ifBlank { site.name },
+                                        baseUrl = baseUrl.trim().ifBlank { site.baseUrl },
+                                        adBlockEnabled = adBlock,
+                                        stripRedirects = stripRedirects,
+                                        useWpJsonFallback = wpFallback
+                                    )
                                 )
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                        ) {
-                            Text("Save Settings", color = colors.onAccent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        }
+                            },
+                        )
                     }
                 }
             }
@@ -396,22 +380,9 @@ private fun TvScraperToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    val colors = UniversalTvTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvFocusable(
-                shape = RoundedCornerShape(12.dp),
-                focusedBorderColor = colors.accent,
-                focusedBackground = colors.surfaceHigh,
-                unfocusedBackground = colors.surface,
-                onClick = { onCheckedChange(!checked) }
-            )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    com.hikari.app.tv.TvObsidianToggleCard(
+        title = label,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+    )
 }

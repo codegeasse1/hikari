@@ -3,6 +3,7 @@ import com.hikari.app.tv.TvUi
 import com.hikari.app.i18n.tr
 import com.hikari.app.i18n.I18n
 
+import com.hikari.app.tv.tvObsidianFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -243,9 +244,18 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
     ) {
         item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 2.dp)) {
+                if (com.hikari.app.tv.TvMode.current() && !embedded) {
+                    com.hikari.app.tv.TvObsidianBannerHeader(
+                        eyebrow = "Hikari TV · Your Space",
+                        title = tr("Library"),
+                        subtitle = tr("Saved movies, series, manga, and watch history"),
+                        stats = listOf(tr("Saved") to shown.size.toString()),
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        if (!embedded) {
+                        if (!embedded && !com.hikari.app.tv.TvMode.current()) {
                             Text(
                                 tr("YOUR SPACE").uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
@@ -620,16 +630,30 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
 
         if (activeTab == "trackers" && trackerSource == "nuvio") {
             item(key = "tracker-connect-empty", span = { GridItemSpan(maxLineSpan) }) {
-                EmptyState(
-                    title = tr("No tracker connected"),
-                    subtitle = tr(
-                        "Connect AniList, MyAnimeList, Trakt, Simkl, Kitsu or " +
-                            "Shikimori in Settings → Trackers and its watchlists " +
-                            "will appear here."
-                    ),
-                    actionLabel = tr("Open trackers"),
-                    action = { Routes.navigateTab(nav, Routes.SETTINGS) },
-                )
+                if (com.hikari.app.tv.TvMode.current()) {
+                    com.hikari.app.tv.TvObsidianEmptyCard(
+                        icon = Icons.Filled.LibraryAdd,
+                        title = tr("No tracker connected"),
+                        subtitle = tr(
+                            "Connect AniList, MyAnimeList, Trakt, Simkl, Kitsu or " +
+                                "Shikimori in Settings → Trackers and its watchlists " +
+                                "will appear here."
+                        ),
+                        actionLabel = tr("Open trackers"),
+                        onAction = { Routes.navigateTab(nav, Routes.SETTINGS) },
+                    )
+                } else {
+                    EmptyState(
+                        title = tr("No tracker connected"),
+                        subtitle = tr(
+                            "Connect AniList, MyAnimeList, Trakt, Simkl, Kitsu or " +
+                                "Shikimori in Settings → Trackers and its watchlists " +
+                                "will appear here."
+                        ),
+                        actionLabel = tr("Open trackers"),
+                        action = { Routes.navigateTab(nav, Routes.SETTINGS) },
+                    )
+                }
             }
         } else if (activeTab == "trackers" && !remoteLoading && remoteShelves.isEmpty()) {
             item(key = "tracker-empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -695,19 +719,30 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             }
         } else if (saved.isEmpty()) {
             item(key = "library-empty", span = { GridItemSpan(maxLineSpan) }) {
-                EmptyState(
-                    title = tr("Your library is empty"),
-                    subtitle = tr(
-                        "Tap the heart in the player while watching a movie or series " +
-                            "and it will be saved here for later."
-                    ),
-                    actionLabel = tr("Browse"),
-                    action = { Routes.navigateTab(nav, Routes.HOME) },
-                    // The other half of the empty library: followed manga and
-                    // novels. One tap straight into the manga tab.
-                    action2Label = tr("Open manga"),
-                    action2 = { Routes.navigateTab(nav, Routes.MANGA) },
-                )
+                if (com.hikari.app.tv.TvMode.current()) {
+                    com.hikari.app.tv.TvObsidianEmptyCard(
+                        icon = Icons.Filled.Favorite,
+                        title = tr("Your library is empty"),
+                        subtitle = tr(
+                            "Tap the heart in the player while watching a movie or series " +
+                                "and it will be saved here for later."
+                        ),
+                        actionLabel = tr("Browse"),
+                        onAction = { Routes.navigateTab(nav, Routes.HOME) },
+                    )
+                } else {
+                    EmptyState(
+                        title = tr("Your library is empty"),
+                        subtitle = tr(
+                            "Tap the heart in the player while watching a movie or series " +
+                                "and it will be saved here for later."
+                        ),
+                        actionLabel = tr("Browse"),
+                        action = { Routes.navigateTab(nav, Routes.HOME) },
+                        action2Label = tr("Open manga"),
+                        action2 = { Routes.navigateTab(nav, Routes.MANGA) },
+                    )
+                }
             }
         } else if (visibleSaved.isEmpty()) {
             item(key = "library-none", span = { GridItemSpan(maxLineSpan) }) {
@@ -862,6 +897,45 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
 /** One filter pill above the grid. */
 @Composable
 private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        val shape = RoundedCornerShape(999.dp)
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(
+                    if (selected) com.hikari.app.tv.TvObsidian.Accent
+                    else com.hikari.app.tv.TvObsidian.SurfaceGlass
+                )
+                .border(
+                    1.dp,
+                    if (selected) com.hikari.app.tv.TvObsidian.AccentGlow
+                    else com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+                    shape,
+                )
+                .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                color = if (selected) com.hikari.app.tv.TvObsidian.OnAccent
+                else com.hikari.app.tv.TvObsidian.TextPrimary,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = count.toString(),
+                color = if (selected) com.hikari.app.tv.TvObsidian.OnAccent.copy(alpha = 0.78f)
+                else com.hikari.app.tv.TvObsidian.AccentGlow,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        return
+    }
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
@@ -948,14 +1022,106 @@ private fun LibraryCard(
     onMove: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val isTvLib = com.hikari.app.tv.TvMode.current()
     val badge = rememberPosterScore(item, style)
+    if (isTvLib) {
+        // NEW STRUCTURAL LAYOUT: TV Collection Showcase Card — clean top 16:9
+        // artwork frame + dedicated Obsidian bottom metadata deck with category
+        // pills and inline Remove/Move action buttons (no corner overlap).
+        val cardShape = RoundedCornerShape(18.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
+                .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
+                .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.035f)
+                .clickable(onClick = onClick)
+                .scrollReveal(RevealAxis.Vertical),
+        ) {
+            PosterArt(
+                model = Artwork.backdropModel(item),
+                contentDescription = item.title,
+                style = style,
+                rating = item.rating,
+                imdb = badge,
+                item = item,
+                ratingAlignment = Alignment.TopStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val catLabel = categories.firstOrNull()?.name
+                    if (!catLabel.isNullOrBlank()) {
+                        com.hikari.app.tv.TvObsidianTag(
+                            text = catLabel,
+                            color = com.hikari.app.tv.TvObsidian.Accent,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(com.hikari.app.tv.TvObsidian.SurfaceHigh)
+                            .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge, CircleShape)
+                            .clickable(onClick = onMove),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.LibraryAdd,
+                            contentDescription = tr("Move to"),
+                            tint = com.hikari.app.tv.TvObsidian.AccentGlow,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(com.hikari.app.tv.TvObsidian.Error.copy(alpha = 0.16f))
+                            .border(1.dp, com.hikari.app.tv.TvObsidian.Error.copy(alpha = 0.42f), CircleShape)
+                            .clickable(onClick = onRemove),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Favorite,
+                            contentDescription = tr("Remove from library"),
+                            tint = com.hikari.app.tv.TvObsidian.Error,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(
         Modifier
             .clickable(onClick = onClick)
             .scrollReveal(RevealAxis.Vertical)
     ) {
         PosterArt(
-            model = if (com.hikari.app.tv.TvMode.current()) Artwork.backdropModel(item) else Artwork.model(item),
+            model = if (isTvLib) Artwork.backdropModel(item) else Artwork.model(item),
             contentDescription = item.title,
             style = style,
             rating = item.rating,
@@ -966,7 +1132,13 @@ private fun LibraryCard(
             ratingAlignment = Alignment.BottomStart,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (com.hikari.app.tv.TvMode.current()) 16f / 9f else 2f / 3f),
+                .aspectRatio(if (isTvLib) 16f / 9f else 2f / 3f)
+                .then(
+                    if (isTvLib) Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge, RoundedCornerShape(16.dp))
+                    else Modifier
+                ),
         ) {
             Box(
                 Modifier
@@ -1036,25 +1208,35 @@ private fun TrackerLibraryCard(item: MediaItem, onClick: () -> Unit) {
     val tvLib = com.hikari.app.tv.TvMode.current()
     val prem = !tvLib && isPremiumUi()
     val pal = if (prem) rememberPremiumPalette() else null
-    val cardShape = RoundedCornerShape(if (tvLib) 8.dp else if (prem) 16.dp else 12.dp)
+    val cardShape = RoundedCornerShape(if (tvLib) 16.dp else if (prem) 16.dp else 12.dp)
     Column(
         modifier = Modifier
             .width(if (tvLib) 280.dp else 112.dp)
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(
+                if (tvLib) Modifier.tvObsidianFocus(corner = 16.dp, scaleOnFocus = 1.04f)
+                else if (prem) Modifier.premiumPressScale()
+                else Modifier
+            )
             .clickable(onClick = onClick)
     ) {
         PosterArt(
-            model = if (com.hikari.app.tv.TvMode.current()) Artwork.backdropModel(item) else Artwork.model(item),
+            model = if (tvLib) Artwork.backdropModel(item) else Artwork.model(item),
             contentDescription = item.title,
             style = style,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (tvLib) 16f / 9f else 0.67f)
                 .clip(cardShape)
-                .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, cardShape) else Modifier),
+                .then(
+                    when {
+                        tvLib -> Modifier.border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
+                        prem && pal != null -> Modifier.border(1.dp, pal.rimBrush, cardShape)
+                        else -> Modifier
+                    }
+                ),
         )
-        Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-            color = if (tvLib) com.hikari.app.tv.TvDesktop.TextPrimary else Color.Unspecified,
+        Text(item.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+            color = if (tvLib) com.hikari.app.tv.TvObsidian.TextPrimary else Color.Unspecified,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
     }
 }

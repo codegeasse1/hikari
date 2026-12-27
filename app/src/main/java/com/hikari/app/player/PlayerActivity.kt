@@ -3734,7 +3734,7 @@ class PlayerActivity : ComponentActivity() {
             applyControlLabels()
         }
         lifecycleScope.launch {
-            tvPanelsEnabled = runCatching {
+            tvPanelsEnabled = TvMode.isTv || runCatching {
                 (applicationContext as HikariApp).store.playerTvPanels()
             }.getOrDefault(false)
         }
@@ -6315,6 +6315,32 @@ class PlayerActivity : ComponentActivity() {
             )
         }
 
+        if (PlayerSkins.normalize(skin) == PlayerSkins.TV) {
+            // Obsidian Glass TV center play/pause button: deep frosted disc +
+            // electric cyan rim + subtle outer halo glow.
+            val outerGlow = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x3038BDF8)
+            }
+            val cyanRing = GradientDrawable(
+                GradientDrawable.Orientation.BL_TR,
+                intArrayOf(
+                    com.hikari.app.tv.TvObsidian.ARGB_ACCENT,
+                    com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW,
+                )
+            ).apply { shape = GradientDrawable.OVAL }
+            val obsDisc = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xD90B0F17.toInt())
+            }
+            val layers = LayerDrawable(arrayOf(outerGlow, cyanRing, obsDisc))
+            val rIn = (4f * d).roundToInt()
+            val dIn = (6.5f * d).roundToInt()
+            layers.setLayerInset(1, rIn, rIn, rIn, rIn)
+            layers.setLayerInset(2, dIn, dIn, dIn, dIn)
+            return RippleDrawable(ColorStateList.valueOf(0x457DD3FC), layers, null)
+        }
+
         if (treatment == PlayerSkins.PlayTreatment.SOLID) {
             val solid = GradientDrawable(
                 GradientDrawable.Orientation.BL_TR,
@@ -6413,7 +6439,17 @@ class PlayerActivity : ComponentActivity() {
         for (id in pillIds) {
             val v = findViewById<TextView>(id) ?: continue
             v.background = if (PlayerSkins.normalize(skin) == PlayerSkins.TV) {
-                ColorDrawable(android.graphics.Color.TRANSPARENT)
+                val d = resources.displayMetrics.density
+                val base = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 999f
+                    setColor(com.hikari.app.tv.TvObsidian.ARGB_CARD_BG)
+                    setStroke(
+                        (1f * d).roundToInt().coerceAtLeast(1),
+                        com.hikari.app.tv.TvObsidian.ARGB_EDGE,
+                    )
+                }
+                RippleDrawable(ColorStateList.valueOf(0x3838BDF8), base, base)
             } else {
                 ContextCompat.getDrawable(this, spec.pillBackground)
             }
@@ -6457,11 +6493,15 @@ class PlayerActivity : ComponentActivity() {
         syncTestingOverlay()
     }
 
-    /** A single-colour vertical fade used by the Minimal skin's bars. */
+    /** A deep Obsidian Glass vertical fade for the TV/Minimal cinema dock bars. */
     private fun softScrim(bottomAnchored: Boolean): Drawable = GradientDrawable(
         if (bottomAnchored) GradientDrawable.Orientation.BOTTOM_TOP
         else GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(0x99000000.toInt(), 0x00000000),
+        intArrayOf(
+            if (bottomAnchored) 0xE607090D.toInt() else 0xC807090D.toInt(),
+            if (bottomAnchored) 0x8007090D.toInt() else 0x4007090D.toInt(),
+            0x00000000,
+        ),
     )
 
     /**
@@ -6473,15 +6513,19 @@ class PlayerActivity : ComponentActivity() {
      * again after any control-layout change (a pill moved out of the top bar
      * gets its accent fill back).
      */
-    /** Subtle active-control treatment for the TV skin: focus supplies the strong outline. */
+    /** Obsidian Glass frosted pill with cyan rim for the TV cinema dock. */
     private fun tvAccentPillRipple(radiusDp: Float): Drawable {
         val d = resources.displayMetrics.density
         val base = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusDp * d
-            setColor(withAlpha(accentMidColor, 0.20f))
+            setColor(0xD9111824.toInt())
+            setStroke(
+                (1.1f * d).roundToInt().coerceAtLeast(1),
+                com.hikari.app.tv.TvObsidian.ARGB_ACCENT.let { (it and 0x00FFFFFF) or 0x66000000 },
+            )
         }
-        return RippleDrawable(ColorStateList.valueOf(0x35FFFFFF), base, null)
+        return RippleDrawable(ColorStateList.valueOf(0x3838BDF8), base, base)
     }
 
     private fun applyAccentPalette() {
@@ -7178,26 +7222,27 @@ class PlayerActivity : ComponentActivity() {
      * glass and on accent fill alike; the thin accent inner keeps the app's
      * own colour in the ring.
      */
-    private fun tvFocusRing(): Drawable {
+    private fun tvFocusRing(cornerDp: Float = 999f): Drawable {
         val d = resources.displayMetrics.density
-        val outer = GradientDrawable().apply {
+        val radiusPx = if (cornerDp >= 500f) 999f else cornerDp * d
+        val glow = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 999f
+            cornerRadius = radiusPx
             setColor(android.graphics.Color.TRANSPARENT)
-            setStroke((3f * d).roundToInt().coerceAtLeast(2), android.graphics.Color.WHITE)
+            setStroke((3.5f * d).roundToInt().coerceAtLeast(2), 0x457DD3FC)
         }
-        val inner = GradientDrawable().apply {
+        val crisp = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 999f
+            cornerRadius = radiusPx
             setColor(android.graphics.Color.TRANSPARENT)
-            setStroke((1.5f * d).roundToInt().coerceAtLeast(1), accentMidColor)
+            setStroke((2f * d).roundToInt().coerceAtLeast(2), com.hikari.app.tv.TvObsidian.ARGB_ACCENT)
         }
-        val insetOuter = (1f * d).roundToInt().coerceAtLeast(1)
-        val insetInner = (3f * d).roundToInt().coerceAtLeast(2)
+        val insetOuter = (0.5f * d).roundToInt().coerceAtLeast(0)
+        val insetInner = (1.5f * d).roundToInt().coerceAtLeast(1)
         val layered = android.graphics.drawable.LayerDrawable(
             arrayOf(
-                InsetDrawable(outer, insetOuter),
-                InsetDrawable(inner, insetInner),
+                InsetDrawable(glow, insetOuter),
+                InsetDrawable(crisp, insetInner),
             )
         )
         return StateListDrawable().apply {
@@ -8371,35 +8416,35 @@ class PlayerActivity : ComponentActivity() {
     private fun trackLabel(label: String?, fallbackIndex: Int): String =
         label?.takeIf { it.count { ch -> ch.isLetter() } >= 2 } ?: "Track ${fallbackIndex + 1}"
 
-    /** A small glass pill: the right-aligned value badge on a row. */
+    /** A crisp Obsidian Glass micro-pill: right-aligned value badge on a row. */
     private fun glassPill(text: String, sizeDp: Float = 8.5f): TextView {
         val density = resources.displayMetrics.density
         return TextView(this).apply {
             this.text = text
             dpText(sizeDp)
             includeFontPadding = false
-            setTextColor(0xFFC9D2E0.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(0xFF7DD3FC.toInt())
             gravity = Gravity.CENTER
             setPadding(
-                (6 * density).toInt(), (2 * density).toInt(),
-                (6 * density).toInt(), (2 * density).toInt()
+                (7 * density).toInt(), (2.5f * density).toInt(),
+                (7 * density).toInt(), (2.5f * density).toInt()
             )
-            // No outline: the badge reads as a soft grey chip sitting on the
-            // row, exactly like the reference player's bitrate pills.
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
-                setColor(0x1FFFFFFF)
+                setColor(0x2238BDF8)
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x4538BDF8)
             }
         }
     }
 
-    /** The plain white check that marks the active row. */
+    /** Crisp Obsidian cyan check that marks the active row. */
     private fun checkMark(): View {
         val density = resources.displayMetrics.density
         return ImageView(this).apply {
             setImageResource(R.drawable.ic_check)
-            imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            imageTintList = ColorStateList.valueOf(com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
                 (12 * density).toInt(), (12 * density).toInt()
@@ -8496,35 +8541,10 @@ class PlayerActivity : ComponentActivity() {
         val density = resources.displayMetrics.density
         return TextView(this).apply {
             this.text = text
-            dpText(8f)
+            dpText(8.5f)
             includeFontPadding = false
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xFFC9D2E0.toInt())
-            gravity = Gravity.CENTER
-            setPadding(
-                (7 * density).toInt(), (3 * density).toInt(),
-                (7 * density).toInt(), (3 * density).toInt()
-            )
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 6f * density
-                setColor(0x22FFFFFF)
-                // Black-tinted chip border to match the row borders.
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x59000000)
-            }
-        }
-    }
-
-    /** The file-size badge on a server card ("3.82 GB") — solid red like the
-     *  reference Sources screen. */
-    private fun serverSizeBadge(text: String): TextView {
-        val density = resources.displayMetrics.density
-        return TextView(this).apply {
-            this.text = text
-            dpText(9f)
-            includeFontPadding = false
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(0xFFDCE6F2.toInt())
             gravity = Gravity.CENTER
             setPadding(
                 (8 * density).toInt(), (3 * density).toInt(),
@@ -8532,8 +8552,31 @@ class PlayerActivity : ComponentActivity() {
             )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 8f * density
-                setColor(0xFFE5484D.toInt())
+                cornerRadius = 7f * density
+                setColor(0x2238BDF8)
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x4538BDF8)
+            }
+        }
+    }
+
+    /** The file-size badge on a server card ("3.82 GB") — crisp Obsidian cyan pill. */
+    private fun serverSizeBadge(text: String): TextView {
+        val density = resources.displayMetrics.density
+        return TextView(this).apply {
+            this.text = text
+            dpText(9f)
+            includeFontPadding = false
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(com.hikari.app.tv.TvObsidian.ARGB_ON_ACCENT)
+            gravity = Gravity.CENTER
+            setPadding(
+                (9 * density).toInt(), (3 * density).toInt(),
+                (9 * density).toInt(), (3 * density).toInt()
+            )
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 999f
+                setColor(com.hikari.app.tv.TvObsidian.ARGB_ACCENT)
             }
         }
     }
@@ -8561,18 +8604,16 @@ class PlayerActivity : ComponentActivity() {
         val cardShape = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(
-                // Glass like the horizontal rows: translucent white, so the
-                // portrait art reads through instead of a solid dark card.
-                if (option.selected) withAlpha(accentMidColor, 0.22f) else 0x14FFFFFF,
-                if (option.selected) withAlpha(accentEndColor, 0.16f) else 0x14FFFFFF
+                // Obsidian Glass card surface: crisp charcoal slate, luminous cyan selection.
+                if (option.selected) 0x3338BDF8 else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG,
+                if (option.selected) 0x1F7DD3FC else 0xC80E121A.toInt()
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 14f * density
+            cornerRadius = 16f * density
             setStroke(
-                ((if (option.selected) 1.6f else 1.0f) * density).roundToInt().coerceAtLeast(1),
-                // Black-tinted card border (vertical layout), same as rows.
-                if (option.selected) withAlpha(accentMidColor, 0.95f) else 0x59000000
+                ((if (option.selected) 1.8f else 1.0f) * density).roundToInt().coerceAtLeast(1),
+                if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else com.hikari.app.tv.TvObsidian.ARGB_EDGE
             )
         }
         val card = LinearLayout(this).apply {
@@ -8585,7 +8626,7 @@ class PlayerActivity : ComponentActivity() {
             clipToOutline = true
             if (onClick != null && playerTvRemote()) {
                 isFocusableInTouchMode = true
-                if (foreground == null) foreground = tvFocusRing()
+                if (foreground == null) foreground = tvFocusRing(16f)
             }
             setPadding(
                 (padHdp * density).toInt(), (padVdp * density).toInt(),
@@ -9048,14 +9089,13 @@ class PlayerActivity : ComponentActivity() {
                 chips = chips,
             ),
             onClick = { onPlay() },
-            // Roomier than classic cards so the host line, the full facts
-            // and every chip fit instead of being cut.
+            // Roomier Obsidian Glass TV card metrics so host, facts, and chips read cleanly.
             titleLines = 3,
             subLines = 6,
             maxIconChips = 6,
             maxTextChips = 10,
-            padHdp = 13,
-            padVdp = 12,
+            padHdp = if (TvMode.isTv) 16 else 13,
+            padVdp = if (TvMode.isTv) 14 else 12,
         )
         card.setOnLongClickListener { onDownload(); true }
         return card
@@ -9100,31 +9140,30 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         } else if (tvServerCard) {
-            // TV server rows are deliberately cards rather than empty outlined
-            // capsules: the remote user needs a clear, high-contrast target from
-            // the sofa, and the server name/subtitle should read as one result.
+            // Obsidian Glass TV server cards: deep translucent slate with crisp cyan selected rim.
             GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
-                    if (option.selected) withAlpha(accentMidColor, 0.22f) else 0x201A2430,
-                    if (option.selected) withAlpha(accentEndColor, 0.16f) else 0x14141D28
+                    if (option.selected) 0x3338BDF8 else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG,
+                    if (option.selected) 0x1F7DD3FC else 0xC80E121A.toInt()
                 )
             ).apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 18f * density
+                cornerRadius = 16f * density
                 setStroke(
-                    ((if (option.selected) 1.6f else 1.0f) * density).roundToInt().coerceAtLeast(1),
-                    if (option.selected) withAlpha(accentMidColor, 0.95f) else 0x38FFFFFF
+                    ((if (option.selected) 1.8f else 1.0f) * density).roundToInt().coerceAtLeast(1),
+                    if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else com.hikari.app.tv.TvObsidian.ARGB_EDGE_STRONG
                 )
             }
         } else if (tvMenu) {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
-                setColor(if (option.selected) withAlpha(accentMidColor, 0.18f) else 0x00000000)
-                if (option.selected) {
-                    setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x30FFFFFF)
-                }
+                cornerRadius = 14f * density
+                setColor(if (option.selected) 0x2E38BDF8 else 0x80131823.toInt())
+                setStroke(
+                    (1f * density).roundToInt().coerceAtLeast(1),
+                    if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else 0x18FFFFFF,
+                )
             }
         } else if (option.selected) {
             GradientDrawable(
@@ -9974,13 +10013,12 @@ class PlayerActivity : ComponentActivity() {
             // window edge, which parked its rows at the bottom bezel.
             val sourcesFullPage = edgeToEdge && ghostPanel
             if (tvSheet && !sourcesFullPage && !centered) {
-                setGravity(
-                    if (sideTvPanel) Gravity.START or Gravity.CENTER_VERTICAL
-                    else Gravity.END or Gravity.CENTER_VERTICAL
-                )
+                // Slide all Obsidian Glass TV drawers (Servers, Audio, Subtitles, Anime4K, Quality, Speed)
+                // cleanly from the RIGHT edge.
+                setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
             } else setGravity(Gravity.CENTER)
             setDimAmount(
-                if (tvSheet && !centered) 0.50f
+                if (tvSheet && !centered) 0.56f
                 else if (testingPanels) 0.72f
                 else dimAmount
             )
@@ -9988,12 +10026,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (tvSheet && !centered) {
-            dialog.window?.decorView?.translationX = if (sideTvPanel) (-12 * density) else (22 * density)
+            dialog.window?.decorView?.translationX = 28 * density
             dialog.window?.decorView?.alpha = 0f
             dialog.window?.decorView?.animate()
                 ?.translationX(0f)
                 ?.alpha(1f)
-                ?.setDuration(180L)
+                ?.setDuration(200L)
                 ?.start()
         }
 

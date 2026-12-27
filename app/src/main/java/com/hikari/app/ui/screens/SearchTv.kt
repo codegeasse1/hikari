@@ -1,6 +1,9 @@
 package com.hikari.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hikari.app.i18n.tr
 import com.hikari.app.tv.TvDesktop
+import com.hikari.app.tv.TvObsidian
+import com.hikari.app.tv.tvObsidianFocus
 import com.hikari.app.tv.tvPress
 
 /*
@@ -55,12 +60,14 @@ private fun TvFilterPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = if (active) accent.copy(alpha = 0.22f) else TvDesktop.SurfaceCard,
+        color = if (active) TvObsidian.AccentSoft else TvObsidian.SurfaceGlass,
         border = BorderStroke(
             1.dp,
-            if (active) accent.copy(alpha = 0.75f) else TvDesktop.GlassEdge,
+            if (active) TvObsidian.Accent else TvObsidian.GlassEdgeStrong,
         ),
-        modifier = Modifier.tvPress { onClick() },
+        modifier = Modifier
+            .tvObsidianFocus(corner = 50.dp, scaleOnFocus = 1.04f)
+            .tvPress { onClick() },
     ) {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -154,37 +161,61 @@ internal fun TvSearchSuggestionList(
         ) { s ->
             Surface(
                 onClick = { onPick(s.title) },
-                shape = RoundedCornerShape(TvDesktop.CornerLarge),
-                color = TvDesktop.SurfaceCard,
-                border = BorderStroke(1.dp, TvDesktop.GlassEdge),
+                shape = RoundedCornerShape(16.dp),
+                color = TvObsidian.SurfaceCard,
+                border = BorderStroke(1.dp, TvObsidian.GlassEdgeStrong),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvObsidianFocus(corner = 16.dp, scaleOnFocus = 1.02f)
                     .tvPress { onPick(s.title) },
             ) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = when {
-                            s.isTypedText -> Icons.Filled.Search
-                            s.isSeries -> Icons.Filled.Tv
-                            else -> Icons.Filled.Movie
-                        },
-                        contentDescription = null,
-                        tint = TvDesktop.TextMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(14.dp))
+                    // Glowing leading icon well
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(TvObsidian.AccentSoft)
+                            .border(1.dp, TvObsidian.Accent.copy(alpha = 0.42f), RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                s.isTypedText -> Icons.Filled.Search
+                                s.isSeries -> Icons.Filled.Tv
+                                else -> Icons.Filled.Movie
+                            },
+                            contentDescription = null,
+                            tint = TvObsidian.AccentGlow,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Text(
                         s.title,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = TvDesktop.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        color = TvObsidian.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
+                    )
+                    com.hikari.app.tv.TvObsidianTag(
+                        text = when {
+                            s.isTypedText -> "SEARCH"
+                            s.isSeries -> "SERIES"
+                            else -> "MOVIE"
+                        },
+                        color = if (s.isTypedText) TvObsidian.Accent else TvObsidian.TextSecondary,
+                    )
+                    com.hikari.app.tv.TvObsidianTag(
+                        text = "Enter ↵",
+                        color = TvObsidian.AccentGlow,
                     )
                 }
             }

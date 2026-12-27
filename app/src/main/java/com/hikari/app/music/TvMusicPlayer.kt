@@ -76,7 +76,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
-private val PlayerBase = Color(0xFF08080E)
+private val PlayerBase = com.hikari.app.tv.TvObsidian.Background
 
 private fun tvFmt(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

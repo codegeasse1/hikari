@@ -135,15 +135,15 @@ fun TvNavRail(
                 brush = if (railFocused) {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            Color(0xF50A0B10),
-                            Color(0xE60A0B10),
-                            Color(0xB30A0B10),
+                            Color(0xF507090D),
+                            Color(0xEB0E121A),
+                            Color(0xC80E121A),
                         )
                     )
                 } else {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            Color(0x66000000),
+                            Color(0x9907090D),
                             Color.Transparent,
                         )
                     )
@@ -153,7 +153,7 @@ fun TvNavRail(
                 if (railFocused) {
                     Modifier.border(
                         width = 1.dp,
-                        color = Color.White.copy(alpha = 0.08f),
+                        color = TvObsidian.GlassEdge,
                     )
                 } else {
                     Modifier
@@ -248,15 +248,20 @@ private fun TvRailItem(
     )
 
     val bgColor = when {
-        focused -> Color.White
-        selected && showLabel -> Color.White.copy(alpha = 0.14f)
-        selected && !showLabel -> Color.White.copy(alpha = 0.12f)
+        focused -> TvObsidian.Accent
+        selected && showLabel -> TvObsidian.AccentSoft
+        selected && !showLabel -> TvObsidian.AccentSoft
         else -> Color.Transparent
     }
     val contentTint = when {
-        focused -> Color(0xFF0A0B10)
-        selected -> Color.White
-        else -> Color.White.copy(alpha = 0.56f)
+        focused -> TvObsidian.OnAccent
+        selected -> TvObsidian.AccentGlow
+        else -> TvObsidian.TextSecondary
+    }
+    val borderColor = when {
+        focused -> TvObsidian.AccentGlow
+        selected -> TvObsidian.Accent.copy(alpha = 0.42f)
+        else -> Color.Transparent
     }
 
     Box(
@@ -270,21 +275,41 @@ private fun TvRailItem(
             .onFocusChanged { focused = it.hasFocus }
             .clip(shape)
             .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .tvPress(onClick = onClick)
             .clickable(onClick = onClick)
             .padding(horizontal = if (showLabel) 10.dp else 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selected || focused) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (focused) TvObsidian.OnAccent else TvObsidian.AccentGlow)
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        when {
+                            focused -> Color.Transparent
+                            selected -> TvObsidian.AccentSoft
+                            else -> Color.Transparent
+                        }
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tr(tab.label),
                     tint = contentTint,
-                    modifier = Modifier.size(23.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             AnimatedVisibility(

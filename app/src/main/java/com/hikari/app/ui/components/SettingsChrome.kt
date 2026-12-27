@@ -93,6 +93,25 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
         SettingsBrandBadge(key, icon, size)
         return
     }
+    if (com.hikari.app.tv.TvMode.current()) {
+        val tile = RoundedCornerShape(size * 0.34f)
+        Box(
+            Modifier
+                .size(size)
+                .clip(tile)
+                .background(com.hikari.app.tv.TvObsidian.SurfaceHigh)
+                .border(1.dp, com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.42f), tile),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = com.hikari.app.tv.TvObsidian.AccentGlow,
+                modifier = Modifier.size(size * 0.50f),
+            )
+        }
+        return
+    }
     // Spectrum distributes its roles by row key: extensions, engines, account
     // and system sections stop being one flat colour. Solid accents keep the
     // user's single colour (roleFor returns accentStart when not Spectrum).
@@ -264,6 +283,23 @@ fun SettingsPageHeader(
     breadcrumb: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    if (com.hikari.app.tv.TvMode.current()) {
+        com.hikari.app.tv.TvObsidianBannerHeader(
+            eyebrow = breadcrumb?.takeIf { it.isNotBlank() } ?: "Hikari TV",
+            title = title,
+            subtitle = if (helpShown()) subtitle else null,
+            modifier = Modifier.padding(bottom = 12.dp),
+            actions = {
+                trailing?.invoke()
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = tr("Back"),
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onClick = onBack,
+                )
+            },
+        )
+        return
+    }
     val premium = isPremiumUi()
     val pal = if (premium) rememberPremiumPalette() else null
     Column(

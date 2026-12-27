@@ -663,6 +663,10 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
     removeStream?.let { p ->
         AlertDialog(
             onDismissRequest = { removeStream = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(I18n.t("Remove %s?").replace("%s", p.name)) },
             text = { Text(tr("It will no longer open from here.")) },
             confirmButton = {
@@ -684,6 +688,10 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
     removeSource?.let { src ->
         AlertDialog(
             onDismissRequest = { removeSource = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Remove %s?").replace("%s", src.name)) },
             text = { Text(tr("Its channels, guide and provider row go away. Favorites pointing at it are forgotten.")) },
             confirmButton = {
@@ -705,6 +713,10 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
     removeEpg?.let { src ->
         AlertDialog(
             onDismissRequest = { removeEpg = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Remove %s?").replace("%s", src.name)) },
             text = { Text(tr("Its downloaded shows go away.")) },
             confirmButton = {

@@ -250,6 +250,10 @@ fun LiveTvRecordingsScreen(nav: NavHostController) {
     deleteTarget?.let { rec ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
             title = { Text(tr("Delete recording?")) },
             text = { Text(tr("“%s” leaves the device.").replace("%s", rec.title)) },
             confirmButton = {
@@ -312,6 +316,10 @@ private fun SeriesRuleSheet(onDone: (String, String) -> Unit, onDismiss: () -> U
     var title by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
+        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated else androidx.compose.material3.AlertDialogDefaults.containerColor,
+        titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
+        textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary else androidx.compose.material3.AlertDialogDefaults.textContentColor,
         title = { Text(tr("New series rule")) },
         text = {
             Column {

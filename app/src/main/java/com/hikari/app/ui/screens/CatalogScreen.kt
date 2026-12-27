@@ -600,9 +600,11 @@ fun CatalogScreen(
         // Television opens on the shared cinematic header; the phone keeps
         // its own title block.
         if (com.hikari.app.tv.TvMode.current()) {
-            com.hikari.app.tv.TvScreenHeader(
+            com.hikari.app.tv.TvObsidianBannerHeader(
+                eyebrow = "Hikari TV · Catalog",
                 title = tr(shownName),
                 subtitle = providerName.takeIf { it.isNotBlank() },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
             )
         }
         if (premCatalog) {
@@ -659,15 +661,26 @@ fun CatalogScreen(
                     }
                 }
                 if (mangaPair) {
-                    Row(
-                        Modifier.padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CatalogTab(popularLabel, selectedCatalog == MangaProvider.CATALOG_POPULAR) {
-                            vm.switchCatalog(MangaProvider.CATALOG_POPULAR)
-                        }
-                        CatalogTab(latestLabel, selectedCatalog == MangaProvider.CATALOG_LATEST) {
-                            vm.switchCatalog(MangaProvider.CATALOG_LATEST)
+                    if (com.hikari.app.tv.TvMode.current()) {
+                        com.hikari.app.tv.TvObsidianSegmentedTabs(
+                            labels = listOf(popularLabel, latestLabel),
+                            selectedIndex = if (selectedCatalog == MangaProvider.CATALOG_LATEST) 1 else 0,
+                            onSelect = { idx ->
+                                vm.switchCatalog(if (idx == 1) MangaProvider.CATALOG_LATEST else MangaProvider.CATALOG_POPULAR)
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        Row(
+                            Modifier.padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CatalogTab(popularLabel, selectedCatalog == MangaProvider.CATALOG_POPULAR) {
+                                vm.switchCatalog(MangaProvider.CATALOG_POPULAR)
+                            }
+                            CatalogTab(latestLabel, selectedCatalog == MangaProvider.CATALOG_LATEST) {
+                                vm.switchCatalog(MangaProvider.CATALOG_LATEST)
+                            }
                         }
                     }
                 }
@@ -861,23 +874,25 @@ fun CatalogScreen(
                             else -> Unit
                         }
                     } else if (isTvCatalog) {
-                        if (style.isCinema(true)) {
-                            com.hikari.app.tv.TvCinemaCard(item = item, onClick = {
+                        val wide = style.isCinema(true)
+                        val art = if (wide) Artwork.heroModel(item).first else Artwork.model(item)
+                        com.hikari.app.tv.TvObsidianMediaCard(
+                            title = item.title,
+                            artModel = art,
+                            wide = wide,
+                            rating = item.rating,
+                            year = item.year,
+                            badgeLabel = item.genres.firstOrNull(),
+                            subtitle = if (rawType == "manga") "Manga" else providerName.takeIf { it.isNotBlank() },
+                            onClick = {
                                 Routes.safeNavigate(
                                     nav,
                                     if (rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
                                     else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType)
                                 )
-                            })
-                        } else {
-                            com.hikari.app.tv.TvVerticalCard(item = item, onClick = {
-                                Routes.safeNavigate(
-                                    nav,
-                                    if (rawType == "manga") Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
-                                    else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType)
-                                )
-                            })
-                        }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     } else {
                     CatalogCard(
                         item,

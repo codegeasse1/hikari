@@ -2,7 +2,9 @@ package com.hikari.app.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import com.hikari.app.tv.tvObsidianFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -111,13 +113,131 @@ fun LiveTvChannelRow(
     onToggleFav: () -> Unit,
     onLocked: () -> Unit,
 ) {
+    val isTvRow = com.hikari.app.tv.TvMode.current()
+    if (isTvRow) {
+        // NEW STRUCTURAL LAYOUT: 3-column TV Broadcast EPG Card
+        // [Channel Number Column] | [Logo Well] | [LIVE / UP NEXT Stack + Progress] | [Actions]
+        val cardShape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
+                .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
+                .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.02f)
+                .clickable { if (locked) onLocked() else onPlay() }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (showNumbers && channel.number > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 58.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(com.hikari.app.tv.TvObsidian.AccentSoft)
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = channel.number.toString().padStart(2, '0'),
+                        color = com.hikari.app.tv.TvObsidian.AccentGlow,
+                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+            if (showLogos && !channel.logo.isNullOrBlank()) {
+                AsyncImage(
+                    model = channel.logo,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(com.hikari.app.tv.TvObsidian.SurfaceElevated)
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge, RoundedCornerShape(12.dp)),
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        channel.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (now != null) {
+                        com.hikari.app.tv.TvObsidianTag(text = "● LIVE", color = com.hikari.app.tv.TvObsidian.Error)
+                    } else if (channel.group.isNotBlank()) {
+                        com.hikari.app.tv.TvObsidianTag(text = channel.group, color = com.hikari.app.tv.TvObsidian.Accent)
+                    }
+                }
+                if (now != null) {
+                    Text(
+                        text = now.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    com.hikari.app.tv.TvObsidianProgressStrip(
+                        progress = now.progress(System.currentTimeMillis()),
+                        height = 5.dp,
+                    )
+                }
+                if (next != null) {
+                    Text(
+                        text = "UP NEXT · ${liveTvTime(next.startMs, use24h)} ${next.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = com.hikari.app.tv.TvObsidian.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (locked) {
+                com.hikari.app.tv.TvObsidianTag(text = "LOCKED", color = com.hikari.app.tv.TvObsidian.Error)
+            } else {
+                IconButton(onClick = onToggleFav) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = if (isFav) com.hikari.app.tv.TvObsidian.Warning
+                        else com.hikari.app.tv.TvObsidian.TextMuted,
+                    )
+                }
+                com.hikari.app.tv.TvObsidianActionButton(
+                    text = "Watch",
+                    icon = Icons.Filled.PlayArrow,
+                    primary = true,
+                    onClick = onPlay,
+                )
+            }
+        }
+        return
+    }
+    val rowShape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+            .then(
+                if (isTvRow) Modifier.tvObsidianFocus(corner = 16.dp, scaleOnFocus = 1.025f)
+                else Modifier
+            )
+            .clip(rowShape)
+            .background(
+                if (isTvRow) com.hikari.app.tv.TvObsidian.SurfaceGlass
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+            )
+            .then(
+                if (isTvRow) Modifier.border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, rowShape)
+                else Modifier
+            )
             .clickable { if (locked) onLocked() else onPlay() }
-            .padding(10.dp),
+            .padding(if (isTvRow) 14.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showLogos && !channel.logo.isNullOrBlank()) {

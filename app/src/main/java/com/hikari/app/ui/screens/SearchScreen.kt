@@ -1056,11 +1056,27 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(tmdbVisible, key = { it.uniqueId }) { item ->
-                            PhoneSearchCell(
-                                item = item,
-                                onOpen = { openSearchItem(item) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            if (TvMode.current()) {
+                                val heroWide = style.isCinema(true)
+                                val art = if (heroWide) Artwork.heroModel(item).first else Artwork.model(item)
+                                com.hikari.app.tv.TvObsidianMediaCard(
+                                    title = item.title,
+                                    artModel = art,
+                                    wide = heroWide,
+                                    rating = item.rating,
+                                    year = item.year,
+                                    badgeLabel = item.genres.firstOrNull(),
+                                    subtitle = namesById[item.providerId] ?: item.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    onClick = { openSearchItem(item) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                PhoneSearchCell(
+                                    item = item,
+                                    onOpen = { openSearchItem(item) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         if (!tmdbLoading && tmdbMaybeMore && tmdbVisible.isNotEmpty()) {
                             item(span = { GridItemSpan(browseCols) }) {
@@ -1346,7 +1362,25 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    if (!tvSearch && effectiveExpanded != null) {
+                    if (tvSearch && effectiveExpanded != null) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.hikari.app.tv.TvObsidianActionButton(
+                                text = tr("All providers"),
+                                onClick = { expandedProvider = null },
+                            )
+                            com.hikari.app.tv.TvObsidianSectionLabel(
+                                title = namesById[effectiveExpanded] ?: effectiveExpanded,
+                                count = groupedVisible.getValue(effectiveExpanded).size,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else if (!tvSearch && effectiveExpanded != null) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -1400,11 +1434,19 @@ fun SearchScreen(
                                 else Routes.detail(item.providerId, item.type, item.id, item.title, item.posterUrl, item.rawType)
                             )
                         }
-                        if (style.isCinema(true)) {
-                            com.hikari.app.tv.TvCinemaCard(item = item, onClick = go, cardWidth = tvCell)
-                        } else {
-                            com.hikari.app.tv.TvVerticalCard(item = item, onClick = go, cardWidth = tvCell)
-                        }
+                        val wide = style.isCinema(true)
+                        val art = if (wide) Artwork.heroModel(item).first else Artwork.model(item)
+                        com.hikari.app.tv.TvObsidianMediaCard(
+                            title = item.title,
+                            artModel = art,
+                            wide = wide,
+                            rating = item.rating,
+                            year = item.year,
+                            badgeLabel = item.genres.firstOrNull(),
+                            subtitle = namesById[item.providerId] ?: item.rawType.takeIf { it.isNotBlank() },
+                            onClick = go,
+                            modifier = Modifier.width(tvCell),
+                        )
                     } else {
                     val badge = rememberPosterScore(item, style)
                     Column(

@@ -1,4 +1,7 @@
 package com.hikari.app.ui.screens
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
 
 import android.app.Activity
 import android.content.ContentValues
@@ -1315,21 +1318,59 @@ fun MangaReaderScreen(
                     if (batPct >= 0) append("  •  $batPct%")
                 }
             }
-            Surface(
-                color = Color.Black.copy(alpha = 0.56f),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 10.dp),
-            ) {
-                Text(
-                    text = hudStr,
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
+            if (com.hikari.app.tv.TvMode.current()) {
+                val frac = if (pageTotal > 0) (cur.toFloat() / pageTotal.toFloat()).coerceIn(0f, 1f) else 0f
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 18.dp, start = 24.dp, end = 24.dp)
+                        .widthIn(min = 340.dp, max = 560.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(com.hikari.app.tv.TvObsidian.SurfaceNavCapsule)
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.hikari.app.tv.TvObsidianTag(text = "$cur / $pageTotal", color = com.hikari.app.tv.TvObsidian.Accent)
+                    com.hikari.app.tv.TvObsidianProgressStrip(
+                        progress = frac,
+                        height = 5.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$pct%",
+                        color = com.hikari.app.tv.TvObsidian.AccentGlow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    if (settings.showClockAndBattery && nowText.isNotBlank()) {
+                        Text(
+                            text = nowText,
+                            color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.56f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Text(
+                        text = hudStr,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 

@@ -20,28 +20,28 @@ import androidx.compose.ui.unit.dp
 
 object TvDesktop {
 
-    /** Page background: the reference's exact Navy. */
-    val Background: Color = Color(0xFF0C0C16)
+    /** Page background: Obsidian Glass deep charcoal-black. */
+    val Background: Color = TvObsidian.Background
 
-    /** Card surface: the reference's exact card Navy. */
-    val SurfaceCard: Color = Color(0xFF161624)
+    /** Card surface: frosted Obsidian Glass card layer. */
+    val SurfaceCard: Color = TvObsidian.SurfaceCard
 
-    /** Elevated surface: the reference's exact elevated Navy. */
-    val SurfaceElevated: Color = Color(0xFF20202E)
+    /** Elevated surface: Obsidian Glass elevated panel/dialog layer. */
+    val SurfaceElevated: Color = TvObsidian.SurfaceElevated
 
-    val TextPrimary: Color = Color.White
-    val TextMuted: Color = Color.White.copy(alpha = 0.7f)
+    val TextPrimary: Color = TvObsidian.TextPrimary
+    val TextMuted: Color = TvObsidian.TextSecondary
 
     /** Hairline divider/border. */
-    val Divider: Color = Color(0xFF2A2A38)
+    val Divider: Color = TvObsidian.Divider
 
     /** Glass hairline for floating bars and lit cards. */
-    val GlassEdge: Color = Color.White.copy(alpha = 0.14f)
+    val GlassEdge: Color = TvObsidian.GlassEdge
 
-    /** The 8dp corner language (cards, thumbs, chips). */
-    val CornerCard: Dp = 8.dp
-    val CornerLarge: Dp = 12.dp
-    val CornerPill: Dp = 24.dp
+    /** Modern Obsidian Glass corner language. */
+    val CornerCard: Dp = TvObsidian.CornerCard
+    val CornerLarge: Dp = TvObsidian.CornerLarge
+    val CornerPill: Dp = TvObsidian.CornerPill
 
     /** The spacing scale. */
     val SpaceXS: Dp = 8.dp
@@ -50,15 +50,15 @@ object TvDesktop {
     val SpaceL: Dp = 20.dp
     val SpaceXL: Dp = 24.dp
 
-    /** 2:3 poster geometry, same as the reference. */
+    /** 2:3 poster geometry. */
     const val PosterAspect: Float = 2f / 3f
 
-    /** The reference's own purple accent, hardcoded for one-to-one TV. */
-    val Purple: Color = Color(0xFF6C5CE7)
+    /** Obsidian Glass electric cyan-blue accent. */
+    val Purple: Color = TvObsidian.Accent
 
-    /** The accent on TV (the reference purple, not the phone's setting). */
+    /** The accent on TV (Obsidian Glass electric cyan). */
     val accent: Color
-        @Composable get() = Purple
+        @Composable get() = TvObsidian.Accent
 }
 
 @Composable
@@ -73,16 +73,21 @@ fun Modifier.tvFocusGlow(corner: Dp = TvDesktop.CornerCard): Modifier {
         targetValue = if (focused) 1f else 0f,
         label = "tvFocusRing",
     )
-    val accent = TvDesktop.accent
+    val shape = RoundedCornerShape(corner)
     return this
-        .onFocusChanged { focused = it.isFocused }
+        .onFocusChanged { focused = it.hasFocus }
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
         .border(
+            width = 4.dp,
+            color = TvObsidian.AccentGlow.copy(alpha = 0.22f * ring),
+            shape = shape,
+        )
+        .border(
             width = 2.dp,
-            color = accent.copy(alpha = 0.85f * ring),
-            shape = RoundedCornerShape(corner),
+            color = TvObsidian.Accent.copy(alpha = 0.95f * ring),
+            shape = shape,
         )
 }

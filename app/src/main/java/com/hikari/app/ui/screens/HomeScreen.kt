@@ -2694,8 +2694,35 @@ fun HomeScreen(nav: NavHostController) {
                         .fillMaxWidth()
                         .height(com.hikari.app.tv.TvHomeMetrics.infoHeight())
                 ) {
+                    val tvHeroList = featured.take(8)
+                    var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
+                    val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
+                    val heroShown = tvFocus.item ?: tvHeroList.getOrNull(safeHeroIndex) ?: tvShown
                     com.hikari.app.tv.TvHomeHeroInfo(
-                        item = tvShown,
+                        item = heroShown,
+                        dotCount = tvHeroList.size,
+                        dotActive = safeHeroIndex,
+                        onDiscover = heroShown?.let { h ->
+                            {
+                                Routes.safeNavigate(
+                                    nav,
+                                    if (isReadMediaItem(h)) Routes.mangaRoute(h.providerId, h.id, h.title, h.posterUrl)
+                                    else Routes.detail(h.providerId, h.type, h.id, h.title, h.posterUrl, h.rawType),
+                                )
+                            }
+                        },
+                        onPrev = if (tvHeroList.size > 1) {
+                            {
+                                tvFocus.item = null
+                                tvHeroIndex = (safeHeroIndex - 1 + tvHeroList.size) % tvHeroList.size
+                            }
+                        } else null,
+                        onNext = if (tvHeroList.size > 1) {
+                            {
+                                tvFocus.item = null
+                                tvHeroIndex = (safeHeroIndex + 1) % tvHeroList.size
+                            }
+                        } else null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
