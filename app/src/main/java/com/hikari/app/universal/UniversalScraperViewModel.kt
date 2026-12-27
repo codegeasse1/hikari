@@ -17,6 +17,7 @@ data class UniversalScraperUiState(
     val sites: List<UniversalScraperSite> = emptyList(),
     val urlInput: String = "",
     val userAgentInput: String = "",
+    val selectedKind: MediaType? = null,
     val isInspecting: Boolean = false,
     val isDiscoveringDomains: Boolean = false,
     val discoveredDomains: List<UniversalDomainCandidate> = emptyList(),
@@ -38,6 +39,7 @@ class UniversalScraperViewModel(
     private data class ActionState(
         val urlInput: String = "",
         val userAgentInput: String = "",
+        val selectedKind: MediaType? = null,
         val isInspecting: Boolean = false,
         val isDiscoveringDomains: Boolean = false,
         val discoveredDomains: List<UniversalDomainCandidate> = emptyList(),
@@ -57,6 +59,7 @@ class UniversalScraperViewModel(
             sites = sites,
             urlInput = act.urlInput,
             userAgentInput = act.userAgentInput,
+            selectedKind = act.selectedKind,
             isInspecting = act.isInspecting,
             isDiscoveringDomains = act.isDiscoveringDomains,
             discoveredDomains = act.discoveredDomains,
@@ -83,6 +86,10 @@ class UniversalScraperViewModel(
 
     fun onUserAgentChanged(value: String) {
         actions.update { it.copy(userAgentInput = value) }
+    }
+
+    fun onKindSelected(kind: MediaType?) {
+        actions.update { it.copy(selectedKind = kind) }
     }
 
     fun dismissBanner() {
@@ -173,14 +180,16 @@ class UniversalScraperViewModel(
                 val ua = actions.value.userAgentInput.trim()
                 if (ua.isNotEmpty()) put("User-Agent", ua)
             }
-            repository.inspectAndAddSite(resolvedUrl, headers)
+            val chosenKind = actions.value.selectedKind
+            repository.inspectAndAddSite(resolvedUrl, headers, chosenKind)
                 .onSuccess { res ->
                     actions.update {
                         it.copy(
                             urlInput = if (clearInput) "" else it.urlInput,
+                            selectedKind = null,
                             isInspecting = false,
                             discoveredDomains = emptyList(),
-                            bannerMessage = "Added ${res.site.name} (${res.previewItems.size} items, ${res.blockedAdsCount} ads stripped)",
+                            bannerMessage = "Added ${res.site.name} as ${res.site.mediaTypeHint.name.lowercase().replace('_', ' ')} (${res.previewItems.size} items, ${res.blockedAdsCount} ads stripped)",
                             bannerIsError = false
                         )
                     }

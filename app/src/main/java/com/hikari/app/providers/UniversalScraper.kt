@@ -96,17 +96,19 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         }
 
         /** Infers "manga" or "novel" for universal sites whose saved config didn't
-         *  record `uKind` yet (e.g. mangafire.to added straight as an auto site). */
-        private fun inferredKindOf(hostOrUrl: String, name: String = ""): String {
+         *  record `uKind` yet (e.g. comix.li / mangafire.to added as auto sites). */
+        fun inferredKindOf(hostOrUrl: String, name: String = ""): String {
             val s = (hostOrUrl + " " + name).lowercase()
             if (s.contains("anime") || s.contains("donghua") || s.contains("movie") ||
                 s.contains("film") || s.contains("kdrama") || s.contains("drama")
             ) return ""
             if (listOf(
-                    "manga", "manhwa", "manhua", "comic", "webtoon",
-                    "toongod", "toonily", "comick", "bato.to", "asura",
+                    "manga", "manhwa", "manhua", "comic", "comix", "comick",
+                    "webtoon", "toongod", "toonily", "bato.to", "bato.si", "asura",
                     "reaperscans", "flamecomics", "mangatoto", "mangapark",
                     "mangadex", "mangakakalot", "manganato", "mangasee", "manga4life",
+                    "mgeko", "weebcentral", "kagane", "manhuaus", "manhuafast",
+                    "manhwaclan", "harimanga", "kunmanga", "zinmanga", "aquamanga",
                 ).any { s.contains(it) }
             ) return "manga"
             if (listOf("lightnovel", "webnovel", "novelfire", "royalroad", "wuxiaworld")
@@ -121,15 +123,23 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 return false
             }
             return u.contains("/manga/") || u.contains("/manhwa/") || u.contains("/manhua/") ||
-                u.contains("/comic/") || u.contains("/webtoon/")
+                u.contains("/comic/") || u.contains("/webtoon/") ||
+                Regex("""(?i)comix\.[a-z]+/title/""").containsMatchIn(u)
         }
 
-        /** Universal-site content kind learned at sync time: "manga", "novel"
-         *  or "" (video — the default for every pre-existing auto site). */
+        /** Universal-site content kind chosen by the user or inferred:
+         *  "manga", "novel", or "" (video). An explicit saved "video"
+         *  prevents inferredKindOf() from overriding the user's choice. */
         fun universalKind(config: ProviderConfig): String {
             val raw = com.hikari.app.data.CloneHosts.effectiveExtra(config) ?: return ""
             val saved = runCatching { JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
-            if (saved.isNotBlank()) return saved
+            if (saved == "video") return ""
+            if (saved == "manga" || saved == "novel") return saved
+            val uSiteHint = runCatching {
+                JSONObject(raw).optJSONObject("uSite")?.optString("mediaTypeHint")
+            }.getOrNull().orEmpty().trim().uppercase()
+            if (uSiteHint == "MANGA") return "manga"
+            if (uSiteHint == "NOVEL") return "novel"
             val baseUrl = runCatching { JSONObject(raw).optString("baseUrl") }.getOrDefault(config.url)
             return inferredKindOf(baseUrl.ifBlank { config.url }, config.name)
         }
@@ -137,6 +147,8 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         fun isUniversalManga(config: ProviderConfig): Boolean = universalKind(config) == "manga"
 
         fun isUniversalNovel(config: ProviderConfig): Boolean = universalKind(config) == "novel"
+
+        fun isUniversalRead(config: ProviderConfig): Boolean = isUniversalManga(config) || isUniversalNovel(config)
 
         fun imageSelectorFor(extra: String?): String? {
             val s = runCatching { JSONObject(extra ?: "{}") }.getOrDefault(JSONObject())
@@ -171,12 +183,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     private var learnedPlayTarget: String? = null
     /** "manga"/"novel" for universal sites detected as reading material;
      *  "" = video (every pre-existing auto site). */
-    private val uKind: String
-        get() {
-            val saved = conf.optString("uKind").trim().lowercase()
-            if (saved.isNotBlank()) return saved
-            return inferredKindOf(base.ifBlank { config.url }, config.name)
-        }
+    private val uKind: String get() = universalKind(config)
     private val isMangaKind: Boolean get() = uKind == "manga"
     private val isNovelKind: Boolean get() = uKind == "novel"
     private val isMangaFireSite: Boolean
@@ -1588,8 +1595,10 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     private suspend fun getAutoStreams(item: MediaItem, episode: Episode?): List<StreamSource> {
-        if (isReadKind) {
-            return if (isNovelKind) getNovelChapterText(item, episode)
+        val rawTarget = (episode?.id ?: item.id).lowercase()
+        val looksChapterUrl = Regex("""(?:/chapter[-_/]\d+|-\d+-chapter-|/ch[-_/]?\d+)""").containsMatchIn(rawTarget)
+        if (isReadKind || item.rawType == "manga" || item.rawType == "novel" || looksChapterUrl) {
+            return if (isNovelKind || item.rawType == "novel") getNovelChapterText(item, episode)
             else getMangaChapterPages(item, episode)
         }
         var target = (episode?.id ?: item.id).let {

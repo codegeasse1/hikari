@@ -1274,6 +1274,21 @@ private fun HomeCardStackDeck(
     }
 }
 
+private fun isReadMediaItem(item: MediaItem): Boolean {
+    if (item.rawType == "manga" || item.rawType == "novel") return true
+    if (item.providerId.startsWith("uni|")) {
+        val cfg = runCatching {
+            com.hikari.app.HikariApp.instance.providers.byId(item.providerId)?.config
+        }.getOrNull()
+        if (cfg != null && com.hikari.app.providers.UniversalScraper.isUniversalRead(cfg)) return true
+        val lowerId = item.id.lowercase()
+        if (lowerId.contains("/manga/") || lowerId.contains("/manhwa/") || lowerId.contains("/manhua/") ||
+            lowerId.contains("/comic/") || Regex("""comix\.[a-z]+/title/""").containsMatchIn(lowerId)
+        ) return true
+    }
+    return false
+}
+
 @Composable
 fun HomeScreen(nav: NavHostController) {
     val vm: HomeViewModel = viewModel()
@@ -2279,8 +2294,7 @@ fun HomeScreen(nav: NavHostController) {
                                         }
                                     }
                                 },
-                                onOpen = { item ->
-                                    Routes.safeNavigate(
+                                onOpen = { item ->                                    Routes.safeNavigate(
                                         nav,
                                         if (isReadMediaItem(item)) {
                                             Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
@@ -6917,15 +6931,3 @@ private fun HomeGenresButton(onClick: () -> Unit) {
 }
 
 /** The strip is gone: genres live only behind the Genres button now. */
-
-/** True when a Home card represents reading material (manga/manhwa/novel) —
- *  covers explicit `rawType` plus Universal Scraper manga URLs/providers that
- *  loaded before `uKind` was inferred. */
-private fun isReadMediaItem(item: MediaItem): Boolean {
-    if (item.rawType.equals("manga", true) || item.rawType.equals("novel", true)) return true
-    if (item.providerId.startsWith("manga|") || item.providerId.startsWith("lnr|")) return true
-    val u = item.id.lowercase()
-    if (u.contains("/anime/") || u.contains("/episode/") || u.contains("/movie/") || u.contains("/watch/")) return false
-    return u.contains("/manga/") || u.contains("/manhwa/") || u.contains("/manhua/") ||
-        u.contains("/comic/") || u.contains("/webtoon/")
-}

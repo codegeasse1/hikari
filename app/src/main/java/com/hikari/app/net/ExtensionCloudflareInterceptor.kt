@@ -82,7 +82,10 @@ open class ExtensionCloudflareInterceptor(
             }
             val body = peekText(response)
             if (body.isBlank()) return false
-            return HARD_MARKERS.any { body.contains(it, ignoreCase = true) }
+            // On HTTP 200 OK, DO NOT trigger CloudflareSolver just because a
+            // real page embeds Cloudflare's normal /cdn-cgi/challenge-platform/
+            // telemetry/script (caused Comix Clone to hang 20s and show blank cards!).
+            return INTERSTITIAL_200_MARKERS.any { body.contains(it, ignoreCase = true) }
         }
         // Not a Cloudflare-served 403/503 (or a 429): the site's own refusal is
         // only a wall when the body really is an interstitial. A wall answers
@@ -130,6 +133,19 @@ open class ExtensionCloudflareInterceptor(
             "checking your browser",
             "verify you are human",
             "attention required",
+        )
+
+        /** Strict interstitial-only markers for HTTP 200 OK pages: excludes
+         *  "challenge-platform" because Cloudflare injects that script path on
+         *  normal verified pages too. */
+        private val INTERSTITIAL_200_MARKERS = listOf(
+            "<title>just a moment",
+            "<title>one moment, please",
+            "<title>attention required",
+            "wsidchk-form",
+            "cf-browser-verification",
+            "checking your browser before accessing",
+            "enable javascript and cookies to continue",
         )
 
         private val IMAGE_EXTENSIONS = setOf(

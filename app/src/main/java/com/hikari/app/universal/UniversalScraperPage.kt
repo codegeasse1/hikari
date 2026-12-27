@@ -204,6 +204,43 @@ fun UniversalScraperPage(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val kindOptions: List<Pair<String, MediaType?>> = listOf(
+                                    "Auto" to null,
+                                    "Video" to MediaType.MOVIE,
+                                    "Manga" to MediaType.MANGA,
+                                    "Novel" to MediaType.NOVEL,
+                                )
+                                kindOptions.forEach { (label, kindValue) ->
+                                    val selected = state.selectedKind == kindValue
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) accent else Color.White.copy(alpha = 0.06f))
+                                            .border(
+                                                width = 0.9.dp,
+                                                color = if (selected) accent else Color.White.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable { viewModel.onKindSelected(kindValue) }
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) onAccent else Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedButton(
@@ -632,6 +669,7 @@ private fun SelectorEditorBlock(
     var episodeSelector by remember(site) { mutableStateOf(site.selectors.episodeSelector) }
     var adBlockEnabled by remember(site) { mutableStateOf(site.adBlockEnabled) }
     var stripRedirects by remember(site) { mutableStateOf(site.stripRedirects) }
+    var mediaTypeHint by remember(site) { mutableStateOf(site.mediaTypeHint) }
 
     Column(
         modifier = Modifier
@@ -642,6 +680,37 @@ private fun SelectorEditorBlock(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Text("Site Type", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = style.textSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Video" to MediaType.MOVIE, "Manga" to MediaType.MANGA, "Novel" to MediaType.NOVEL).forEach { (label, kindVal) ->
+                val selected = when (kindVal) {
+                    MediaType.MANGA -> mediaTypeHint == MediaType.MANGA
+                    MediaType.NOVEL -> mediaTypeHint == MediaType.NOVEL
+                    else -> mediaTypeHint != MediaType.MANGA && mediaTypeHint != MediaType.NOVEL
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) accent else Color.White.copy(alpha = 0.06f))
+                        .border(0.9.dp, if (selected) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(11.dp))
+                        .clickable { mediaTypeHint = kindVal }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) onAccent else Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
         ScraperField("Display Name", name, accent) { name = it }
         ScraperField("Website Logo URL", iconUrl, accent) { iconUrl = it }
         ScraperField("Search URL ({query})", searchTemplate, accent) { searchTemplate = it }
@@ -683,6 +752,7 @@ private fun SelectorEditorBlock(
                         name = name.trim().ifBlank { site.name },
                         iconUrl = iconUrl.trim().takeIf { it.isNotBlank() },
                         searchUrlTemplate = searchTemplate.trim(),
+                        mediaTypeHint = mediaTypeHint,
                         adBlockEnabled = adBlockEnabled,
                         stripRedirects = stripRedirects,
                         selectors = site.selectors.copy(

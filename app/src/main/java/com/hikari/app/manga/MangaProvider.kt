@@ -348,7 +348,25 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                 }
             }
         }
-        val first = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
+        val catStartedAt = SystemClock.elapsedRealtime()
+        var catFinished = false
+        val first = try {
+            runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }.also {
+                if (it.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
+                    catFinished = true
+                }
+            }
+        } finally {
+            if (!catFinished) {
+                Logs.log("Manga", "${config.name}: catalog page $page cancelled after ${SystemClock.elapsedRealtime() - catStartedAt}ms")
+            }
+        }
+        val elapsedMs = SystemClock.elapsedRealtime() - catStartedAt
+        if (first.getOrNull() == null && first.exceptionOrNull() == null) {
+            Logs.log("Manga", "${config.name}: catalog page $page timed out after ${elapsedMs}ms (limit ${EXT_CALL_TIMEOUT_MS}ms)")
+        } else if (first.exceptionOrNull() != null && first.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
+            Logs.log("Manga", "${config.name}: catalog page $page threw in ${elapsedMs}ms: ${reason(first.exceptionOrNull()!!)}")
+        }
         var mangas = first.getOrNull()
         var failure = first.exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }
             ?.let { reason(it) }
@@ -471,7 +489,25 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             val filters = runCatching { src.getFilterList() }.getOrDefault(FilterList())
             src.getSearchManga(page, query, filters).mangas
         }
-        val first = runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }
+        val catStartedAt = SystemClock.elapsedRealtime()
+        var catFinished = false
+        val first = try {
+            runCatching { withTimeoutOrNull(EXT_CALL_TIMEOUT_MS) { ask() } }.also {
+                if (it.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
+                    catFinished = true
+                }
+            }
+        } finally {
+            if (!catFinished) {
+                Logs.log("Manga", "${config.name}: catalog page $page cancelled after ${SystemClock.elapsedRealtime() - catStartedAt}ms")
+            }
+        }
+        val elapsedMs = SystemClock.elapsedRealtime() - catStartedAt
+        if (first.getOrNull() == null && first.exceptionOrNull() == null) {
+            Logs.log("Manga", "${config.name}: catalog page $page timed out after ${elapsedMs}ms (limit ${EXT_CALL_TIMEOUT_MS}ms)")
+        } else if (first.exceptionOrNull() != null && first.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
+            Logs.log("Manga", "${config.name}: catalog page $page threw in ${elapsedMs}ms: ${reason(first.exceptionOrNull()!!)}")
+        }
         var found = first.getOrNull()
         var failure = first.exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }
             ?.let { reason(it) }

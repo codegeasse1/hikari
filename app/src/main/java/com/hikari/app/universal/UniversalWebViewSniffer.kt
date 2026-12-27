@@ -1660,6 +1660,65 @@ class UniversalWebViewSniffer constructor(
                                 if (onPaginationHtmlUpdate != null) {
                                     runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
                                 }
+                            } else {
+                                // In-WebView parallel fetch() fallback (batches of 4) for JS/CF-cookie sites
+                                // where plain OkHttp gets empty shells or 403s.
+                                val batchSize = 4
+                                var startPg = 2
+                                var inPageAdded = 0
+                                while (startPg <= parallelLimit && !destroyed.get() &&
+                                    kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false
+                                ) {
+                                    val endPg = minOf(startPg + batchSize - 1, parallelLimit)
+                                    val urlListJson = (startPg..endPg)
+                                        .joinToString(",") { JSONObject.quote("$baseNoPage${sep}page=$it") }
+                                    val beforeBatch = harvested.size
+                                    evaluateJsQuiet(
+                                        webView,
+                                        "(function(){window.__hBatchDone=false;window.__hBatchOut=[];var urls=[$urlListJson];Promise.all(urls.map(function(u){return fetch(u,{credentials:'include'}).then(function(r){return r.ok?r.text():'';}).then(function(t){return {u:u,t:t};}).catch(function(){return {u:u,t:''};});})).then(function(res){window.__hBatchOut=res;window.__hBatchDone=true;});})();",
+                                    )
+                                    var waitedMs = 0
+                                    var done = false
+                                    while (waitedMs < 4_500 && !destroyed.get()) {
+                                        delay(200L)
+                                        waitedMs += 200
+                                        val flag = evaluateJsValue(webView, "window.__hBatchDone===true?'1':'0'")
+                                        if (flag?.contains("1") == true) {
+                                            done = true
+                                            break
+                                        }
+                                    }
+                                    if (done) {
+                                        val rawJson = evaluateJsValue(
+                                            webView,
+                                            "(function(){try{var o=window.__hBatchOut||[];var out=[];for(var i=0;i<o.length;i++){var t=o[i].t||'';if(t.length>500)out.push({u:o[i].u,t:t});}return JSON.stringify(out);}catch(e){return '[]';}})()",
+                                        )
+                                        runCatching {
+                                            if (!rawJson.isNullOrBlank() && rawJson != "null") {
+                                                val unq = JSONObject("{\"v\":$rawJson}").optString("v", "[]")
+                                                val arr = JSONArray(unq)
+                                                for (k in 0 until arr.length()) {
+                                                    val obj = arr.optJSONObject(k) ?: continue
+                                                    val pu = obj.optString("u")
+                                                    val pt = obj.optString("t")
+                                                    if (pu.isNotBlank() && pt.isNotBlank()) harvest(pt, pu)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val batchGain = harvested.size - beforeBatch
+                                    inPageAdded += batchGain
+                                    if (batchGain > 0 && onPaginationHtmlUpdate != null) {
+                                        runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
+                                    }
+                                    // Stop immediately if page batch 1 yielded zero new links (pure CSR shell -> fall back to JS click walk)
+                                    if (batchGain == 0) break
+                                    startPg = endPg + 1
+                                }
+                                if (inPageAdded > 0) {
+                                    parallelOk = true
+                                    Logs.log("UniversalSniff", "in-WebView parallel fetch ?page=2..$parallelLimit added $inPageAdded links")
+                                }
                             }
                         }
                         var pagesWalked = 0

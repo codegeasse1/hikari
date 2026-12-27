@@ -1027,6 +1027,20 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val cleanBase = normalized.trimEnd('/')
         val name = customName.trim().ifBlank { host }
+        val resolvedKind = when (kind?.trim()?.lowercase()) {
+            "manga" -> "manga"
+            "novel" -> "novel"
+            "video" -> "video"
+            else -> editingId?.let { id -> store.providers().firstOrNull { it.id == id } }
+                ?.let {
+                    val raw = com.hikari.app.data.CloneHosts.effectiveExtra(it).orEmpty()
+                    val saved = runCatching { org.json.JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
+                    if (saved == "video" || saved == "manga" || saved == "novel") saved
+                    else com.hikari.app.providers.UniversalScraper.universalKind(it)
+                }
+                ?.takeIf { it.isNotBlank() }
+                ?: com.hikari.app.providers.UniversalScraper.inferredKindOf(cleanBase, name)
+        }
         val json = org.json.JSONObject().apply {
             put("autoSite", true)
             put("name", name)
@@ -1035,9 +1049,6 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             if (!universalSiteJson.isNullOrBlank()) {
                 runCatching { put("uSite", org.json.JSONObject(universalSiteJson)) }
             }
-            val resolvedKind = kind?.trim()?.lowercase()?.takeIf { it == "manga" || it == "novel" }
-                ?: editingId?.let { id -> store.providers().firstOrNull { it.id == id } }
-                    ?.let { com.hikari.app.providers.UniversalScraper.universalKind(it) }.orEmpty()
             if (resolvedKind.isNotBlank()) put("uKind", resolvedKind)
         }.toString()
         val hash = cleanBase.hashCode().toLong().let { if (it < 0) -it else it }
@@ -1111,39 +1122,26 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         site: com.hikari.app.universal.UniversalScraperSite,
         existing: com.hikari.app.data.ProviderConfig?,
     ): String {
+        // 1) Explicit user choice on the site record ALWAYS wins in 0ms (no WebView!).
+        when (site.mediaTypeHint) {
+            com.hikari.app.universal.MediaType.MANGA -> return "manga"
+            com.hikari.app.universal.MediaType.NOVEL -> return "novel"
+            else -> {}
+        }
+        // 2) Respect explicit saved uKind on existing provider (incl. "video").
         existing?.let {
+            val raw = com.hikari.app.data.CloneHosts.effectiveExtra(it).orEmpty()
+            val saved = runCatching { org.json.JSONObject(raw).optString("uKind") }.getOrDefault("").trim().lowercase()
+            if (saved == "video" || saved == "manga" || saved == "novel") return saved
             val k = com.hikari.app.providers.UniversalScraper.universalKind(it)
             if (k.isNotBlank()) return k
         }
-        // Detection costs a rendered fetch; don't redo it for the same site
-        // more than once per 10 minutes in-process (a blank verdict for a
-        // video site would otherwise re-render on every Extensions open).
-        val attemptKey = site.baseUrl.trimEnd('/').lowercase()
-        val lastAttempt = kindAttempts[attemptKey] ?: 0L
-        if (System.currentTimeMillis() - lastAttempt < 10 * 60 * 1000L) return ""
-        kindAttempts[attemptKey] = System.currentTimeMillis()
-        val engine = com.hikari.app.universal.UniversalDeps.engine
-        val first = runCatching {
-            engine.scrapeCatalog(site, 1).flatMap { it.items }.firstOrNull()
-        }.getOrNull() ?: return ""
-        // Fast path: details already exposes chapter-like episodes.
-        val details = runCatching { engine.loadDetails(site, first.url) }.getOrNull()
-        val ep = details?.episodes?.firstOrNull()
-        val epUrl = ep?.dataUrl?.substringBefore("#hikari-ep=")
-        if (epUrl != null && (epUrl.contains("chapter", true) || first.url.contains("/title/", true))) {
-            return classifyKindFromChapterHtml(epUrl, site, "")
-        }
-        // Main path (comix & friends): details episodes stay 0 because the
-        // chapter list only exists in the JS-rendered DOM - search that DOM
-        // directly for chapter hrefs on the title page.
-        val html = fetchKindHtml(first.url, site)
-        if (html.isBlank()) return ""
-        val doc = runCatching { org.jsoup.Jsoup.parse(html, first.url) }.getOrNull() ?: return ""
-        val chapterHref = doc.select("a[href]").firstNotNullOfOrNull { a ->
-            val href = a.attr("abs:href").ifBlank { a.attr("href") }
-            if (href.isNotBlank() && href.contains("chapter", true) && href.any { it.isDigit() }) href else null
-        } ?: return ""
-        return classifyKindFromChapterHtml(chapterHref, site, "")
+        // 3) Instant URL/name heuristic (0ms — handles comix.li, mangafire.to, etc. immediately!).
+        val inferred = com.hikari.app.providers.UniversalScraper.inferredKindOf(site.baseUrl, site.name)
+        if (inferred.isNotBlank()) return inferred
+        // 4) No 120s loadDetails() crawl and no 10-min failure lockout: return "" (video)
+        //    and let the user flip Video / Manga / Novel anytime in one tap.
+        return ""
     }
 
     suspend fun syncUniversalProviders() = withContext(Dispatchers.IO) {
@@ -3986,6 +3984,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     var autoSiteUrl by remember { mutableStateOf("") }
     var autoSiteName by remember { mutableStateOf("") }
     var autoSiteRender by remember { mutableStateOf(false) }
+    var autoSiteKind by remember { mutableStateOf("video") }
     var showCs3Url by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var repoDialogKind by remember { mutableStateOf(RepoKind.CS3) }
@@ -4425,6 +4424,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 autoSiteUrl = com.hikari.app.providers.UniversalScraper.autoSiteUrl(p.config)
                 autoSiteName = p.config.name
                 autoSiteRender = com.hikari.app.providers.UniversalScraper.autoSiteRenderHome(p.config)
+                autoSiteKind = com.hikari.app.providers.UniversalScraper.universalKind(p.config).ifBlank { "video" }
                 showAutoSite = true
             },
             onWarmIptv = { vm.warmIptv() },
@@ -5414,6 +5414,40 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                         Spacer(Modifier.width(8.dp))
                         Switch(checked = autoSiteRender, onCheckedChange = { autoSiteRender = it })
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        tr("Site Type"),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("video" to "Video", "manga" to "Manga", "novel" to "Novel").forEach { (key, label) ->
+                            val selected = autoSiteKind == key
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    )
+                                    .clickable { autoSiteKind = key }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    tr(label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     errorMsg?.let {
                         Text(
                             it,
@@ -5432,15 +5466,17 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                         val u = autoSiteUrl
                         val n = autoSiteName
                         val r = autoSiteRender
+                        val k = autoSiteKind
                         vm.runTask(
                             if (editId == null) "Adding Auto Extension…" else "Saving Auto Extension…",
-                            { vm.addOrUpdateAutoSite(u, n, r, editId) },
+                            { vm.addOrUpdateAutoSite(u, n, r, editId, kind = k) },
                             onSuccess = {
                                 showAutoSite = false
                                 autoSiteEditId = null
                                 autoSiteUrl = ""
                                 autoSiteName = ""
                                 autoSiteRender = false
+                                autoSiteKind = "video"
                             },
                             successMsg = I18n.t(if (editId == null) "Added Auto Extension" else "Updated Auto Extension"),
                         )

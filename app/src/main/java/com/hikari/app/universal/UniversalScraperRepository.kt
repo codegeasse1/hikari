@@ -41,7 +41,8 @@ class UniversalScraperRepository(
 
     suspend fun inspectAndAddSite(
         rawUrl: String,
-        customHeaders: Map<String, String>
+        customHeaders: Map<String, String>,
+        preferredKind: MediaType? = null,
     ): Result<UniversalScraperInspectResult> = withContext(ioDispatcher) {
         runCatching {
             val resolvedUrl = if (domainResolver.isBareSiteName(rawUrl)) {
@@ -52,9 +53,20 @@ class UniversalScraperRepository(
             } else {
                 rawUrl
             }
+            val inferred = if (preferredKind == null) {
+                when (com.hikari.app.providers.UniversalScraper.inferredKindOf(resolvedUrl)) {
+                    "manga" -> MediaType.MANGA
+                    "novel" -> MediaType.NOVEL
+                    else -> null
+                }
+            } else {
+                null
+            }
+            val finalKind = preferredKind ?: inferred
             val inspected = engine.inspectSite(resolvedUrl, customHeaders)
-            store.upsert(inspected.site)
-            inspected
+            val savedSite = if (finalKind != null) inspected.site.copy(mediaTypeHint = finalKind) else inspected.site
+            store.upsert(savedSite)
+            inspected.copy(site = savedSite)
         }
     }
 
