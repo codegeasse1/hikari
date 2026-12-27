@@ -63,7 +63,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
@@ -1639,6 +1641,33 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
      *  THAT repo's sources (see [addRepoUrl]). */
     suspend fun addKotatsuRepo(rawUrl: String): Result<Cs3Repo> = addRepo(rawUrl, RepoKind.KOTATSU)
 
+    suspend fun addSeanimeRepo(rawUrl: String): Result<Cs3Repo> = addRepo(rawUrl, RepoKind.SEANIME)
+
+    suspend fun installSeanimePlugin(plugin: Cs3RepoPlugin): Result<Int> =
+        com.hikari.app.providers.seanime.SeanimeParser
+            .installPlugin(getApplication<Application>(), plugin)
+            .map { cfg ->
+                store.updateProviders { list -> list.filterNot { it.id == cfg.id } + cfg }
+                requestRefresh()
+                1
+            }
+
+    suspend fun uninstallSeanimePlugin(pluginUrl: String): Int {
+        val list = store.providers()
+        val victims = list.filter {
+            it.type == ProviderType.SEANIME && (
+                it.url == pluginUrl ||
+                    runCatching { org.json.JSONObject(it.extra.orEmpty()).optString("manifestUrl") == pluginUrl }.getOrDefault(false)
+                )
+        }
+        victims.forEach { cfg ->
+            store.removeProvider(cfg.id)
+            com.hikari.app.providers.seanime.SeanimeParser.uninstallPlugin(getApplication<Application>(), cfg.id)
+        }
+        if (victims.isNotEmpty()) requestRefresh()
+        return victims.size
+    }
+
     /** Installs one Zangetsu source: its `.js` is downloaded and validated in
      *  the QuickJS runtime ([com.hikari.app.zangetsu.ZangetsuPluginManager.install]). */
     suspend fun installZangetsuPlugin(plugin: Cs3RepoPlugin): Result<Int> =
@@ -2653,6 +2682,28 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
         val file = if (kind == RepoKind.NUVIO || kind == RepoKind.VEGA) "manifest.json" else "repo.json"
         return withContext(Dispatchers.IO) {
             runCatching {
+                if (kind == RepoKind.SEANIME) {
+                    val parsed = com.hikari.app.providers.seanime.SeanimeParser
+                        .fetchRepo(url).getOrElse { throw it }
+                    val repo = Cs3Repo(
+                        url = url.trim(),
+                        name = niceRepoName(url.trim(), parsed.name),
+                        description = "Seanime extensions",
+                        kind = RepoKind.SEANIME,
+                    )
+                    lastGoodRepoUrl = url.trim()
+                    duplicateRepoAdd = store.repos().any {
+                        com.hikari.app.data.SourceUrls.repoKey(it.url) ==
+                            com.hikari.app.data.SourceUrls.repoKey(url.trim())
+                    }
+                    store.addCs3Repo(repo)
+                    val saved = store.repos().firstOrNull {
+                        com.hikari.app.data.SourceUrls.repoKey(it.url) ==
+                            com.hikari.app.data.SourceUrls.repoKey(repo.url)
+                    }
+                    repos.value = store.repos()
+                    return@withContext Result.success(saved ?: repo)
+                }
                 if (kind == RepoKind.KOTATSU) {
                     // The "kotatsu" shorthand (and the upstream page itself)
                     // is the BUNDLED index — the official kotatsu-parsers code
@@ -3130,6 +3181,11 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             }
             throw lastErrAx ?: Exception("Could not fetch repo: ${repo.url}")
         }
+        if (repo.kind == RepoKind.SEANIME) {
+            val parsed = com.hikari.app.providers.seanime.SeanimeParser
+                .fetchRepo(repo.url).getOrElse { throw it }
+            return parsed.plugins to null
+        }
         if (repo.kind == RepoKind.SORA) {
             val loaded = com.hikari.app.sora.SoraPluginManager
                 .loadRepoPlugins(repo.url).getOrElse { throw it }
@@ -3551,6 +3607,7 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
             RepoKind.SORA -> "source"
             RepoKind.LNREADER -> "source"
             RepoKind.KOTATSU -> "source"
+            RepoKind.SEANIME -> "extension"
                                     RepoKind.ANYMEX -> "extension"
             RepoKind.CS3 -> "plugin"
         }
@@ -3614,6 +3671,7 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
                                             RepoKind.SORA -> installScriptPlugin(p, RepoKind.SORA)
                                             RepoKind.ANYMEX -> installScriptPlugin(p, RepoKind.ANYMEX)
                                             RepoKind.KOTATSU -> installKotatsuPlugin(p)
+                                            RepoKind.SEANIME -> installSeanimePlugin(p)
                                         }
                                     }
                                 }.getOrNull()
@@ -3882,6 +3940,7 @@ class ExtensionsViewModel(app: Application) : AndroidViewModel(app) {
                                 RepoKind.SORA -> installScriptPlugin(p, RepoKind.SORA)
                                 RepoKind.ANYMEX -> installScriptPlugin(p, RepoKind.ANYMEX)
                                 RepoKind.KOTATSU -> installKotatsuPlugin(p)
+                                RepoKind.SEANIME -> installSeanimePlugin(p)
                             }
                         }
                     }.getOrNull()
@@ -4247,6 +4306,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 RepoKind.SORA -> vm.installScriptPlugin(p, RepoKind.SORA)
                 RepoKind.ANYMEX -> vm.installScriptPlugin(p, RepoKind.ANYMEX)
                 RepoKind.KOTATSU -> vm.installKotatsuPlugin(p)
+                RepoKind.SEANIME -> vm.installSeanimePlugin(p)
             }
             vm.adoptFlagsOf(p)
             result
@@ -4270,6 +4330,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 RepoKind.SORA -> vm.uninstallSoraPlugin(p.url)
                  RepoKind.ANYMEX -> vm.uninstallAnymexPlugin(p.url)
                 RepoKind.KOTATSU -> vm.uninstallKotatsuPlugin(p.url)
+                RepoKind.SEANIME -> vm.uninstallSeanimePlugin(p.url)
             }
         }
     }
@@ -4414,6 +4475,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                     SourceFolder.LNREADER -> RepoKind.LNREADER
                     SourceFolder.SORA -> RepoKind.SORA
                     SourceFolder.KOTATSU -> RepoKind.KOTATSU
+                    SourceFolder.SEANIME -> RepoKind.SEANIME
                     SourceFolder.ANYMEX -> RepoKind.ANYMEX
                     SourceFolder.MANGAYOMI -> RepoKind.ANYMEX
                     SourceFolder.ANYMEX_HOME -> RepoKind.ANYMEX
@@ -4681,6 +4743,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
         val isSora = repoDialogKind == RepoKind.SORA
         val isAnymex = repoDialogKind == RepoKind.ANYMEX
         val isKotatsu = repoDialogKind == RepoKind.KOTATSU
+        val isSeanime = repoDialogKind == RepoKind.SEANIME
         val dialogTitle = when (repoDialogKind) {
             RepoKind.HIKARI -> "Add Hikari repo"
             RepoKind.NUVIO -> "Add Nuvio repo"
@@ -4692,6 +4755,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             RepoKind.SORA -> "Add Sora repo"
             RepoKind.ANYMEX -> "Add Anymex repo"
             RepoKind.KOTATSU -> "Add Kotatsu repo"
+            RepoKind.SEANIME -> "Add Seanime repo"
             RepoKind.CS3 -> "Add CloudStream repo"
         }
         val kindDisplay = when (repoDialogKind) {
@@ -4705,6 +4769,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             RepoKind.SORA -> "Sora"
             RepoKind.ANYMEX -> "Anymex"
             RepoKind.KOTATSU -> "Kotatsu"
+            RepoKind.SEANIME -> "Seanime"
             RepoKind.CS3 -> "CloudStream"
         }
         val placeholderUrl = when {
@@ -4718,6 +4783,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
             isSora -> "https://raw.githubusercontent.com/justbbcr/streamex/main/streamex.json"
             isAnymex -> "https://MiraiEnoki.github.io/anymex_extensions/anime_index.json"
             isKotatsu -> "kotatsu"
+            isSeanime -> "https://example.com/seanime-marketplace.json"
             else -> "https://raw.githubusercontent.com/codegeasse1/codegeasse-cloudstream-repos/builds/repo.json"
         }
         val submitAddRepo: () -> Unit = {
@@ -4736,6 +4802,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                         RepoKind.SORA -> vm.addSoraRepo(repoUrl)
                         RepoKind.ANYMEX -> vm.addAnymexRepo(repoUrl)
                         RepoKind.KOTATSU -> vm.addKotatsuRepo(repoUrl)
+                        RepoKind.SEANIME -> vm.addSeanimeRepo(repoUrl)
                         RepoKind.CS3 -> vm.addCs3Repo(repoUrl)
                     }
                 },
@@ -4846,6 +4913,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                         RepoKind.SORA -> "Add Sora repo"
                          RepoKind.ANYMEX -> "Add Anymex repo"
                         RepoKind.KOTATSU -> "Add Kotatsu repo"
+                        RepoKind.SEANIME -> "Add Seanime repo"
                         RepoKind.CS3 -> "Add CloudStream repo"
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -4890,6 +4958,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                                 RepoKind.SORA -> "Sora"
                                 RepoKind.ANYMEX -> "Anymex"
                                 RepoKind.KOTATSU -> "Kotatsu"
+                                RepoKind.SEANIME -> "Seanime"
                                 RepoKind.CS3 -> "CloudStream"
                             },
                             style = MaterialTheme.typography.titleMedium,
@@ -5072,6 +5141,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                                     RepoKind.SORA -> vm.addSoraRepo(repoUrl)
                                      RepoKind.ANYMEX -> vm.addAnymexRepo(repoUrl)
                                     RepoKind.KOTATSU -> vm.addKotatsuRepo(repoUrl)
+                                    RepoKind.SEANIME -> vm.addSeanimeRepo(repoUrl)
                                     RepoKind.CS3 -> vm.addCs3Repo(repoUrl)
                                 }
                             },
@@ -6044,6 +6114,48 @@ private fun RepoBrowserView(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var showSourceLang by remember { mutableStateOf(false) }
+    var showDebridDialog by remember { mutableStateOf(false) }
+    var showServersDialog by remember { mutableStateOf(false) }
+    var debridTick by remember { mutableStateOf(0) }
+    val srvScope = rememberCoroutineScope()
+    val debridActive = remember(debridTick) { com.hikari.app.debrid.DebridManager.isConfigured() }
+    val debridLabel = remember(debridTick) {
+        if (debridActive) com.hikari.app.debrid.DebridManager.activeService().label + " · ON"
+        else tr("Real-Debrid, AllDebrid, Premiumize, TorBox")
+    }
+    val serverConfigs = remember(providers) {
+        providers.map { it.config }.filter { it.type == ProviderType.JELLYFIN || it.type == ProviderType.PLEX }
+    }
+    val serversSubtitle = remember(serverConfigs) {
+        if (serverConfigs.isEmpty()) tr("Jellyfin, Emby & Plex media servers")
+        else "${serverConfigs.size} ${tr(if (serverConfigs.size == 1) "server" else "servers")} connected"
+    }
+    if (showDebridDialog) {
+        com.hikari.app.ui.components.DebridSettingsDialog(
+            onDismiss = { showDebridDialog = false },
+            onSaved = { debridTick++ },
+        )
+    }
+    if (showServersDialog) {
+        com.hikari.app.ui.components.MediaServersDialog(
+            servers = serverConfigs,
+            onSaveServer = { cfg ->
+                srvScope.launch {
+                    val app = com.hikari.app.HikariApp.instance
+                    app.store.updateProviders { list -> list.filterNot { it.id == cfg.id } + cfg }
+                    app.providers.refresh()
+                }
+            },
+            onDeleteServer = { id ->
+                srvScope.launch {
+                    val app = com.hikari.app.HikariApp.instance
+                    app.store.removeProvider(id)
+                    app.providers.refresh()
+                }
+            },
+            onDismiss = { showServersDialog = false },
+        )
+    }
     val langOnCount = remember(providers) { providers.count { it.config.enabled } }
     // Static labels captured in composable scope (never call tr() inside
     // lazy content).
@@ -6128,6 +6240,7 @@ private fun RepoBrowserView(
                                             RepoKind.LNREADER -> "LNReader source"
                                             RepoKind.SORA -> "Sora source"
                                             RepoKind.KOTATSU -> "Kotatsu source"
+                                            RepoKind.SEANIME -> "Seanime extension"
                                              RepoKind.ANYMEX -> "Anymex extension"
                                         }
                                     ) + " · v" + plugin.version,
@@ -6207,10 +6320,13 @@ private fun RepoBrowserView(
             ExtEngineItem("stremio", tr("Stremio"), "manifest.json · Stremio addons", "$stremioCnt ${tr(if (stremioCnt == 1) "addon" else "addons")}", StremioDiamond, Color(0xFF818CF8), "video") { onOpenFolder(SourceFolder.STREMIO) },
             ExtEngineItem("anymex", tr("Anymex / Sora"), "Sora & Anymex extensions", rLabel(anymexCnt), AnymexA, Color(0xFFA78BFA), "manga") { onOpenFolder(SourceFolder.ANYMEX_HOME) },
             ExtEngineItem("kotatsu", tr("Kotatsu"), "kotatsu-parsers · manga", rLabel(rCount(RepoKind.KOTATSU)), Icons.Filled.MenuBook, Color(0xFF14B8A6), "manga") { onOpenFolder(SourceFolder.KOTATSU) },
+            ExtEngineItem("seanime", tr("Seanime"), "marketplace · JS/TS extensions", rLabel(rCount(RepoKind.SEANIME)), Icons.Filled.Extension, Color(0xFF38BDF8), "video") { onOpenFolder(SourceFolder.SEANIME) },
             ExtEngineItem("lnreader", tr("LNReader"), "plugins.min.json · novels", rLabel(rCount(RepoKind.LNREADER)), Icons.Filled.MenuBook, Color(0xFFFACC15), "manga") { onOpenFolder(SourceFolder.LNREADER) },
         )
         val extTools = listOf(
             ExtToolItem("auto", tr("Auto extensions"), tr("Add any site URL · auto sniffing"), "$autoSiteCnt", Icons.Filled.AutoAwesome, Color(0xFFF59E0B)) { onOpenFolder(SourceFolder.AUTO_SITE) },
+            ExtToolItem("servers", tr("Media Servers"), serversSubtitle, "${serverConfigs.size}", Icons.Filled.Dns, Color(0xFF22D3EE)) { showServersDialog = true },
+            ExtToolItem("debrid", tr("Debrid Services"), debridLabel, if (debridActive) "ON" else "", Icons.Filled.FlashOn, Color(0xFFF97316)) { showDebridDialog = true },
             ExtToolItem("iptv", tr("IPTV playlists"), tr("M3U / M3U8 links and files"), "$iptvCnt", Icons.Filled.LiveTv, Color(0xFF0EA5E9)) { onOpenFolder(SourceFolder.IPTV) },
             ExtToolItem("scraper", tr("Add universal scraper"), tr("JSON config · scriptable scraper"), "", Icons.Filled.Build, Color(0xFF10B981), onAddScraper),
             ExtToolItem("site", tr("Add website"), tr("Opens in the ad-free web view"), "", Icons.Filled.Public, Color(0xFF8B5CF6), onAddSite),
@@ -6624,7 +6740,11 @@ private fun RepoBrowserView(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PremiumExtEngineTile(Icons.Filled.MenuBook, tr("LNReader"), "$lnCount " + tr("repos"), "lnreader", 2, Modifier.weight(1f)) { onOpenFolder(SourceFolder.LNREADER) }
+                        PremiumExtEngineTile(Icons.Filled.Extension, tr("Seanime"), "${repos.count { it.kind == RepoKind.SEANIME }} " + tr("repos"), "seanime", 3, Modifier.weight(1f)) { onOpenFolder(SourceFolder.SEANIME) }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PremiumExtEngineTile(Icons.Filled.Language, tr("Source language"), sourceLangSubtitle, "language", 3, Modifier.weight(1f)) { showSourceLang = true }
+                        PremiumExtEngineTile(Icons.Filled.Dns, tr("Media Servers"), serversSubtitle, "servers", 1, Modifier.weight(1f)) { showServersDialog = true }
                     }
                 }
             }
@@ -6668,6 +6788,13 @@ private fun RepoBrowserView(
                         title = tr("Add website"),
                         subtitle = tr("Opens in the ad-free web view"),
                         onClick = onAddSite,
+                    )
+                    HorizontalDivider(color = pal.divider, modifier = Modifier.padding(start = 62.dp, end = 14.dp))
+                    SourceActionRow(
+                        icon = Icons.Filled.FlashOn,
+                        title = tr("Debrid Services"),
+                        subtitle = debridLabel,
+                        onClick = { showDebridDialog = true },
                     )
                 }
             }
@@ -6799,7 +6926,12 @@ private fun RepoBrowserView(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         srcCard(Icons.Filled.MenuBook, tr("Kotatsu repos"), tr("kotatsu-parsers · Kotatsu manga sources"), { onOpenFolder(SourceFolder.KOTATSU) })
+                        srcCard(Icons.Filled.Extension, tr("Seanime repos"), tr("marketplace · JS/TS extensions"), { onOpenFolder(SourceFolder.SEANIME) })
                         srcCard(StremioDiamond, tr("Stremio addons"), tr("manifest.json · Stremio addons"), { onOpenFolder(SourceFolder.STREMIO) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        srcCard(Icons.Filled.Dns, tr("Media Servers"), serversSubtitle, { showServersDialog = true })
+                        srcCard(Icons.Filled.FlashOn, tr("Debrid Services"), debridLabel, { showDebridDialog = true })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         srcCard(Icons.Filled.AutoAwesome, tr("Auto extensions"), tr("Add any site URL · auto sniffing"), { onOpenFolder(SourceFolder.AUTO_SITE) })
@@ -6942,6 +7074,27 @@ private fun RepoBrowserView(
                         title = tr("Add website"),
                         subtitle = tr("Opens in the ad-free web view"),
                         onClick = onAddSite
+                    )
+                    SourceDivider()
+                    SourceActionRow(
+                        icon = Icons.Filled.Extension,
+                        title = tr("Seanime repos"),
+                        subtitle = tr("marketplace · JS/TS extensions"),
+                        onClick = { onOpenFolder(SourceFolder.SEANIME) }
+                    )
+                    SourceDivider()
+                    SourceActionRow(
+                        icon = Icons.Filled.Dns,
+                        title = tr("Media Servers"),
+                        subtitle = serversSubtitle,
+                        onClick = { showServersDialog = true }
+                    )
+                    SourceDivider()
+                    SourceActionRow(
+                        icon = Icons.Filled.FlashOn,
+                        title = tr("Debrid Services"),
+                        subtitle = debridLabel,
+                        onClick = { showDebridDialog = true }
                     )
                 }
             }
@@ -7716,6 +7869,7 @@ private fun RepoPluginsView(
             RepoKind.LNREADER -> "source"
             RepoKind.SORA -> "source"
             RepoKind.KOTATSU -> "source"
+            RepoKind.SEANIME -> "extension"
                                     RepoKind.ANYMEX -> "extension"
             RepoKind.CS3 -> "plugin"
         }
@@ -9137,6 +9291,7 @@ private fun RepoCard(
                             RepoKind.SORA -> "Sora"
                             RepoKind.ANYMEX -> "Anymex"
                             RepoKind.KOTATSU -> "Kotatsu"
+                            RepoKind.SEANIME -> "Seanime"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -9162,6 +9317,7 @@ private fun RepoCard(
                                     RepoKind.LNREADER -> "source"
                                     RepoKind.SORA -> "source"
                                     RepoKind.KOTATSU -> "source"
+                                    RepoKind.SEANIME -> "extension"
                                     RepoKind.ANYMEX -> "extension"
                                     else -> "plugin"
                                 }
@@ -10179,7 +10335,7 @@ private fun isMangayomiRepo(repo: Cs3Repo): Boolean {
         (n.contains("mangayomi") && !n.contains("anymex") && !n.contains("kegareta"))
 }
 
-enum class SourceFolder { CLOUDSTREAM, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, ZANGETSU, LNREADER, SORA, ANYMEX, MANGAYOMI, ANYMEX_HOME, STREMIO, IPTV, KOTATSU, AUTO_SITE }
+enum class SourceFolder { CLOUDSTREAM, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, ZANGETSU, LNREADER, SORA, ANYMEX, MANGAYOMI, ANYMEX_HOME, STREMIO, IPTV, KOTATSU, SEANIME, AUTO_SITE }
 
 @Composable
 private fun SourceFolderView(
@@ -10236,6 +10392,7 @@ private fun SourceFolderView(
         SourceFolder.SORA -> RepoKind.SORA
         SourceFolder.ANYMEX, SourceFolder.MANGAYOMI -> RepoKind.ANYMEX
         SourceFolder.KOTATSU -> RepoKind.KOTATSU
+        SourceFolder.SEANIME -> RepoKind.SEANIME
         SourceFolder.STREMIO, SourceFolder.IPTV, SourceFolder.ANYMEX_HOME, SourceFolder.AUTO_SITE -> null
     }
     val (title, subtitle) = when (folder) {
@@ -10254,6 +10411,7 @@ private fun SourceFolderView(
         SourceFolder.STREMIO -> "Stremio addons" to "manifest.json · Stremio addons"
         SourceFolder.IPTV -> "IPTV playlists" to "M3U / M3U8 links and files · your channels"
         SourceFolder.KOTATSU -> "Kotatsu repos" to "kotatsu-parsers · Kotatsu manga sources"
+        SourceFolder.SEANIME -> "Seanime repos" to "marketplace.json · Seanime JS/TS extensions"
         SourceFolder.AUTO_SITE -> "Auto extensions" to "Any website URL · auto catalogue & WebView sniffing"
     }
     val kindLabel = when (folder) {
@@ -10272,6 +10430,7 @@ private fun SourceFolderView(
         SourceFolder.STREMIO -> "Stremio"
         SourceFolder.IPTV -> "IPTV"
         SourceFolder.KOTATSU -> "Kotatsu"
+        SourceFolder.SEANIME -> "Seanime"
         SourceFolder.AUTO_SITE -> "Auto Extension"
     }
     val folderRepos = when (folder) {
@@ -10727,6 +10886,7 @@ private fun SourceFolderView(
                 SourceFolder.SORA -> "Add Sora repo"
                 SourceFolder.LNREADER -> "Add LNReader repo"
                 SourceFolder.KOTATSU -> "Add Kotatsu repo"
+                SourceFolder.SEANIME -> "Add Seanime repo"
                 SourceFolder.ANYMEX -> "Add Anymex repo"
                 SourceFolder.MANGAYOMI -> "Add Anymex repo"
                 SourceFolder.ANYMEX_HOME -> "Add Anymex / Sora repo"

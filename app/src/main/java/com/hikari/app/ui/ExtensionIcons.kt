@@ -60,6 +60,17 @@ object ExtensionIcons {
             // live domain).
             ProviderType.FORK_VIDEO ->
                 com.hikari.app.manga.MangaExtensionManager.iconFallback(config)
+            ProviderType.SEANIME -> runCatching {
+                val f = java.io.File(config.url)
+                if (f.isFile) {
+                    val m = JSONObject(f.readText())
+                    val icon = m.optString("icon").takeIf(String::isNotBlank) ?: return@runCatching null
+                    val base = m.optString("manifestURI").ifBlank { config.extra.orEmpty() }
+                    if (icon.startsWith("http", true)) icon
+                    else if (base.startsWith("http", true)) com.hikari.app.providers.seanime.SeanimeParser.resolveRelative(base, icon)
+                    else null
+                } else null
+            }.getOrNull()
             else -> null
         }
     }

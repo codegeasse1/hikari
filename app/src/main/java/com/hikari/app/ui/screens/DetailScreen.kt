@@ -563,6 +563,11 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     /** What the last prefetch warmed, so leaving the screen can stop its
      *  sweep when no player took it (see [onCleared]). */
     private var prefetchTarget: Pair<MediaItem, Episode?>? = null
+    private var prefetchJob: kotlinx.coroutines.Job? = null
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+    }
 
     /** Starts the page's stream prefetch, superseding any earlier one. Held
      *  off while the episode list a series' prefetch would be for is still
@@ -618,9 +623,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
      *  patched into _meta above and needs no shelf rebuild. */
     private fun shelvesIdentityChanged(a: MediaItem, b: MediaItem): Boolean {
         if (a.type != b.type || a.id != b.id || a.providerId != b.providerId) return true
-        if (a.title != b.title || a.originalTitle != b.originalTitle) return true
-        if (a.year != b.year || a.rawType != b.rawType) return true
-        if (a.genres != b.genres) return true
+        if (a.title != b.title) return true
         return false
     }
 
@@ -948,6 +951,12 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     com.hikari.app.anymex.AnymexMangaProvider.lastOutcome[item.providerId]
                 ProviderType.IPTV ->
                     com.hikari.app.providers.IptvProvider.iptvErrors[item.providerId]
+                ProviderType.JELLYFIN ->
+                    com.hikari.app.providers.servers.JellyfinProvider.streamErrors[item.providerId]
+                ProviderType.PLEX ->
+                    com.hikari.app.providers.servers.PlexProvider.streamErrors[item.providerId]
+                ProviderType.SEANIME ->
+                    com.hikari.app.providers.seanime.SeanimeProvider.streamErrors[item.providerId]
                 else -> null
             }
             _streamError.value = originMessage?.takeIf {
@@ -958,7 +967,20 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var activeLoadKey: String? = null
+    private var activeLoadJob: kotlinx.coroutines.Job? = null
+
     fun load(providerId: String, type: MediaType, mediaId: String, title: String, posterUrl: String?, rawType: String) {
+        val reqKey = "$providerId|$mediaId"
+        if (activeLoadKey == reqKey) {
+            if (activeLoadJob?.isActive == true) return
+            val hasGoodData = !_loading.value && _error.value == null &&
+                _episodesLoaded.value && (type != MediaType.SERIES || !_episodes.value.isNullOrEmpty()) &&
+                _extras.value != null
+            if (hasGoodData) return
+        }
+        activeLoadJob?.cancel()
+        activeLoadKey = reqKey
         var loadJob: kotlinx.coroutines.Job? = null
         val work = com.hikari.app.work.BackgroundWork.begin(
             "Opening \"${title.take(60)}\"",
@@ -1238,6 +1260,19 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     usingCinemetaSeasons = false
                     try {
                         val rawList = loadEpisodesFor(meta, gen)
+                        // Paint extension episodes IMMEDIATELY before any TMDB/Cinemeta
+                        // enrichment network calls so Detail never feels slow.
+                        if (rawList.isNotEmpty() && gen == episodeGeneration) {
+                            _episodes.value = rawList
+                            _episodesLoaded.value = true
+                            _episodesLoading.value = false
+                        }
+                        val isSiteScraperFast = manager.byId(meta.providerId)?.config?.type in setOf(
+                            ProviderType.CS3, ProviderType.HIKARI, ProviderType.UNIVERSAL,
+                            ProviderType.SKYSTREAM, ProviderType.ANIYOMI, ProviderType.VEGA,
+                            ProviderType.SORA, ProviderType.ANYMEX, ProviderType.ZANGETSU,
+                            ProviderType.FORK_VIDEO,
+                        )
                         val rawSeasonsCount = rawList.map { it.season }.distinct().size
                         val alreadyAddonGrouped = rawSeasonsCount >= 2 &&
                             (meta.providerId.startsWith("nuvio|") ||
@@ -1254,9 +1289,12 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                             val resolved = com.hikari.app.nuvio.TmdbResolver.resolve(meta)
                             if (resolved != null && resolved.mediaType == "tv") {
                                 val tmdbSeasonList = com.hikari.app.data.TmdbMeta.tvSeasons(resolved.tmdbId)
-                                val imdbId = com.hikari.app.data.TmdbMeta.cachedImdbId(resolved.tmdbId)
-                                    ?: com.hikari.app.data.TmdbMeta.tvImdbId(resolved.tmdbId)
-                                val cinemetaEps = if (!imdbId.isNullOrBlank()) {
+                                val needCinemeta = !(isSiteScraperFast && rawList.isNotEmpty())
+                                val imdbId = if (needCinemeta) {
+                                    com.hikari.app.data.TmdbMeta.cachedImdbId(resolved.tmdbId)
+                                        ?: com.hikari.app.data.TmdbMeta.tvImdbId(resolved.tmdbId)
+                                } else null
+                                val cinemetaEps = if (needCinemeta && !imdbId.isNullOrBlank()) {
                                     com.hikari.app.data.TmdbMeta.cinemetaSeriesEpisodes(imdbId)
                                 } else emptyList()
                                 val cinemetaSeasons = cinemetaEps.map { it.season }.distinct()
@@ -1429,6 +1467,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { loadVegaPacks(item) }
             startPrefetch(item)
         }
+        activeLoadJob = loadJob
         loadJob?.invokeOnCompletion { com.hikari.app.work.BackgroundWork.end(work) }
     }
 
@@ -1461,7 +1500,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadEpisodesFor(item: MediaItem, gen: Int): List<Episode> {
+    private suspend fun loadEpisodesFor(item: MediaItem, gen: Int, forceRefresh: Boolean = false): List<Episode> {
         // A movie (or an item whose type is still unknown) has no episode list
         // to retry — one ask, and its answer stands.
         // Series get ONE bounded second chance, and only when the first ask
@@ -1475,7 +1514,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             val at = System.currentTimeMillis()
             var threw = false
             got = try {
-                repo.episodesFor(item) { partial ->
+                repo.episodesFor(item, forceRefresh = forceRefresh) { partial ->
                     if (partial.isNotEmpty() && gen == episodeGeneration) {
                         _episodes.value = partial
                     }
@@ -1544,7 +1583,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             _episodesFailed.value = false
             val gen = newEpisodeGeneration()
             try {
-                val list = loadEpisodesFor(item, gen)
+                val list = loadEpisodesFor(item, gen, forceRefresh = true)
                 if (gen == episodeGeneration) {
                     _episodes.value = list
                     // Same type correction as the initial load above: a retry
@@ -2157,6 +2196,12 @@ private fun providerOutcomeLine(p: ContentProvider): String? {
             com.hikari.app.zangetsu.ZangetsuProvider.streamErrors[p.config.id]
         ProviderType.SORA ->
             com.hikari.app.sora.SoraProvider.streamErrors[p.config.id]
+        ProviderType.JELLYFIN ->
+            com.hikari.app.providers.servers.JellyfinProvider.streamErrors[p.config.id]
+        ProviderType.PLEX ->
+            com.hikari.app.providers.servers.PlexProvider.streamErrors[p.config.id]
+        ProviderType.SEANIME ->
+            com.hikari.app.providers.seanime.SeanimeProvider.streamErrors[p.config.id]
         ProviderType.ANYMEX ->
             com.hikari.app.anymex.AnymexProvider.streamErrors[p.config.id]
         ProviderType.ANYMEX_MANGA ->
@@ -2264,8 +2309,9 @@ fun DetailScreen(
     autoplay: Boolean = false,
 ) {
     val vm: DetailViewModel = viewModel()
-    val meta by vm.meta.collectAsState()
-    val episodes by vm.episodes.collectAsState()
+    val rawMeta by vm.meta.collectAsState()
+    val rawEpisodes by vm.episodes.collectAsState()
+    val trVersion by com.hikari.app.data.Translator.version.collectAsState()
     val tmdbSeasons by vm.tmdbSeasons.collectAsState()
     val tmdbTvId by vm.tmdbTvId.collectAsState()
     val episodesLoading by vm.episodesLoading.collectAsState()
@@ -2281,18 +2327,88 @@ fun DetailScreen(
     val searchedProviders by vm.searchedProviders.collectAsState()
     val streamError by vm.streamError.collectAsState()
     val providers by vm.providers.collectAsState()
-    val related by vm.related.collectAsState()
+    val rawRelated by vm.related.collectAsState()
     val relatedFromPlugin by vm.relatedFromPlugin.collectAsState()
-    val similar by vm.similar.collectAsState()
+    val rawSimilar by vm.similar.collectAsState()
     val recommended by vm.recommended.collectAsState()
-    val extras by vm.extras.collectAsState()
+    val rawExtras by vm.extras.collectAsState()
     val shelvesSettled by vm.shelvesSettled.collectAsState()
     val ratings by vm.ratings.collectAsState()
     val tmdbSectionsOk by vm.tmdbSectionsOk.collectAsState()
     val addonLogo by vm.addonLogo.collectAsState()
-    val m = meta
     val activeProviderId by vm.activeProviderId.collectAsState()
     val livePid = activeProviderId.ifBlank { providerId }
+    val trOnHere = com.hikari.app.data.Translator.isOn(livePid) &&
+        !com.hikari.app.data.Translator.isMangaProvider(livePid)
+    val extras = remember(rawExtras, trVersion, livePid, trOnHere) {
+        val ex = rawExtras ?: return@remember null
+        if (!trOnHere) ex
+        else {
+            val tStatus = ex.status?.let { com.hikari.app.data.Translator.cachedOrRaw(livePid, it) }
+            val tCast = ex.cast.map { c ->
+                val tChar = c.character?.let { com.hikari.app.data.Translator.cachedOrRaw(livePid, it) }
+                if (tChar != c.character) c.copy(character = tChar) else c
+            }
+            if (tStatus == ex.status && tCast == ex.cast) ex
+            else ex.copy(status = tStatus, cast = tCast)
+        }
+    }
+    val meta = remember(rawMeta, trVersion, livePid, trOnHere) {
+        val cur = rawMeta ?: return@remember null
+        if (!trOnHere) cur
+        else {
+            val tTitle = com.hikari.app.data.Translator.cachedOrRaw(livePid, cur.title)
+            val tOverview = cur.overview?.let { com.hikari.app.data.Translator.cachedOrRaw(livePid, it) }
+            val tGenres = cur.genres.map { g -> com.hikari.app.data.Translator.cachedOrRaw(livePid, g) }
+            if (tTitle == cur.title && tOverview == cur.overview && tGenres == cur.genres) cur
+            else cur.copy(title = tTitle, overview = tOverview, genres = tGenres)
+        }
+    }
+    val episodes = remember(rawEpisodes, trVersion, livePid, trOnHere) {
+        val eps = rawEpisodes ?: return@remember null
+        if (!trOnHere) eps
+        else eps.map { ep ->
+            val tName = ep.name?.let { com.hikari.app.data.Translator.cachedOrRaw(livePid, it) }
+            val tOv = ep.overview?.let { com.hikari.app.data.Translator.cachedOrRaw(livePid, it) }
+            if (tName == ep.name && tOv == ep.overview) ep
+            else ep.copy(name = tName, overview = tOv)
+        }
+    }
+    val related = remember(rawRelated, trVersion, livePid, trOnHere) {
+        if (!trOnHere) rawRelated
+        else rawRelated.map { it ->
+            val t = com.hikari.app.data.Translator.cachedOrRaw(livePid, it.title)
+            if (t != it.title) it.copy(title = t) else it
+        }
+    }
+    val similar = remember(rawSimilar, trVersion, livePid, trOnHere) {
+        if (!trOnHere) rawSimilar
+        else rawSimilar.map { it ->
+            val t = com.hikari.app.data.Translator.cachedOrRaw(livePid, it.title)
+            if (t != it.title) it.copy(title = t) else it
+        }
+    }
+    LaunchedEffect(rawMeta, rawEpisodes, rawRelated, rawSimilar, rawExtras, trVersion, livePid, trOnHere) {
+        if (!trOnHere) return@LaunchedEffect
+        val bucket = ArrayList<String>()
+        rawMeta?.let { cur ->
+            bucket.add(cur.title)
+            cur.overview?.let { if (it.isNotBlank()) bucket.add(it) }
+            bucket.addAll(cur.genres)
+        }
+        rawExtras?.let { ex ->
+            ex.status?.let { if (it.isNotBlank()) bucket.add(it) }
+            ex.cast.forEach { c -> c.character?.let { if (it.isNotBlank()) bucket.add(it) } }
+        }
+        rawEpisodes?.forEach { ep ->
+            ep.name?.let { if (it.isNotBlank()) bucket.add(it) }
+            ep.overview?.let { if (it.isNotBlank()) bucket.add(it) }
+        }
+        rawRelated.forEach { bucket.add(it.title) }
+        rawSimilar.forEach { bucket.add(it.title) }
+        if (bucket.isNotEmpty()) com.hikari.app.data.Translator.ensureTranslated(livePid, bucket)
+    }
+    val m = meta
     val isVegaPage = livePid.startsWith("vega|")
     val isIptvPage = remember(livePid) { com.hikari.app.data.IptvMark.isIptvProvider(livePid) }
     val iptvSiblingsState = remember(livePid, mediaId) { MutableStateFlow<List<MediaItem>>(emptyList()) }

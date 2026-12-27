@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
-        versionCode = 669
-        versionName = "0.12.280"
+        versionCode = 670
+        versionName = "0.12.281"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -276,20 +276,16 @@ dependencies {
     // Exo software-decode fallback (media3 FFmpeg extension). Vendored WITHOUT
     // its libavcodec/libavutil/libswresample/libswscale (see
     // app/libs/nextlib-media3ext-noffmpeg-*.aar): the stock artifact bundles
-    // FFmpeg 8 (LIBAVCODEC_63) while libmpv below bundles FFmpeg 7.1, and the
-    // same SONAMEs from both fail the native-lib merge. mpv's full FFmpeg
-    // build must win (mpv links far more of it), so the nextlib copy is the
-    // one stripped; its media3ext glue + libass stay intact.
-    // Recipe to rebuild: download nextlib-media3ext-1.11.1-0.18.0.aar from
-    // Maven Central, delete jni/<abi>/{libavcodec,libavutil,libswresample,
-    // libswscale}.so, rezip.
+    // FFmpeg 8 (LIBAVCODEC_63), which matches mpv-android-lib:0.2.2's FFmpeg 8
+    // ABI line (LIBAVCODEC_63, LIBAVUTIL_61). Keeping nextlib stripped avoids
+    // duplicate SONAMEs while sharing libmpv's full FFmpeg build across both
+    // engines (libass + media3ext glue stay intact).
     implementation(files("libs/nextlib-media3ext-noffmpeg-1.11.1-0.18.0.aar"))
-    // MPV playback engine (libmpv + FFmpeg + libass natives for arm64-v8a and
-    // armeabi-v7a, ~20MB per ABI). Optional at runtime: the player only loads
-    // these libraries when the user picks the MPV engine, ExoPlayer stays the
-    // default. Wrapper is MIT; the bundled mpv/FFmpeg binaries are GPL, so a
-    // release APK containing them is a GPL-3.0-or-later combined work.
-    implementation("dev.jdtech.mpv:libmpv:0.4.1")
+    // MPV playback engine (instance-based `is.xyz.mpv.MPV` + FFmpeg 8 + libass
+    // + libplacebo, matching NextLib 1.11.1-0.18.0's FFmpeg ABI). Wrapper is MIT;
+    // the bundled mpv/FFmpeg binaries are GPL, so a release APK containing them
+    // is a GPL-3.0-or-later combined work.
+    implementation("io.github.abdallahmehiz:mpv-android-lib:0.2.2")
     implementation(libs.androidx.splashscreen)
     // Bundled baseline-profile reader (startup/JIT profile ships in the APK ÃÂ¢ÃÂÃÂ
     // sideloaded installs get no Play cloud profiles, so this is what makes

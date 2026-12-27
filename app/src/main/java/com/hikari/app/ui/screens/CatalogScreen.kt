@@ -196,6 +196,9 @@ class CatalogViewModel(
             ProviderType.SORA -> com.hikari.app.sora.SoraProvider.catalogErrors[p.config.id]
                 ?: com.hikari.app.sora.SoraProvider.lastOutcome[p.config.id]
             ProviderType.FORK_VIDEO -> com.hikari.app.kotatsu.fork.ForkVideoProvider.lastOutcome[p.config.id]
+            ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider.catalogErrors[p.config.id]
+            ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider.catalogErrors[p.config.id]
+            ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider.catalogErrors[p.config.id]
             else -> null
         }
         return raw?.takeIf { it.isNotBlank() && !it.startsWith("✓") && !it.startsWith("✔") }
@@ -272,8 +275,10 @@ class CatalogViewModel(
                 _loading.value = false
                 return@launch
             }
-            val translated = if (providerId in com.hikari.app.data.Translator.enabledIds()) {
-                com.hikari.app.data.Translator.translateAll(fresh.map { it.title })
+            val translated = if (providerId in com.hikari.app.data.Translator.enabledIds() &&
+                !com.hikari.app.data.Translator.isMangaProvider(providerId)
+            ) {
+                com.hikari.app.data.Translator.translateAll(fresh.map { it.title }, providerId)
                     .mapIndexed { i, t -> if (t != fresh[i].title) fresh[i].copy(title = t) else fresh[i] }
             } else {
                 fresh
@@ -415,7 +420,20 @@ fun CatalogScreen(
             }
         }
     )
-    val items by vm.items.collectAsState()
+    val rawItems by vm.items.collectAsState()
+    val trVersion by com.hikari.app.data.Translator.version.collectAsState()
+    val items = remember(rawItems, trVersion, rawType, providerId) {
+        if (rawType == "manga" || !com.hikari.app.data.Translator.isOn(providerId)) rawItems
+        else rawItems.map { it ->
+            val t = com.hikari.app.data.Translator.cachedOrRaw(it.providerId, it.title)
+            if (t != it.title) it.copy(title = t) else it
+        }
+    }
+    LaunchedEffect(rawItems, trVersion, rawType, providerId) {
+        if (rawType != "manga" && com.hikari.app.data.Translator.isOn(providerId)) {
+            com.hikari.app.data.Translator.ensureTranslated(providerId, rawItems.map { it.title })
+        }
+    }
     val loading by vm.loading.collectAsState()
     val done by vm.done.collectAsState()
     val searchable = rawType == "manga"

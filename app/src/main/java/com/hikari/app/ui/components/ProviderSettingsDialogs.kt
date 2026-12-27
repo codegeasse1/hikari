@@ -850,6 +850,9 @@ fun ProviderInfoDialog(
         ProviderType.FORK_VIDEO -> tr("Fork source")
         ProviderType.STREMIO -> tr("Stremio addon")
         ProviderType.IPTV -> tr("IPTV playlist")
+        ProviderType.JELLYFIN -> tr("Jellyfin / Emby server")
+        ProviderType.PLEX -> tr("Plex server")
+        ProviderType.SEANIME -> tr("Seanime extension")
         else -> tr("Extension")
     }
     val why = when (provider.config.type) {
@@ -867,6 +870,10 @@ fun ProviderInfoDialog(
             tr("Its onSettings() declares nothing to configure.")
         ProviderType.STREMIO ->
             tr("Its manifest declares no configuration page, so it has nothing to configure.")
+        ProviderType.JELLYFIN, ProviderType.PLEX ->
+            tr("Edit server URL or API key/token in Extensions → Media Servers.")
+        ProviderType.SEANIME ->
+            tr("This Seanime extension exposes no extra settings in Hikari.")
         else ->
             tr("This extension declares no settings of its own.")
     }
@@ -1211,8 +1218,16 @@ fun ProviderSettingsDialog(provider: ContentProvider, onDismiss: () -> Unit) {
             SoraSettingsDialog(provider = provider, onDismiss = onDismiss)
         ProviderType.SKYSTREAM ->
             SkyStreamSettingsDialog(provider = provider, onDismiss = onDismiss)
+        ProviderType.SEANIME -> {
+            if (com.hikari.app.providers.seanime.SeanimeProvider.configFields(provider.config).isNotEmpty()) {
+                SeanimeSettingsDialog(provider = provider, onDismiss = onDismiss)
+            } else {
+                ProviderInfoDialog(provider = provider, onDismiss = onDismiss)
+            }
+        }
         ProviderType.CS3, ProviderType.HIKARI, ProviderType.UNIVERSAL,
-        ProviderType.STREMIO, ProviderType.IPTV, ProviderType.ZANGETSU ->
+        ProviderType.STREMIO, ProviderType.IPTV, ProviderType.ZANGETSU,
+        ProviderType.JELLYFIN, ProviderType.PLEX ->
             ProviderInfoDialog(provider = provider, onDismiss = onDismiss)
         else -> NuvioSettingsDialog(provider = provider, onDismiss = onDismiss)
     }

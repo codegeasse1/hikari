@@ -141,22 +141,16 @@ class UniversalEpisodeStreamResolver constructor(
         }
 
         val now = System.currentTimeMillis()
-        val safeBudgetMs = (timeoutMs - 1_000L).coerceIn(14_000L, 65_000L)
+        // No artificial time limit for universal scraping server/stream resolution
+        // (24h ceiling avoids Long overflow; stops once streams land or caller cancels).
+        val safeBudgetMs = 86_400_000L
         val hardDeadlineMs = now + safeBudgetMs
-
-        // Proportional reserves so multi-hop mirror resolution (4KHDHub/HubCloud/GDFlix),
-        // WebView & Live Verification ALL get guaranteed time!
-        val verifyReserveMs = (safeBudgetMs * 18 / 100).coerceIn(2_600L, 5_200L)
-        val webViewReserveMs = if (webViewSniffer.isWebViewAvailable()) {
-            (safeBudgetMs * 34 / 100).coerceIn(4_500L, 12_000L)
-        } else {
-            0L
-        }
-        val staticDeadlineMs = (hardDeadlineMs - webViewReserveMs - verifyReserveMs)
-            .coerceAtLeast(now + 6_500L)
+        val verifyReserveMs = 0L
+        val webViewReserveMs = 0L
+        val staticDeadlineMs = hardDeadlineMs
         Logs.log(
             "UniversalResolver",
-            "resolve site=${site.name} base=${site.baseUrl} target=$normalizedTarget budget=${safeBudgetMs}ms"
+            "resolve site=${site.name} base=${site.baseUrl} target=$normalizedTarget budget=unlimited"
         )
 
         val streams = Collections.synchronizedList(mutableListOf<StreamSource>())

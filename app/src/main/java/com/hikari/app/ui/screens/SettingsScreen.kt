@@ -265,6 +265,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.hikari.app.tv.tvSliderDpadEscape
 import com.hikari.app.tv.tvAdjust
 import com.hikari.app.tv.tvToggle
 import com.hikari.app.tv.tvTextFieldKeys
@@ -3759,6 +3760,7 @@ private fun DownloadSettingsCard(app: HikariApp) {
         }
         Slider(
             value = value,
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
             onValueChange = { value = it },
             onValueChangeFinished = commitConcurrency,
             valueRange = 1f..10f,
@@ -3874,6 +3876,7 @@ private fun UiScaleCard(app: HikariApp) {
             }
             Slider(
                 value = slider,
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
                 onValueChange = { v ->
                     slider = (v * 100f).roundToInt().coerceIn(70, 130) / 100f
                 },
@@ -4888,6 +4891,7 @@ private fun SettingsSlider(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .tvSliderDpadEscape()
             .tvAdjust { delta ->
                 val span = valueRange.endInclusive - valueRange.start
                 val step = if (steps > 0) span / (steps + 1) else span / 20f
@@ -5404,7 +5408,7 @@ private fun PlayerIconLabelsCard(app: HikariApp) {
                 },
                 valueRange = 20f..44f,
                 steps = 5,
-                modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
                     sizeDraft = (sizeDraft.roundToInt() + delta * 4).coerceIn(20, 44).toFloat()
                     scope.launch { runCatching { app.store.setPlayerIconSize(sizeDraft.roundToInt()) } }
                 },
@@ -5437,7 +5441,7 @@ private fun PlayerIconLabelsCard(app: HikariApp) {
             },
             valueRange = 20f..44f,
             steps = 5,
-            modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
                 topSizeDraft = (topSizeDraft.roundToInt() + delta * 4).coerceIn(20, 44).toFloat()
                 scope.launch { runCatching { app.store.setPlayerTopIconSize(topSizeDraft.roundToInt()) } }
             },
@@ -5613,7 +5617,7 @@ private fun TvEpisodeSizeCard(app: HikariApp) {
             },
             valueRange = 80f..160f,
             steps = 7,
-            modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
                 draft = (draft.roundToInt() + delta * 10).coerceIn(80, 160).toFloat()
                 scope.launch { runCatching { app.store.setTvEpisodeSize(draft.roundToInt()) } }
             },
@@ -6483,6 +6487,7 @@ private fun PlaybackStartCard(app: HikariApp) {
             }
             Slider(
                 value = minServers,
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
                 onValueChange = { minServers = it },
                 onValueChangeFinished = commitMinServers,
                 valueRange = 1f..5f,
@@ -6865,7 +6870,13 @@ private fun TrackerServerSearchCard(app: HikariApp) {
     val trackerProviderIds by remember { app.store.trackerProviderIdsFlow() }.collectAsState(initial = emptySet())
     val installed by app.providers.providers.collectAsState()
     val enabled = installed.filter { it.config.enabled }
-    val engines = remember(enabled) { enabled.map { it.config.type }.distinct().filter { it != ProviderType.IPTV && it != ProviderType.MANGA && it != ProviderType.ANYMEX_MANGA }.sortedBy { it.groupLabel } }
+    val engines = remember(enabled) {
+        enabled.filterNot {
+            com.hikari.app.providers.seanime.SeanimeProvider.isMangaExtension(it.config)
+        }.map { it.config.type }.distinct()
+            .filter { it != ProviderType.IPTV && it != ProviderType.MANGA && it != ProviderType.ANYMEX_MANGA }
+            .sortedBy { it.groupLabel }
+    }
     var pickerEngine by remember { mutableStateOf<ProviderType?>(null) }
     fun familyOn(t: ProviderType): Boolean = when (t) {
         ProviderType.NUVIO -> trackerNuvioAll
@@ -7517,7 +7528,7 @@ private fun TimeoutSecondSlider(seconds: Int, onCommit: (Int) -> Unit) {
             onValueChangeFinished = { onCommit(pos.roundToInt().coerceIn(20, 100)) },
             valueRange = 20f..100f,
             steps = 79,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).tvSliderDpadEscape(),
         )
         Spacer(Modifier.width(10.dp))
         Text(
@@ -10761,7 +10772,7 @@ private fun CustomEnhanceSliderRow(
         value = value.toFloat(),
         onValueChange = { onChange(it.roundToInt().coerceIn(min, max)) },
         valueRange = min.toFloat()..max.toFloat(),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().tvSliderDpadEscape()
     )
 }
 

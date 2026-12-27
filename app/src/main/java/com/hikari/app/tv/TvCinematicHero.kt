@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,6 +74,13 @@ fun TvCinematicHero(
     if (items.isEmpty()) return
     var index by remember(items) { mutableIntStateOf(0) }
     val item = items[index.coerceIn(items.indices)]
+    // Auto-advance CLASSIC TV hero every 2 seconds (resets on manual Left/Right).
+    androidx.compose.runtime.LaunchedEffect(items.size, index) {
+        if (items.size > 1) {
+            kotlinx.coroutines.delay(2_000L)
+            index = (index + 1) % items.size
+        }
+    }
     // The overview's [more] expansion resets per title, like the index does.
     var overviewExpanded by remember(item) { mutableStateOf(false) }
     val heroLogos = remember(items) { mutableStateMapOf<String, String?>() }
@@ -110,6 +118,7 @@ fun TvCinematicHero(
                 .height(h)
                 .clip(RoundedCornerShape(TvDesktop.CornerLarge))
                 .border(1.dp, TvDesktop.GlassEdge, RoundedCornerShape(TvDesktop.CornerLarge))
+                .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown ||
                         event.nativeKeyEvent.repeatCount != 0) return@onPreviewKeyEvent false
@@ -120,6 +129,10 @@ fun TvCinematicHero(
                         }
                         Key.DirectionRight -> {
                             index = (index + 1) % items.size
+                            true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            onOpen(item)
                             true
                         }
                         else -> false

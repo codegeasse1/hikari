@@ -138,6 +138,10 @@ object BackupManager {
             w.name("app").value(BuildConfig.VERSION_NAME)
             w.name("code").value(BuildConfig.VERSION_CODE.toLong())
             w.name("createdAt").value(System.currentTimeMillis())
+            w.name("debrid").beginObject()
+            w.name("service").value(app.store.debridService())
+            w.name("enabled").value(app.store.debridEnabled())
+            w.endObject()
             w.name("prefs").beginArray()
             for (r in app.store.snapshotPreferences()) {
                 w.beginObject()
@@ -340,7 +344,7 @@ object BackupManager {
             if (p.type != ProviderType.CS3 && p.type != ProviderType.HIKARI &&
                 p.type != ProviderType.NUVIO && p.type != ProviderType.MANGA &&
                 p.type != ProviderType.ANIYOMI && p.type != ProviderType.ANYMEX &&
-                p.type != ProviderType.ANYMEX_MANGA
+                p.type != ProviderType.ANYMEX_MANGA && p.type != ProviderType.SEANIME
             ) continue
             val url = runCatching { app.store.sourceUrlOf(p) }.getOrDefault("")
             if (!url.startsWith("http://") && !url.startsWith("https://")) continue
@@ -429,6 +433,21 @@ object BackupManager {
                         "app" -> fromApp = r.nextStringOrSkip().orEmpty()
                         "code" -> fromCode = try { r.nextInt() } catch (t: Throwable) { runCatching { r.skipValue() }; 0 }
                         "createdAt" -> runCatching { r.skipValue() }
+                        "debrid" -> runCatching {
+                            r.beginObject()
+                            var svc: String? = null
+                            var en: Boolean? = null
+                            while (r.hasNext()) {
+                                when (r.nextName()) {
+                                    "service" -> svc = r.nextStringOrSkip()
+                                    "enabled" -> en = try { r.nextBoolean() } catch (_: Throwable) { runCatching { r.skipValue() }; null }
+                                    else -> r.skipValue()
+                                }
+                            }
+                            r.endObject()
+                            if (!svc.isNullOrBlank()) app.store.setDebridService(svc)
+                            if (en != null && app.store.debridApiKey().isNotBlank()) app.store.setDebridEnabled(en)
+                        }
                         "prefs" -> {
                             sawSections = true
                             try {

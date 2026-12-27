@@ -1292,7 +1292,42 @@ private fun isReadMediaItem(item: MediaItem): Boolean {
 @Composable
 fun HomeScreen(nav: NavHostController) {
     val vm: HomeViewModel = viewModel()
-    val rows by vm.rows.collectAsState()
+    val rawRows by vm.rows.collectAsState()
+    val trVersion by com.hikari.app.data.Translator.version.collectAsState()
+    val rows = remember(rawRows, trVersion) {
+        val enabled = com.hikari.app.data.Translator.enabledIds()
+        if (enabled.isEmpty()) rawRows
+        else rawRows.map { row ->
+            val pid = row.providerId
+            if (pid !in enabled || com.hikari.app.data.Translator.isMangaProvider(pid)) row
+            else {
+                val rTitle = com.hikari.app.data.Translator.cachedOrRaw(pid, row.title)
+                val rItems = row.items.map { it ->
+                    val t = com.hikari.app.data.Translator.cachedOrRaw(it.providerId, it.title)
+                    if (t != it.title) it.copy(title = t) else it
+                }
+                if (rTitle == row.title && rItems == row.items) row
+                else row.copy(title = rTitle, items = rItems)
+            }
+        }
+    }
+    LaunchedEffect(rawRows, trVersion) {
+        val enabled = com.hikari.app.data.Translator.enabledIds()
+        if (enabled.isEmpty()) return@LaunchedEffect
+        val byPid = HashMap<String, MutableList<String>>()
+        for (row in rawRows) {
+            val pid = row.providerId
+            if (pid in enabled && !com.hikari.app.data.Translator.isMangaProvider(pid)) {
+                byPid.getOrPut(pid) { ArrayList() }.add(row.title)
+            }
+            for (it in row.items) {
+                if (it.providerId in enabled && !com.hikari.app.data.Translator.isMangaProvider(it.providerId)) {
+                    byPid.getOrPut(it.providerId) { ArrayList() }.add(it.title)
+                }
+            }
+        }
+        byPid.forEach { (pid, texts) -> com.hikari.app.data.Translator.ensureTranslated(pid, texts) }
+    }
     val loading by vm.loading.collectAsState()
     val selected by vm.selectedProvider.collectAsState()
     val selection by vm.selection.collectAsState()
@@ -1681,6 +1716,13 @@ fun HomeScreen(nav: NavHostController) {
     var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
     val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
     val heroFeaturedItem = tvHeroList.getOrNull(safeHeroIndex) ?: featured.firstOrNull()
+    // Auto-advance TV Home hero carousel every 2 seconds (resets on manual Left/Right).
+    LaunchedEffect(selection, tvHeroList.size, safeHeroIndex, tvHome) {
+        if (tvHome && tvHeroList.size > 1) {
+            kotlinx.coroutines.delay(2_000L)
+            tvHeroIndex = (safeHeroIndex + 1) % tvHeroList.size
+        }
+    }
     LaunchedEffect(selection) { tvFocus.item = null }
     val tvShown = com.hikari.app.tv.rememberTvSettled(
         item = heroFeaturedItem,
@@ -3200,24 +3242,42 @@ fun HomeScreen(nav: NavHostController) {
         val pid = selId
         val pname = selectedName ?: "this extension"
         val isOn = com.hikari.app.data.Translator.isOn(pid)
+        val tgtCode = com.hikari.app.data.Translator.effectiveTargetFor(pid)
+        val tgtLabel = com.hikari.app.data.Translator.langLabel(tgtCode)
+        val modeLabel = com.hikari.app.data.Translator.currentMode().label
+        var showHomeLangPicker by remember(pid) { mutableStateOf(false) }
         if (isPremiumUi() && !TvMode.current()) {
             GlassDialog(
                 onDismiss = { showTranslate = false },
-                title = if (isOn) tr("Turn off translation?") else tr("Translate to English?"),
+                title = if (isOn) tr("Turn off translation?") else tr("Translate to %s?").replace("%s", tgtLabel),
             ) {
                 Text(
                     if (isOn) {
-                        tr("Translation is ON for %s — its titles and text are shown in English.")
-                            .replace("%s", pname)
+                        tr("Translation is ON for %s → %l (%m). Manga section is never affected.")
+                            .replace("%s", pname).replace("%l", tgtLabel).replace("%m", modeLabel)
                     } else {
-                        tr("%s shows content in its original language. Turn it into English? " +
-                            "Only this extension is affected — every other extension stays as it is.")
-                            .replace("%s", pname)
+                        tr("%s shows content in its original language. Translate it to %l everywhere (%m)? Manga section is never affected.")
+                            .replace("%s", pname).replace("%l", tgtLabel).replace("%m", modeLabel)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = { showHomeLangPicker = true }) {
+                        Text(tr("To: %s ▾").replace("%s", tgtLabel))
+                    }
+                    TextButton(onClick = {
+                        showTranslate = false
+                        Routes.safeNavigate(nav, Routes.customStudio("translator"))
+                    }) {
+                        Text(tr("Studio Translator"))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
@@ -3243,18 +3303,30 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             AlertDialog(
                 onDismissRequest = { showTranslate = false },
-                title = { Text(if (isOn) tr("Turn off translation?") else tr("Translate to English?")) },
+                title = { Text(if (isOn) tr("Turn off translation?") else tr("Translate to %s?").replace("%s", tgtLabel)) },
                 text = {
-                    Text(
-                        if (isOn) {
-                            tr("Translation is ON for %s — its titles and text are shown in English.")
-                                .replace("%s", pname)
-                        } else {
-                            tr("%s shows content in its original language. Turn it into English? " +
-                                "Only this extension is affected — every other extension stays as it is.")
-                                .replace("%s", pname)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (isOn) {
+                                tr("Translation is ON for %s → %l (%m). Manga section is never affected.")
+                                    .replace("%s", pname).replace("%l", tgtLabel).replace("%m", modeLabel)
+                            } else {
+                                tr("%s shows content in its original language. Translate it to %l everywhere (%m)? Manga section is never affected.")
+                                    .replace("%s", pname).replace("%l", tgtLabel).replace("%m", modeLabel)
+                            }
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { showHomeLangPicker = true }) {
+                                Text(tr("To: %s ▾").replace("%s", tgtLabel))
+                            }
+                            TextButton(onClick = {
+                                showTranslate = false
+                                Routes.safeNavigate(nav, Routes.customStudio("translator"))
+                            }) {
+                                Text(tr("Studio Translator"))
+                            }
                         }
-                    )
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -3269,6 +3341,44 @@ fun HomeScreen(nav: NavHostController) {
                 },
                 dismissButton = {
                     TextButton(onClick = { showTranslate = false }) { Text(tr("Cancel")) }
+                },
+            )
+        }
+        if (showHomeLangPicker) {
+            AlertDialog(
+                onDismissRequest = { showHomeLangPicker = false },
+                title = { Text(tr("Translate %s to").replace("%s", pname)) },
+                text = {
+                    LazyColumn(Modifier.height(320.dp)) {
+                        items(com.hikari.app.data.Translator.LANGUAGES) { (code, label) ->
+                            val sel = tgtCode.equals(code, true)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showHomeLangPicker = false
+                                        val cur = com.hikari.app.data.Translator.ruleFor(pid)
+                                        scope.launch {
+                                            com.hikari.app.data.Translator.setRule(pid, cur.sourceLang, code, enabledOn = true)
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "$label ($code)",
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (sel) {
+                                    Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showHomeLangPicker = false }) { Text(tr("Close")) }
                 },
             )
         }
@@ -4755,7 +4865,10 @@ private fun sourceSiteUrl(file: java.io.File, name: String): String? {
 }
 
 internal fun webUrlFor(p: ContentProvider): String? = when (p.config.type) {
-    ProviderType.STREMIO, ProviderType.UNIVERSAL -> webUrlRootOf(p.config.url)
+    ProviderType.STREMIO, ProviderType.UNIVERSAL, ProviderType.JELLYFIN, ProviderType.PLEX -> webUrlRootOf(p.config.url)
+    ProviderType.SEANIME -> runCatching {
+        org.json.JSONObject(p.config.extra.orEmpty()).optString("manifestUrl").takeIf { it.startsWith("http", true) }?.let(::webUrlRootOf)
+    }.getOrNull()
     ProviderType.HIKARI -> com.hikari.app.hiki.HikariRuntime.providerFor(p.config)?.mainUrl
     ProviderType.SKYSTREAM -> com.hikari.app.skystream.SkyStreamPluginManager.siteUrlOf(p.config)
     ProviderType.ANIYOMI -> com.hikari.app.aniyomi.AniyomiExtensionManager.siteUrlOf(p.config)

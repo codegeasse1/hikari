@@ -189,7 +189,7 @@ object UniversalExtractor {
         }
 
         // The page assembles its URL in JavaScript — run it once, bounded.
-        if (allowHeadless &&
+        if (false && allowHeadless &&
             !isJsonOrEmptyDeadEnd &&
             !com.hikari.app.net.StreamProbe.knownChallenge(pageUrl) &&
             !HeadlessCapture.isHostCoolingDown(pageUrl) &&

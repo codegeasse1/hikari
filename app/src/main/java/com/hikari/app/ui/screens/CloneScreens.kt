@@ -559,6 +559,12 @@ private suspend fun detectCloneMain(orig: ProviderConfig): String? {
                         val effId = CloneHosts.effectiveId(orig)
                         com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkVideo(effId)
                     }.getOrNull() ?: orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.JELLYFIN, ProviderType.PLEX ->
+                    orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.SEANIME ->
+                    runCatching {
+                        org.json.JSONObject(orig.extra.orEmpty()).optString("manifestUrl").takeIf { it.startsWith("http", true) }
+                    }.getOrNull() ?: orig.url.takeIf { it.startsWith("http", true) }
                 ProviderType.MANGA -> {
                     val effId = CloneHosts.effectiveId(orig)
                     when {

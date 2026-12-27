@@ -242,6 +242,9 @@ class ProviderManager(private val store: AppStore, private val context: Context)
         ProviderType.ANYMEX_MANGA -> com.hikari.app.anymex.AnymexMangaProvider(c)
         ProviderType.ZANGETSU -> com.hikari.app.zangetsu.ZangetsuProvider(c)
         ProviderType.FORK_VIDEO -> com.hikari.app.kotatsu.fork.ForkVideoProvider(c)
+        ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider(c)
+        ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider(c)
+        ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider(c)
     }
 
     /**

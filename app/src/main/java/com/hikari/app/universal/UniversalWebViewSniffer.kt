@@ -805,12 +805,14 @@ class UniversalWebViewSniffer constructor(
 
         return webViewMutex.withLock {
             val startGen = com.hikari.app.web.HeadlessCapture.currentCancelGen()
-            val effectiveTimeoutMs = timeoutMs.coerceAtLeast(3_000L)
+            // No artificial time limit on universal scraping sniffing (24h ceiling
+            // avoids Long overflow; stops on streams captured or cancelAll()).
+            val effectiveTimeoutMs = 86_400_000L
             Logs.log(
                 "UniversalSniff",
-                "sniff start url=$targetUrl timeout=${effectiveTimeoutMs}ms cycleServers=$cycleServers maxServers=$maxServersToTry"
+                "sniff start url=$targetUrl timeout=unlimited cycleServers=$cycleServers maxServers=$maxServersToTry"
             )
-            val hardDeadlineMs = System.currentTimeMillis() + (effectiveTimeoutMs - 400L).coerceAtLeast(2_200L)
+            val hardDeadlineMs = System.currentTimeMillis() + effectiveTimeoutMs
             val ua = customHeaders["User-Agent"]?.takeIf { it.isNotBlank() }
                 ?: if (preferDesktopUa) CHROME_DESKTOP_UA else CHROME_MOBILE_UA
             val shouldWrapIframe = wrapInIframeIfLocked && IFRAME_LOCKED_HOST_REGEX.containsMatchIn(targetUrl)
@@ -1296,7 +1298,8 @@ class UniversalWebViewSniffer constructor(
             var webView: WebView? = null
 
             try {
-                withTimeoutOrNull(timeoutMs.coerceAtLeast(3_000L)) {
+                // No artificial timeout on DOM/catalogue sniffing; cancels cleanly on exit.
+                withTimeoutOrNull(86_400_000L) {
                     withContext(Dispatchers.Main) {
                         val wv = WebView(context.applicationContext)
                         webView = wv

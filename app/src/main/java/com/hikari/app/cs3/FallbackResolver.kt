@@ -285,7 +285,7 @@ object FallbackResolver {
         }
         if (html.isNullOrBlank()) {
             currentCoroutineContext().ensureActive()
-            if (depth == 0 &&
+            if (false && depth == 0 &&
                 !com.hikari.app.net.StreamProbe.knownChallenge(embedUrl) &&
                 !HeadlessCapture.isHostCoolingDown(embedUrl) &&
                 com.hikari.app.data.SearchScope.serverPageOpen
@@ -399,7 +399,7 @@ object FallbackResolver {
         // (e.g. MixDrop / dynamic tokenized CDNs that static HTTP scrapes miss).
         if (raws.isEmpty() && depth == 0) {
             currentCoroutineContext().ensureActive()
-            if (!com.hikari.app.net.StreamProbe.knownDeadPage(embedUrl) &&
+            if (false && !com.hikari.app.net.StreamProbe.knownDeadPage(embedUrl) &&
                 !com.hikari.app.net.StreamProbe.knownBad(embedUrl) &&
                 !com.hikari.app.net.StreamProbe.knownChallenge(embedUrl) &&
                 !HeadlessCapture.isHostCoolingDown(embedUrl) &&

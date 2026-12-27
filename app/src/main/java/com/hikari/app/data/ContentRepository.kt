@@ -915,10 +915,9 @@ class ContentRepository(private val manager: ProviderManager) {
          *  answered an empty page while the user was looking at it. */
         private const val CATALOG_RETRY_MS = 900L
 
-        /** Ceiling on one catalogue page read inside [loadCatalogPage] — a
-         *  hung host must end in the last good answer, never a forever
-         *  spinner (see it). */
-        private const val CATALOG_PAGE_TIMEOUT_MS = 20_000L
+        /** Ceiling on one catalogue page read inside [loadCatalogPage] — generous
+         *  60s so large/slow catalogues never get cut off prematurely. */
+        private const val CATALOG_PAGE_TIMEOUT_MS = 60_000L
 
         private val lastGoodCatalogPage =
             object : LinkedHashMap<String, List<MediaItem>>(48, 0.75f, true) {
@@ -965,20 +964,10 @@ class ContentRepository(private val manager: ProviderManager) {
             }
             return try {
                 var firstHung = false
-                var items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
-                    catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
-                } ?: run { firstHung = true; emptyList() }
-                if (firstHung) {
-                    com.hikari.app.data.Logs.log(
-                        "Catalog",
-                        "${p.config.name}: page $page gave up after ${CATALOG_PAGE_TIMEOUT_MS / 1000}s — showing last answer",
-                    )
-                }
+                var items = catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
                 if (items.isEmpty() && retryEmpty && !firstHung) {
                     delay(CATALOG_RETRY_MS)
-                    items = withTimeoutOrNull(CATALOG_PAGE_TIMEOUT_MS) {
-                        catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
-                    } ?: emptyList()
+                    items = catalogCatching { p.getCatalog(ref, page) }.getOrDefault(emptyList())
                 }
                 val resolved = if (items.isNotEmpty()) {
                     synchronized(lastGoodCatalogPage) { lastGoodCatalogPage[key] = items }
@@ -1328,7 +1317,8 @@ class ContentRepository(private val manager: ProviderManager) {
             }
             val took = (System.currentTimeMillis() - at) / 1000
             if (got.isNotEmpty()) {
-                val combined = supplementDubSubVariants(p, item, playEp, got, attemptBudgetMs)
+                val debrided = com.hikari.app.debrid.DebridManager.unrestrictStreams(got)
+                val combined = supplementDubSubVariants(p, item, playEp, debrided, attemptBudgetMs)
                 providerOutcome.remove(p.config.id)
                 if (passSeq >= 0L) providerOutcomeSeq.remove(p.config.id)
                 if (playEp == null && item.type == MediaType.SERIES) {
@@ -1410,7 +1400,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     )
                     return combined
                 }
-                if (!skipWebFallback && isOrigin && runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)) {
+                if (false && !skipWebFallback && isOrigin && runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)) {
                     val webExtracted = webViewFallbackExtract(p, item, playEp)
                     if (webExtracted.isNotEmpty()) {
                         providerOutcome.remove(p.config.id)
@@ -1521,7 +1511,8 @@ class ContentRepository(private val manager: ProviderManager) {
                     ?: return emptyList()
             }
             val budget = minOf(fullTimeoutMs, 120_000L)
-            withTimeoutOrNull(budget) { api.getStreams(item, freshEp) }.orEmpty()
+            val raw = withTimeoutOrNull(budget) { api.getStreams(item, freshEp) }.orEmpty()
+            com.hikari.app.debrid.DebridManager.unrestrictStreams(raw)
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
             emptyList()
@@ -1575,7 +1566,8 @@ class ContentRepository(private val manager: ProviderManager) {
                     ?: return emptyList()
             }
             val budget = minOf(fullTimeoutMs, 120_000L)
-            withTimeoutOrNull(budget) { api.getStreams(item, freshEp) }.orEmpty()
+            val raw = withTimeoutOrNull(budget) { api.getStreams(item, freshEp) }.orEmpty()
+            com.hikari.app.debrid.DebridManager.unrestrictStreams(raw)
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
             emptyList()
@@ -1654,7 +1646,9 @@ class ContentRepository(private val manager: ProviderManager) {
         val out = ArrayList(base)
         for ((sibIndex, sib) in siblings.withIndex()) {
             val extra = withTimeoutOrNull(minOf(budgetMs, 30_000L)) {
-                cancellableCatching { p.getStreams(item, sib) }.getOrDefault(emptyList())
+                cancellableCatching {
+                    com.hikari.app.debrid.DebridManager.unrestrictStreams(p.getStreams(item, sib))
+                }.getOrDefault(emptyList())
             }.orEmpty()
             if (extra.isEmpty()) continue
             var kind = kindOfId[sib.id]
@@ -1707,12 +1701,13 @@ class ContentRepository(private val manager: ProviderManager) {
         val extra = withTimeoutOrNull(minOf(budgetMs, 30_000L)) {
             cancellableCatching {
                 val direct = twin.getStreams(item, episode)
-                if (direct.isNotEmpty()) direct else {
+                val resolved = if (direct.isNotEmpty()) direct else {
                     val eps = twin.getEpisodes(item) ?: return@cancellableCatching emptyList<StreamSource>()
                     val match = eps.firstOrNull { it.season == episode.season && it.number == episode.number }
                         ?: return@cancellableCatching emptyList<StreamSource>()
                     twin.getStreams(item, match)
                 }
+                com.hikari.app.debrid.DebridManager.unrestrictStreams(resolved)
             }.getOrDefault(emptyList())
         }.orEmpty()
         if (extra.isEmpty()) return primary
@@ -1758,11 +1753,10 @@ class ContentRepository(private val manager: ProviderManager) {
         }
     }
 
-    private val HOME_PROVIDER_CEILING_MS get() = minOf(NetTuning.timeout(80_000L), 80_000L)
+    private val HOME_PROVIDER_CEILING_MS get() = 86_400_000L
 
-    /** Ceiling on one catalog's first page (served from the provider's own home
-     *  cache for SkyStream extensions, so it is only reached by the scrapers). */
-    private val HOME_CATALOG_CEILING_MS get() = minOf(NetTuning.timeout(20_000L), 20_000L)
+    /** No artificial time cutoff on catalogue loading — cancels cleanly on screen exit. */
+    private val HOME_CATALOG_CEILING_MS get() = 86_400_000L
 
     private fun interleaveByProviderType(providers: List<ContentProvider>): List<ContentProvider> {
         if (providers.size < 3) return providers
@@ -2399,7 +2393,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
             }
         }
-        if (!originIsException) out += SearchScope.exceptions
+        if (!originIsException && oneShot == null) out += SearchScope.exceptions
         return out
     }
 
@@ -2524,9 +2518,13 @@ class ContentRepository(private val manager: ProviderManager) {
 
             val originIsIptv = IptvMark.of(item)
             val originIsException = originIsIptv || SearchScope.isException(item.providerId)
-            val oneShotNarrow = SearchScope.oneShotOriginOnly
-                .takeIf { it == item.providerId }
-                ?.also { SearchScope.oneShotOriginOnly = null }
+            val oneShotNarrow = if (originOnly) {
+                item.providerId
+            } else {
+                SearchScope.oneShotOriginOnly
+                    .takeIf { it == item.providerId }
+                    ?.also { SearchScope.oneShotOriginOnly = null }
+            }
             val trackerTargets = if (trackerBacked) {
                 val on = runCatching { HikariApp.instance.store.trackerServerSearchAll() }.getOrDefault(true)
                 if (!on) emptySet() else {
@@ -2544,6 +2542,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 else -> SearchScope.allExtensions
             }
             val exceptions = when {
+                originOnly -> emptySet()
                 oneShotNarrow != null -> emptySet()
                 originIsException -> emptySet()
                 trackerBacked -> trackerTargets
@@ -2682,7 +2681,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val tally = CrossTally()
             val crossTargets = if (scopeAll) {
                 crossExtensionTargets(item, origin, all, tally, alsoSkip = stremioPrimaryIds)
-            } else if (exceptions.isEmpty()) {
+            } else if (originOnly || oneShotNarrow != null || exceptions.isEmpty()) {
                 emptyList()
             } else {
                 crossExtensionTargets(item, origin, all, tally, onlyIds = exceptions)
@@ -2809,26 +2808,36 @@ class ContentRepository(private val manager: ProviderManager) {
                                 PRIMARY_GATE,
                                 p.config.id,
                                 hangAfterMs = when {
-                                    isOriginTarget && isUniAuto -> 45_000L
+                                    isOriginTarget && isUniAuto -> 86_400_000L
                                     isOriginTarget -> 28_000L
                                     else -> 18_000L
                                 },
                                 softRefundMs = 1_500L,
                             ) {
                                 val primaryBudget = when {
-                                    isOriginTarget && isUniAuto -> 40_000L
+                                    isOriginTarget && isUniAuto -> 86_400_000L
                                     isOriginTarget -> 24_000L
                                     else -> 14_000L
                                 }
-                                val got = withTimeoutOrNull(primaryBudget) {
+                                val got = if (isOriginTarget && isUniAuto) {
                                     fetchStreams(
                                         p,
                                         item,
                                         episode,
                                         passSeq,
-                                        skipWebFallback = sniffEnabledNow && isOriginTarget && !isUniAuto,
+                                        skipWebFallback = false,
                                     )
-                                }.orEmpty()
+                                } else {
+                                    withTimeoutOrNull(primaryBudget) {
+                                        fetchStreams(
+                                            p,
+                                            item,
+                                            episode,
+                                            passSeq,
+                                            skipWebFallback = sniffEnabledNow && isOriginTarget && !isUniAuto,
+                                        )
+                                    }.orEmpty()
+                                }
                                 val elapsedJob = System.currentTimeMillis() - startedJob
                                 providerFastMs[p.config.id] = elapsedJob
                                 providerLastHits[p.config.id] = got.size
@@ -2858,7 +2867,8 @@ class ContentRepository(private val manager: ProviderManager) {
                 val originJob = targets.indexOfFirst { it.config.id == item.providerId }
                     .takeIf { it >= 0 }?.let { jobs[it] }
                 val originIsUniAuto = origin?.config?.id?.startsWith("uni|auto|") == true
-                val alwaysSniffJob = if (sniffEnabledNow && origin != null && !originIsUniAuto) {
+                val alwaysSniffJob: kotlinx.coroutines.Deferred<List<StreamSource>>? = null
+                if (false && sniffEnabledNow && origin != null && !originIsUniAuto) {
                     scope.async {
                         if (!sniffAlwaysNow && originJob != null) {
                             // Smart fallback: wait up to 5.0s for the origin extension
@@ -3325,6 +3335,7 @@ class ContentRepository(private val manager: ProviderManager) {
                 }
                 val originRepo = origin
                 val soleTargetDead = !originOnly && originRepo != null && !scopeAll &&
+                    !originIsIptv &&
                     oneShotNarrow == null &&
                     SearchScope.family(originRepo.config.type) &&
                     crossTargets.isEmpty() && passFound.isEmpty() &&
@@ -4008,6 +4019,7 @@ class ContentRepository(private val manager: ProviderManager) {
             t == ProviderType.VEGA -> 3
             t == ProviderType.ZANGETSU -> 3
             t == ProviderType.FORK_VIDEO -> 3
+            t == ProviderType.SEANIME -> 3
             else -> 4
         }
         // `all` is the pass's snapshot of the enabled provider list, NOT a fresh
@@ -4081,6 +4093,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     // Fork-video sources export their own search too, so they
                     // are asked exactly like the other site-scraper families.
                     ProviderType.FORK_VIDEO -> true
+                    ProviderType.SEANIME -> true
                     ProviderType.SORA -> true
             ProviderType.ANYMEX -> true
             ProviderType.ANYMEX_MANGA -> true
@@ -4328,7 +4341,7 @@ class ContentRepository(private val manager: ProviderManager) {
                     .getOrDefault(emptyList())
             } ?: run { gotTimedOut = true; emptyList<StreamSource>() }
         }
-        if (got.isEmpty() && allowWebFallback &&
+        if (false && got.isEmpty() && allowWebFallback &&
             runCatching { HikariApp.instance.store.webviewServerSniff() }.getOrDefault(true)
         ) {
             got = webViewFallbackExtract(p, meta, ep, timeoutMs = 8_500L)
@@ -4351,7 +4364,8 @@ class ContentRepository(private val manager: ProviderManager) {
         // or show — the "opened Renegade Immortal, a server played a live-action
         // movie" report. The stamp also pins the requested episode so a late
         // server from an older extraction cannot be adopted.
-        val stamped = got.map { s ->
+        val debrided = com.hikari.app.debrid.DebridManager.unrestrictStreams(got)
+        val stamped = debrided.map { s ->
             val named = if (p.config.name.isBlank() || s.name.startsWith(p.config.name)) s
             else s.copy(name = "${p.config.name} · ${s.name}")
             named.copy(
@@ -4448,6 +4462,9 @@ class ContentRepository(private val manager: ProviderManager) {
         // prefix but keep their own outcome map.
         ProviderType.MANGA -> if (com.hikari.app.lnreader.LnReaderProvider.isLnReaderId(p.config.id)) com.hikari.app.lnreader.LnReaderProvider.lastOutcome[p.config.id] else if (com.hikari.app.cs3.Cs3MangaProvider.isCs3MangaId(p.config.id)) com.hikari.app.cs3.Cs3MangaProvider.lastOutcome[p.config.id] else com.hikari.app.manga.MangaProvider.lastOutcome[p.config.id]
         ProviderType.FORK_VIDEO -> com.hikari.app.kotatsu.fork.ForkVideoProvider.lastOutcome[p.config.id]
+        ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider.streamErrors[p.config.id]
+        ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider.streamErrors[p.config.id]
+        ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider.streamErrors[p.config.id]
     }
 
     private suspend fun awaitOriginHeadStart(
@@ -4705,6 +4722,9 @@ class ContentRepository(private val manager: ProviderManager) {
             ProviderType.MANGA -> if (com.hikari.app.lnreader.LnReaderProvider.isLnReaderId(origin.config.id)) com.hikari.app.lnreader.LnReaderProvider.lastOutcome else if (com.hikari.app.cs3.Cs3MangaProvider.isCs3MangaId(origin.config.id)) com.hikari.app.cs3.Cs3MangaProvider.lastOutcome else com.hikari.app.manga.MangaProvider.lastOutcome
             ProviderType.FORK_VIDEO -> com.hikari.app.kotatsu.fork.ForkVideoProvider.lastOutcome
             ProviderType.IPTV -> IptvProvider.iptvErrors
+            ProviderType.JELLYFIN -> com.hikari.app.providers.servers.JellyfinProvider.streamErrors
+            ProviderType.PLEX -> com.hikari.app.providers.servers.PlexProvider.streamErrors
+            ProviderType.SEANIME -> com.hikari.app.providers.seanime.SeanimeProvider.streamErrors
         }
         if (message == null) map.remove(id) else map[id] = message
         com.hikari.app.data.Logs.log(
@@ -4940,31 +4960,33 @@ class ContentRepository(private val manager: ProviderManager) {
     suspend fun episodesFor(
         // Movies never have episodes: answer instantly so movies never show Loading episodes.
         item: MediaItem,
+        forceRefresh: Boolean = false,
         onPartial: ((List<Episode>) -> Unit)? = null,
     ): List<Episode>? = com.hikari.app.providers.ProviderGate.interactive {
         com.hikari.app.data.Logs.log(
             "Meta",
             "episodes for \"${item.title.take(50)}\" id=${item.providerId}|${item.id.take(40)} rawType=${item.rawType} type=${item.type}" +
                 " tracker=${TrackerAnimeResolver.isTrackerAnime(item)}" +
-                " anime=${AnimeMetadataRepository.isAnimeItem(item, manager.byId(item.providerId)?.config?.type)}",
+                " anime=${AnimeMetadataRepository.isAnimeItem(item, manager.byId(item.providerId)?.config?.type)}" +
+                (if (forceRefresh) " forceRefresh=true" else ""),
         )
-        val got = episodesForInner(item, onPartial)
+        val got = episodesForInner(item, onPartial, forceRefresh = forceRefresh)
             ?.let { EpisodeDubSub.mergedFor(item.uniqueId, it) }
             ?.let { ensureDistinctEpisodeNumbers(it) }
-        // Addon-leg thumbnails (Aio, then installed metadata addons): a dead
-        // image CDN must not black out the list — ids are never touched.
+        // Paint episodes IMMEDIATELY before filling optional addon thumbnails,
+        // and use a comfortable 8s safety timeout so real thumbnails still land.
         val thumbs = if (!got.isNullOrEmpty()) {
+            onPartial?.invoke(got)
             val metaAddons = manager.providers.value.filterIsInstance<StremioAddon>()
                 .filter { it.config.enabled }
-            runCatching { MetaSources.fillEpisodeImages(item, got, metaAddons) }.getOrDefault(got)
+            if (metaAddons.isEmpty()) got
+            else withTimeoutOrNull(8_000L) {
+                runCatching { MetaSources.fillEpisodeImages(item, got, metaAddons) }.getOrDefault(got)
+            } ?: got
         } else got
-        // Phantom tail rows (an origin that lists episodes no source knows —
-        // the reported 11-row list for an 8-episode show): dropped only when
-        // NO source vouched for them. One choke point, so the detail list,
-        // the player sheet and autoplay all see the same rows.
-        val final = if (!thumbs.isNullOrEmpty()) {
-            runCatching { trimPhantomEpisodes(item, thumbs) }.getOrDefault(thumbs)
-        } else thumbs
+        // Never hide or trim episodes past TMDB counts: return every episode
+        // the extension returned (fixes donghua/long-running shows losing Ep 721).
+        val final = thumbs
         if (!final.isNullOrEmpty()) return@interactive final
         val trk = TrackerAnimeResolver.trackerEpisodes(item)
             ?: TrackerAnimeResolver.fallbackEpisodes(item)
@@ -5300,6 +5322,7 @@ class ContentRepository(private val manager: ProviderManager) {
         item: MediaItem,
         onPartial: ((List<Episode>) -> Unit)? = null,
         isRetry: Boolean = false,
+        forceRefresh: Boolean = false,
     ): List<Episode>? = withContext(Dispatchers.IO) {
         val detailMem = EpisodeDetailMemory()
         val publish: (List<Episode>) -> List<Episode> = { list ->
@@ -5320,42 +5343,37 @@ class ContentRepository(private val manager: ProviderManager) {
         val epAddonsKey = manager.providers.value
             .filterIsInstance<com.hikari.app.providers.StremioAddon>()
             .joinToString("|") { it.config.id + ":" + it.config.enabled }
-        val epsKey = MetaCache.episodesKey(selKey) +
-            if (TrackerAnimeResolver.isTrackerAnime(item)) "|trk2" else "" +
+        val epsKey = MetaCache.episodesKey(selKey) + "|nt1" +
+            (if (TrackerAnimeResolver.isTrackerAnime(item)) "|trk2" else "") +
             runCatching { MetaSources.fingerprint(item, keyFamily, epAddonsKey) }.getOrDefault("")
-        synchronized(episodeCache) { episodeCache[epsKey] }?.let {
-            if (scraperOrigin && isTmdbSyntheticList(item, it)) {
-                synchronized(episodeCache) { episodeCache.remove(epsKey) }
-                runCatching { MetaCache.evictEpisodesKey(epsKey) }
-            } else {
-                val fixed = restoreAnimeSeasons(item, it)
-                publish(fixed)
-                if (fixed !== it) {
-                    synchronized(episodeCache) { episodeCache[epsKey] = fixed }
+        // Always revalidate live so brand-new episodes and healed lists show
+        // immediately (no 12h lock or stale in-memory lock). Cached rows are
+        // painted ONLY as a 0ms preview unless forceRefresh is set.
+        var memSeasoned: List<Episode>? = null
+        if (!forceRefresh) {
+            synchronized(episodeCache) { episodeCache[epsKey] }?.let {
+                if (it.isEmpty() || (scraperOrigin && isTmdbSyntheticList(item, it))) {
+                    synchronized(episodeCache) { episodeCache.remove(epsKey) }
+                    runCatching { MetaCache.evictEpisodesKey(epsKey) }
+                } else {
+                    val fixed = restoreAnimeSeasons(item, it)
+                    memSeasoned = fixed
+                    publish(fixed)
+                    if (fixed !== it) {
+                        synchronized(episodeCache) { episodeCache[epsKey] = fixed }
+                    }
                 }
-                // A cold first open can cache rows before machine translation
-                // lands (budget expiry), freezing foreign-script names for the
-                // rest of the session: re-run the leftover pass — cached
-                // translations make it cheap — and persist the healed list
-                // when it changes anything.
-                val healed = runCatching {
-                    withTimeoutOrNull(4_000L) { translateLeftoverNames(item, fixed) }
-                }.getOrNull() ?: fixed
-                if (healed !== fixed) {
-                    publish(healed)
-                    synchronized(episodeCache) { episodeCache[epsKey] = healed }
-                    MetaCache.putEpisodes(epsKey, healed)
-                }
-                return@withContext healed
             }
         }
-        val cachedEps = MetaCache.cachedEpisodes(epsKey)
+        val cachedEps = if (forceRefresh) null else MetaCache.cachedEpisodes(epsKey)
         // Poison check (see above): a TMDB-synthetic disk list for a
         // site-scraper is phantom seasons — evict it and ask the origin.
         val cachedPoisoned = scraperOrigin && cachedEps != null && isTmdbSyntheticList(item, cachedEps)
         if (cachedPoisoned) runCatching { MetaCache.evictEpisodesKey(epsKey) }
-        val cachedSeasoned = if (cachedPoisoned) null else cachedEps?.let { restoreAnimeSeasons(item, it) }
-        cachedSeasoned?.let { publish(it) }
+        val cachedSeasoned = if (cachedPoisoned) memSeasoned else (cachedEps?.let { restoreAnimeSeasons(item, it) } ?: memSeasoned)
+        if (memSeasoned == null && cachedEps != null && !cachedPoisoned) {
+            cachedSeasoned?.let { publish(it) }
+        }
         // Nuvio-style unified metadata-addon episodes: when the origin does NOT
         // own the numbering, ask every enabled Stremio metadata addon in the
         // user's exact list order (no hardcoded "first" addon). Turning an addon
@@ -5587,7 +5605,7 @@ class ContentRepository(private val manager: ProviderManager) {
                         "Meta",
                         "episodes retry for \"${item.title.take(50)}\" (first pass missed everything)",
                     )
-                    return@withContext episodesForInner(item, onPartial, true)
+                    return@withContext episodesForInner(item, onPartial, true, forceRefresh = forceRefresh)
                 }
                 return@withContext null
             }
@@ -5633,7 +5651,6 @@ class ContentRepository(private val manager: ProviderManager) {
                 p.config.enabled &&
                     p.config.id != item.providerId &&
                     !isCfSkipped(p.config.id) &&
-                    true
                     when (p.config.type) {
                         ProviderType.CS3,
                         ProviderType.HIKARI,
@@ -5761,34 +5778,8 @@ class ContentRepository(private val manager: ProviderManager) {
      *  does not map onto TMDB seasons); no TMDB id or no season data means
      *  no authority, and every row is kept. Never throws. */
     private suspend fun trimPhantomEpisodes(item: MediaItem, eps: List<Episode>): List<Episode> {
-        if (eps.size < 3) return eps
-        if (item.type != MediaType.SERIES && item.type != MediaType.UNKNOWN) return eps
-        if (AnimeMetadataRepository.isAnimeItem(item, manager.byId(item.providerId)?.config?.type)) return eps
-        val resolved = withTimeoutOrNull(8_000) {
-            runCatching { com.hikari.app.nuvio.TmdbResolver.resolve(item) }.getOrNull()
-        }?.takeIf { it.mediaType.equals("tv", true) }?.tmdbId?.toIntOrNull()?.takeIf { it > 0 }
-            ?: return eps
-        val counts = withTimeoutOrNull(8_000) {
-            com.hikari.app.nuvio.EpisodeTitles.seasonCounts(resolved)
-        }.orEmpty()
-        if (counts.isEmpty()) return eps
-        var dropped = 0
-        val out = eps.filter { e ->
-            val max = counts[e.season] ?: return@filter true
-            if (e.number <= max) return@filter true
-            val bare = e.overview.isNullOrBlank() && e.released.isNullOrBlank() &&
-                e.rating == null && e.runtime == null
-            if (!bare) return@filter true
-            dropped++
-            false
-        }
-        if (dropped > 0) {
-            com.hikari.app.data.Logs.log(
-                "Meta",
-                "trimmed $dropped phantom episode row(s) past TMDB count for \"${item.title.take(60)}\"",
-            )
-        }
-        return if (dropped > 0) out else eps
+        // Disabled: never hide or drop extension-returned episodes (e.g. Ep 721 on donghua).
+        return eps
     }
 
     /** Machine-translates episode names still in a foreign script after every
@@ -6070,8 +6061,8 @@ class ContentRepository(private val manager: ProviderManager) {
         val on = Translator.enabledIds()
         if (on.isEmpty()) return rows
         return rows.map { row ->
-            if (row.providerId !in on) return@map row
-            val newTitle = Translator.translate(row.title)
+            if (row.providerId !in on || Translator.isMangaProvider(row.providerId)) return@map row
+            val newTitle = Translator.translate(row.title, row.providerId)
             val items = translateItems(row.items)
             if (newTitle == row.title && items === row.items) row
             else row.copy(title = newTitle, items = items)
@@ -6081,34 +6072,33 @@ class ContentRepository(private val manager: ProviderManager) {
     private suspend fun translateItems(items: List<MediaItem>): List<MediaItem> {
         val on = Translator.enabledIds()
         if (on.isEmpty()) return items
-        val toTranslate = items.filter { it.providerId in on }
-        if (toTranslate.isEmpty()) return items
-        val translations = Translator.translateAll(toTranslate.map { it.title })
-        var anyChanged = false
-        val changed = toTranslate.mapIndexed { i, it ->
-            val t = translations[i]
-            if (t != it.title) {
-                anyChanged = true
-                it.copy(title = t)
-            } else it
+        val groups = items.filter { it.providerId in on && !Translator.isMangaProvider(it.providerId) }
+            .groupBy { it.providerId }
+        if (groups.isEmpty()) return items
+        val byId = HashMap<String, MediaItem>()
+        for ((pid, group) in groups) {
+            val translations = Translator.translateAll(group.map { it.title }, pid)
+            group.forEachIndexed { i, it ->
+                val t = translations[i]
+                if (t != it.title) byId[it.uniqueId] = it.copy(title = t)
+            }
         }
-        if (!anyChanged) return items
-        val byId = changed.associateBy { it.uniqueId }
+        if (byId.isEmpty()) return items
         return items.map { byId[it.uniqueId] ?: it }
     }
 
     private suspend fun translateItem(item: MediaItem): MediaItem {
-        if (item.providerId !in Translator.enabledIds()) return item
-        val title = Translator.translate(item.title)
-        val overview = item.overview?.let { Translator.translate(it) }
+        if (item.providerId !in Translator.enabledIds() || Translator.isMangaProvider(item.providerId)) return item
+        val title = Translator.translate(item.title, item.providerId)
+        val overview = item.overview?.let { Translator.translate(it, item.providerId) }
         if (title == item.title && overview == item.overview) return item
         return item.copy(title = title, overview = overview)
     }
 
     private suspend fun translateEpisodes(providerId: String, eps: List<Episode>): List<Episode> {
-        if (providerId !in Translator.enabledIds()) return eps
+        if (providerId !in Translator.enabledIds() || Translator.isMangaProvider(providerId)) return eps
         val names = eps.map { it.name ?: "" }
-        val translations = Translator.translateAll(names)
+        val translations = Translator.translateAll(names, providerId)
         var anyChanged = false
         val out = eps.mapIndexed { i, e ->
             val t = translations[i]

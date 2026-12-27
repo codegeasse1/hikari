@@ -53,7 +53,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Public
@@ -405,8 +404,10 @@ fun TvProviderIcon(
 /** Reference card subtitle: the first two content types, then the host. */
 private fun refProviderSubtitle(p: ContentProvider): String {
     val types = when (p.config.type) {
-        ProviderType.ANIYOMI, ProviderType.FORK_VIDEO, ProviderType.ANYMEX, ProviderType.SORA ->
+        ProviderType.ANIYOMI, ProviderType.FORK_VIDEO, ProviderType.ANYMEX, ProviderType.SORA, ProviderType.SEANIME ->
             listOf("Anime")
+        ProviderType.JELLYFIN, ProviderType.PLEX ->
+            listOf("Server", "Library")
         ProviderType.IPTV -> listOf("Live")
         else -> listOf("Movie", "TvSeries")
     }.take(2).joinToString(", ")

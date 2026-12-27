@@ -8,7 +8,10 @@ enum class ProviderType {
     ANYMEX,
     ANYMEX_MANGA,
     ZANGETSU,
-    FORK_VIDEO;
+    FORK_VIDEO,
+    JELLYFIN,
+    PLEX,
+    SEANIME;
 
     val groupLabel: String
         get() = when (this) {
@@ -25,6 +28,9 @@ enum class ProviderType {
             ZANGETSU -> "Zangetsu"
             FORK_VIDEO -> "Fork"
             IPTV -> "IPTV"
+            JELLYFIN -> "Jellyfin"
+            PLEX -> "Plex"
+            SEANIME -> "Seanime"
             HIKARI, UNIVERSAL -> "Hikari"
         }
 }
@@ -42,7 +48,7 @@ data class ProviderConfig(
 )
 
 /** A CloudStream-style plugin repository (repo.json → pluginLists → plugin list). */
-enum class RepoKind { CS3, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, SORA, ANYMEX, LNREADER, ZANGETSU, KOTATSU }
+enum class RepoKind { CS3, HIKARI, NUVIO, SKYSTREAM, ANIYOMI, VEGA, SORA, ANYMEX, LNREADER, ZANGETSU, KOTATSU, SEANIME }
 
 /** A user-made clone-site entry: a copy of an installed extension with
  *  overridden domains. The clone itself is a normal [ProviderConfig] row
@@ -103,7 +109,8 @@ fun isSiteScraperProviderId(providerId: String): Boolean {
     val p = providerId.lowercase()
     return p.startsWith("cs3|") || p.startsWith("hiki|") || p.startsWith("sky|") ||
         p.startsWith("aniyomi|") || p.startsWith("vega|") || p.startsWith("sora|") ||
-        p.startsWith("anymex|") || p.startsWith("uni|") || p.startsWith("forkvideo|")
+        p.startsWith("anymex|") || p.startsWith("uni|") || p.startsWith("forkvideo|") ||
+        p.startsWith("seanime|")
 }
 
 private val seriesHintRe = Regex(
@@ -360,6 +367,8 @@ data class StreamSource(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<SubtitleSource> = emptyList(),
+    /** Optional separate audio track URLs (e.g. dub/alt audio played in MPV). */
+    val audioFiles: List<String> = emptyList(),
     val isTorrent: Boolean = false,
     val infoHash: String? = null,
     val isM3u8: Boolean = false,

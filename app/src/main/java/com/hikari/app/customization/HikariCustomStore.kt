@@ -513,6 +513,8 @@ data class HikariCustomConfig(
     val playerDoubleTapJumpSec: Int = 10,
     val playerBurstJumpSec: Int = 85,
     val playerEdgeSwipe: Boolean = true,
+    val playerSeekDragEnabled: Boolean = true,
+    val playerSeekDragSeconds: Int = 90,
 
     // 8. Reading (Manga & Novel)
     val readerGapSpacing: Boolean = false,
@@ -1141,6 +1143,8 @@ object HikariCustomStore {
         put("playerDoubleTapJumpSec", cfg.playerDoubleTapJumpSec)
         put("playerBurstJumpSec", cfg.playerBurstJumpSec)
         put("playerEdgeSwipe", cfg.playerEdgeSwipe)
+        put("playerSeekDragEnabled", cfg.playerSeekDragEnabled)
+        put("playerSeekDragSeconds", cfg.playerSeekDragSeconds)
         put("readerGapSpacing", cfg.readerGapSpacing)
         put("readerKeepAwake", cfg.readerKeepAwake)
         put("readerAutoCruise", cfg.readerAutoCruise)
@@ -1318,6 +1322,8 @@ object HikariCustomStore {
             playerDoubleTapJumpSec = o.optInt("playerDoubleTapJumpSec", d.playerDoubleTapJumpSec).coerceIn(5, 30),
             playerBurstJumpSec = o.optInt("playerBurstJumpSec", d.playerBurstJumpSec).coerceIn(30, 120),
             playerEdgeSwipe = o.optBoolean("playerEdgeSwipe", d.playerEdgeSwipe),
+            playerSeekDragEnabled = o.optBoolean("playerSeekDragEnabled", d.playerSeekDragEnabled),
+            playerSeekDragSeconds = o.optInt("playerSeekDragSeconds", d.playerSeekDragSeconds).coerceIn(15, 600),
             readerGapSpacing = o.optBoolean("readerGapSpacing", d.readerGapSpacing),
             readerKeepAwake = o.optBoolean("readerKeepAwake", d.readerKeepAwake),
             readerAutoCruise = o.optBoolean("readerAutoCruise", d.readerAutoCruise),

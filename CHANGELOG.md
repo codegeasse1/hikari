@@ -1,3 +1,8 @@
+## 0.12.281
+- RAM fix: MPV engine migrated to instance-based mpv-android-lib:0.2.2 (FFmpeg 8 ABI matching NextLib) with a rewritten MpvEngine, plus broad memory/timeout tuning across ContentRepository, Translator, PlayerActivity and the universal resolvers.
+- New provider/dialog stack: DebridManager, Seanime (parser + provider + JS runtime assets), JellyfinProvider, PlexProvider and DebridAndServersDialogs wired into ProviderManager/AppStore/Settings, with BackupManager, Models and ProviderType updates.
+- TV/Home/Detail/Studio: RAM-conscious card/list rendering, studio hub additions, and updated TV home/hero/top-bar components.
+- Retained shipped features (exact episode identity stamping, manualSniff, shared WebView mutex, Obsidian TV styling, Rating/Season presets, Episode UI, Home manga routing, server defaults) plus restored ExtensionsScreen CircleShape import and SourcesOverviewView tvInstalled declaration.
 ## 0.12.280
 - Episode identity stamping: web-extracted and fallback streams now carry the exact requesting episode's mediaId/mediaType/season/episode/episodeId so PlayerActivity never accepts a stale or wrong-episode stream.
 - Player Testing UI episodes: new EPISODES tab with episode list (poster thumbnails, current indicator, titles/subtitles), Prev/Next episode buttons, and lazy episode loading; PlayerActivity pre-warms the episode list in the background for instant Prev/Next and drawer open.

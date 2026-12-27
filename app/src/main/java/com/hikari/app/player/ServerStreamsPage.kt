@@ -639,7 +639,8 @@ internal class ServerStreamsPage(
                 }
             }
         }
-        (chipRow.getChildAt(1) ?: refreshBtn).requestFocus()
+        val firstChipIdx = if (chipRow.getChildAt(0) === refreshBtn) 1 else 0
+        (chipRow.getChildAt(firstChipIdx) ?: refreshBtn).requestFocus()
     }
 
     fun stop() {
@@ -660,10 +661,12 @@ internal class ServerStreamsPage(
         // focus to the same chip afterwards instead of losing it.
         var keepLabel: String? = null
         if (isTv) keepLabel = chipRow.findFocus()?.tag as? String
-        while (chipRow.childCount > 1) chipRow.removeViewAt(1)
-        val labels = ArrayList<String>(names.size + 1)
+        val keepFirst = if (chipRow.getChildAt(0) === refreshBtn) 1 else 0
+        while (chipRow.childCount > keepFirst) chipRow.removeViewAt(keepFirst)
+        val cleanNames = names.filterNot { sameName(it, ALL) }.distinctBy { it.lowercase() }
+        val labels = ArrayList<String>(cleanNames.size + 1)
         labels.add(ALL)
-        labels.addAll(names)
+        labels.addAll(cleanNames)
         for (label in labels) {
             chipRow.addView(
                 makeChip(label, label == chip || (label != ALL && sameName(label, chip))),
@@ -671,7 +674,7 @@ internal class ServerStreamsPage(
             )
         }
         if (keepLabel != null) {
-            for (k in 1 until chipRow.childCount) {
+            for (k in keepFirst until chipRow.childCount) {
                 val c = chipRow.getChildAt(k)
                 if (c.tag == keepLabel) {
                     c.requestFocus()

@@ -400,7 +400,7 @@ object PlayableResolver {
             .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
         var found = FallbackResolver.resolveEmbedUrl(s.url, referer = referer)
         currentCoroutineContext().ensureActive()
-        if (found.isEmpty() &&
+        if (false && found.isEmpty() &&
             com.hikari.app.data.SearchScope.serverPageOpen &&
             !StreamProbe.knownDeadPage(s.url) &&
             !StreamProbe.knownBad(s.url) &&

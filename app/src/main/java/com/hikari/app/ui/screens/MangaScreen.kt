@@ -151,6 +151,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 p is com.hikari.app.cs3.Cs3MangaProvider ||
                 p is com.hikari.app.lnreader.LnReaderProvider ||
                 p.config.type == com.hikari.app.data.ProviderType.ANYMEX_MANGA ||
+                com.hikari.app.providers.seanime.SeanimeProvider.isMangaExtension(p.config) ||
                 (p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL &&
                     (com.hikari.app.providers.UniversalScraper.isImageMode(p.config) ||
                         com.hikari.app.providers.UniversalScraper.isUniversalManga(p.config) ||
@@ -165,6 +166,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                 p is com.hikari.app.cs3.Cs3MangaProvider ||
                 p is com.hikari.app.lnreader.LnReaderProvider ||
                 p.config.type == com.hikari.app.data.ProviderType.ANYMEX_MANGA ||
+                com.hikari.app.providers.seanime.SeanimeProvider.isMangaExtension(p.config) ||
                 (p.config.type == com.hikari.app.data.ProviderType.UNIVERSAL &&
                     (com.hikari.app.providers.UniversalScraper.isImageMode(p.config) ||
                         com.hikari.app.providers.UniversalScraper.isUniversalManga(p.config) ||
@@ -524,7 +526,18 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
     ) {
         item(key = "manga-header", span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                // Direct manga controls/grid on TV — no giant banner box above it.
+                if (com.hikari.app.tv.TvMode.current()) {
+                    com.hikari.app.tv.TvObsidianBannerHeader(
+                        eyebrow = "Hikari TV · Reader",
+                        title = when {
+                            wantDownloads -> tr("Downloads")
+                            wantNovel -> tr("Novel")
+                            else -> tr("Manga")
+                        },
+                        subtitle = tr("Browse extensions, chapters, and reading lists"),
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
                 val premHead = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
                 if (premHead) {
                     val palHead = rememberPremiumPalette()

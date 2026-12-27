@@ -297,7 +297,30 @@ fun SearchScreen(
 ) {
     val vm: SearchViewModel = viewModel()
     val query by vm.query.collectAsState()
-    val results by vm.results.collectAsState()
+    val rawResults by vm.results.collectAsState()
+    val trVersion by com.hikari.app.data.Translator.version.collectAsState()
+    val results = remember(rawResults, trVersion) {
+        val enabled = com.hikari.app.data.Translator.enabledIds()
+        if (enabled.isEmpty()) rawResults
+        else rawResults.map { it ->
+            if (it.providerId !in enabled || com.hikari.app.data.Translator.isMangaProvider(it.providerId)) it
+            else {
+                val t = com.hikari.app.data.Translator.cachedOrRaw(it.providerId, it.title)
+                if (t != it.title) it.copy(title = t) else it
+            }
+        }
+    }
+    LaunchedEffect(rawResults, trVersion) {
+        val enabled = com.hikari.app.data.Translator.enabledIds()
+        if (enabled.isEmpty()) return@LaunchedEffect
+        val byPid = HashMap<String, MutableList<String>>()
+        for (it in rawResults) {
+            if (it.providerId in enabled && !com.hikari.app.data.Translator.isMangaProvider(it.providerId)) {
+                byPid.getOrPut(it.providerId) { ArrayList() }.add(it.title)
+            }
+        }
+        byPid.forEach { (pid, texts) -> com.hikari.app.data.Translator.ensureTranslated(pid, texts) }
+    }
     val searching by vm.searching.collectAsState()
     val collectionHits by vm.collectionHits.collectAsState()
     val selected by vm.selectedProviders.collectAsState()

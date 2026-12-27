@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewCarousel
@@ -72,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import com.hikari.app.tv.tvSliderDpadEscape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -174,6 +176,7 @@ private enum class StudioTab(
     SETTINGS("settings", "Settings UI", "6 layouts & controls", Icons.Filled.Settings),
     EXTENSIONS("extensions", "Extensions UI", "6 hub layouts", Icons.Filled.Extension),
     MUSIC("music", "Music UI", "10 full redesigns & audio", Icons.Filled.MusicNote),
+    TRANSLATOR("translator", "Extension Translator", "ML Kit & Google", Icons.Filled.Translate),
     READER("reader", "Reading", "Manga & Novel", Icons.Filled.MenuBook),
     SYSTEM("system", "System & Net", "FPS, DoH & proxy", Icons.Filled.Public),
     VAULT("vault", "Icons & Backup", "13 icons & JSON", Icons.Filled.Apps),
@@ -198,6 +201,7 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "telegram", "tg" -> StudioTab.TELEGRAM
     "mystuff", "my_stuff", "library" -> StudioTab.MY_STUFF
     "upcoming", "calendar", "schedule" -> StudioTab.UPCOMING
+    "translator", "translate", "translation", "ext_translator" -> StudioTab.TRANSLATOR
     "reader" -> StudioTab.READER
     "system" -> StudioTab.SYSTEM
     "vault", "icons" -> StudioTab.VAULT
@@ -438,6 +442,7 @@ fun HikariStudioHubScreen(
                 StudioTab.SETTINGS -> item { SettingsUiSection(cfg) }
                 StudioTab.EXTENSIONS -> item { ExtensionsUiSection(cfg) }
                 StudioTab.MUSIC -> item { MusicUiSection(cfg) }
+                StudioTab.TRANSLATOR -> item { ExtensionTranslatorSection() }
                 StudioTab.READER -> item { ReadingStudioSection(cfg) }
                 StudioTab.SYSTEM -> item { SystemAndNetSection(cfg) }
                 StudioTab.VAULT -> item { IconsAndSnapshotsSection(cfg) }
@@ -1861,6 +1866,23 @@ private fun PlayerSection(cfg: HikariCustomConfig) {
         }, label = { Text("Player Accent Hex (#RRGGBB)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         StudioToggleRow("Auto-sync subtitles", "Off by default — aligns external subs to dialogue when enabled", cfg.playerAutoSubSync) { v -> HikariCustomStore.update { it.copy(playerAutoSubSync = v) } }
         StudioToggleRow("Vertical Edge Swipe", "Swipe edges for brightness & volume", cfg.playerEdgeSwipe) { v -> HikariCustomStore.update { it.copy(playerEdgeSwipe = v) } }
+        StudioToggleRow("Seek to Skip (Drag)", "Drag left/right on the video to scrub and skip", cfg.playerSeekDragEnabled) { v ->
+            HikariCustomStore.update { it.copy(playerSeekDragEnabled = v) }
+            app?.let { a -> scope.launch { runCatching { a.store.setPlayerSlideSeek(v) } } }
+        }
+        if (cfg.playerSeekDragEnabled) {
+            val per10 = (cfg.playerSeekDragSeconds / 10.0)
+            val per10Label = if (per10 >= 10.0) "${per10.roundToInt()}s" else "${"%.1f".format(per10)}s"
+            StudioSliderRow(
+                "Drag Seek Sensitivity",
+                "${cfg.playerSeekDragSeconds}s / full swipe (~$per10Label per 10%)",
+                cfg.playerSeekDragSeconds.toFloat(),
+                15f..600f,
+            ) { v ->
+                val snapped = ((v / 5f).roundToInt() * 5).coerceIn(15, 600)
+                HikariCustomStore.update { it.copy(playerSeekDragSeconds = snapped) }
+            }
+        }
         StudioToggleRow("Hold to Boost Speed", "Press & hold video for fast playback", cfg.playerHoldBoostEnabled) { v -> HikariCustomStore.update { it.copy(playerHoldBoostEnabled = v) } }
         if (cfg.playerHoldBoostEnabled) {
             StudioSliderRow("Hold Boost Speed", "${"%.2f".format(cfg.playerHoldBoostSpeed)}x", cfg.playerHoldBoostSpeed, 1.25f..4.0f) { v ->
@@ -4228,7 +4250,7 @@ private fun StudioSliderRow(label: String, valueText: String, value: Float, rang
             Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text(valueText, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange, valueRange = range)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange, valueRange = range, modifier = Modifier.fillMaxWidth().tvSliderDpadEscape())
     }
 }
 
@@ -5092,7 +5114,24 @@ private fun PlayerGesturesStudioCard(app: HikariApp) {
             "Slide to seek",
             "Drag left/right on the video to scrub the timeline with a landing-time preview",
             slideSeek,
-        ) { on -> scope.launch { runCatching { app.store.setPlayerSlideSeek(on) } } }
+        ) { on ->
+            HikariCustomStore.update { it.copy(playerSeekDragEnabled = on) }
+            scope.launch { runCatching { app.store.setPlayerSlideSeek(on) } }
+        }
+        val studioSeekCfg by HikariCustomStore.config.collectAsState()
+        if (slideSeek && studioSeekCfg.playerSeekDragEnabled) {
+            val per10 = (studioSeekCfg.playerSeekDragSeconds / 10.0)
+            val per10Label = if (per10 >= 10.0) "${per10.roundToInt()}s" else "${"%.1f".format(per10)}s"
+            StudioSliderRow(
+                "Drag seek sensitivity",
+                "${studioSeekCfg.playerSeekDragSeconds}s / full swipe (~$per10Label per 10%)",
+                studioSeekCfg.playerSeekDragSeconds.toFloat(),
+                15f..600f,
+            ) { v ->
+                val snapped = ((v / 5f).roundToInt() * 5).coerceIn(15, 600)
+                HikariCustomStore.update { it.copy(playerSeekDragSeconds = snapped) }
+            }
+        }
 
         StudioToggleRow(
             "Pinch to zoom (up to 4x)",
@@ -5208,6 +5247,7 @@ private fun PlayerStyleStudioCard(app: HikariApp) {
         }
         Slider(
             value = gapDraft,
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
             onValueChange = { gapDraft = it },
             onValueChangeFinished = {
                 val v = gapDraft.roundToInt()
@@ -5605,6 +5645,7 @@ private fun StudioCommitSliderRow(
         }
         Slider(
             value = draft,
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
             onValueChange = { draft = it },
             onValueChangeFinished = { onCommit(draft) },
             valueRange = range,
@@ -5984,7 +6025,9 @@ private fun TrackerServersStudioCard(app: HikariApp) {
     val installed by app.providers.providers.collectAsState()
     val enabled = installed.filter { it.config.enabled }
     val engines = remember(enabled) {
-        enabled.map { it.config.type }.distinct()
+        enabled.filterNot {
+            com.hikari.app.providers.seanime.SeanimeProvider.isMangaExtension(it.config)
+        }.map { it.config.type }.distinct()
             .filter { it != ProviderType.IPTV && it != ProviderType.MANGA && it != ProviderType.ANYMEX_MANGA }
             .sortedBy { it.groupLabel }
     }
@@ -6859,5 +6902,394 @@ private fun SeasonUiPresetPreview(
                 }
             }
         }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Extension Translator (ML Kit Offline + Batched Google — independent of Manga)
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ExtensionTranslatorSection() {
+    val context = LocalContext.current
+    val app = context.applicationContext as? HikariApp
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+
+    val mode by com.hikari.app.data.Translator.modeFlow.collectAsState()
+    val defaultTarget by com.hikari.app.data.Translator.defaultTargetFlow.collectAsState()
+    val enabledIds by com.hikari.app.data.Translator.enabledIdsFlow.collectAsState()
+    val rules by com.hikari.app.data.Translator.rulesFlow.collectAsState()
+    val modelRev by com.hikari.app.data.Translator.modelRev.collectAsState()
+
+    val allProviders = remember(app) {
+        app?.providers?.providers?.value.orEmpty()
+            .filter { !com.hikari.app.data.Translator.isMangaProvider(it.config.id) }
+            .sortedBy { it.config.name.lowercase() }
+    }
+    var models by remember { mutableStateOf<List<com.hikari.app.data.OfflineLangModelInfo>>(emptyList()) }
+    var modelsLoading by remember { mutableStateOf(true) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+
+    var showDefaultTargetPicker by remember { mutableStateOf(false) }
+    var showAddExtPicker by remember { mutableStateOf(false) }
+    var editSrcPid by remember { mutableStateOf<String?>(null) }
+    var editTgtPid by remember { mutableStateOf<String?>(null) }
+    var extQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(modelRev) {
+        modelsLoading = true
+        models = runCatching { com.hikari.app.data.Translator.listOfflineModels() }.getOrDefault(emptyList())
+        modelsLoading = false
+    }
+
+    val activeRuleIds = remember(enabledIds, rules) {
+        (enabledIds + rules.keys)
+            .filterNot { com.hikari.app.data.Translator.isMangaProvider(it) }
+            .sortedBy { pid -> allProviders.firstOrNull { it.config.id == pid }?.config?.name?.lowercase() ?: pid }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionCard(
+            "Translation Engine Mode",
+            "Video/anime/series extensions only — Manga & Novel translation stays 100% independent",
+        ) {
+            com.hikari.app.data.TranslateMode.entries.forEach { m ->
+                StudioRadioCard(
+                    title = m.label,
+                    subtitle = m.subtitle,
+                    selected = mode == m,
+                ) {
+                    scope.launch { com.hikari.app.data.Translator.setMode(m) }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        com.hikari.app.data.Translator.closeMlKit()
+                        statusMsg = "Released active ML Kit native memory"
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Release ML Kit RAM", maxLines = 1, fontSize = 12.sp)
+                }
+            }
+            statusMsg?.let { msg ->
+                Text(msg, fontSize = 11.5.sp, color = accent)
+            }
+        }
+
+        SectionCard(
+            "Default Target Language",
+            "Used whenever you tap Translate on an extension in Home (unless overridden below)",
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clickable { showDefaultTargetPicker = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Always translate extensions to", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        com.hikari.app.data.Translator.langLabel(defaultTarget) + " ($defaultTarget)",
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text("Change", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        SectionCard(
+            "Per-Extension Rules (${activeRuleIds.size})",
+            "Choose which language each extension translates FROM → TO. Updates Home, Catalog, Search & Detail instantly.",
+        ) {
+            OutlinedButton(
+                onClick = { extQuery = ""; showAddExtPicker = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("+ Add extension rule")
+            }
+            if (activeRuleIds.isEmpty()) {
+                Text(
+                    "No extensions enabled yet. Tap Translate on Home or add a rule above.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                activeRuleIds.forEach { pid ->
+                    val pName = allProviders.firstOrNull { it.config.id == pid }?.config?.name ?: pid
+                    val isOn = pid in enabledIds
+                    val rule = rules[pid] ?: com.hikari.app.data.ExtensionTranslateRule()
+                    val srcLbl = com.hikari.app.data.Translator.langLabel(rule.sourceLang)
+                    val tgtLbl = if (rule.targetLang.isBlank()) {
+                        "Default (${com.hikari.app.data.Translator.langLabel(defaultTarget)})"
+                    } else {
+                        com.hikari.app.data.Translator.langLabel(rule.targetLang)
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(pName, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1)
+                                Text("$srcLbl → $tgtLbl", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = isOn,
+                                onCheckedChange = { on ->
+                                    scope.launch { com.hikari.app.data.Translator.enable(pid, on) }
+                                },
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { editSrcPid = pid },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                Text("From: $srcLbl", fontSize = 11.sp, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { editTgtPid = pid },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                Text("To: $tgtLbl", fontSize = 11.sp, maxLines = 1)
+                            }
+                            androidx.compose.material3.IconButton(
+                                onClick = { scope.launch { com.hikari.app.data.Translator.removeRule(pid) } },
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Remove rule", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionCard(
+            "Offline ML Kit Language Packs",
+            "Optional (~30 MB each). Shared with Manga Reader on disk (no double download). Max 1 model open at a time, auto-closes after 30s idle.",
+        ) {
+            if (modelsLoading && models.isEmpty()) {
+                Text("Loading offline language packs…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                models.forEach { m ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m.label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(
+                                when {
+                                    m.downloading -> "Downloading…"
+                                    m.downloaded -> "Offline ready (${m.code})"
+                                    else -> "Not downloaded (${m.code})"
+                                },
+                                fontSize = 11.sp,
+                                color = if (m.downloaded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (m.downloaded) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val r = com.hikari.app.data.Translator.deleteOfflineModel(m.code)
+                                        statusMsg = if (r.isSuccess) "Deleted ${m.label} pack" else "Delete failed: ${r.exceptionOrNull()?.message}"
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("Delete", fontSize = 11.sp)
+                            }
+                        } else {
+                            OutlinedButton(
+                                enabled = !m.downloading,
+                                onClick = {
+                                    scope.launch {
+                                        statusMsg = "Downloading ${m.label}…"
+                                        val r = com.hikari.app.data.Translator.downloadOfflineModel(m.code)
+                                        statusMsg = if (r.isSuccess) "${m.label} pack ready offline" else "Download failed: ${r.exceptionOrNull()?.message}"
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(if (m.downloading) "Wait…" else "Download", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDefaultTargetPicker) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDefaultTargetPicker = false },
+            title = { Text("Default target language") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(340.dp)) {
+                    items(com.hikari.app.data.Translator.LANGUAGES) { (code, label) ->
+                        val sel = defaultTarget.equals(code, true)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showDefaultTargetPicker = false
+                                    scope.launch { com.hikari.app.data.Translator.setDefaultTargetLang(code) }
+                                }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("$label ($code)", modifier = Modifier.weight(1f), fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                            if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = accent)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showDefaultTargetPicker = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showAddExtPicker) {
+        val filtered = allProviders.filter {
+            extQuery.isBlank() || it.config.name.contains(extQuery, ignoreCase = true)
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAddExtPicker = false },
+            title = { Text("Pick extension (non-manga)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = extQuery,
+                        onValueChange = { extQuery = it },
+                        placeholder = { Text("Search extensions…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.height(280.dp)) {
+                        items(filtered, key = { it.config.id }) { p ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAddExtPicker = false
+                                        val cur = com.hikari.app.data.Translator.ruleFor(p.config.id)
+                                        scope.launch {
+                                            com.hikari.app.data.Translator.setRule(p.config.id, cur.sourceLang, cur.targetLang, enabledOn = true)
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.config.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(p.config.type.groupLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (p.config.id in enabledIds) Icon(Icons.Filled.Check, contentDescription = null, tint = accent)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showAddExtPicker = false }) { Text("Close") }
+            },
+        )
+    }
+
+    editSrcPid?.let { pid ->
+        val cur = com.hikari.app.data.Translator.ruleFor(pid)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editSrcPid = null },
+            title = { Text("Translate from") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(340.dp)) {
+                    items(com.hikari.app.data.Translator.SOURCE_LANGUAGE_OPTIONS) { (code, label) ->
+                        val sel = cur.sourceLang.equals(code, true)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    editSrcPid = null
+                                    scope.launch {
+                                        com.hikari.app.data.Translator.setRule(pid, code, cur.targetLang, enabledOn = true)
+                                    }
+                                }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("$label ($code)", modifier = Modifier.weight(1f), fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                            if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = accent)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { editSrcPid = null }) { Text("Close") }
+            },
+        )
+    }
+
+    editTgtPid?.let { pid ->
+        val cur = com.hikari.app.data.Translator.ruleFor(pid)
+        val options = listOf("" to "Follow default (${com.hikari.app.data.Translator.langLabel(defaultTarget)})") +
+            com.hikari.app.data.Translator.LANGUAGES
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editTgtPid = null },
+            title = { Text("Translate to") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(340.dp)) {
+                    items(options) { (code, label) ->
+                        val sel = cur.targetLang.equals(code, true)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    editTgtPid = null
+                                    scope.launch {
+                                        com.hikari.app.data.Translator.setRule(pid, cur.sourceLang, code, enabledOn = true)
+                                    }
+                                }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(if (code.isBlank()) label else "$label ($code)", modifier = Modifier.weight(1f), fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                            if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = accent)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { editTgtPid = null }) { Text("Close") }
+            },
+        )
     }
 }

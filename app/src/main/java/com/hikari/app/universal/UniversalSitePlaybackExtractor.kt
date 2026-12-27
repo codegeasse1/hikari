@@ -104,7 +104,9 @@ class UniversalSitePlaybackExtractor constructor(
         subtitlesOut: MutableList<SubtitleTrack>,
         timeoutMs: Long = 16_000L
     ): List<StreamSource> {
-        val safeBudgetMs = timeoutMs.coerceIn(3_500L, 28_000L)
+        // No artificial time limit on universal scraping stream extraction
+        // (24h ceiling avoids Long overflow on percentage math; cancels on exit).
+        val safeBudgetMs = 86_400_000L
         val deadlineMs = System.currentTimeMillis() + safeBudgetMs
 
         val outStreams = Collections.synchronizedList(mutableListOf<StreamSource>())

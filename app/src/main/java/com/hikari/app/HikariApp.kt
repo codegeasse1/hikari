@@ -769,6 +769,16 @@ class HikariApp : Application() {
                     providers.refresh()
                 }
             }
+            runCatching {
+                if (!com.hikari.app.cs3.AutoUpdateExtensions.allowed(this@HikariApp, store)) {
+                    return@runCatching
+                }
+                val seaUpdated = com.hikari.app.providers.seanime.SeanimeParser.autoUpdateIfDue(this@HikariApp, store)
+                if (seaUpdated > 0) {
+                    Logs.log("Providers", "Seanime auto-update replaced $seaUpdated extension(s) — refreshing")
+                    providers.refresh()
+                }
+            }
             // Scheduled self-update of the app itself (once a day, Wi-Fi-only
             // when asked): download the APK and open the system installer.
             runCatching {
@@ -989,6 +999,7 @@ class HikariApp : Application() {
         // alone cannot interrupt a parked read; cancelling the Calls can.
         runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
         runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        runCatching { com.hikari.app.data.Translator.closeMlKit() }
         val onTv = com.hikari.app.data.PerfMode.tvDevice
         val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
@@ -1154,6 +1165,7 @@ class HikariApp : Application() {
                 runCatching { dropMemoryCaches(deep = true) }
                 runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
         runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        runCatching { com.hikari.app.data.Translator.closeMlKit() }
                 runCatching { System.gc() }
             }
             if (onMain) {

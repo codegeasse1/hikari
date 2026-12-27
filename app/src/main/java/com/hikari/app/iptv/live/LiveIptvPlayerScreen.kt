@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import com.hikari.app.tv.tvSliderDpadEscape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -708,6 +709,7 @@ fun IptvPlayerScreen(
                     }
                     Slider(
                         value = sliderValue,
+                        modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
                         onValueChange = { fraction ->
                             if (!isLiveStream && durationMs > 0L) {
                                 exoPlayer.seekTo((fraction * durationMs).toLong())

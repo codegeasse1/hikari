@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -553,15 +554,21 @@ fun TvHomeHeroInfo(
         LocalDensity provides Density(baseDensity.density * heroScale, baseDensity.fontScale)
     ) {
     var slideDir by remember { mutableStateOf(1) }
+    var heroFocused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onFocusChanged { heroFocused = it.isFocused }
+            .then(
+                if (heroFocused) Modifier.border(
+                    width = 2.dp,
+                    color = TvObsidian.AccentGlow.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(14.dp),
+                ) else Modifier
+            )
+            .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown ||
-                    ev.nativeKeyEvent.repeatCount != 0
-                ) {
-                    return@onPreviewKeyEvent false
-                }
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionLeft -> {
                         if (onPrev != null) {
@@ -574,6 +581,12 @@ fun TvHomeHeroInfo(
                         if (onNext != null) {
                             slideDir = 1
                             onNext()
+                            true
+                        } else false
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (ev.nativeKeyEvent.repeatCount == 0 && onDiscover != null) {
+                            onDiscover()
                             true
                         } else false
                     }
@@ -792,15 +805,36 @@ fun TvHomeHeroInfo(
             )
         }
 
-        // Carousel dots, centred under the buttons.
+        // Carousel dots, centred under the buttons (with D-pad hint when focused).
         if (dotCount > 1) {
-            TvHomeHeroDots(
-                count = dotCount,
-                active = dotActive,
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 3.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (heroFocused) {
+                    Text(
+                        text = "‹",
+                        color = TvObsidian.AccentGlow,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                TvHomeHeroDots(
+                    count = dotCount,
+                    active = dotActive,
+                )
+                if (heroFocused) {
+                    Text(
+                        text = "›",
+                        color = TvObsidian.AccentGlow,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
     }
@@ -1053,11 +1087,16 @@ fun TvExpandingMediaRow(
             }
         }
 
+        // Strict fixed row height + center alignment so Popular/Latest/Trending
+        // headers NEVER jump up and down while scrolling or scaling cards on TV.
         LazyRow(
             state = rowState,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 3.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight + 16.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             items(uniqueItems, key = { it.uniqueId }) { item ->
                 TvExpandingPosterCard(

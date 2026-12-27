@@ -142,6 +142,9 @@ class AppStore(private val ctx: Context) {
         val HOME_PROVIDERS = stringPreferencesKey("homeProviders")
         val TRANSLATE_PROVIDERS = stringPreferencesKey("translateProviders")
         val TRANSLATE_CACHE = stringPreferencesKey("translateCache")
+        val TRANSLATE_MODE = stringPreferencesKey("translateMode")
+        val TRANSLATE_DEFAULT_TARGET = stringPreferencesKey("translateDefaultTarget")
+        val TRANSLATE_RULES_JSON = stringPreferencesKey("translateRulesJson")
         val SEEDED_REPOS = booleanPreferencesKey("seededRepos")
         /** True once the bundled default Stremio addon (SubDL's subtitle addon —
          *  see [com.hikari.app.providers.StremioAddon.DEFAULT_ADDON_URL]) has
@@ -3330,6 +3333,27 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
         write("TRANSLATE_CACHE") { it[K.TRANSLATE_CACHE] = encodePairs(list) }
     }
 
+    suspend fun translateMode(): String =
+        store.data.map { it[K.TRANSLATE_MODE] ?: "ml_google" }.distinctUntilChanged().flowOn(Dispatchers.Default).first()
+
+    suspend fun setTranslateMode(mode: String) {
+        write("TRANSLATE_MODE") { it[K.TRANSLATE_MODE] = mode }
+    }
+
+    suspend fun translateDefaultTarget(): String =
+        store.data.map { it[K.TRANSLATE_DEFAULT_TARGET] ?: "en" }.distinctUntilChanged().flowOn(Dispatchers.Default).first()
+
+    suspend fun setTranslateDefaultTarget(lang: String) {
+        write("TRANSLATE_DEFAULT_TARGET") { it[K.TRANSLATE_DEFAULT_TARGET] = lang.ifBlank { "en" } }
+    }
+
+    suspend fun translateRulesJson(): String =
+        store.data.map { it[K.TRANSLATE_RULES_JSON] ?: "{}" }.distinctUntilChanged().flowOn(Dispatchers.Default).first()
+
+    suspend fun setTranslateRulesJson(json: String) {
+        write("TRANSLATE_RULES_JSON") { it[K.TRANSLATE_RULES_JSON] = json }
+    }
+
     private fun encodePairs(list: List<Pair<String, String>>): String {
         val arr = JSONArray()
         for ((k, v) in list) arr.put(JSONArray().put(k).put(v))
@@ -5147,5 +5171,22 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    // ---- Debrid credentials (stored privately, never logged or exported) ----
+
+    private fun debridPrefs() = ctx.getSharedPreferences("hikari_debrid", Context.MODE_PRIVATE)
+
+    fun debridEnabled(): Boolean = debridPrefs().getBoolean("enabled", false)
+    fun setDebridEnabled(on: Boolean) { debridPrefs().edit().putBoolean("enabled", on).apply() }
+
+    fun debridService(): String = debridPrefs().getString("service", "rd") ?: "rd"
+    fun setDebridService(serviceId: String) { debridPrefs().edit().putString("service", serviceId.trim().lowercase()).apply() }
+
+    fun debridApiKey(): String = debridPrefs().getString("api_key", "") ?: ""
+    fun setDebridApiKey(key: String) { debridPrefs().edit().putString("api_key", key.trim()).apply() }
+
+    fun clearDebrid() {
+        debridPrefs().edit().remove("api_key").putBoolean("enabled", false).apply()
     }
 }

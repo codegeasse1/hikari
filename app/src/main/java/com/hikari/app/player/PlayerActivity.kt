@@ -201,6 +201,8 @@ class PlayerActivity : ComponentActivity() {
         val infoHash: String? = null,
         val fileIdx: Int? = null,
         val trackers: List<String> = emptyList(),
+        /** Optional separate audio track URLs forwarded to MPV `audio-files`. */
+        val audioFiles: List<String> = emptyList(),
         /** True once the source is a TorrServer URL (raw file streaming). */
         val torrentStream: Boolean = false,
         /** DRM protection info (ClearKey/Widevine) — null for ordinary streams. */
@@ -1253,6 +1255,7 @@ class PlayerActivity : ComponentActivity() {
      *  instead of auto-backing to an error panel. Cleared the moment a
      *  server lands (see the chooser ticker). */
     private var chooserEmptyNote: String? = null
+    @Volatile private var episodeSwitchSearching: Boolean = false
 
     /** Set the instant a server row is TAPPED in the chooser, before the dismiss
      *  it triggers. The dismiss listener runs on the next loop turn (the
@@ -1642,6 +1645,7 @@ class PlayerActivity : ComponentActivity() {
         infoHash,
         fileIdx,
         trackers,
+        audioFiles = audioFiles,
         drm = drm,
         provider = provider,
         providerId = providerId,
@@ -1674,6 +1678,7 @@ class PlayerActivity : ComponentActivity() {
         isMpd,
         fileIdx,
         trackers,
+        audioFiles = audioFiles,
         drm = drm,
         provider = provider,
         providerId = providerId,
@@ -3959,7 +3964,9 @@ class PlayerActivity : ComponentActivity() {
                         // the user switched swipes off. Not on live streams
                         // (no duration to scrub).
                         val dur = durMs()
-                        if (swipesEnabled && slideSeekEnabled && !controlsLocked && abs(dx) > slop && abs(dx) > abs(dy) && dur > 0L) {
+                        val seekDragOn = slideSeekEnabled &&
+                            runCatching { com.hikari.app.customization.HikariCustomStore.current().playerSeekDragEnabled }.getOrDefault(true)
+                        if (seekDragOn && !controlsLocked && abs(dx) > slop && abs(dx) > abs(dy) && dur > 0L) {
                             holdSpeedTimer?.let { speedHandler.removeCallbacks(it) }
                             holdSpeedTimer = null
                             if (holdingFast) {
@@ -4006,7 +4013,10 @@ class PlayerActivity : ComponentActivity() {
                             ?: resources.displayMetrics.widthPixels.toFloat()
                         val dur = durMs()
                         if (dur > 0L) {
-                            scrubTargetMs = (scrubBaseMs + (event.x - downX) / width * dur * 2f)
+                            val dragFullMs = runCatching {
+                                com.hikari.app.customization.HikariCustomStore.current().playerSeekDragSeconds.coerceIn(15, 600)
+                            }.getOrDefault(90) * 1000L
+                            scrubTargetMs = (scrubBaseMs + ((event.x - downX) / width) * dragFullMs)
                                 .toLong().coerceIn(0L, dur)
                             liveScrubActive = true
                             liveScrubTargetMs = scrubTargetMs
@@ -7564,7 +7574,14 @@ class PlayerActivity : ComponentActivity() {
         if (qualityMode == "original") {
             b.setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
             b.setMaxVideoBitrate(Int.MAX_VALUE)
-            b.setPreferredVideoMimeTypes()
+            // Keep hardware-codec preference even in Original quality so devices
+            // without HW AV1 decode never pick CPU dav1d over HW H.264/HEVC.
+            val mimeOrder = DeviceDecode.preferredVideoMimeOrder()
+            if (mimeOrder.isNotEmpty()) {
+                b.setPreferredVideoMimeTypes(*mimeOrder.toTypedArray())
+            } else {
+                b.setPreferredVideoMimeTypes()
+            }
         } else {
             val cap = DeviceDecode.hardwareCapability()
             if (cap != null) b.setMaxVideoSize(cap.maxWidth, cap.maxHeight)
@@ -10816,6 +10833,7 @@ class PlayerActivity : ComponentActivity() {
         val switchArmed = !fromAutoplay
         fun runSearch(originOnly: Boolean) {
             lifecycleScope.launch {
+            try {
             // FAST: the title's own extension resolves its own episode ids in
             // seconds; the full cross-extension pass is what takes a minute.
             // Bounded: an origin that never answers used to hold this launch
@@ -10825,11 +10843,13 @@ class PlayerActivity : ComponentActivity() {
                 runCatching { repo.originStreams(item, ep) }.getOrDefault(emptyList())
             }.orEmpty()
             if (gen != episodeSwitchGen || cancelled) {
+                if (gen == episodeSwitchGen) episodeSwitchSearching = false
                 dismissDialog()
                 if (gen == episodeSwitchGen) autoplayRunning = false
                 return@launch
             }
             if (fast.isNotEmpty()) {
+                if (gen == episodeSwitchGen) episodeSwitchSearching = false
                 dismissDialog()
                 adoptEpisodeStreams(item, ep, fast.map { it.toPlayerSource() }, fromAutoplay)
                 // ENRICH in the background (all-extensions scope only): the
@@ -10882,11 +10902,15 @@ class PlayerActivity : ComponentActivity() {
             }
             dismissDialog()
             if (cancelled) {
-                if (gen == episodeSwitchGen) autoplayRunning = false
+                if (gen == episodeSwitchGen) {
+                    episodeSwitchSearching = false
+                    autoplayRunning = false
+                }
                 return@launch
             }
             // Superseded: the user picked another episode while this search ran.
             if (gen != episodeSwitchGen) return@launch
+            episodeSwitchSearching = false
             if (streams == null) {
                 if (switchArmed && gen == episodeSwitchGen && sources.isEmpty()) {
                     chooserEmptyNote = I18n.t("Still searching took too long — try this episode again")
@@ -10911,6 +10935,9 @@ class PlayerActivity : ComponentActivity() {
             }
             adoptEpisodeStreams(item, ep, streams.map { it.toPlayerSource() }, fromAutoplay)
             autoplayRunning = false
+            } finally {
+                if (gen == episodeSwitchGen) episodeSwitchSearching = false
+            }
             }
         }
 
@@ -10938,6 +10965,7 @@ class PlayerActivity : ComponentActivity() {
             committedEpisodeKey = ""
             pickedByUser = false
             chooserEmptyNote = null
+            episodeSwitchSearching = true
             notifySourcesChanged()
             intent.putExtra("histEpisodeSeason", ep.season)
             intent.putExtra("histEpisodeNumber", ep.number)
@@ -10980,6 +11008,7 @@ class PlayerActivity : ComponentActivity() {
                 intent.putExtra("histEpisodeNumber", oldNe)
                 intent.putExtra("histEpisodeName", oldNm)
                 chooserEmptyNote = null
+                episodeSwitchSearching = false
                 notifySourcesChanged()
             }
             runSearch(originOnly)
@@ -13061,7 +13090,8 @@ class PlayerActivity : ComponentActivity() {
                 val t = v.trim()
                 if (t.isNotBlank() && runningLower.add(t.lowercase())) runningNames.add(t)
             }
-            val searching = tally.running.size + tally.primaryRunning.size > 0 ||
+            val searching = episodeSwitchSearching ||
+                tally.running.size + tally.primaryRunning.size > 0 ||
                 ContentRepository.unfinishedSearchCount() > 0
 
             val names = ArrayList<String>()
@@ -15515,6 +15545,21 @@ class PlayerActivity : ComponentActivity() {
             applySubtitleSize(subtitleScale)
             applySubtitlePosition(subtitlePosition)
             anchorSubtitlesToScreen()
+        }
+        runCatching {
+            val fontKey = subtitleStyle.font.takeIf { it.isNotBlank() && !it.startsWith("file:") }
+            mpv?.setSubtitleLook(
+                enabled = subtitleStyle.enabled,
+                textColorArgb = subtitleStyle.textColor,
+                edge = subtitleStyle.edge,
+                edgeColorArgb = subtitleStyle.edgeColor,
+                backgroundArgb = subtitleStyle.background,
+                bold = subtitleStyle.bold,
+                italic = subtitleStyle.italic,
+                fontFamily = fontKey,
+                lift01 = subtitlePosition,
+                scale = subtitleScale,
+            )
         }
         mirrorSubtitleConfigToStudio()
     }
@@ -19555,11 +19600,26 @@ class PlayerActivity : ComponentActivity() {
         val isSeriesNow = (favouriteItem != null && favouriteItem?.type != MediaType.MOVIE) ||
             playerEpisodes.isNotEmpty() || liveEpisode != null
         val liveIdx = if (playerEpisodes.isNotEmpty()) indexOfLive(playerEpisodes) else -1
+        val trPid = favouriteItem?.providerId ?: intent.getStringExtra("providerId")
+        val trActive = !trPid.isNullOrBlank() &&
+            com.hikari.app.data.Translator.isOn(trPid) &&
+            !com.hikari.app.data.Translator.isMangaProvider(trPid)
+        val rawPlayerTitle = intent.getStringExtra("title").orEmpty()
+        if (trActive) {
+            val toWarm = ArrayList<String>(playerEpisodes.size + 1)
+            if (rawPlayerTitle.isNotBlank()) toWarm.add(rawPlayerTitle)
+            playerEpisodes.forEach { ep -> ep.name?.let { if (it.isNotBlank()) toWarm.add(it) } }
+            com.hikari.app.data.Translator.ensureTranslated(trPid, toWarm)
+        }
         val tEpisodes = if (playerEpisodes.isNotEmpty()) {
             val fallbackImg = intent.getStringExtra("posterUrl").orEmpty().takeIf { it.isNotBlank() }
             playerEpisodes.mapIndexed { idx, ep ->
                 val epLabel = if (ep.season > 1) "S${ep.season} E${ep.number}" else "E${ep.number}"
-                val titleText = ep.name?.trim()?.takeIf { it.isNotBlank() }?.let { "$epLabel · $it" } ?: "Episode ${ep.number}"
+                val rawName = ep.name?.trim()?.takeIf { it.isNotBlank() }
+                val shownName = if (trActive && rawName != null) {
+                    com.hikari.app.data.Translator.cachedOrRaw(trPid, rawName)
+                } else rawName
+                val titleText = shownName?.let { "$epLabel · $it" } ?: "Episode ${ep.number}"
                 val subText = listOfNotNull(
                     ep.runtime?.takeIf { it > 0 }?.let { "${it}m" },
                     ep.released?.takeIf { it.isNotBlank() },
@@ -19578,7 +19638,7 @@ class PlayerActivity : ComponentActivity() {
         } else emptyList()
 
         return TState(
-            title = intent.getStringExtra("title").orEmpty(),
+            title = if (trActive) com.hikari.app.data.Translator.cachedOrRaw(trPid, rawPlayerTitle) else rawPlayerTitle,
             serverLine = src?.let { serverLabel(it) }.orEmpty(),
             badge = height.takeIf { it > 0 }?.let { "${it}p" },
             posMs = pos,
@@ -22458,6 +22518,22 @@ class PlayerActivity : ComponentActivity() {
     /** Builds and loads the mpv engine for [src] (headers already walked).
      *  Caller returns right after — the mpv listener drives everything. */
     private fun buildMpvSource(src: PlayerSource, sourceHeaders: Map<String, String>, ua: String) {
+        if (MpvEngine.MpvCrashGuard.isBlocked(this@PlayerActivity, src.url)) {
+            val notice = MpvEngine.MpvCrashGuard.takeNotice()
+            com.hikari.app.data.Logs.log("Player", "MpvCrashGuard blocked ${src.url.take(80)} — playing on ExoPlayer")
+            if (notice != null) {
+                runOnUiThread {
+                    android.widget.Toast.makeText(
+                        this@PlayerActivity,
+                        "Previous MPV crash detected — switched this stream to ExoPlayer",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            engineMode = "exo"
+            playDirectInner(currentIndex, forceExo = true)
+            return
+        }
         engineMode = "mpv"
         // One silent mpv retry per URL (the mpv_first policy): a new URL
         // re-arms it, the same URL keeps its spent mark.
@@ -22508,7 +22584,12 @@ class PlayerActivity : ComponentActivity() {
             subPos01 = (1f - subtitlePosition).coerceIn(0f, 1f),
             subFontScale = subtitleScale,
             hlsMaxBps = if (compatDownshift) 1_200_000L else null,
-            glslShaders = emptyList(),
+            audioFiles = src.audioFiles,
+            glslShaders = runCatching {
+                if (Anime4kState.isActive()) {
+                    Anime4kState.writeMpvShader(this@PlayerActivity, Anime4kState.mode, Anime4kState.intensityPct)
+                } else emptyList()
+            }.getOrDefault(emptyList()),
             isM3u8 = isM3u8,
             isMpd = isMpd,
             httpClient = playbackClient,
@@ -22535,6 +22616,23 @@ class PlayerActivity : ComponentActivity() {
                 }
                 mpv = engine
                 mpvTracks = emptyList()
+                // Push current SubtitleStyle onto the brand-new MPV instance so
+                // custom color/bold/outline/font apply immediately on first load.
+                runCatching {
+                    val fontKey = subtitleStyle.font.takeIf { it.isNotBlank() && !it.startsWith("file:") }
+                    engine.setSubtitleLook(
+                        enabled = subtitleStyle.enabled,
+                        textColorArgb = subtitleStyle.textColor,
+                        edge = subtitleStyle.edge,
+                        edgeColorArgb = subtitleStyle.edgeColor,
+                        backgroundArgb = subtitleStyle.background,
+                        bold = subtitleStyle.bold,
+                        italic = subtitleStyle.italic,
+                        fontFamily = fontKey,
+                        lift01 = subtitlePosition,
+                        scale = subtitleScale,
+                    )
+                }
                 val headless = mpvHeadless ?: ExoPlayer.Builder(this@PlayerActivity).build().also { mpvHeadless = it }
                 val bridge = MpvPlayerBridge(headless, { mpv }, mpvBridgeHost)
                 mpvBridge = bridge
@@ -25814,7 +25912,9 @@ class PlayerActivity : ComponentActivity() {
         // so dead-host sockets stop burning threads/CPU the moment the
         // player closes, instead of finishing 20-45s later behind the
         // next screen and making scrolling feel laggy.
+        episodeSwitchSearching = false
         runCatching { StreamProbe.cancelAll() }
+        runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
         if (!isChangingConfigurations) {
             runCatching { ContentRepository.cancelAllSweeps() }
             runCatching { ContentRepository.cancelAllSearches() }

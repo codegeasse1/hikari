@@ -43,7 +43,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -530,12 +538,27 @@ fun TvObsidianSliderCard(
             valueRange = valueRange,
             steps = steps,
             onValueChangeFinished = onValueChangeFinished,
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
             colors = SliderDefaults.colors(
                 thumbColor = TvObsidian.AccentGlow,
                 activeTrackColor = TvObsidian.Accent,
                 inactiveTrackColor = Color(0xFF273142),
             ),
         )
+    }
+}
+
+/** Prevents Material3 Slider from swallowing D-pad Up/Down on Android TV.
+ *  Left/Right keep adjusting the slider value; Up/Down move focus out cleanly. */
+fun Modifier.tvSliderDpadEscape(): Modifier = composed {
+    val fm = LocalFocusManager.current
+    this.onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (ev.key) {
+            Key.DirectionUp -> fm.moveFocus(FocusDirection.Up)
+            Key.DirectionDown -> fm.moveFocus(FocusDirection.Down)
+            else -> false
+        }
     }
 }
 
