@@ -134,7 +134,7 @@ class UniversalDomainResolver constructor(
             ),
             MirrorEntry(
                 aliases = listOf("4khdhub", "hdhub4u"),
-                urls = listOf("https://4khdhub.one/", "https://4khdhub.fans/", "https://hdhub4u.tv/")
+                urls = listOf("https://4khdhub.lol/", "https://4khdhub.dad/", "https://4khdhub.fans/", "https://hdhub4u.tv/")
             ),
             MirrorEntry(
                 aliases = listOf("mkvking"),

@@ -54,6 +54,17 @@ object CloneHosts {
 
     fun isClone(config: ProviderConfig): Boolean = infoOf(config) != null
 
+    /** The real underlying provider id for a clone (or [ProviderConfig.id] for
+     *  non-clones). Every engine manager must parse package/index/prefix from
+     *  this instead of raw `config.id`, since clones start with `"clone|"`. */
+    fun effectiveId(config: ProviderConfig): String = infoOf(config)?.origId ?: config.id
+
+    /** Look up the real underlying provider id for [id] from a list of configs. */
+    fun effectiveId(id: String, configs: List<ProviderConfig>): String {
+        if (!isCloneId(id)) return id
+        return configs.firstOrNull { it.id == id }?.let { effectiveId(it) } ?: id
+    }
+
     /** The extra a clone stores on its own [ProviderConfig] row. Both hosts
      *  are stored so the old->new pair survives without re-detection. */
     fun makeExtra(
@@ -305,13 +316,26 @@ object CloneHosts {
         return re.replace(body, move.first.lowercase())
     }
 
-    /** [request] with its host moved through [globalHosts] (same instance
-     *  back when no installed clone maps it — zero cost then). */
+    /** [request] with its host (plus `Referer` and `Origin` headers when they
+     *  point at a mapped old host) moved through [globalHosts]. Returns the
+     *  same instance untouched when no installed clone maps it — zero cost. */
     fun mirroredRequest(request: okhttp3.Request): okhttp3.Request {
+        if (globalHosts.isEmpty()) return request
         val orig = request.url.toString()
-        val eff = rewrite(orig, globalHosts) ?: return request
-        if (eff == orig) return request
-        return request.newBuilder().url(eff).build()
+        val eff = rewrite(orig, globalHosts) ?: orig
+        val origRef = request.header("Referer")
+        val effRef = origRef?.let { rewrite(it, globalHosts) }
+        val origOrigin = request.header("Origin")
+        val effOrigin = origOrigin?.let { rewrite(it, globalHosts) }
+        val urlChanged = eff != orig
+        val refChanged = effRef != null && effRef != origRef
+        val originChanged = effOrigin != null && effOrigin != origOrigin
+        if (!urlChanged && !refChanged && !originChanged) return request
+        val b = request.newBuilder()
+        if (urlChanged) b.url(eff)
+        if (refChanged) b.header("Referer", effRef!!)
+        if (originChanged) b.header("Origin", effOrigin!!)
+        return b.build()
     }
 
     /** Request rewrite only — for players and image loaders: response

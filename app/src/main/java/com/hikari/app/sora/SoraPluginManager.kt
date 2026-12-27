@@ -30,7 +30,7 @@ object SoraPluginManager {
         File(moduleDir(context, safeId), "manifest.json")
 
     fun dirOf(config: ProviderConfig): File =
-        moduleDir(HikariApp.instance, config.id.substringAfter("|"))
+        moduleDir(HikariApp.instance, com.hikari.app.data.CloneHosts.effectiveId(config).substringAfter("|"))
 
     private fun safe(name: String): String =
         name.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "module" }.take(80)

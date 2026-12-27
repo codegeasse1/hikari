@@ -23,10 +23,15 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -1330,7 +1335,7 @@ class UniversalWebViewSniffer constructor(
                                     // virtualized DOM nodes ever mount or unmount.
                                     runCatching {
                                         view.evaluateJavascript(
-                                            "(function(){if(window.__hikariHooked)return;window.__hikariHooked=1;window.__hikariHarvested=window.__hikariHarvested||[];function addUrl(u){if(typeof u==='string'&&/^https?:\\/\\//i.test(u)&&!/(logo|avatar|icon|banner|sponsor|advert|gotaku|favicon|emoji|doubleclick|googlesyndication|tracker|analytics|\\.(js|css|html?|json|svg|woff2?|ttf|mp4|webm|m3u8)(\\?|#|\$))/i.test(u)){if(/\\.(jpe?g|png|webp|avif)(\\?|#|\$)|\\/(chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|media|storage|img|images?)\\//i.test(u)){window.__hikariHarvested.push(u);}}}function scanText(t){try{var m=t.match(/https?:\\\\?\\/\\\\?\\/[^\"'\\s<>\\\\]+?(?:\\.(?:jpe?g|png|webp|avif)(?:\\?[^\"'\\s<>]*)?|\\/(?:chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|img|images?)\\/[^\"'\\s<>]{6,})/ig);if(m){for(var i=0;i<m.length&&i<300;i++){addUrl(m[i].replace(/\\\\\\//g,'/'));}}}catch(e){}}var origFetch=window.fetch;if(origFetch){window.fetch=function(){return origFetch.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();if(ct.indexOf('json')>=0||ct.indexOf('text')>=0){r.clone().text().then(scanText);}}catch(e){}return r;});};}var origOpen=XMLHttpRequest.prototype.open;var origSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__hUrl=u;return origOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{if(this.responseText)scanText(this.responseText);}catch(e){}});return origSend.apply(this,arguments);};})();",
+                                            "(function(){if(window.__hikariHooked)return;window.__hikariHooked=1;window.__hikariHarvested=window.__hikariHarvested||[];window.__hikariApiImages=window.__hikariApiImages||[];var hSet=new Set(window.__hikariHarvested);var aSet=new Set(window.__hikariApiImages);function hasImgExt(u){return /\\.(?:jpe?g|png|webp|avif)(?:\\?|#|$)/i.test(u);}function isBad(u){if(typeof u!=='string'||!/^https?:\\/\\//i.test(u))return true;if(/(logo|avatar|icon|banner|sponsor|advert|gotaku|favicon|emoji|doubleclick|googlesyndication|tracker|analytics|\\/api\\/|\\.(?:m?js|css|html?|json|xml|svg|woff2?|ttf|eot|mp4|webm|m3u8|php)(?:\\?|#|$))/i.test(u))return true;if(/\\/chapters?\\//i.test(u)&&!hasImgExt(u))return true;return false;}function addUrl(u,fromApi){if(isBad(u))return;if(hasImgExt(u)){if(!hSet.has(u)){hSet.add(u);window.__hikariHarvested.push(u);}if(fromApi&&!aSet.has(u)){aSet.add(u);window.__hikariApiImages.push(u);}}else if(!fromApi&&/\\/(?:manga|comic|pages?|reader|webtoon|uploads?|media|storage|img|images?)\\//i.test(u)){if(!hSet.has(u)){hSet.add(u);window.__hikariHarvested.push(u);}}}function scanText(t){try{var m=t.match(/https?:\\\\?\\/\\\\?\\/[^\"'\\s<>\\\\]+?\\.(?:jpe?g|png|webp|avif)(?:\\?[^\"'\\s<>\\\\]*)?/ig);if(m){for(var i=0;i<m.length&&i<400;i++){addUrl(m[i].replace(/\\\\\\//g,'/'),true);}}}catch(e){}}var origFetch=window.fetch;if(origFetch){window.fetch=function(){return origFetch.apply(this,arguments).then(function(r){try{var ct=(r.headers.get('content-type')||'').toLowerCase();if(ct.indexOf('json')>=0||ct.indexOf('text')>=0){r.clone().text().then(scanText);}}catch(e){}return r;});};}var origOpen=XMLHttpRequest.prototype.open;var origSend=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__hUrl=u;return origOpen.apply(this,arguments);};XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{if(this.responseText)scanText(this.responseText);}catch(e){}});return origSend.apply(this,arguments);};})();",
                                             null,
                                         )
                                     }
@@ -1426,6 +1431,9 @@ class UniversalWebViewSniffer constructor(
                         var maxCount = 0
                         var stable = 0
                         var finalCount = 0
+                        var lastApiCount = -1
+                        var apiStable = 0
+                        var apiCount = 0
                         // Give a JS-mounted reader a moment to mount its first
                         // page (and finish its own chapter API call) before
                         // scrolling, so the top of a long-strip chapter is
@@ -1434,14 +1442,22 @@ class UniversalWebViewSniffer constructor(
                         while (warm < 10 && !destroyed.get()) {
                             val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
                             val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            val rawApiCount = evaluateJsValue(webView, "(window.__hikariApiImages?window.__hikariApiImages.length:0)")
+                            apiCount = rawApiCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
                             finalCount = count
-                            if (count > 0) break
+                            if (count > 0 || apiCount >= 4) break
                             warm++
-                            delay(250L)
+                            delay(220L)
                         }
                         while (polls < 75 && !destroyed.get() && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
                             val rawCount = evaluateJsValue(webView, READER_IMG_COUNT_JS)
                             val count = rawCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            val rawApiCount = evaluateJsValue(webView, "(window.__hikariApiImages?window.__hikariApiImages.length:0)")
+                            apiCount = rawApiCount?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                            if (apiCount >= 4) {
+                                if (apiCount == lastApiCount) apiStable++ else apiStable = 0
+                                lastApiCount = apiCount
+                            }
                             finalCount = count
                             if (count > maxCount) maxCount = count
                             val changed = count != lastCount
@@ -1487,15 +1503,30 @@ class UniversalWebViewSniffer constructor(
                             }
                             if (count > 0 && !changed) stable++ else stable = 0
                             lastCount = count
+                            // Fast exit: if the SPA chapter JSON API already yielded the full image list,
+                            // stop immediately instead of wasting 6+ seconds scrolling a virtualized DOM!
+                            if (apiCount >= 4 && apiStable >= 2) {
+                                polls++
+                                break
+                            }
+                            if (polls == 4 || polls == 8) {
+                                evaluateJsQuiet(
+                                    webView,
+                                    "(function(){try{window.scrollBy(0,Math.max(800,window.innerHeight));document.querySelectorAll('[class*=\"rpage\"],[class*=\"reader\"],main').forEach(function(e){if(e.scrollHeight>e.clientHeight+100)e.scrollTop=e.scrollHeight;});}catch(e){}})()",
+                                )
+                            }
                             val scrollRes = evaluateJsValue(webView, SCROLL_AND_PROMOTE_JS)
                             val atBottom = scrollRes?.contains("scrolled:0") == true
-                            // Exit early once bottom reached OR once page count has stabilized long enough
-                            if ((atBottom && stable >= 4 && count >= 1) || (stable >= 10 && maxCount >= 2)) {
+                            // Do NOT exit prematurely on virtualized/lazy readers when count <= 3!
+                            val domDone = (atBottom && count >= 4 && stable >= 4) ||
+                                (atBottom && count in 1..3 && stable >= 10) ||
+                                (stable >= 12 && maxCount >= 2)
+                            if (domDone) {
                                 polls++
                                 break
                             }
                             polls++
-                            delay(if (count < 1) 250L else 150L)
+                            delay(if (count < 1 && apiCount < 1) 250L else 150L)
                         }
                         // Final snapshot after the last scroll step.
                         val lastSnap = evaluateDomSnapshot(webView)
@@ -1506,7 +1537,7 @@ class UniversalWebViewSniffer constructor(
                         runCatching {
                             val liveJson = evaluateJsValue(
                                 webView,
-                                "(function(){var s=new Set(window.__hikariHarvested||[]);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||'';if(u.indexOf('http')===0){var cn=(i.className||'')+'';if(/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn)||(i.naturalWidth>=240&&i.naturalHeight>=240))s.add(u);}});return JSON.stringify(Array.from(s));})()",
+                                "(function(){var s=new Set((window.__hikariApiImages||[]).concat(window.__hikariHarvested||[]));document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||'';if(u.indexOf('http')===0){var cn=(i.className||'')+'';if(/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn)||(i.naturalWidth>=240&&i.naturalHeight>=240))s.add(u);}});return JSON.stringify(Array.from(s));})()",
                             )
                             if (!liveJson.isNullOrBlank() && liveJson != "null") {
                                 val unq = JSONObject("{\"v\":$liveJson}").optString("v", "")
@@ -1514,7 +1545,11 @@ class UniversalWebViewSniffer constructor(
                                     val arr = org.json.JSONArray(unq)
                                     for (idx in 0 until arr.length()) {
                                         val u = arr.optString(idx)
-                                        if (u.startsWith("http") && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
+                                        val low = u.lowercase()
+                                        val isApiEndpoint = low.contains("/api/") ||
+                                            (low.contains("/chapters/") && !low.contains(".jpg") && !low.contains(".jpeg") && !low.contains(".png") && !low.contains(".webp") && !low.contains(".avif")) ||
+                                            low.substringBefore('?').endsWith(".json")
+                                        if (u.startsWith("http") && !isApiEndpoint && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
                                             harvestedImages.add(u)
                                         }
                                     }
@@ -1578,9 +1613,58 @@ class UniversalWebViewSniffer constructor(
                         if (onPaginationHtmlUpdate != null && harvested.isNotEmpty()) {
                             runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
                         }
+                        // Fast path: parallel ?page=N HTTP pagination using the WebView's real
+                        // cookies & User-Agent (cuts 10-17 sequential WebView clicks from ~14s to ~1-2s).
+                        var parallelOk = false
+                        val pageParamMax = runCatching {
+                            val pDoc = Jsoup.parse(bestHtml, latestUrl)
+                            val qPageRe = Regex("""[?&]page=(\d+)""", RegexOption.IGNORE_CASE)
+                            var maxP = 1
+                            for (a in pDoc.select("a[href]")) {
+                                val h = a.absUrl("href").ifBlank { a.attr("href") }
+                                val m = qPageRe.find(h)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                if (m != null && m in 2..60 && m > maxP) maxP = m
+                            }
+                            maxP
+                        }.getOrDefault(1)
+                        val parallelLimit = minOf(pageParamMax, paginationPages.coerceAtMost(40))
+                        if (parallelLimit >= 2 && !destroyed.get()) {
+                            val pBefore = harvested.size
+                            val pCookies = runCatching { CookieManager.getInstance()?.getCookie(latestUrl).orEmpty() }.getOrDefault("")
+                            val pHdrs = LinkedHashMap<String, String>(customHeaders)
+                            if (pCookies.isNotBlank()) pHdrs["Cookie"] = pCookies
+                            if (pHdrs.keys.none { it.equals("Referer", true) }) pHdrs["Referer"] = latestUrl
+                            val baseNoPage = latestUrl.replace(Regex("""([?&])page=\d+&?"""), "$1").trimEnd('?', '&')
+                            val sep = if (baseNoPage.contains('?')) '&' else '?'
+                            val pSem = Semaphore(4)
+                            val fetchedPages = runCatching {
+                                coroutineScope {
+                                    (2..parallelLimit).map { pg ->
+                                        async {
+                                            if (destroyed.get() || !isActive) return@async null
+                                            pSem.withPermit {
+                                                val pUrl = "$baseNoPage${sep}page=$pg"
+                                                val pHtml = runCatching { com.hikari.app.net.Http.getString(pUrl, pHdrs) }.getOrNull()
+                                                if (!pHtml.isNullOrBlank() && pHtml.length > 1_500) pUrl to pHtml else null
+                                            }
+                                        }
+                                    }.awaitAll()
+                                }
+                            }.getOrDefault(emptyList())
+                            for (pair in fetchedPages) {
+                                if (pair != null) harvest(pair.second, pair.first)
+                            }
+                            if (harvested.size > pBefore) {
+                                parallelOk = true
+                                Logs.log("UniversalSniff", "parallel ?page=2..$parallelLimit HTTP hit: $pBefore -> ${harvested.size} links")
+                                if (onPaginationHtmlUpdate != null) {
+                                    runCatching { onPaginationHtmlUpdate.invoke(injectHarvest(bestHtml)) }
+                                }
+                            }
+                        }
                         var pagesWalked = 0
                         var stallClicks = 0
-                        while (pagesWalked < paginationPages && !destroyed.get() && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
+                        while (!parallelOk && pagesWalked < paginationPages && !destroyed.get() && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
                             val st = parseState(evaluateJsValue(webView, PAGINATION_STATE_JS))
                             val done = st != null && st.optInt("total", 0) > 0 &&
                                 st.optInt("to", 0) >= st.optInt("total", 0)

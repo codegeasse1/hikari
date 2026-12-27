@@ -70,6 +70,12 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
          *  sources" panel, including the app-wide extraction passes). */
         val streamErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+        private val chapterPagesCache = object : LinkedHashMap<String, Pair<Long, List<StreamSource>>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<StreamSource>>>?) = size > 48
+        }
+        private val inflightChapters = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<StreamSource>>>()
+        private const val CHAPTER_PAGES_TTL_MS = 2L * 60_000L
+
         fun isAutoSite(config: ProviderConfig): Boolean {
             if (config.type != ProviderType.UNIVERSAL) return false
             if (config.id.startsWith("uni|auto|")) return true
@@ -1066,19 +1072,92 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         return out
     }
 
-    private suspend fun chapterHtml(
+    private fun extractThemeImagesFast(html: String, chapterUrl: String, poster: String): List<String> {
+        if (html.length < 400) return emptyList()
+        fun cleanImg(raw: String): String? {
+            val u = raw.replace("\\/", "/").trim()
+            if (!u.startsWith("http", true)) return null
+            val low = u.lowercase()
+            if (poster.isNotBlank() && u == poster) return null
+            if (listOf("logo", "avatar", "banner", "favicon", "sponsor", "doubleclick", "googlesyndication", "statcounter", "histats", "thumb").any { low.contains(it) }) return null
+            val path = low.substringBefore('?').substringBefore('#')
+            if (low.contains("/api/") || (low.contains("/chapters/") && !Regex("""\.(?:jpe?g|png|webp|avif)$""").containsMatchIn(path))) return null
+            if (Regex("""\.(?:m?js|css|html?|json|xml|svg|ico|woff2?|ttf|eot|php)$""").containsMatchIn(path)) return null
+            return u
+        }
+        // 1) MangaReader / MangaStream: ts_reader.run({ ..., "images": ["..."] })
+        if (html.contains("ts_reader.run", ignoreCase = true)) {
+            val arrMatch = Regex("""ts_reader\.run\s*\(\s*\{.*?"images"\s*:\s*(\[.*?\])""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(html)
+            val arrStr = arrMatch?.groupValues?.getOrNull(1)
+            if (!arrStr.isNullOrBlank()) {
+                val parsed = runCatching {
+                    val ja = org.json.JSONArray(arrStr)
+                    (0 until ja.length()).mapNotNull { cleanImg(ja.optString(it)) }.distinct()
+                }.getOrDefault(emptyList())
+                if (parsed.size >= 2) {
+                    Logs.log("Universal", "manga theme fast-path (ts_reader.run): ${parsed.size} imgs")
+                    return parsed
+                }
+            }
+        }
+        // 2) Next.js __NEXT_DATA__ or inline JSON images array
+        if (html.contains("__NEXT_DATA__", false) || (html.contains("\"images\"", true) && html.contains("chapter", true))) {
+            val nextImgs = LinkedHashSet<String>()
+            val imgRe = Regex("""https?:\\?/\\?/[^"'\s<>\\]+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+            val nextBlock = Regex("""<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(html)?.groupValues?.getOrNull(1)
+            if (!nextBlock.isNullOrBlank()) {
+                for (m in imgRe.findAll(nextBlock)) cleanImg(m.value)?.let { nextImgs.add(it) }
+                if (nextImgs.size >= 3) {
+                    Logs.log("Universal", "manga theme fast-path (__NEXT_DATA__): ${nextImgs.size} imgs")
+                    return nextImgs.toList()
+                }
+            }
+        }
+        // 3) Madara WordPress (.reading-content .page-break img / data-src)
+        if (html.contains("reading-content", true) || html.contains("wp-manga", true)) {
+            val doc = runCatching { Jsoup.parse(html, chapterUrl) }.getOrNull()
+            if (doc != null) {
+                val madara = doc.select(".reading-content .page-break img, .reading-content img, .page-break img")
+                    .mapNotNull { el ->
+                        val raw = el.attr("abs:data-src").ifBlank { el.attr("abs:data-lazy-src") }
+                            .ifBlank { el.attr("abs:data-original") }
+                            .ifBlank { el.attr("data-src") }
+                            .ifBlank { el.attr("data-lazy-src") }
+                            .ifBlank { el.attr("data-original") }
+                            .ifBlank { el.attr("abs:src") }
+                            .ifBlank { el.attr("src") }
+                        cleanImg(raw)
+                    }.distinct()
+                if (madara.size >= 2) {
+                    Logs.log("Universal", "manga theme fast-path (Madara): ${madara.size} imgs")
+                    return madara
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    private suspend fun chapterHtmlPair(
         chapterUrl: String,
         site: com.hikari.app.universal.UniversalScraperSite,
         onReaderImagesUpdate: ((List<String>) -> Unit)? = null,
-    ): String {
+    ): Pair<String, Boolean> {
         // Fast path: try lightweight HTTP first (with Referer). If static HTML already
-        // contains real chapter page images (>= 3), skip the slow headless WebView completely!
+        // contains real chapter page images (>= 3) or a known CMS theme payload, skip WebView completely!
         val fastHdr = LinkedHashMap<String, String>(site.customHeaders)
         if (fastHdr.keys.none { it.equals("Referer", true) } && site.baseUrl.isNotBlank()) {
             fastHdr["Referer"] = site.baseUrl.trimEnd('/') + "/"
         }
         val fastHtml = runCatching { Http.getString(chapterUrl, fastHdr) }.getOrNull().orEmpty()
-        if (fastHtml.length > 3_000) {
+        if (fastHtml.length > 1_200) {
+            if (fastHtml.contains("ts_reader.run", true) || fastHtml.contains("__NEXT_DATA__", false) ||
+                fastHtml.contains("reading-content", true)
+            ) {
+                val themeCount = extractThemeImagesFast(fastHtml, chapterUrl, "").size
+                if (themeCount >= 2) {
+                    return fastHtml to false
+                }
+            }
             val fastDoc = runCatching { Jsoup.parse(fastHtml, chapterUrl) }.getOrNull()
             val fastImgCount = fastDoc?.select(
                 ".reading-content img, #chapter-content img, .chapter-content img, " +
@@ -1087,7 +1166,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             )?.size ?: 0
             if (fastImgCount >= 3) {
                 Logs.log("Universal", "manga fast HTTP hit ($fastImgCount imgs) — skipped WebView for ${chapterUrl.take(70)}")
-                return fastHtml
+                return fastHtml to false
             }
         }
         val rendered = runCatching {
@@ -1095,16 +1174,22 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 targetUrl = chapterUrl,
                 referer = site.baseUrl,
                 customHeaders = site.customHeaders,
-                timeoutMs = 12_000L,
+                timeoutMs = 15_000L,
                 scrollRounds = 0,
                 allowImages = true,
                 awaitReaderImages = true,
                 onReaderImagesUpdate = onReaderImagesUpdate,
             )
         }.getOrNull()
-        if (!rendered?.html.isNullOrBlank()) return rendered!!.html
-        return fastHtml
+        if (!rendered?.html.isNullOrBlank()) return rendered!!.html to true
+        return fastHtml to true
     }
+
+    private suspend fun chapterHtml(
+        chapterUrl: String,
+        site: com.hikari.app.universal.UniversalScraperSite,
+        onReaderImagesUpdate: ((List<String>) -> Unit)? = null,
+    ): String = chapterHtmlPair(chapterUrl, site, onReaderImagesUpdate).first
 
     /** Progressive manga reader page loader: emits newly discovered image URLs
      *  live as the WebView harvests them so Page 1 renders immediately instead
@@ -1196,24 +1281,63 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             return emptyList()
         }
         val chapterUrl = if (chapter.id.startsWith("http", true)) chapter.id else absUrl(chapter.id)
+        val cacheKey = chapterUrl.substringBefore('#').trimEnd('/')
+        val nowMs = System.currentTimeMillis()
+        synchronized(chapterPagesCache) {
+            chapterPagesCache[cacheKey]?.takeIf { nowMs - it.first < CHAPTER_PAGES_TTL_MS && it.second.isNotEmpty() }?.let { cached ->
+                onReaderImagesUpdate?.invoke(cached.second.map { it.url })
+                return cached.second
+            }
+        }
+        // Single-flight deduplication: prevents reader + prefetch + retry from spawning 3 parallel WebViews for the same chapter!
+        val waiter = kotlinx.coroutines.CompletableDeferred<List<StreamSource>>()
+        val existingFlight = inflightChapters.putIfAbsent(cacheKey, waiter)
+        if (existingFlight != null) {
+            val shared = existingFlight.await()
+            if (shared.isNotEmpty()) onReaderImagesUpdate?.invoke(shared.map { it.url })
+            return shared
+        }
+        val result: List<StreamSource> = try {
+            getMangaChapterPagesWork(item, chapterUrl, onReaderImagesUpdate)
+        } catch (t: Throwable) {
+            waiter.completeExceptionally(t)
+            inflightChapters.remove(cacheKey, waiter)
+            throw t
+        }
+        if (result.isNotEmpty()) {
+            synchronized(chapterPagesCache) {
+                chapterPagesCache[cacheKey] = System.currentTimeMillis() to result
+            }
+        }
+        waiter.complete(result)
+        inflightChapters.remove(cacheKey, waiter)
+        return result
+    }
+
+    private suspend fun getMangaChapterPagesWork(
+        item: MediaItem,
+        chapterUrl: String,
+        onReaderImagesUpdate: ((List<String>) -> Unit)?,
+    ): List<StreamSource> {
         val site = universalSite()
-        var html = chapterHtml(chapterUrl, site, onReaderImagesUpdate)
-        if (html.isBlank() || (html.length < 10_000 && !html.contains("<img", ignoreCase = true))) {
-            // Bounded retry via WebView DOM render for unhydrated SPA shells
-            val retryRendered = runCatching {
-                UniversalDeps.webViewSniffer.renderDomHtml(
-                    targetUrl = chapterUrl,
-                    referer = site.baseUrl,
-                    customHeaders = site.customHeaders,
-                    timeoutMs = 15_000L,
-                    scrollRounds = 0,
-                    allowImages = true,
-                    awaitReaderImages = true,
-                    onReaderImagesUpdate = onReaderImagesUpdate,
-                )
-            }.getOrNull()
-            if (!retryRendered?.html.isNullOrBlank() && retryRendered!!.html.length > html.length) {
-                html = retryRendered.html
+        val (html, usedWebView) = chapterHtmlPair(chapterUrl, site, onReaderImagesUpdate)
+        val poster = item.posterUrl?.trim().orEmpty()
+        // Theme fast-paths (ts_reader.run, __NEXT_DATA__, Madara) — returns instantly with zero WebView!
+        if (!usedWebView) {
+            val themeUrls = extractThemeImagesFast(html, chapterUrl, poster)
+            if (themeUrls.size >= 2) {
+                val headers = mapOf("Referer" to chapterUrl, "User-Agent" to Http.UA)
+                return themeUrls.mapIndexed { i, u ->
+                    StreamSource(
+                        name = "Page ${i + 1}",
+                        url = u,
+                        headers = headers,
+                        pageUrl = chapterUrl,
+                        provider = config.type.groupLabel,
+                        providerId = config.id,
+                        providerName = config.name,
+                    )
+                }
             }
         }
         if (html.isBlank()) {
@@ -1221,7 +1345,6 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
             return emptyList()
         }
         val doc = runCatching { Jsoup.parse(html, chapterUrl) }.getOrNull() ?: return emptyList()
-        val poster = item.posterUrl?.trim().orEmpty()
         // Real chapter pages live in one reading container; everything
         // outside it is chrome (logos, related thumbs) and ads. The old
         // whole-page grab returned ad banners as "pages" whenever the

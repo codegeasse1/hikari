@@ -48,12 +48,12 @@ object MangaExtensionManager {
         ),
     )
 
-    /** `manga|<packageName>|<sourceIndex>` → its parts. */
+    /** `manga|<packageName>|<sourceIndex>` → its parts (clone-safe). */
     fun packageOf(config: ProviderConfig): String =
-        config.id.removePrefix(PREFIX).substringBefore('|')
+        com.hikari.app.data.CloneHosts.effectiveId(config).removePrefix(PREFIX).substringBefore('|')
 
     fun indexOf(config: ProviderConfig): Int =
-        config.id.substringAfterLast('|').toIntOrNull() ?: 0
+        com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast('|').toIntOrNull() ?: 0
 
     private const val PREFIX = "manga|"
 
@@ -67,13 +67,13 @@ object MangaExtensionManager {
 
     /** Which novel source of the extension a novel provider config points at. */
     fun novelIndexOf(config: ProviderConfig): Int =
-        config.id.substringAfterLast('|').removePrefix("n").toIntOrNull() ?: 0
+        com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast('|').removePrefix("n").toIntOrNull() ?: 0
 
     /** True for a provider id that came from this manager. */
     fun isMangaProviderId(id: String): Boolean = id.startsWith(PREFIX)
 
     /** True when the provider row is a novel source (see [isNovelId]). */
-    fun isNovelProvider(config: ProviderConfig): Boolean = isNovelId(config.id)
+    fun isNovelProvider(config: ProviderConfig): Boolean = isNovelId(com.hikari.app.data.CloneHosts.effectiveId(config))
 
     // ---- Paths ----
 
@@ -165,7 +165,8 @@ object MangaExtensionManager {
     /** The source a provider config points at. Null for novel rows (see
      *  [novelSourceOf]) — a novel id's `n` index is not a manga index. */
     fun sourceOf(context: Context, config: ProviderConfig): MangaSource? {
-        if (!isMangaProviderId(config.id) || isNovelId(config.id)) return null
+        val effId = com.hikari.app.data.CloneHosts.effectiveId(config)
+        if (!isMangaProviderId(effId) || isNovelId(effId)) return null
         val file = File(config.url)
         if (!file.exists()) return null
         return sourceOf(context, file, indexOf(config))
@@ -177,7 +178,8 @@ object MangaExtensionManager {
 
     /** The novel source a novel provider config points at. */
     fun novelSourceOf(context: Context, config: ProviderConfig): Source? {
-        if (!isNovelId(config.id)) return null
+        val effId = com.hikari.app.data.CloneHosts.effectiveId(config)
+        if (!isNovelId(effId)) return null
         val file = File(config.url)
         if (!file.exists()) return null
         return novelSourceOf(context, file, novelIndexOf(config))
@@ -185,11 +187,13 @@ object MangaExtensionManager {
 
     /** Whether the provider's `.ext` file is still on disk. Bundled Kotatsu
      *  parsers ship inside the app, so they are never "missing". */
-    fun fileMissing(config: ProviderConfig): Boolean =
-        config.type == ProviderType.MANGA &&
-            !com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(config.id) &&
-            !com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(config.id) &&
+    fun fileMissing(config: ProviderConfig): Boolean {
+        val effId = com.hikari.app.data.CloneHosts.effectiveId(config)
+        return config.type == ProviderType.MANGA &&
+            !com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(effId) &&
+            !com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(effId) &&
             (config.url.isBlank() || !File(config.url).exists())
+    }
 
     private fun load(context: Context, file: File): Extension? {
         // Extensions resolve their own dependencies out of this DI container
@@ -387,12 +391,13 @@ object MangaExtensionManager {
         com.hikari.app.data.CloneHosts.mainOverride(config)?.let { return it }
         siteCache[config.id]?.let { return it }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
+        val effId = com.hikari.app.data.CloneHosts.effectiveId(config)
         // Bundled Kotatsu parsers have no .ext file — their site root is the
         // parser's own live domain.
-        if (com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(config.id)) {
+        if (com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(effId)) {
             val url = runCatching {
                 val bridge = com.hikari.app.kotatsu.KotatsuBridge.forSource(
-                    com.hikari.app.kotatsu.KotatsuRegistry.enumNameOf(config.id),
+                    com.hikari.app.kotatsu.KotatsuRegistry.enumNameOf(effId),
                 ) ?: return@runCatching null
                 siteUrlForHost(hostOf(bridge.parserDomain()))
             }.getOrNull() ?: return null
@@ -401,9 +406,9 @@ object MangaExtensionManager {
         }
         // Fork parsers (skepsun / vendored hany18h) likewise ship inside the
         // app — their site root is the fork parser's own live domain.
-        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(config.id)) {
+        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(effId)) {
             val url = runCatching {
-                val domain = com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkManga(config.id)
+                val domain = com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkManga(effId)
                 siteUrlForHost(hostOf(domain))
             }.getOrNull() ?: return null
             siteCache[config.id] = url
@@ -411,16 +416,16 @@ object MangaExtensionManager {
         }
         // Fork video rows (skepsun anime / vendored hany18h anime) likewise
         // ship inside the app — same live-domain site root.
-        if (com.hikari.app.kotatsu.fork.ForkVideoProvider.isForkVideoId(config.id)) {
+        if (com.hikari.app.kotatsu.fork.ForkVideoProvider.isForkVideoId(effId)) {
             val url = runCatching {
-                val domain = com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkVideo(config.id)
+                val domain = com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkVideo(effId)
                 siteUrlForHost(hostOf(domain))
             }.getOrNull() ?: return null
             siteCache[config.id] = url
             return url
         }
         // A novel source exposes no baseUrl — there is no site to warm.
-        if (isNovelId(config.id)) return null
+        if (isNovelId(effId)) return null
         val url = runCatching {
             val file = File(config.url)
             if (!file.exists()) return@runCatching null

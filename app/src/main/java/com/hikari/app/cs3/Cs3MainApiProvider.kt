@@ -226,7 +226,7 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
                 val file = File(config.url)
                 if (!file.exists()) return@runCatching null
                 val apis = Cs3PluginManager.apisFor(HikariApp.instance, file)
-                val index = config.id.substringAfterLast("|").toIntOrNull() ?: 0
+                val index = com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast("|").toIntOrNull() ?: 0
                 val mainUrl = apis.getOrNull(index)?.mainUrl?.takeIf { it.startsWith("http") }
                     ?: return@runCatching null
                 val host = java.net.URI(mainUrl).host ?: return@runCatching null
@@ -279,7 +279,7 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
                     return null
                 }
                 val apis = Cs3PluginManager.apisFor(HikariApp.instance, file)
-                val index = config.id.substringAfterLast("|").toIntOrNull() ?: 0
+                val index = com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast("|").toIntOrNull() ?: 0
                 val template = apis.getOrNull(index)
                 if (template != null) {
                     // Remember the true site once so a clone's rewrite can

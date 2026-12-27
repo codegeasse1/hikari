@@ -314,10 +314,10 @@ object AniyomiExtensionManager {
 
     /** `aniyomi|<packageName>|<sourceIndex>` → its parts. */
     fun packageOf(config: ProviderConfig): String =
-        config.id.removePrefix("aniyomi|").substringBefore('|')
+        com.hikari.app.data.CloneHosts.effectiveId(config).removePrefix("aniyomi|").substringBefore('|')
 
     fun indexOf(config: ProviderConfig): Int =
-        config.id.substringAfterLast('|').toIntOrNull() ?: 0
+        com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast('|').toIntOrNull() ?: 0
 
     // ---- Install / uninstall ----
 

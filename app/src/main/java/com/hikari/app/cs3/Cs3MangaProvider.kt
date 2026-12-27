@@ -40,7 +40,7 @@ class Cs3MangaProvider(override val config: ProviderConfig) : ContentProvider {
         }.getOrDefault(false)
     }
 
-    private fun apiIndex(): Int = config.id.substringAfterLast("|").toIntOrNull() ?: 0
+    private fun apiIndex(): Int = com.hikari.app.data.CloneHosts.effectiveId(config).substringAfterLast("|").toIntOrNull() ?: 0
 
     private fun api(): MainAPI? {
         val file = File(config.url)

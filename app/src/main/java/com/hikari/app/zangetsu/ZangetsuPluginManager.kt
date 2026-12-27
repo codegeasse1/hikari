@@ -275,7 +275,7 @@ object ZangetsuPluginManager {
     fun dirOf(config: ProviderConfig): File {
         val stored = File(config.url)
         if (stored.isDirectory) return stored
-        val canonical = providerDir(HikariApp.instance, config.id.substringAfter("zangetsu|", ""))
+        val canonical = providerDir(HikariApp.instance, com.hikari.app.data.CloneHosts.effectiveId(config).substringAfter("zangetsu|", ""))
         return if (canonical.isDirectory) canonical else stored
     }
 
@@ -285,7 +285,7 @@ object ZangetsuPluginManager {
         // Clone-site: the user's new domain wins (see CloneHosts).
         com.hikari.app.data.CloneHosts.mainOverride(config)?.let { return it }
         if (config.type != ProviderType.ZANGETSU) return null
-        return runCatching { JSONObject(metaFile(HikariApp.instance, config.id.substringAfter("zangetsu|", "")).readText()).optString("baseUrl") }
+        return runCatching { JSONObject(metaFile(HikariApp.instance, com.hikari.app.data.CloneHosts.effectiveId(config).substringAfter("zangetsu|", "")).readText()).optString("baseUrl") }
             .getOrNull()?.takeIf { it.startsWith("http") }
     }
 

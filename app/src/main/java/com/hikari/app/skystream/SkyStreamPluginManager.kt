@@ -357,7 +357,7 @@ object SkyStreamPluginManager {
     fun siteUrlOf(config: ProviderConfig): String? {
         // Clone-site: the user's new domain wins (see CloneHosts).
         com.hikari.app.data.CloneHosts.mainOverride(config)?.let { return it }
-        return siteUrlOf(scriptFile(HikariApp.instance, packageOf(config.id)))
+        return siteUrlOf(scriptFile(HikariApp.instance, packageOf(com.hikari.app.data.CloneHosts.effectiveId(config))))
     }
 
     fun siteUrlOf(scriptFile: File): String? {
@@ -413,7 +413,7 @@ object SkyStreamPluginManager {
     fun iconFallback(config: ProviderConfig): String? {
         iconCache[config.id]?.let { return it }
         val result = runCatching {
-            val json = File(pluginDir(HikariApp.instance, packageOf(config.id)), "plugin.json")
+            val json = File(pluginDir(HikariApp.instance, packageOf(com.hikari.app.data.CloneHosts.effectiveId(config))), "plugin.json")
             if (!json.exists()) return@runCatching null
             val o = runCatching { JSONObject(json.readText()) }.getOrNull() ?: return@runCatching null
             val declared = o.optString("iconUrl")

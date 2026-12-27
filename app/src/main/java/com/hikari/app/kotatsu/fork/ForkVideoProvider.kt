@@ -51,8 +51,9 @@ class ForkVideoProvider(override val config: ProviderConfig) : ContentProvider {
 		}
 	}
 
-	private val owner: String get() = ownerOf(config.id)
-	private val enumName: String get() = enumNameOf(config.id)
+	private val effId: String get() = com.hikari.app.data.CloneHosts.effectiveId(config)
+	private val owner: String get() = ownerOf(effId)
+	private val enumName: String get() = enumNameOf(effId)
 	private val isSkepsun: Boolean get() = owner == OWNER_SKEPSUN
 
 	private fun <T> fail(msg: String, fallback: T): T {

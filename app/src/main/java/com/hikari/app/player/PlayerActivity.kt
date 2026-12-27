@@ -17234,6 +17234,37 @@ class PlayerActivity : ComponentActivity() {
             )
             .build()
 
+    /** Encodes raw unencoded characters (spaces, brackets, pipes, braces) that
+     *  cause `java.net.URI` / ExoPlayer to fail with `host=-` on signed CDN/R2 links. */
+    private fun sanitizePlaybackUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val sb = StringBuilder(trimmed.length + 16)
+        for (ch in trimmed) {
+            when {
+                ch == ' ' -> sb.append("%20")
+                ch == '[' -> sb.append("%5B")
+                ch == ']' -> sb.append("%5D")
+                ch == '{' -> sb.append("%7B")
+                ch == '}' -> sb.append("%7D")
+                ch == '|' -> sb.append("%7C")
+                ch == '^' -> sb.append("%5E")
+                ch == '`' -> sb.append("%60")
+                ch == '"' -> sb.append("%22")
+                ch == '<' -> sb.append("%3C")
+                ch == '>' -> sb.append("%3E")
+                ch == '\\' -> sb.append("%5C")
+                ch.code < 0x20 || ch.code == 0x7F -> {} // drop control chars
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun parsedHostOf(url: String): String? =
+        runCatching { java.net.URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: runCatching { android.net.Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+
     /** Safe entry point: any unexpected exception during player setup (a bad
      *  source URL, a plugin-supplied header, an ExoPlayer hiccup) must surface
      *  as "try the next server" or an error panel — never an uncaught crash
@@ -17241,16 +17272,26 @@ class PlayerActivity : ComponentActivity() {
     private fun playDirect(index: Int) {
         try {
             var src = sources[index]
+            if (!src.local && !src.isTorrent) {
+                val cleanUrl = sanitizePlaybackUrl(src.url)
+                if (cleanUrl != src.url && cleanUrl.isNotBlank()) {
+                    val list = sources.toMutableList()
+                    list[index] = src.copy(url = cleanUrl)
+                    sources = list
+                    src = list[index]
+                    notifySourcesChanged()
+                }
+            }
             // Some Nuvio sources hand out a proxy wrapper, e.g.
             // p.111477.xyz/bulk?u=https://a.111477.xyz/.... The wrapper often
             // answers 403 while the real file host serves the video. Play the
             // unwrapped target first instead of sending the wrapper to
             // ExoPlayer and showing a raw 403.
-            val proxyTarget = proxyTargetOf(src.url)
+            val proxyTarget = proxyTargetOf(src.url)?.let(::sanitizePlaybackUrl)
             if (proxyTarget != null) {
                 com.hikari.app.data.Logs.log(
                     "Player",
-                    "unwrapping proxy source \"${src.name}\" → ${runCatching { java.net.URI(proxyTarget).host }.getOrDefault("-")}",
+                    "unwrapping proxy source \"${src.name}\" → ${parsedHostOf(proxyTarget) ?: "-"}",
                 )
                 val list = sources.toMutableList()
                 list[index] = src.copy(url = proxyTarget)
@@ -17258,10 +17299,31 @@ class PlayerActivity : ComponentActivity() {
                 src = list[index]
                 notifySourcesChanged()
             }
+            val directHost = parsedHostOf(src.url)
+            val specialScheme = src.local || src.isTorrent ||
+                src.url.startsWith("hikari-td:", true) ||
+                src.url.startsWith("content:", true) ||
+                src.url.startsWith("file:", true) ||
+                src.url.startsWith("magnet:", true)
+            if (!specialScheme && (src.url.isBlank() || directHost == null)) {
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "fast-skip invalid/hostless server ${index + 1}/${sources.size} \"${src.name}\" urlLen=${src.url.length}",
+                )
+                triedUrls.add(src.url)
+                val next = nextUntriedIndex()
+                if (next >= 0) {
+                    noSubsRetry = false
+                    playSource(next)
+                } else if (!refreshSources(index)) {
+                    showError(I18n.t("Invalid server URL — no playable host found."), false)
+                }
+                return
+            }
             com.hikari.app.data.Logs.log(
                 "Player",
                 "playDirect server ${index + 1}/${sources.size} \"${src.name}\" " +
-                    "host=${runCatching { java.net.URI(src.url).host ?: "-" }.getOrDefault("-")} " +
+                    "host=${directHost ?: "-"} " +
                     "archive=${com.hikari.app.net.StreamProbe.isArchive(src.url)} " +
                     "knownBad=${com.hikari.app.net.StreamProbe.knownBad(src.url)} " +
                     "needProbe=${com.hikari.app.net.StreamProbe.needsResolve(src.url, src.isTorrent, src.isM3u8, src.isMpd)}",
@@ -17717,9 +17779,17 @@ class PlayerActivity : ComponentActivity() {
                             isMpd = best.isMpd,
                         )
                     }
+                    val fmtLabel = when {
+                        best.isM3u8 || best.url.contains(".m3u8", ignoreCase = true) -> "HLS"
+                        best.isMpd || best.url.contains(".mpd", ignoreCase = true) -> "MPD"
+                        best.url.contains(".mkv", ignoreCase = true) -> "MKV"
+                        best.url.contains(".webm", ignoreCase = true) -> "WEBM"
+                        else -> "MP4"
+                    }
+                    val resolvedHost = parsedHostOf(best.url) ?: best.name
                     com.hikari.app.data.Logs.log(
                         "Player",
-                        "page resolved \"${src.name}\" -> ${best.name}",
+                        "page resolved \"${src.name}\" -> $resolvedHost ($fmtLabel)",
                     )
                     playDirect(currentIndex)
                     return@launch
@@ -20173,10 +20243,10 @@ class PlayerActivity : ComponentActivity() {
             // is still fetching the moov atom of a multi-GB file, so it gets
             // 14s before the same check — the "same episode skipped the first
             // time, played the second" report.
-            heavy -> 24_000L
-            // 14s with zero progress = slow/dead CDN (fast auto-advance when
-            // fallback servers exist; heavy 4K/HDR gets 24s).
-            else -> 14_000L
+            heavy -> 14_000L
+            // 8s with zero bytes = dead/stalled CDN (fast auto-advance to working
+            // servers; heavy 4K/HDR gets 14s).
+            else -> 8_000L
         }
         val gen = playEpoch
         val idx = currentIndex
@@ -20204,11 +20274,10 @@ class PlayerActivity : ComponentActivity() {
                     retryLiveStart(budget)
                     return@Runnable
                 }
-                // If bytes ARE arriving (bufferedPosition > 0) — or this is a
-                // 4K/HDR rendition that is simply big — give it the remainder
-                // up to 20s once before condemning it.
+                // Only extend when bytes are ACTUALLY arriving (bufferedPosition > 0);
+                // never keep waiting on a 0-byte dead/hostless server!
                 if (waitBudget == null && !torrent && !telegram && budget < 30_000L &&
-                    ((if (useMpv()) 0L else player?.bufferedPosition ?: 0L) > 0L || heavy)
+                    ((if (useMpv()) 0L else player?.bufferedPosition ?: 0L) > 0L)
                 ) {
                     scheduleBufferingWatchdog(30_000L - budget)
                     return@Runnable
@@ -20406,8 +20475,9 @@ class PlayerActivity : ComponentActivity() {
         // returning 403 — the case "it tried once without referer and then
         // the time ran out". Two attempts max, per server.
         val stallSrc = sources.getOrNull(currentIndex)
+        val stallHasHost = stallSrc != null && (stallSrc.local || stallSrc.isTorrent || parsedHostOf(stallSrc.url) != null)
         val cs3Stall = stallSrc?.providerId?.startsWith("cs3|") == true
-        if (!torrent && !cs3Stall && !isLiveSource(stallSrc) && stallSrc?.local != true &&
+        if (!torrent && !cs3Stall && stallHasHost && !isLiveSource(stallSrc) && stallSrc?.local != true &&
             !renderedFirstFrame && !currentHasVideoTrack() && attemptDeadStatus == null && stallHeaderWalks < 1 && headerVariant < HEADER_VARIANT_MAX
         ) {
             val nextVariant = if (headerVariant < 3) 3 else headerVariant + 1
@@ -20415,7 +20485,7 @@ class PlayerActivity : ComponentActivity() {
                 stallHeaderWalks++
                 headerVariant = nextVariant
                 // The re-try itself is bounded shorter than a first attempt.
-                nextWatchdogBudgetMs = 8_000L
+                nextWatchdogBudgetMs = 5_000L
                 noSubsRetry = false
                 com.hikari.app.data.Logs.log(
                     "Player",
@@ -20427,8 +20497,8 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
         }
-        if (!torrent && !renderedFirstFrame && !currentHasVideoTrack() && liveSessionId != null &&
-            !liveSearchDone && silentSkips < maxSilentSkips
+        if (!torrent && !renderedFirstFrame && !currentHasVideoTrack() && silentSkips < maxSilentSkips &&
+            (liveSessionId != null || sources.size > 1)
         ) {
             val next = nextUntriedIndex()
             if (next >= 0) {

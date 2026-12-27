@@ -37,7 +37,7 @@ class LnReaderProvider(override val config: ProviderConfig) : ContentProvider {
 
     private val pluginFile: File get() = File(config.url)
 
-    private val pluginId: String get() = config.id.removePrefix(LnReaderPluginManager.PREFIX)
+    private val pluginId: String get() = com.hikari.app.data.CloneHosts.effectiveId(config).removePrefix(LnReaderPluginManager.PREFIX)
 
     private fun missingReason(): String = when {
         !pluginFile.exists() -> "The source file is missing — reinstall it in Extensions"

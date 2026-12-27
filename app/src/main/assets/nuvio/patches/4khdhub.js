@@ -48,7 +48,7 @@ var __async = (__this, __arguments, generator) => {
     step((generator = generator.apply(__this, __arguments)).next());
   });
 };
-var BASE_URL = "https://4khdhub.click";
+var BASE_URL = "https://4khdhub.lol";
 var TMDB_API_KEY = "439c478a771f35c05022f9feabcca01c";
 var USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 var DOMAINS_URL = "https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/domains.json";
@@ -62,7 +62,12 @@ function fetchLatestDomain() {
       const response = yield fetch(DOMAINS_URL);
       const data = yield response.json();
       if (data && data["4khdhub"]) {
-        domainCache.url = data["4khdhub"];
+        const cand = String(data["4khdhub"]).trim();
+        if (cand && !/4khdhub\.(?:one|click)\b/i.test(cand)) {
+          domainCache.url = cand;
+        } else {
+          domainCache.url = "https://4khdhub.lol";
+        }
         domainCache.ts = now;
       }
     } catch (e) {

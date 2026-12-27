@@ -458,22 +458,57 @@ private suspend fun detectCloneMain(orig: ProviderConfig): String? {
                     com.hikari.app.skystream.SkyStreamPluginManager.siteUrlOf(orig)
                 ProviderType.ZANGETSU ->
                     com.hikari.app.zangetsu.ZangetsuPluginManager.siteUrlOf(orig)
-                ProviderType.MANGA ->
-                    com.hikari.app.manga.MangaExtensionManager.siteUrlOf(orig)
+                ProviderType.VEGA ->
+                    runCatching {
+                        val meta = java.io.File(com.hikari.app.providers.vega.VegaPluginManager.dirOf(orig), "meta.js")
+                        if (meta.isFile) CloneHosts.extractHosts(meta.readText()).firstOrNull() else null
+                    }.getOrNull() ?: orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.NUVIO ->
+                    orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.UNIVERSAL ->
+                    runCatching { com.hikari.app.providers.UniversalScraper.autoSiteUrl(orig) }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.FORK_VIDEO ->
+                    runCatching {
+                        val effId = CloneHosts.effectiveId(orig)
+                        com.hikari.app.kotatsu.fork.ForkRegistry.domainOfForkVideo(effId)
+                    }.getOrNull() ?: orig.url.takeIf { it.startsWith("http", true) }
+                ProviderType.MANGA -> {
+                    val effId = CloneHosts.effectiveId(orig)
+                    when {
+                        com.hikari.app.lnreader.LnReaderProvider.isLnReaderId(effId) ->
+                            com.hikari.app.lnreader.LnReaderPluginManager.siteUrlOf(orig)
+                        com.hikari.app.sora.SoraMangaProvider.isSoraMangaProviderId(effId) ->
+                            com.hikari.app.sora.SoraPluginManager.siteUrlOf(orig)
+                        com.hikari.app.cs3.Cs3MangaProvider.isCs3MangaId(effId) -> {
+                            val file = java.io.File(orig.url)
+                            if (!file.exists()) null
+                            else {
+                                val idx = effId.substringAfterLast("|").toIntOrNull() ?: 0
+                                com.hikari.app.cs3.Cs3PluginManager.apisFor(
+                                    com.hikari.app.HikariApp.instance, file,
+                                ).getOrNull(idx)?.mainUrl
+                            }
+                        }
+                        else -> com.hikari.app.manga.MangaExtensionManager.siteUrlOf(orig)
+                    }
+                }
                 ProviderType.HIKARI ->
                     runCatching { com.hikari.app.hiki.HikariRuntime.providerFor(orig)?.mainUrl }.getOrNull()
                 ProviderType.CS3 -> {
                     val file = java.io.File(orig.url)
                     if (!file.exists()) null
                     else {
-                        val idx = orig.id.substringAfterLast("|").toIntOrNull() ?: 0
+                        val effId = CloneHosts.effectiveId(orig)
+                        val idx = effId.substringAfterLast("|").toIntOrNull() ?: 0
                         val apis = com.hikari.app.cs3.Cs3PluginManager.apisFor(
                             com.hikari.app.HikariApp.instance, file,
                         )
                         apis.getOrNull(idx)?.mainUrl
                     }
                 }
-                else -> null
+                else -> orig.url.takeIf { it.startsWith("http", true) }
             }
             CloneHosts.hostOf(url)
         }.getOrNull()

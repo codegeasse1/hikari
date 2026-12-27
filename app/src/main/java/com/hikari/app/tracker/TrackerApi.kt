@@ -1291,7 +1291,7 @@ object TrackerApi {
         val id = match.id.toIntOrNull()
             ?: return Result.failure(Exception("MyAnimeList: bad title id."))
         val watched = if (media.movie) 1 else media.episode.coerceAtLeast(1)
-        val status = if (completed(media, match.total)) "completed" else "watching"
+        val status = if (completed(media, match.total)) "completed" else if (media.manga) "reading" else "watching"
         val malField = if (media.manga) "num_chapters_read" else "num_watched_episodes"
         val body = form(
             malField to watched.toString(),

@@ -30,7 +30,9 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
         val lastOutcome = ConcurrentHashMap<String, String>()
     }
 
-    val isSoraNovel: Boolean get() = config.id.startsWith(NOVEL_PREFIX)
+    private val effId: String get() = com.hikari.app.data.CloneHosts.effectiveId(config)
+
+    val isSoraNovel: Boolean get() = effId.startsWith(NOVEL_PREFIX)
 
     private val moduleFile: File get() = File(config.url)
 
@@ -133,7 +135,7 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
             val out = ArrayList<MediaItem>()
             for (i in (listOf(idx) + ((idx + 1) until seeds.size) + ((idx - 1) downTo 0)).distinct()) {
                 lastOutcome.remove(config.id)
-                val payload = SoraRuntime.search(moduleFile, config.id, seeds[i])
+                val payload = SoraRuntime.search(moduleFile, effId, seeds[i])
                 for (item in toMangaItems(dataOf(payload))) {
                     if (item.id in seen) continue
                     seen += item.id
@@ -148,12 +150,12 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
     override suspend fun search(query: String, page: Int): List<MediaItem> =
         withContext(Dispatchers.IO) {
             if (query.isBlank() || !moduleFile.exists()) return@withContext emptyList()
-            toMangaItems(dataOf(SoraRuntime.search(moduleFile, config.id, query)))
+            toMangaItems(dataOf(SoraRuntime.search(moduleFile, effId, query)))
         }
 
     override suspend fun getMeta(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
         if (item.id.isBlank() || !moduleFile.exists()) return@withContext item
-        val first = asObject(dataOf(SoraRuntime.details(moduleFile, config.id, item.id)))
+        val first = asObject(dataOf(SoraRuntime.details(moduleFile, effId, item.id)))
             ?: return@withContext item
         val tags = first.optJSONArray("tags")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotBlank() } }
@@ -168,7 +170,7 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
     override suspend fun getEpisodes(item: MediaItem): List<Episode>? =
         withContext(Dispatchers.IO) {
             if (item.id.isBlank() || !moduleFile.exists()) return@withContext null
-            val data = dataOf(SoraRuntime.mangaChapters(moduleFile, config.id, item.id))
+            val data = dataOf(SoraRuntime.mangaChapters(moduleFile, effId, item.id))
                 ?: return@withContext null
             // Kanzen grouped: {en: [[num, [{id, title, chapter}]]]}
             (data as? JSONObject)?.opt("en")?.let { en ->
@@ -219,7 +221,7 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
             val chapter = episode ?: return@withContext emptyList()
             if (chapter.id.isBlank() || !moduleFile.exists()) return@withContext emptyList()
             if (isSoraNovel) {
-                val payload = SoraRuntime.novelText(moduleFile, config.id, chapter.id)
+                val payload = SoraRuntime.novelText(moduleFile, effId, chapter.id)
                 val html = dataOf(payload)?.let {
                     when (it) {
                         is String -> it
@@ -237,7 +239,7 @@ class SoraMangaProvider(override val config: ProviderConfig) : ContentProvider {
                     )
                 )
             }
-            val imgs = asArray(dataOf(SoraRuntime.mangaImages(moduleFile, config.id, chapter.id)))
+            val imgs = asArray(dataOf(SoraRuntime.mangaImages(moduleFile, effId, chapter.id)))
                 ?: return@withContext emptyList()
             val headers = pageHeaders()
             val out = ArrayList<StreamSource>()

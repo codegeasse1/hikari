@@ -78,6 +78,8 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
 
     private val context: Context get() = HikariApp.instance
 
+    private val effId: String get() = com.hikari.app.data.CloneHosts.effectiveId(config)
+
     private val pkgName: String get() = MangaExtensionManager.packageOf(config)
 
     private val sourceIndex: Int get() = MangaExtensionManager.indexOf(config)
@@ -93,26 +95,26 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
     private fun source(): CatalogueSource? {
         // Bundled Kotatsu parsers (same extraction code the Kotatsu app runs)
         // need no extension file — the bridge speaks CatalogueSource directly.
-        if (com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(config.id)) {
+        if (com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(effId)) {
             return runCatching {
                 com.hikari.app.kotatsu.KotatsuBridge.forSource(
-                    com.hikari.app.kotatsu.KotatsuRegistry.enumNameOf(config.id),
+                    com.hikari.app.kotatsu.KotatsuRegistry.enumNameOf(effId),
                 )
             }.getOrNull()
         }
         // Fork parsers (skepsun kototoro / vendored hany18h) likewise ship
         // inside the app — their bridges speak CatalogueSource directly.
-        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkSkId(config.id)) {
+        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkSkId(effId)) {
             return runCatching {
                 com.hikari.app.kotatsu.fork.SkepsunBridge.forSource(
-                    com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(config.id),
+                    com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(effId),
                 )
             }.getOrNull()
         }
-        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkHanyId(config.id)) {
+        if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkHanyId(effId)) {
             return runCatching {
                 com.hikari.app.kotatsu.fork.Hany18hBridge.forSource(
-                    com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(config.id),
+                    com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(effId),
                 )
             }.getOrNull()
         }
@@ -121,17 +123,17 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
 
     /** True when this row is a plain text-chapter (novel) source: no manga
      *  methods, no catalogue or search index — chapters + text only. */
-    private val isNovel: Boolean get() = MangaExtensionManager.isNovelId(config.id) ||
-        com.hikari.app.kotatsu.fork.ForkRegistry.isForkNovelId(config.id)
+    private val isNovel: Boolean get() = MangaExtensionManager.isNovelId(effId) ||
+        com.hikari.app.kotatsu.fork.ForkRegistry.isForkNovelId(effId)
 
     /** The novel source for a novel row (null for manga rows). */
     private fun novelSrc(): Source? =
         MangaExtensionManager.novelSourceOf(context, extFile, MangaExtensionManager.novelIndexOf(config))
 
     private fun missingReason(): String = when {
-        com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(config.id) ->
+        com.hikari.app.kotatsu.KotatsuRegistry.isKotatsuId(effId) ->
             "The Kotatsu source could not be created"
-        com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(config.id) ->
+        com.hikari.app.kotatsu.fork.ForkRegistry.isForkMangaId(effId) ->
             "The fork source could not be created"
         !extFile.exists() -> "The extension file is missing — reinstall it in Extensions"
         else -> MangaExtensionManager.lastError ?: "The extension could not be loaded"
@@ -841,17 +843,17 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         if (isNovel) {
             // Fork novels (skepsun / hany18h NovelChapterContent HTML) read
             // through their own bridges — no Tachiyomi novel source exists.
-            if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkNovelId(config.id)) {
+            if (com.hikari.app.kotatsu.fork.ForkRegistry.isForkNovelId(effId)) {
                 val chapter = episode ?: return@gate fail("No chapter selected", emptyList())
                 return@gate try {
                     val html = when {
-                        com.hikari.app.kotatsu.fork.ForkRegistry.isForkSkId(config.id) ->
+                        com.hikari.app.kotatsu.fork.ForkRegistry.isForkSkId(effId) ->
                             com.hikari.app.kotatsu.fork.SkepsunBridge.forSource(
-                                com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(config.id),
+                                com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(effId),
                             )?.chapterContent(chapter.id, chapter.name)
                         else ->
                             com.hikari.app.kotatsu.fork.Hany18hBridge.forSource(
-                                com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(config.id),
+                                com.hikari.app.kotatsu.fork.ForkRegistry.enumNameOfForkId(effId),
                             )?.chapterContent(chapter.id, chapter.name)
                     }
                     val text = htmlToNovelText(html.orEmpty())
@@ -1014,7 +1016,7 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                             rawUrl.isNotBlank() && !rawUrl.startsWith("http", ignoreCase = true) && !origin.isNullOrBlank() ->
                                 origin.trimEnd('/') + "/" + rawUrl.trimStart('/')
                             else -> rawUrl
-                        }
+                        }.let { com.hikari.app.data.CloneHosts.rewriteGlobal(it) ?: it }
                         if (url.isNotBlank()) page.imageUrl = url
                         val headers = run {
                             var h = base
@@ -1022,10 +1024,11 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
                                 ?: page.url.takeIf { it.isNotBlank() }?.let { rel ->
                                     origin?.let { o -> o.trimEnd('/') + "/" + rel.trimStart('/') }
                                 } ?: site)
-                            if (ref != null) h = h + ("Referer" to ref)
-                            val useRef = h["Referer"] ?: ref
+                            if (ref != null) h = h + ("Referer" to (com.hikari.app.data.CloneHosts.rewriteGlobal(ref) ?: ref))
+                            val useRef = h["Referer"]?.let { com.hikari.app.data.CloneHosts.rewriteGlobal(it) ?: it } ?: ref
+                            if (useRef != null) h = h + ("Referer" to useRef)
                             val originV = originOf(useRef)
-                            if (originV != null && h.keys.none { it.equals("Origin", ignoreCase = true) }) h = h + ("Origin" to originV)
+                            if (originV != null) h = h + ("Origin" to originV)
                             if (!hasUA && h.keys.none { it.equals("User-Agent", ignoreCase = true) }) h = h + ("User-Agent" to com.hikari.app.net.Http.UA)
                             h
                         }
@@ -1253,9 +1256,15 @@ private object MangaRecordCache {
 /** The records the manga screens need about a provider, without loading it. */
 object MangaMark {
     /** True for an item that came out of a manga engine. */
-    fun isManga(item: MediaItem): Boolean = MangaExtensionManager.isMangaProviderId(item.providerId)
+    fun isManga(item: MediaItem): Boolean =
+        MangaExtensionManager.isMangaProviderId(item.providerId) ||
+            com.hikari.app.data.CloneHosts.isCloneId(item.providerId) &&
+            com.hikari.app.HikariApp.instance.providers.byId(item.providerId)?.config?.type == com.hikari.app.data.ProviderType.MANGA
 
-    fun isMangaProvider(id: String): Boolean = MangaExtensionManager.isMangaProviderId(id)
+    fun isMangaProvider(id: String): Boolean =
+        MangaExtensionManager.isMangaProviderId(id) ||
+            (com.hikari.app.data.CloneHosts.isCloneId(id) &&
+                runCatching { com.hikari.app.HikariApp.instance.providers.byId(id)?.config?.type == com.hikari.app.data.ProviderType.MANGA }.getOrDefault(false))
 
     /** The `MangaRecord` for an item (used by the detail screen and the library). */
     fun record(item: MediaItem, providerName: String): MangaRecord = MangaRecord(

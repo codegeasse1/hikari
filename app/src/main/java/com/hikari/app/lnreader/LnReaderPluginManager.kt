@@ -30,7 +30,7 @@ object LnReaderPluginManager {
         File(pluginDir(context, safeId), "plugin.js")
 
     fun dirOf(config: ProviderConfig): File =
-        pluginDir(HikariApp.instance, config.id.removePrefix(PREFIX))
+        pluginDir(HikariApp.instance, com.hikari.app.data.CloneHosts.effectiveId(config).removePrefix(PREFIX))
 
     /** The source's own site, as captured at install (see [install]). Sync —
      *  a small local JSON read, safe wherever the globe button resolves. */

@@ -24,7 +24,7 @@ object AnymexPluginManager {
         File(modulesDir(context), safe(safeId))
 
     fun dirOf(config: ProviderConfig): File {
-        val id = config.id
+        val id = com.hikari.app.data.CloneHosts.effectiveId(config)
         val bare = when {
             id.startsWith("anymex|") -> id.removePrefix("anymex|")
             id.startsWith("anymexm|") -> id.removePrefix("anymexm|")

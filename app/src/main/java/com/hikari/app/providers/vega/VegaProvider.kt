@@ -46,8 +46,8 @@ class VegaProvider(override val config: ProviderConfig) : ContentProvider {
         private const val DETAIL_JOBS_MAX = 8
     }
 
-    /** `vega|<value>` → the provider's manifest value (its dist folder name). */
-    private val value: String get() = config.id.removePrefix("vega|")
+    /** `vega|<value>` → the provider's manifest value (its dist folder name, clone-safe). */
+    private val value: String get() = com.hikari.app.data.CloneHosts.effectiveId(config).removePrefix("vega|")
 
     private val dir: File get() = VegaPluginManager.dirOf(config)
 
