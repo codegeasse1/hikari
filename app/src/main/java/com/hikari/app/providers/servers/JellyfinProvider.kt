@@ -94,8 +94,8 @@ class JellyfinProvider(override val config: ProviderConfig) : ContentProvider {
 
     override suspend fun catalogs(): List<CatalogRef> = withContext(Dispatchers.IO) {
         val out = mutableListOf(
-            CatalogRef(config.id, "resume", "Continue Watching", "movie"),
-            CatalogRef(config.id, "latest", "Recently Added", "movie"),
+            CatalogRef(config.id, MediaType.MOVIE, "resume", "Continue Watching"),
+            CatalogRef(config.id, MediaType.MOVIE, "latest", "Recently Added"),
         )
         runCatching {
             val uid = resolveUserId()
@@ -106,12 +106,12 @@ class JellyfinProvider(override val config: ProviderConfig) : ContentProvider {
                     if (v.optString("CollectionType").equals("music", true)) continue
                     val id = v.optString("Id").takeIf { it.isNotBlank() } ?: continue
                     val name = v.optString("Name").ifBlank { "Library" }
-                    out += CatalogRef(config.id, "view:$id", name, "movie")
+                    out += CatalogRef(config.id, MediaType.MOVIE, "view:$id", name)
                 }
             }
         }
-        out += CatalogRef(config.id, "collections", "Collections", "movie")
-        out += CatalogRef(config.id, "playlists", "Playlists", "series")
+        out += CatalogRef(config.id, MediaType.MOVIE, "collections", "Collections")
+        out += CatalogRef(config.id, MediaType.SERIES, "playlists", "Playlists")
         out
     }
 

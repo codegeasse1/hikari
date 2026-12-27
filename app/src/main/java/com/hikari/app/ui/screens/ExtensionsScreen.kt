@@ -6119,17 +6119,13 @@ private fun RepoBrowserView(
     var debridTick by remember { mutableStateOf(0) }
     val srvScope = rememberCoroutineScope()
     val debridActive = remember(debridTick) { com.hikari.app.debrid.DebridManager.isConfigured() }
-    val debridLabel = remember(debridTick) {
-        if (debridActive) com.hikari.app.debrid.DebridManager.activeService().label + " · ON"
-        else tr("Real-Debrid, AllDebrid, Premiumize, TorBox")
-    }
+    val debridLabel = if (debridActive) com.hikari.app.debrid.DebridManager.activeService().label + " · ON"
+    else tr("Real-Debrid, AllDebrid, Premiumize, TorBox")
     val serverConfigs = remember(providers) {
         providers.map { it.config }.filter { it.type == ProviderType.JELLYFIN || it.type == ProviderType.PLEX }
     }
-    val serversSubtitle = remember(serverConfigs) {
-        if (serverConfigs.isEmpty()) tr("Jellyfin, Emby & Plex media servers")
-        else "${serverConfigs.size} ${tr(if (serverConfigs.size == 1) "server" else "servers")} connected"
-    }
+    val serversSubtitle = if (serverConfigs.isEmpty()) tr("Jellyfin, Emby & Plex media servers")
+    else "${serverConfigs.size} ${tr(if (serverConfigs.size == 1) "server" else "servers")} connected"
     if (showDebridDialog) {
         com.hikari.app.ui.components.DebridSettingsDialog(
             onDismiss = { showDebridDialog = false },

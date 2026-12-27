@@ -3760,7 +3760,10 @@ private fun DownloadSettingsCard(app: HikariApp) {
         }
         Slider(
             value = value,
-            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                value = (value.roundToInt() + delta).coerceIn(1, 10).toFloat()
+                commitConcurrency()
+            },
             onValueChange = { value = it },
             onValueChangeFinished = commitConcurrency,
             valueRange = 1f..10f,
@@ -3772,10 +3775,6 @@ private fun DownloadSettingsCard(app: HikariApp) {
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent,
             ),
-            modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
-                value = (value.roundToInt() + delta).coerceIn(1, 10).toFloat()
-                commitConcurrency()
-            }
         )
         Text(
             tr("Extra videos wait in the queue."),
@@ -3876,7 +3875,10 @@ private fun UiScaleCard(app: HikariApp) {
             }
             Slider(
                 value = slider,
-                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                    slider = ((slider * 100f).roundToInt() + delta).coerceIn(70, 130) / 100f
+                    commitScale()
+                },
                 onValueChange = { v ->
                     slider = (v * 100f).roundToInt().coerceIn(70, 130) / 100f
                 },
@@ -3891,10 +3893,6 @@ private fun UiScaleCard(app: HikariApp) {
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
                 ),
-                modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
-                slider = ((slider * 100f).roundToInt() + delta).coerceIn(70, 130) / 100f
-                commitScale()
-            }
             )
             Row(
                 Modifier.fillMaxWidth(),
@@ -6487,7 +6485,10 @@ private fun PlaybackStartCard(app: HikariApp) {
             }
             Slider(
                 value = minServers,
-                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape(),
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                    minServers = (minServers.roundToInt() + delta).coerceIn(1, 5).toFloat()
+                    commitMinServers()
+                },
                 onValueChange = { minServers = it },
                 onValueChangeFinished = commitMinServers,
                 valueRange = 1f..5f,
@@ -6499,10 +6500,6 @@ private fun PlaybackStartCard(app: HikariApp) {
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
                 ),
-                modifier = Modifier.fillMaxWidth().tvAdjust { delta ->
-                minServers = (minServers.roundToInt() + delta).coerceIn(1, 5).toFloat()
-                commitMinServers()
-            }
             )
             Text(
                 tr("Fewer found? Playback starts anyway"),

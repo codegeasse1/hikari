@@ -69,7 +69,7 @@ class SeanimeProvider(override val config: ProviderConfig) : ContentProvider {
     override val searchOnly: Boolean get() = true
 
     override suspend fun catalogs(): List<CatalogRef> = listOf(
-        CatalogRef(config.id, "search_hint", config.name, if (extType == SeanimeParser.MANGA) "manga" else "series"),
+        CatalogRef(config.id, if (extType == SeanimeParser.MANGA) MediaType.SERIES else MediaType.SERIES, "search_hint", config.name, if (extType == SeanimeParser.MANGA) "manga" else "series"),
     )
 
     override suspend fun getCatalog(ref: CatalogRef, page: Int): List<MediaItem> = emptyList()

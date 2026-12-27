@@ -210,7 +210,7 @@ object Translator {
             pid.startsWith("anymex_manga|") ||
             pid.startsWith("uni|manga|")
         ) return true
-        val cfg = runCatching { HikariApp.instance.providers.byId(providerId)?.config }.getOrNull()
+        val cfg = runCatching { HikariApp.instance.providers.byId(pid)?.config }.getOrNull()
         val type = cfg?.type
         if (cfg != null && com.hikari.app.providers.seanime.SeanimeProvider.isMangaExtension(cfg)) return true
         return type == ProviderType.MANGA ||

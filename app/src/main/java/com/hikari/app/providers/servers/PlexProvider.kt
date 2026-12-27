@@ -57,8 +57,8 @@ class PlexProvider(override val config: ProviderConfig) : ContentProvider {
 
     override suspend fun catalogs(): List<CatalogRef> = withContext(Dispatchers.IO) {
         val out = mutableListOf(
-            CatalogRef(config.id, "deck", "On Deck", "movie"),
-            CatalogRef(config.id, "recent", "Recently Added", "movie"),
+            CatalogRef(config.id, MediaType.MOVIE, "deck", "On Deck"),
+            CatalogRef(config.id, MediaType.MOVIE, "recent", "Recently Added"),
         )
         runCatching {
             val dirs = getContainer("/library/sections").optJSONArray("Directory") ?: JSONArray()
@@ -67,7 +67,7 @@ class PlexProvider(override val config: ProviderConfig) : ContentProvider {
                 val t = d.optString("type")
                 if (t != "movie" && t != "show") continue
                 val key = d.optString("key").takeIf(String::isNotBlank) ?: continue
-                out += CatalogRef(config.id, "section:$key", d.optString("title").ifBlank { "Library" }, if (t == "show") "series" else "movie")
+                out += CatalogRef(config.id, if (t == "show") MediaType.SERIES else MediaType.MOVIE, "section:$key", d.optString("title").ifBlank { "Library" })
             }
         }
         out

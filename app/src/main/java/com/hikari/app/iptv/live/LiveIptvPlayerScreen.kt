@@ -720,7 +720,6 @@ fun IptvPlayerScreen(
                             activeTrackColor = Color.White,
                             inactiveTrackColor = Color.White.copy(alpha = 0.35f)
                         ),
-                        modifier = Modifier.fillMaxWidth()
                     )
 
                     Row(

@@ -1,5 +1,7 @@
 package com.hikari.app.ui.components
 
+import com.hikari.app.i18n.tr
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable

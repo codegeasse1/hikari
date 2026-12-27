@@ -11,7 +11,9 @@ enum class ProviderType {
     FORK_VIDEO,
     JELLYFIN,
     PLEX,
-    SEANIME;
+    SEANIME,
+    KOTATSU,
+    LNREADER;
 
     val groupLabel: String
         get() = when (this) {
@@ -31,6 +33,8 @@ enum class ProviderType {
             JELLYFIN -> "Jellyfin"
             PLEX -> "Plex"
             SEANIME -> "Seanime"
+            KOTATSU -> "Kotatsu"
+            LNREADER -> "LnReader"
             HIKARI, UNIVERSAL -> "Hikari"
         }
 }
@@ -306,6 +310,7 @@ data class TitleDetails(
 /** Everything the detail page's extra sections need — the details block, the
  *  Cast row and the Trailers row — fetched together in one TMDB call. */
 data class TitleExtras(
+    val status: String? = null,
     val details: TitleDetails? = null,
     val cast: List<CastMember> = emptyList(),
     val trailers: List<Trailer> = emptyList(),
