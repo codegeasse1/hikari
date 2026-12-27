@@ -120,6 +120,8 @@ class MpvEngine(private val appCtx: Context) {
         val httpClient: OkHttpClient? = null,
         /** Optional separate audio track URLs (DASH/merged sources). */
         val audioFiles: List<String> = emptyList(),
+        /** Network socket/read timeout passed to libmpv (`network-timeout`). */
+        val networkTimeoutSecs: Int = 25,
     )
 
     private val app = appCtx.applicationContext
@@ -443,6 +445,28 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
+    /** Full live MPV state snapshot for stall/error logs (never logs cookie/token values). */
+    fun diagnosticSnapshot(): String {
+        val host = runCatching { lastUrl.toHttpUrlOrNull()?.host }.getOrNull() ?: "-"
+        val playHost = runCatching { lastPlayUrl.toHttpUrlOrNull()?.host }.getOrNull() ?: "-"
+        val st = state
+        val tracks = cachedTracks.joinToString(",") { t ->
+            val kind = when (t.type) {
+                C.TRACK_TYPE_VIDEO -> "v"
+                C.TRACK_TYPE_AUDIO -> "a"
+                else -> "s"
+            }
+            "${t.mpvId}:$kind=${t.codec ?: "?"}${if (t.selected) "*" else ""}"
+        }.ifBlank { "none" }
+        val errs = synchronized(lastErrorLines) { lastErrorLines.joinToString(" ;; ") }.ifBlank { "-" }
+        return "host=$host playHost=$playHost proxy=$proxyFallbackUsed created=$created loaded=$loaded " +
+            "firstFrame=$firstFrameFired ready=$readyFired vo=$voConfigured sawVideo=$sawVideoTrack " +
+            "pos=${st.posMs}ms dur=${st.durMs}ms ahead=${st.bufferedAheadMs}ms cache=${cachePercent}% " +
+            "pausedForCache=$pausedForCacheFlag coreIdle=$coreIdleFlag seeking=$seekingFlag eof=$eofReached " +
+            "hwdec=${hwdecCurrent.ifBlank { "-" }} surf=${surfaceWidth}x${surfaceHeight} " +
+            "endReason=${lastEndReason ?: "-"} endCode=$lastEndErrorCode tracks=[$tracks] lastErr=$errs"
+    }
+
     private fun isNoiseLine(t: String): Boolean {
         if ("vf-remove" in t && "not found" in t) return true
         if ("item label" in t && "not found" in t) return true
@@ -532,7 +556,7 @@ class MpvEngine(private val appCtx: Context) {
                 "demuxer-lavf-hacks" to "yes",
                 "demuxer-lavf-propagate-opts" to "yes",
                 "tls-verify" to "no",
-                "network-timeout" to "25",
+                "network-timeout" to params.networkTimeoutSecs.coerceIn(5, 180).toString(),
                 "vd-lavc-threads" to "0",
                 "vd-lavc-fast" to "yes",
                 "framedrop" to "vo",
@@ -842,7 +866,18 @@ class MpvEngine(private val appCtx: Context) {
             m.setPropertyBoolean("pause", !wantPlaying || pausedByFocusLoss)
             m.command("loadfile", targetUrl, "replace")
             MpvCrashGuard.recordStep(app, "load:after_loadfile")
-            logLine("loadfile ${if (useProxy && proxySessionId != null) "[proxy]" else "[direct]"} ${rawUrl.take(90)}")
+            val loadHost = runCatching { rawUrl.toHttpUrlOrNull()?.host }.getOrNull() ?: "-"
+            val refHost = runCatching {
+                (params.headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value ?: params.referer)
+                    ?.toHttpUrlOrNull()?.host
+            }.getOrNull() ?: "-"
+            val hdrKeys = params.headers.keys.filter { it.isNotBlank() }.joinToString(",").ifBlank { "-" }
+            logLine(
+                "loadfile ${if (useProxy && proxySessionId != null) "[proxy]" else "[direct]"} " +
+                    "host=$loadHost refHost=$refHost m3u8=${params.isM3u8} mpd=${params.isMpd} " +
+                    "netTimeout=${params.networkTimeoutSecs}s hwdec=${if (hwFallbackUsed) "no" else hwdecFor(params.decoderMode)} " +
+                    "hasSurface=$hasSurface hdrKeys=[$hdrKeys] audioFiles=${params.audioFiles.size}",
+            )
         }.onFailure { e ->
             Logs.log("MpvEngine", "load failed: ${e.message}")
             recordError(e.message ?: "mpv load failed")

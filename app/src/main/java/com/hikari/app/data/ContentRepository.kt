@@ -1093,17 +1093,25 @@ class ContentRepository(private val manager: ProviderManager) {
     private val ANIYOMI_EPISODES_TIMEOUT_MS get() = minOf(NetTuning.timeout(75_000L), 90_000L)
     private val ANIYOMI_STREAMS_TIMEOUT_MS get() = minOf(NetTuning.timeout(35_000L), 40_000L)
 
+    private fun overrideTimeoutMs(p: ContentProvider): Long? =
+        runCatching { HikariApp.instance.store.serverTimeoutForSync(p.config.id) }
+            .getOrNull()?.let { it * 1000L }
+
     private fun searchTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_SEARCH_TIMEOUT_MS else CROSS_EXT_SEARCH_TIMEOUT_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_SEARCH_TIMEOUT_MS else CROSS_EXT_SEARCH_TIMEOUT_MS
 
     private fun metaTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_META_TIMEOUT_MS else CROSS_EXT_META_TIMEOUT_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_META_TIMEOUT_MS else CROSS_EXT_META_TIMEOUT_MS
 
     private fun episodesTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_EPISODES_TIMEOUT_MS else CROSS_EXT_EPISODES_TIMEOUT_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_EPISODES_TIMEOUT_MS else CROSS_EXT_EPISODES_TIMEOUT_MS
 
     private fun streamsTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_STREAMS_TIMEOUT_MS else CROSS_EXT_STREAMS_TIMEOUT_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_STREAMS_TIMEOUT_MS else CROSS_EXT_STREAMS_TIMEOUT_MS
 
     private suspend fun streamsTimeoutFor(p: ContentProvider): Long {
         val overrideSecs = runCatching {
@@ -1118,17 +1126,19 @@ class ContentRepository(private val manager: ProviderManager) {
      *  first, and timing THAT out is what left an Aniyomi item with no meta —
      *  and so with the raw catalogue type (see [AniyomiProvider.toItem]). */
     private fun metaForTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_META_TIMEOUT_MS
-        else if (p.config.type == ProviderType.SKYSTREAM) 30_000L
-        else 15_000L
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_META_TIMEOUT_MS
+            else if (p.config.type == ProviderType.SKYSTREAM) 30_000L
+            else 15_000L
 
     /** The Detail screen's episode fetch — the same story as [metaForTimeoutMs]:
      *  an Aniyomi extension's episode list is a real scrape, and at 12s a cold
      *  one simply never answered. */
     private fun episodesForTimeoutMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_EPISODES_TIMEOUT_MS
-        else if (p.config.type == ProviderType.SKYSTREAM) 30_000L
-        else 12_000L
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_EPISODES_TIMEOUT_MS
+            else if (p.config.type == ProviderType.SKYSTREAM) 30_000L
+            else 12_000L
 
     /** One shared budget for the TMDB-id episode shortcut above: TMDB is found
      *  within it or the extension's own list is shown instead, instantly. */
@@ -1151,9 +1161,11 @@ class ContentRepository(private val manager: ProviderManager) {
     private val ANIYOMI_HOME_PROVIDER_CEILING_MS get() = minOf(NetTuning.timeout(90_000L), 100_000L)
     private val ANIYOMI_HOME_CATALOG_CEILING_MS get() = minOf(NetTuning.timeout(45_000L), 60_000L)
     private fun homeProviderCeilingMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_HOME_PROVIDER_CEILING_MS else HOME_PROVIDER_CEILING_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_HOME_PROVIDER_CEILING_MS else HOME_PROVIDER_CEILING_MS
     private fun homeCatalogCeilingMs(p: ContentProvider) =
-        if (isAniyomi(p)) ANIYOMI_HOME_CATALOG_CEILING_MS else HOME_CATALOG_CEILING_MS
+        overrideTimeoutMs(p)
+            ?: if (isAniyomi(p)) ANIYOMI_HOME_CATALOG_CEILING_MS else HOME_CATALOG_CEILING_MS
 
     private val PRIMARY_GATE = RefundableGate(
         if (com.hikari.app.data.PerfMode.tvDevice) 10 else 32
@@ -1492,7 +1504,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val freshEps = if (episode == null) {
                 null
             } else {
-                withTimeoutOrNull(20_000L) { api.getEpisodes(item) }.orEmpty()
+                withTimeoutOrNull(overrideTimeoutMs(api) ?: 20_000L) { api.getEpisodes(item) }.orEmpty()
             }
             val freshEp = if (episode == null) {
                 null
@@ -1553,7 +1565,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val freshEp = if (episode == null) {
                 null
             } else {
-                val freshEps = withTimeoutOrNull(20_000L) { api.getEpisodes(item) }.orEmpty()
+                val freshEps = withTimeoutOrNull(overrideTimeoutMs(api) ?: 20_000L) { api.getEpisodes(item) }.orEmpty()
                 if (freshEps.isEmpty()) return emptyList()
                 runCatching {
                     com.hikari.app.data.MetaCache.putEpisodes(
@@ -2173,7 +2185,7 @@ class ContentRepository(private val manager: ProviderManager) {
                         val deadline = System.currentTimeMillis() + SEARCH_PROVIDER_BUDGET_MS
                         while (System.currentTimeMillis() < deadline) {
                             val items = cancellableCatching {
-                                withTimeoutOrNull(SEARCH_PAGE_TIMEOUT_MS) { p.search(query, pageNo) } ?: emptyList()
+                                withTimeoutOrNull(overrideTimeoutMs(p) ?: SEARCH_PAGE_TIMEOUT_MS) { p.search(query, pageNo) } ?: emptyList()
                             }.getOrDefault(emptyList())
                             val seen = aggregate.value
                             val fresh = items.filter { i -> seen.none { it.uniqueId == i.uniqueId } }
@@ -4844,7 +4856,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val raced = supervisorScope {
                 others.take(4).map { alt ->
                     async(Dispatchers.IO) {
-                        withTimeoutOrNull(8_000) { cancellableCatching { alt.getMeta(result) }.getOrDefault(result) }
+                        withTimeoutOrNull(overrideTimeoutMs(alt) ?: 8_000L) { cancellableCatching { alt.getMeta(result) }.getOrDefault(result) }
                     }
                 }.awaitAll().filterNotNull()
             }.firstOrNull { it.backdropUrl != null || it.overview != null }
@@ -4857,7 +4869,7 @@ class ContentRepository(private val manager: ProviderManager) {
         }
         for (alt in others) {
             if (result.backdropUrl != null && result.overview != null) break
-            val r = withTimeoutOrNull(8_000) { cancellableCatching { alt.getMeta(result) }.getOrDefault(result) }
+            val r = withTimeoutOrNull(overrideTimeoutMs(alt) ?: 8_000L) { cancellableCatching { alt.getMeta(result) }.getOrDefault(result) }
                 ?: continue
             if (result.backdropUrl == null && r.backdropUrl != null) {
                 result = result.copy(backdropUrl = r.backdropUrl)
@@ -5217,7 +5229,7 @@ class ContentRepository(private val manager: ProviderManager) {
         if (episode == null || !isOrigin) return episode
         if (!ownsEpisodeNumbering(item)) return episode
         return try {
-            val own = withTimeoutOrNull(20_000L) { p.getEpisodes(item) }.orEmpty()
+            val own = withTimeoutOrNull(overrideTimeoutMs(p) ?: 20_000L) { p.getEpisodes(item) }.orEmpty()
             if (own.isEmpty()) return episode
             if (isTmdbSyntheticList(item, own)) return episode
             val oneSeason = own.map { it.season }.distinct().size <= 1
@@ -5493,7 +5505,7 @@ class ContentRepository(private val manager: ProviderManager) {
             val answers = supervisorScope {
                 val jobs = targets.mapIndexed { index, p ->
                     async(Dispatchers.IO) {
-                        val timeoutMs = if (index == 0) episodesForTimeoutMs(p)
+                        val timeoutMs = if (index == 0 || overrideTimeoutMs(p) != null) episodesForTimeoutMs(p)
                         else minOf(episodesForTimeoutMs(p), 8_000L)
                         val raw = withTimeoutOrNull(timeoutMs) {
                             cancellableCatching { p.getEpisodes(item) }.getOrNull().orEmpty()

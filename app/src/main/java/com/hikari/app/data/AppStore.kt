@@ -65,9 +65,22 @@ object MyStuffSection {
  *  typed name, and [AppStore.saveProviderFolder] strips it regardless. */
 private const val FOLDER_SEP = "\u001F"
 
+/** Shared bounds/defaults for Server Time (global, per-extension, and MPV start wait). */
+object ServerTimeDefaults {
+    const val MIN_SECS = 5
+    const val MAX_SECS = 180
+    const val MPV_START_DEFAULT_SECS = 16
+    const val MPV_START_MIN_SECS = 5
+    const val MPV_START_MAX_SECS = 120
+}
+
 class AppStore(private val ctx: Context) {
 
     private val store get() = ctx.hkDataStore
+
+    @Volatile private var cachedServerTimeoutAll: Int = 0
+    @Volatile private var cachedServerTimeouts: Map<String, Int> = emptyMap()
+    @Volatile private var cachedMpvStartTimeout: Int = ServerTimeDefaults.MPV_START_DEFAULT_SECS
 
     private object K {
         val PROVIDERS = stringPreferencesKey("providers")
@@ -596,19 +609,22 @@ class AppStore(private val ctx: Context) {
        /** Extensions left OUT of a marked engine ("all of CloudStream, except
         *  these"). See [searchExceptionExcludesFlow]. */
        val SEARCH_EXCEPTION_EXCLUDES = stringSetPreferencesKey("searchExceptionExcludes")
-        /** Per-extension server-search time, in seconds (Settings → Playback &
-         *  Servers → Server search time). 0 or absent = that extension keeps
-         *  the built-in budget; 20–100 overrides it. See [serverTimeoutAllSecs]
-         *  for the "same time for every extension" master switch. */
+        /** Global extension timeout (scraping, meta, episodes, playback start),
+         *  in seconds. 0 = built-in defaults; 5–180 applies to every extension
+         *  that does not have its own per-extension override. */
         val SERVER_TIMEOUT_ALL = intPreferencesKey("serverTimeoutAllSecs")
+        /** Dedicated MPV playback start watchdog timeout, in seconds (5–120).
+         *  Defaults to 16s so slow HLS/CDN manifests do not trip a false 8s error. */
+        val MPV_START_TIMEOUT = intPreferencesKey("mpvStartTimeoutSecs")
         /** "horizontal" (backdrop rows, like now) | "vertical" (compact
          *  cards + portrait art). See [com.hikari.app.player.ServerLayouts]. */
         val SERVER_LAYOUT = stringPreferencesKey("serverLayout")
         /** "classic" (the app's own server page, default) | "streams" (hero
          *  banner + extension chips). See [com.hikari.app.player.ServerScreenStyles]. */
         val SERVER_SCREEN_STYLE = stringPreferencesKey("serverScreenStyle")
-        /** providerId → seconds (20–100), as JSON. Only the extensions the user
-         *  touched are in here; everything else reads the built-in budget. */
+        /** providerId → seconds (5–180), as JSON. Only the extensions the user
+         *  touched are in here; per-extension overrides ALWAYS win over
+         *  [SERVER_TIMEOUT_ALL] and built-in defaults. */
         val SERVER_TIMEOUTS = stringPreferencesKey("serverTimeouts")
         val PROFILE_LOCKS = stringPreferencesKey("profileLocks")
         /** Bottom navigation bar layout — see [com.hikari.app.ui.navigation.NavStyles]:
@@ -1779,34 +1795,78 @@ class AppStore(private val ctx: Context) {
         write("PLAY_SCOPE_ASK") { it[K.PLAY_SCOPE_ASK] = ask }
     }
 
-    // ---- Server search time (Settings → Playback & Servers) ----
+    // ---- Server Time (Settings → Playback & Servers & Studio Hub → Server Time) ----
 
     fun serverTimeoutAllFlow(): Flow<Int> =
-        store.data.map { (it[K.SERVER_TIMEOUT_ALL] ?: 0).coerceIn(0, 100) }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data
+            .map { (it[K.SERVER_TIMEOUT_ALL] ?: 0).coerceIn(0, ServerTimeDefaults.MAX_SECS) }
+            .map { v -> cachedServerTimeoutAll = v; v }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
 
     suspend fun serverTimeoutAll(): Int = serverTimeoutAllFlow().first()
 
     suspend fun setServerTimeoutAll(secs: Int) {
-        write("SERVER_TIMEOUT_ALL") { it[K.SERVER_TIMEOUT_ALL] = secs.coerceIn(0, 100) }
+        val clean = if (secs <= 0) 0 else secs.coerceIn(ServerTimeDefaults.MIN_SECS, ServerTimeDefaults.MAX_SECS)
+        cachedServerTimeoutAll = clean
+        write("SERVER_TIMEOUT_ALL") { it[K.SERVER_TIMEOUT_ALL] = clean }
     }
+
+    /** Dedicated MPV playback start watchdog wait, in seconds (default 16s). */
+    fun mpvStartTimeoutFlow(): Flow<Int> =
+        store.data
+            .map { (it[K.MPV_START_TIMEOUT] ?: ServerTimeDefaults.MPV_START_DEFAULT_SECS).coerceIn(ServerTimeDefaults.MPV_START_MIN_SECS, ServerTimeDefaults.MPV_START_MAX_SECS) }
+            .map { v -> cachedMpvStartTimeout = v; v }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+
+    suspend fun mpvStartTimeout(): Int = mpvStartTimeoutFlow().first()
+
+    suspend fun setMpvStartTimeout(secs: Int) {
+        val clean = secs.coerceIn(ServerTimeDefaults.MPV_START_MIN_SECS, ServerTimeDefaults.MPV_START_MAX_SECS)
+        cachedMpvStartTimeout = clean
+        write("MPV_START_TIMEOUT") { it[K.MPV_START_TIMEOUT] = clean }
+    }
+
+    fun mpvStartTimeoutSync(): Int =
+        cachedMpvStartTimeout.coerceIn(ServerTimeDefaults.MPV_START_MIN_SECS, ServerTimeDefaults.MPV_START_MAX_SECS)
 
     /** providerId → seconds for the extensions the user overrode. */
     fun serverTimeoutsFlow(): Flow<Map<String, Int>> =
-        store.data.map { parseServerTimeouts(it[K.SERVER_TIMEOUTS]) }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data
+            .map { parseServerTimeouts(it[K.SERVER_TIMEOUTS]) }
+            .map { m -> cachedServerTimeouts = m; m }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
 
     suspend fun serverTimeouts(): Map<String, Int> = serverTimeoutsFlow().first()
 
+    /** Priority: per-extension override → global "All extensions" override → null (built-in default). */
     suspend fun serverTimeoutFor(providerId: String): Int? {
+        val specific = serverTimeouts()[providerId]?.coerceIn(ServerTimeDefaults.MIN_SECS, ServerTimeDefaults.MAX_SECS)
+        if (specific != null) return specific
         val all = serverTimeoutAll()
-        if (all in 20..100) return all
-        return serverTimeouts()[providerId]?.coerceIn(20, 100)
+        if (all in ServerTimeDefaults.MIN_SECS..ServerTimeDefaults.MAX_SECS) return all
+        return null
     }
 
-    /** Override one extension ([secs] null or out of range removes the entry). */
+    /** Zero-latency cached lookup for sync call sites (player watchdog, repo timeout helpers). */
+    fun serverTimeoutForSync(providerId: String?): Int? {
+        if (!providerId.isNullOrBlank()) {
+            cachedServerTimeouts[providerId]
+                ?.coerceIn(ServerTimeDefaults.MIN_SECS, ServerTimeDefaults.MAX_SECS)
+                ?.let { return it }
+        }
+        val all = cachedServerTimeoutAll
+        return if (all in ServerTimeDefaults.MIN_SECS..ServerTimeDefaults.MAX_SECS) all else null
+    }
+
+    /** Override one extension ([secs] null or <= 0 removes the entry). */
     suspend fun setServerTimeout(providerId: String, secs: Int?) {
         val map = serverTimeouts().toMutableMap()
-        if (secs == null || secs !in 20..100) map.remove(providerId)
-        else map[providerId] = secs
+        if (secs == null || secs <= 0) map.remove(providerId)
+        else map[providerId] = secs.coerceIn(ServerTimeDefaults.MIN_SECS, ServerTimeDefaults.MAX_SECS)
+        cachedServerTimeouts = map.toMap()
         val json = JSONObject()
         for ((k, v) in map) json.put(k, v)
         write("SERVER_TIMEOUTS") { it[K.SERVER_TIMEOUTS] = json.toString() }
@@ -1821,7 +1881,7 @@ class AppStore(private val ctx: Context) {
             while (keys.hasNext()) {
                 val k = keys.next() as String
                 val v = o.optInt(k, -1)
-                if (k.isNotBlank() && v in 20..100) out[k] = v
+                if (k.isNotBlank() && v in ServerTimeDefaults.MIN_SECS..ServerTimeDefaults.MAX_SECS) out[k] = v
             }
             out
         }.getOrDefault(emptyMap())

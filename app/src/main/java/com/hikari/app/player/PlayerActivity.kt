@@ -338,6 +338,8 @@ class PlayerActivity : ComponentActivity() {
     private var prefEngine: String = "exo"
     /** Stored mpv-failure policy ("ask" | "always_exo" | "mpv_first"). */
     private var prefMpvPolicy: String = "ask"
+    /** Stored MPV playback start watchdog wait in seconds (default 16s). */
+    private var prefMpvStartTimeoutSecs: Int = com.hikari.app.data.ServerTimeDefaults.MPV_START_DEFAULT_SECS
     /** Latest mpv track list (for the sheets) + the media3 view of it. */
     private var mpvTracks: List<MpvEngine.MpvTrack> = emptyList()
     /** Shadow track-selection params while the mpv engine is live: every
@@ -3782,6 +3784,12 @@ class PlayerActivity : ComponentActivity() {
                     (applicationContext as HikariApp).store.mpvFailPolicy()
                 )
             }.getOrDefault("ask")
+            prefMpvStartTimeoutSecs = runCatching {
+                val st = (applicationContext as HikariApp).store
+                st.serverTimeoutAll()
+                st.serverTimeouts()
+                st.mpvStartTimeout()
+            }.getOrDefault(com.hikari.app.data.ServerTimeDefaults.MPV_START_DEFAULT_SECS)
         }
         // The volume booster (Settings → Player). Read like the preferences
         // above; if the player already exists by the time the answer lands, the
@@ -20409,21 +20417,31 @@ class PlayerActivity : ComponentActivity() {
             sources[currentIndex].url.startsWith(com.hikari.app.telegram.TdFileDataSource.SCHEME + "://")
         // A live channel gets the live budget, not the file budget — and, more
         // importantly, a different ANSWER when it runs out (see the task below).
-        val liveHint = isLiveSource(sources.getOrNull(currentIndex))
-        val heavy = heavyRendition(sources.getOrNull(currentIndex))
+        val curSrc = sources.getOrNull(currentIndex)
+        val liveHint = isLiveSource(curSrc)
+        val heavy = heavyRendition(curSrc)
+        val storeRef = runCatching { (applicationContext as HikariApp).store }.getOrNull()
+        val extOverrideSecs = runCatching { storeRef?.serverTimeoutForSync(curSrc?.providerId) }.getOrNull()
+        val mpvStartSecs = runCatching { storeRef?.mpvStartTimeoutSync() }.getOrNull() ?: prefMpvStartTimeoutSecs
+        val isMpvEngineNow = useMpv() || effectiveEngine() == "mpv"
         val oneShot = if (waitBudget == null) nextWatchdogBudgetMs.also { nextWatchdogBudgetMs = null } else null
         val budget = waitBudget ?: oneShot ?: when {
             liveHint -> liveStartBudgetMs
             torrent -> 50_000L
             telegram -> com.hikari.app.telegram.TdFileDataSource.PLAYER_START_BUDGET_MS
+            // Per-extension / global Server Time override applies to playback start wait too.
+            extOverrideSecs != null -> (extOverrideSecs * 1000L).coerceAtLeast(5_000L)
+            // MPV default start wait is 16s (configurable in Studio Hub -> Server Time).
+            isMpvEngineNow -> maxOf(
+                mpvStartSecs * 1000L,
+                if (heavy) 20_000L else 0L,
+            ).coerceAtLeast(5_000L)
             // 7s with zero bytes = dud server (the 0.12.194 behaviour users
             // were used to). A 4K/HDR/HEVC rendition is not a dud at 7s: it
             // is still fetching the moov atom of a multi-GB file, so it gets
-            // 14s before the same check — the "same episode skipped the first
-            // time, played the second" report.
+            // 14s before the same check.
             heavy -> 14_000L
-            // 8s with zero bytes = dead/stalled CDN (fast auto-advance to working
-            // servers; heavy 4K/HDR gets 14s).
+            // 8s default for ExoPlayer with zero bytes.
             else -> 8_000L
         }
         val gen = playEpoch
@@ -20467,7 +20485,8 @@ class PlayerActivity : ComponentActivity() {
                 } else {
                     (player?.bufferedPosition ?: 0L) > 0L
                 }
-                if (waitBudget == null && !torrent && !telegram && budget < 30_000L && hasProgress) {
+                val extendTargetMs = maxOf(30_000L, budget + 15_000L)
+                if (waitBudget == null && !torrent && !telegram && budget < extendTargetMs && hasProgress) {
                     if (mpvActive) {
                         com.hikari.app.data.Logs.log(
                             "Player",
@@ -20475,7 +20494,7 @@ class PlayerActivity : ComponentActivity() {
                                 "(tracks=${mpvTracks.size} ahead=${mpvSt?.bufferedAheadMs ?: 0L}ms dur=${mpvSt?.durMs ?: 0L}ms)",
                         )
                     }
-                    scheduleBufferingWatchdog(30_000L - budget)
+                    scheduleBufferingWatchdog(extendTargetMs - budget)
                     return@Runnable
                 }
                 promptSlowServer(torrent, budget / 1000)
@@ -20541,6 +20560,7 @@ class PlayerActivity : ComponentActivity() {
             retryLiveStart(firstFrameMs)
             return
         }
+        if (useMpv()) dumpPlaybackDiagnostics("no-picture", "no video frame after ${firstFrameMs / 1000}s")
         // MPV drew no picture: let the failure policy decide (same-server
         // Exo rebuild) instead of walking the list — the link itself may be
         // fine with mpv parked on the wrong track.
@@ -20611,6 +20631,39 @@ class PlayerActivity : ComponentActivity() {
         showError(I18n.t("Playback started but no video frame was rendered."), false)
     }
 
+    /** Writes full playback + MPV demux diagnostics to the shared app log so
+     *  stalls, 403s, and CDN timeouts can be diagnosed directly from app.log. */
+    private fun dumpPlaybackDiagnostics(tag: String, reason: String = "") {
+        runCatching {
+            val src = sources.getOrNull(currentIndex)
+            val host = src?.url?.let { parsedHostOf(it) } ?: "-"
+            val st = runCatching { (applicationContext as HikariApp).store }.getOrNull()
+            val extWait = runCatching { st?.serverTimeoutForSync(src?.providerId) }.getOrNull()
+            val mpvWait = runCatching { st?.mpvStartTimeoutSync() }.getOrNull() ?: prefMpvStartTimeoutSecs
+            com.hikari.app.data.Logs.log(
+                "Diag",
+                "$tag \"${src?.name ?: "?"}\" prov=${src?.providerId ?: "-"} host=$host " +
+                    "engine=$engineMode m3u8=${src?.isM3u8 ?: false} mpd=${src?.isMpd ?: false} " +
+                    "hdrVar=$headerVariant uaVar=$uaVariant rendered=$renderedFirstFrame ready=$readyFiredMpv " +
+                    "pos=${posMs()}ms dur=${durMs()}ms tracks=${mpvTracks.size} " +
+                    "extTimeout=${extWait?.let { "${it}s" } ?: "default"} mpvStart=${mpvWait}s " +
+                    "servers=${currentIndex + 1}/${sources.size} liveDone=$liveSearchDone" +
+                    (if (reason.isNotBlank()) " reason=${reason.take(240)}" else ""),
+            )
+            val m = mpv
+            if (m != null) {
+                com.hikari.app.data.Logs.log("Diag", "$tag mpvState | ${m.diagnosticSnapshot()}")
+                val lines = m.drainDemuxLog()
+                if (lines.isNotEmpty()) {
+                    com.hikari.app.data.Logs.log("Diag", "$tag mpvDemux (${lines.size} lines):")
+                    lines.forEach { com.hikari.app.data.Logs.log("Diag", "$tag | $it") }
+                } else {
+                    com.hikari.app.data.Logs.log("Diag", "$tag mpvDemux (empty)")
+                }
+            }
+        }
+    }
+
     /** "Server too slow" prompt: Wait 30s or switch to the next server, with a
      *  3-second countdown after which it switches automatically if the user
      *  doesn't answer. Switching instantly moves to the next source. */
@@ -20621,6 +20674,7 @@ class PlayerActivity : ComponentActivity() {
                 "waited=${waitedSeconds}s rendered=$renderedFirstFrame " +
                 "silentSkips=$silentSkips liveDone=$liveSearchDone servers=${sources.size}",
         )
+        dumpPlaybackDiagnostics("slow-${waitedSeconds}s", if (torrent) "torrent stall" else "still buffering after ${waitedSeconds}s")
         // Defensive: both watchdogs now route a live stream to [retryLiveStart]
         // before reaching here. If one ever gets through anyway, a live channel
         // must still not be blacklisted or walked past — it is one link with
@@ -20680,8 +20734,16 @@ class PlayerActivity : ComponentActivity() {
             if (nextVariant in 3..HEADER_VARIANT_MAX) {
                 stallHeaderWalks++
                 headerVariant = nextVariant
-                // The re-try itself is bounded shorter than a first attempt.
-                nextWatchdogBudgetMs = 5_000L
+                // Honor Server Time override / half of MPV start wait on Referer retry
+                // instead of cutting a slow CDN off at a hardcoded 5s.
+                val stRef = runCatching { (applicationContext as HikariApp).store }.getOrNull()
+                val extWait = runCatching { stRef?.serverTimeoutForSync(stallSrc?.providerId) }.getOrNull()
+                val mpvWait = runCatching { stRef?.mpvStartTimeoutSync() }.getOrNull() ?: prefMpvStartTimeoutSecs
+                nextWatchdogBudgetMs = when {
+                    extWait != null -> (extWait * 1000L).coerceAtLeast(5_000L)
+                    useMpv() || effectiveEngine() == "mpv" -> maxOf(8_000L, (mpvWait * 1000L) / 2L)
+                    else -> 5_000L
+                }
                 noSubsRetry = false
                 com.hikari.app.data.Logs.log(
                     "Player",
@@ -22484,6 +22546,7 @@ class PlayerActivity : ComponentActivity() {
                 "mpv error on ${sources.getOrNull(currentIndex)?.name ?: "?"} " +
                     "(server ${currentIndex + 1}/${sources.size}): ${msg.take(300)}",
             )
+            dumpPlaybackDiagnostics("mpv-error", msg)
             if ((msg.startsWith("HTTP 403") || msg.startsWith("HTTP 404") ||
                     msg.startsWith("HTTP 410") || msg.startsWith("HTTP 502") ||
                     msg.startsWith("HTTP 503") || msg.startsWith("HTTP 504")) &&
@@ -22633,6 +22696,12 @@ class PlayerActivity : ComponentActivity() {
             isM3u8 = isM3u8,
             isMpd = isMpd,
             httpClient = playbackClient,
+            networkTimeoutSecs = run {
+                val st = runCatching { (applicationContext as HikariApp).store }.getOrNull()
+                val extSecs = runCatching { st?.serverTimeoutForSync(src.providerId) }.getOrNull()
+                val mpvSecs = runCatching { st?.mpvStartTimeoutSync() }.getOrNull() ?: prefMpvStartTimeoutSecs
+                maxOf(25, extSecs ?: (mpvSecs + 10)).coerceIn(5, 180)
+            },
         )
         val gen = ++mpvBuildGen
         val buildIndex = currentIndex
@@ -22819,19 +22888,7 @@ class PlayerActivity : ComponentActivity() {
         hideLoadingBanner(immediate = true)
         ContentRepository.setPlaybackYielding(false)
         val cleanReason = MpvEngine.cleanMpvError(reason)
-        // mpv's own demux/stream chatter goes to the shared log (bounded,
-        // failure-only): the poster-only class and any open failure carry
-        // mpv's explanation (403 variant, key fetch, parse) with them.
-        runCatching {
-            val lines = mpv?.drainDemuxLog().orEmpty()
-            if (lines.isNotEmpty()) {
-                com.hikari.app.data.Logs.log(
-                    "Player",
-                    "mpv demux log (${lines.size} lines) for \"${sources.getOrNull(currentIndex)?.name ?: "?"}\":",
-                )
-                lines.forEach { com.hikari.app.data.Logs.log("Player", "mpv demux | $it") }
-            }
-        }
+        dumpPlaybackDiagnostics("mpv-fail", cleanReason)
         val pos = posMs().takeIf { it > 2_000L } ?: 0L
         fun rebuildExo() {
             if (pos > 0L) {

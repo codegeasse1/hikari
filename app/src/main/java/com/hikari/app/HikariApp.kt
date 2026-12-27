@@ -229,6 +229,13 @@ class HikariApp : Application() {
         ensureAniyomiInjekt()
         initCloudStream(this)
         store = AppStore(this)
+        // Warm Server Time caches asynchronously so sync timeout lookups in
+        // PlayerActivity and ContentRepository have the user's exact limits on frame 1.
+        appScope.launch(Dispatchers.IO) {
+            runCatching { store.serverTimeoutAll() }
+            runCatching { store.serverTimeouts() }
+            runCatching { store.mpvStartTimeout() }
+        }
         val startupAt = System.currentTimeMillis()
         runCatching {
             val tag = kotlinx.coroutines.runBlocking {

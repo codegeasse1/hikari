@@ -3760,10 +3760,6 @@ private fun DownloadSettingsCard(app: HikariApp) {
         }
         Slider(
             value = value,
-            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
-                value = (value.roundToInt() + delta).coerceIn(1, 10).toFloat()
-                commitConcurrency()
-            },
             onValueChange = { value = it },
             onValueChangeFinished = commitConcurrency,
             valueRange = 1f..10f,
@@ -3775,6 +3771,10 @@ private fun DownloadSettingsCard(app: HikariApp) {
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent,
             ),
+            modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                value = (value.roundToInt() + delta).coerceIn(1, 10).toFloat()
+                commitConcurrency()
+            }
         )
         Text(
             tr("Extra videos wait in the queue."),
@@ -3875,10 +3875,6 @@ private fun UiScaleCard(app: HikariApp) {
             }
             Slider(
                 value = slider,
-                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
-                    slider = ((slider * 100f).roundToInt() + delta).coerceIn(70, 130) / 100f
-                    commitScale()
-                },
                 onValueChange = { v ->
                     slider = (v * 100f).roundToInt().coerceIn(70, 130) / 100f
                 },
@@ -3893,6 +3889,10 @@ private fun UiScaleCard(app: HikariApp) {
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
                 ),
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                slider = ((slider * 100f).roundToInt() + delta).coerceIn(70, 130) / 100f
+                commitScale()
+            }
             )
             Row(
                 Modifier.fillMaxWidth(),
@@ -6485,10 +6485,6 @@ private fun PlaybackStartCard(app: HikariApp) {
             }
             Slider(
                 value = minServers,
-                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
-                    minServers = (minServers.roundToInt() + delta).coerceIn(1, 5).toFloat()
-                    commitMinServers()
-                },
                 onValueChange = { minServers = it },
                 onValueChangeFinished = commitMinServers,
                 valueRange = 1f..5f,
@@ -6500,6 +6496,10 @@ private fun PlaybackStartCard(app: HikariApp) {
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
                 ),
+                modifier = Modifier.fillMaxWidth().tvSliderDpadEscape().tvAdjust { delta ->
+                minServers = (minServers.roundToInt() + delta).coerceIn(1, 5).toFloat()
+                commitMinServers()
+            }
             )
             Text(
                 tr("Fewer found? Playback starts anyway"),
@@ -7409,20 +7409,72 @@ private fun ServerTimeoutCard(app: HikariApp) {
         installedEnabled.map { it.config.type }.distinct().sortedBy { it.groupLabel }
     }
     var openEngines by remember { mutableStateOf(setOf<String>()) }
-    val masterOn = allSecs in 20..100
+    val mpvSecs by remember { app.store.mpvStartTimeoutFlow() }.collectAsState(
+        initial = com.hikari.app.data.ServerTimeDefaults.MPV_START_DEFAULT_SECS,
+    )
+    val masterOn = allSecs in com.hikari.app.data.ServerTimeDefaults.MIN_SECS..com.hikari.app.data.ServerTimeDefaults.MAX_SECS
 
     Column(Modifier.padding(16.dp)) {
         SettingsCardHeading(Icons.Filled.Timer, tr("Server search time"))
+        Text(
+            tr("MPV playback start wait (default 16s)"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            tr("How long MPV waits before reporting a slow/stalled server (5–120s). Per-extension overrides below take priority."),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        val mpvMin = com.hikari.app.data.ServerTimeDefaults.MPV_START_MIN_SECS
+        val mpvMax = com.hikari.app.data.ServerTimeDefaults.MPV_START_MAX_SECS
+        var mpvPos by remember(mpvSecs) { mutableStateOf(mpvSecs.coerceIn(mpvMin, mpvMax).toFloat()) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = {
+                    val next = (mpvPos.roundToInt() - 5).coerceIn(mpvMin, mpvMax)
+                    mpvPos = next.toFloat()
+                    scope.launch { runCatching { app.store.setMpvStartTimeout(next) } }
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) { Text("-5s") }
+            Slider(
+                value = mpvPos,
+                onValueChange = { mpvPos = it },
+                onValueChangeFinished = {
+                    scope.launch { runCatching { app.store.setMpvStartTimeout(mpvPos.roundToInt().coerceIn(mpvMin, mpvMax)) } }
+                },
+                valueRange = mpvMin.toFloat()..mpvMax.toFloat(),
+                steps = mpvMax - mpvMin - 1,
+                modifier = Modifier.weight(1f).tvSliderDpadEscape(),
+            )
+            TextButton(
+                onClick = {
+                    val next = (mpvPos.roundToInt() + 5).coerceIn(mpvMin, mpvMax)
+                    mpvPos = next.toFloat()
+                    scope.launch { runCatching { app.store.setMpvStartTimeout(next) } }
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) { Text("+5s") }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                mpvPos.roundToInt().toString() + "s",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         SettingsToggle(
             label = tr("Same search time for every extension"),
             supporting = if (masterOn) {
-                tr("Every extension waits up to %s seconds for servers").replace("%s", allSecs.toString())
+                tr("Non-custom extensions wait up to %s seconds (per-extension overrides win)").replace("%s", allSecs.toString())
             } else {
-                tr("Set the time per extension below")
+                tr("Set the time per extension below (5–180s)")
             },
             checked = masterOn,
             onCheckedChange = { on ->
-                scope.launch { runCatching { app.store.setServerTimeoutAll(if (on) 40 else 0) } }
+                scope.launch { runCatching { app.store.setServerTimeoutAll(if (on) 30 else 0) } }
             },
         )
         if (masterOn) {
@@ -7514,20 +7566,38 @@ private fun ServerTimeoutCard(app: HikariApp) {
     }
 }
 
-/** 20–100 seconds in one-second steps; writes only when the drag settles. */
+/** 5–180 seconds in one-second steps (with -5s / +5s buttons); writes when settled or tapped. */
 @Composable
 private fun TimeoutSecondSlider(seconds: Int, onCommit: (Int) -> Unit) {
-    var pos by remember(seconds) { mutableStateOf(seconds.coerceIn(20, 100).toFloat()) }
+    val minS = com.hikari.app.data.ServerTimeDefaults.MIN_SECS
+    val maxS = com.hikari.app.data.ServerTimeDefaults.MAX_SECS
+    var pos by remember(seconds) { mutableStateOf(seconds.coerceIn(minS, maxS).toFloat()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+            onClick = {
+                val next = (pos.roundToInt() - 5).coerceIn(minS, maxS)
+                pos = next.toFloat()
+                onCommit(next)
+            },
+            contentPadding = PaddingValues(horizontal = 6.dp),
+        ) { Text("-5s") }
         Slider(
             value = pos,
             onValueChange = { pos = it },
-            onValueChangeFinished = { onCommit(pos.roundToInt().coerceIn(20, 100)) },
-            valueRange = 20f..100f,
-            steps = 79,
+            onValueChangeFinished = { onCommit(pos.roundToInt().coerceIn(minS, maxS)) },
+            valueRange = minS.toFloat()..maxS.toFloat(),
+            steps = maxS - minS - 1,
             modifier = Modifier.weight(1f).tvSliderDpadEscape(),
         )
-        Spacer(Modifier.width(10.dp))
+        TextButton(
+            onClick = {
+                val next = (pos.roundToInt() + 5).coerceIn(minS, maxS)
+                pos = next.toFloat()
+                onCommit(next)
+            },
+            contentPadding = PaddingValues(horizontal = 6.dp),
+        ) { Text("+5s") }
+        Spacer(Modifier.width(6.dp))
         Text(
             pos.roundToInt().toString() + "s",
             style = MaterialTheme.typography.bodyMedium,

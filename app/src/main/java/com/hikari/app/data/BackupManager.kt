@@ -142,6 +142,15 @@ object BackupManager {
             w.name("service").value(app.store.debridService())
             w.name("enabled").value(app.store.debridEnabled())
             w.endObject()
+            w.name("serverTime").beginObject()
+            w.name("allSecs").value(app.store.serverTimeoutAll().toLong())
+            w.name("mpvStartSecs").value(app.store.mpvStartTimeout().toLong())
+            w.name("overrides").beginObject()
+            for ((pid, secs) in app.store.serverTimeouts()) {
+                w.name(pid).value(secs.toLong())
+            }
+            w.endObject()
+            w.endObject()
             w.name("prefs").beginArray()
             for (r in app.store.snapshotPreferences()) {
                 w.beginObject()
@@ -447,6 +456,32 @@ object BackupManager {
                             r.endObject()
                             if (!svc.isNullOrBlank()) app.store.setDebridService(svc)
                             if (en != null && app.store.debridApiKey().isNotBlank()) app.store.setDebridEnabled(en)
+                        }
+                        "serverTime" -> runCatching {
+                            r.beginObject()
+                            var allSecs: Int? = null
+                            var mpvSecs: Int? = null
+                            val map = LinkedHashMap<String, Int>()
+                            while (r.hasNext()) {
+                                when (r.nextName()) {
+                                    "allSecs" -> allSecs = try { r.nextInt() } catch (_: Throwable) { runCatching { r.skipValue() }; null }
+                                    "mpvStartSecs" -> mpvSecs = try { r.nextInt() } catch (_: Throwable) { runCatching { r.skipValue() }; null }
+                                    "overrides" -> {
+                                        r.beginObject()
+                                        while (r.hasNext()) {
+                                            val k = r.nextName()
+                                            val v = try { r.nextInt() } catch (_: Throwable) { runCatching { r.skipValue() }; -1 }
+                                            if (k.isNotBlank() && v > 0) map[k] = v
+                                        }
+                                        r.endObject()
+                                    }
+                                    else -> r.skipValue()
+                                }
+                            }
+                            r.endObject()
+                            if (allSecs != null) app.store.setServerTimeoutAll(allSecs)
+                            if (mpvSecs != null) app.store.setMpvStartTimeout(mpvSecs)
+                            for ((pid, secs) in map) app.store.setServerTimeout(pid, secs)
                         }
                         "prefs" -> {
                             sawSections = true

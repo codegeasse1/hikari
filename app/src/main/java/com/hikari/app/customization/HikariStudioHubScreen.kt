@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
@@ -168,6 +169,7 @@ private enum class StudioTab(
     PLAYER("player", "Player", "Accent & gestures", Icons.Filled.PlayArrow),
     SUBTITLES("subtitles", "Subtitles", "Find, sync & captions", Icons.Filled.ClosedCaption),
     SERVER("server", "Server Pages", "7 UIs & orientation", Icons.Filled.Layers),
+    SERVER_TIME("server_time", "Server Time", "Timeouts & MPV wait", Icons.Filled.Timer),
     MANGA("manga", "Manga UI", "Browse, catalog & detail", Icons.Filled.MenuBook),
     TELEGRAM("telegram", "Telegram UI", "6 channel & feed UIs", Icons.Filled.Send),
     MY_STUFF("mystuff", "My Stuff UI", "6 library & hub UIs", Icons.Filled.Favorite),
@@ -197,6 +199,7 @@ private fun resolveInitialTab(key: String?): StudioTab = when (key?.lowercase())
     "extensions", "extensions_ui", "ext", "sources" -> StudioTab.EXTENSIONS
     "music", "music_ui", "musicui", "hikari_music" -> StudioTab.MUSIC
     "server", "servers" -> StudioTab.SERVER
+    "server_time", "servertime", "timeout", "timeouts", "time" -> StudioTab.SERVER_TIME
     "manga" -> StudioTab.MANGA
     "telegram", "tg" -> StudioTab.TELEGRAM
     "mystuff", "my_stuff", "library" -> StudioTab.MY_STUFF
@@ -434,6 +437,7 @@ fun HikariStudioHubScreen(
                 StudioTab.PLAYER -> item { PlayerSection(cfg) }
                 StudioTab.SUBTITLES -> item { SubtitlesUiSection(cfg) }
                 StudioTab.SERVER -> item { ServerPagesSection(cfg) }
+                StudioTab.SERVER_TIME -> item { ServerTimeSection() }
                 StudioTab.MANGA -> item { MangaUiSection(cfg) }
                 StudioTab.TELEGRAM -> item { TelegramUiSection(cfg) }
                 StudioTab.MY_STUFF -> item { MyStuffUiSection(cfg) }
@@ -5687,7 +5691,13 @@ private fun ServerStoreSections(app: HikariApp) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ServerSearchStudioCard(app)
         TrackerServersStudioCard(app)
-        ServerTimeoutStudioCard(app)
+        StudioCard("Server Time", "Global, per-extension (5–180s) & MPV start wait (16s)") {
+            Text(
+                "Managed in the dedicated Server Time tab above (synced live with Settings → Server search time).",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         PlaybackStartStudioCard(app)
         RecommendationsStudioCard(app)
     }
@@ -6135,6 +6145,88 @@ private fun TrackerServersStudioCard(app: HikariApp) {
 }
 
 @Composable
+private fun ServerTimeSection() {
+    val app = HikariApp.instance
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
+    val allSecs by remember { app.store.serverTimeoutAllFlow() }.collectAsState(initial = 0)
+    val overrides by remember { app.store.serverTimeoutsFlow() }.collectAsState(initial = emptyMap())
+    val mpvSecs by remember { app.store.mpvStartTimeoutFlow() }.collectAsState(
+        initial = com.hikari.app.data.ServerTimeDefaults.MPV_START_DEFAULT_SECS,
+    )
+    val masterOn = allSecs in com.hikari.app.data.ServerTimeDefaults.MIN_SECS..com.hikari.app.data.ServerTimeDefaults.MAX_SECS
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Live summary banner
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF0E1626), accent.copy(alpha = 0.22f))))
+                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("SERVER TIME & PLAYBACK WAIT", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
+                Text(
+                    "Priority: Per-extension > All extensions > Default",
+                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                )
+                Text(
+                    "All: ${if (masterOn) "${allSecs}s" else "Auto"} · MPV: ${mpvSecs}s · Custom: ${overrides.size}",
+                    fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "${mpvSecs}s",
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                modifier = Modifier.background(accent, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+
+        // Dedicated MPV start timeout card (default 16s)
+        StudioCard("MPV Playback Start Wait", "How long MPV waits before reporting a slow/dead server · default 16s") {
+            StudioCommitSliderRow(
+                label = "MPV start wait",
+                value = mpvSecs.toFloat(),
+                range = com.hikari.app.data.ServerTimeDefaults.MPV_START_MIN_SECS.toFloat()..com.hikari.app.data.ServerTimeDefaults.MPV_START_MAX_SECS.toFloat(),
+                steps = com.hikari.app.data.ServerTimeDefaults.MPV_START_MAX_SECS - com.hikari.app.data.ServerTimeDefaults.MPV_START_MIN_SECS - 1,
+                valueText = { "${it.roundToInt()}s" },
+            ) { v ->
+                scope.launch { runCatching { app.store.setMpvStartTimeout(v.roundToInt()) } }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(-5, -1, 1, 5).forEach { delta ->
+                    OutlinedButton(
+                        onClick = { scope.launch { runCatching { app.store.setMpvStartTimeout(mpvSecs + delta) } } },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f).height(34.dp),
+                    ) {
+                        Text(if (delta > 0) "+${delta}s" else "${delta}s", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            runCatching { app.store.setMpvStartTimeout(com.hikari.app.data.ServerTimeDefaults.MPV_START_DEFAULT_SECS) }
+                        }
+                    },
+                    modifier = Modifier.height(34.dp),
+                ) { Text("16s", fontSize = 11.sp) }
+            }
+            Text(
+                "Per-extension overrides below also override this wait for that extension. If a server stalls or fails, full MPV diagnostics & demux logs are dumped to app.log.",
+                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // Global + per-extension controls (reuses the upgraded card synced with Settings)
+        ServerTimeoutStudioCard(app)
+    }
+}
+
+@Composable
 private fun ServerTimeoutStudioCard(app: HikariApp) {
     val scope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
@@ -6142,13 +6234,25 @@ private fun ServerTimeoutStudioCard(app: HikariApp) {
     val overrides by remember { app.store.serverTimeoutsFlow() }.collectAsState(initial = emptyMap())
     val installed by app.providers.providers.collectAsState()
     val installedEnabled = installed.filter { it.config.enabled }
-    val enginesHere = remember(installedEnabled) {
-        installedEnabled.map { it.config.type }.distinct().sortedBy { it.groupLabel }
+    var query by remember { mutableStateOf("") }
+    val filteredEnabled = remember(installedEnabled, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) installedEnabled
+        else installedEnabled.filter {
+            it.config.name.lowercase().contains(q) ||
+                it.config.id.lowercase().contains(q) ||
+                it.config.type.groupLabel.lowercase().contains(q)
+        }
+    }
+    val enginesHere = remember(filteredEnabled) {
+        filteredEnabled.map { it.config.type }.distinct().sortedBy { it.groupLabel }
     }
     var openEngines by remember { mutableStateOf(setOf<String>()) }
-    val masterOn = allSecs in 20..100
+    val minS = com.hikari.app.data.ServerTimeDefaults.MIN_SECS
+    val maxS = com.hikari.app.data.ServerTimeDefaults.MAX_SECS
+    val masterOn = allSecs in minS..maxS
 
-    StudioCard("Server Search Time", "Synced live with Settings → Server search time · raising it only waits longer") {
+    StudioCard("Server Time (All & Per-Extension)", "Synced with Settings · applies to scraping, meta, episodes & playback start (5–180s)") {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Brush.horizontalGradient(listOf(Color(0xFF101624), accent.copy(alpha = 0.18f))))
@@ -6159,8 +6263,8 @@ private fun ServerTimeoutStudioCard(app: HikariApp) {
             Column(Modifier.weight(1f)) {
                 Text("SERVER WAIT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 1.sp)
                 Text(
-                    if (masterOn) "Every extension waits up to $allSecs seconds"
-                    else "Per-extension times below (${overrides.size} custom)",
+                    if (masterOn) "All non-custom extensions wait up to ${allSecs}s"
+                    else "Default built-in wait (${overrides.size} custom)",
                     fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                 )
             }
@@ -6172,36 +6276,59 @@ private fun ServerTimeoutStudioCard(app: HikariApp) {
         }
 
         StudioToggleRow(
-            "Same search time for every extension",
-            if (masterOn) "Every extension waits up to $allSecs seconds for servers"
-            else "Set the time per extension below",
+            "Same time limit for all extensions",
+            if (masterOn) "Every extension without a custom override waits up to ${allSecs}s"
+            else "Off — each extension uses its built-in default unless customized below",
             masterOn,
-        ) { on -> scope.launch { runCatching { app.store.setServerTimeoutAll(if (on) 40 else 0) } } }
+        ) { on -> scope.launch { runCatching { app.store.setServerTimeoutAll(if (on) 30 else 0) } } }
 
         if (masterOn) {
             StudioCommitSliderRow(
-                label = "Seconds to wait",
+                label = "All extensions limit",
                 value = allSecs.toFloat(),
-                range = 20f..100f,
-                steps = 79,
+                range = minS.toFloat()..maxS.toFloat(),
+                steps = maxS - minS - 1,
                 valueText = { "${it.roundToInt()}s" },
             ) { v ->
-                scope.launch { runCatching { app.store.setServerTimeoutAll(v.roundToInt().coerceIn(20, 100)) } }
+                scope.launch { runCatching { app.store.setServerTimeoutAll(v.roundToInt().coerceIn(minS, maxS)) } }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(-10, -5, 5, 10).forEach { delta ->
+                    OutlinedButton(
+                        onClick = { scope.launch { runCatching { app.store.setServerTimeoutAll((allSecs + delta).coerceIn(minS, maxS)) } } },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f).height(34.dp),
+                    ) {
+                        Text(if (delta > 0) "+${delta}s" else "${delta}s", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
             }
         }
         Text(
-            "Slow extensions (torrents first) need more than the built-in wait. A server that fails outright still reports immediately instead of burning the whole time.",
+            "Per-extension overrides ALWAYS win over the All switch. Raise time for slow sites/mirrors (e.g. 51CG), or lower it to skip dead extensions faster.",
             fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (installedEnabled.isEmpty()) {
-            Text("No extensions installed yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("Search extensions (e.g. 51CG, Anime4i)") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (filteredEnabled.isEmpty()) {
+            Text(
+                if (installedEnabled.isEmpty()) "No extensions installed yet." else "No extension matches \"$query\".",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         enginesHere.forEach { type ->
-            val exts = installedEnabled.filter { it.config.type == type }
+            val exts = filteredEnabled.filter { it.config.type == type }
                 .sortedBy { it.config.name.ifBlank { it.config.id }.lowercase() }
             val custom = exts.count { it.config.id in overrides }
-            val open = type.name in openEngines
+            val open = query.isNotBlank() || type.name in openEngines
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(type.groupLabel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = accent)
@@ -6219,6 +6346,7 @@ private fun ServerTimeoutStudioCard(app: HikariApp) {
                     val id = holder.config.id
                     val label = holder.config.name.ifBlank { id }
                     val current = overrides[id]
+                    val shown = current ?: if (masterOn) allSecs else 20
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f))
@@ -6233,19 +6361,37 @@ private fun ServerTimeoutStudioCard(app: HikariApp) {
                             if (current != null) {
                                 TextButton(onClick = {
                                     scope.launch { runCatching { app.store.setServerTimeout(id, null) } }
-                                }) { Text("Default", fontSize = 11.sp) }
+                                }) { Text("Reset", fontSize = 11.sp) }
                             } else {
-                                Text("auto", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
+                                Text(
+                                    if (masterOn) "all: ${allSecs}s" else "default",
+                                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                )
                             }
                         }
                         StudioCommitSliderRow(
-                            label = "Search time",
-                            value = (current ?: 20).toFloat(),
-                            range = 20f..100f,
-                            steps = 79,
+                            label = "Time limit",
+                            value = shown.toFloat(),
+                            range = minS.toFloat()..maxS.toFloat(),
+                            steps = maxS - minS - 1,
                             valueText = { "${it.roundToInt()}s" },
                         ) { v ->
-                            scope.launch { runCatching { app.store.setServerTimeout(id, v.roundToInt().coerceIn(20, 100)) } }
+                            scope.launch { runCatching { app.store.setServerTimeout(id, v.roundToInt().coerceIn(minS, maxS)) } }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(-5, -1, 1, 5).forEach { delta ->
+                                OutlinedButton(
+                                    onClick = {
+                                        val next = (shown + delta).coerceIn(minS, maxS)
+                                        scope.launch { runCatching { app.store.setServerTimeout(id, next) } }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.weight(1f).height(30.dp),
+                                ) {
+                                    Text(if (delta > 0) "+${delta}s" else "${delta}s", fontSize = 10.5.sp, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }

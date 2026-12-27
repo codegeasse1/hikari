@@ -503,7 +503,10 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
     suspend fun effectivePluginTimeoutMs(): Long {
         val overrideMs = runCatching {
             com.hikari.app.HikariApp.instance.store.serverTimeoutFor(config.id)
-                ?.coerceIn(20, 100)?.times(1000L)
+                ?.coerceIn(
+                    com.hikari.app.data.ServerTimeDefaults.MIN_SECS,
+                    com.hikari.app.data.ServerTimeDefaults.MAX_SECS,
+                )?.times(1000L)
         }.getOrDefault(null)
         if (overrideMs != null) return overrideMs
         val rawTimeout = runCatching { api?.loadLinksTimeoutMs }.getOrNull()
@@ -1067,7 +1070,10 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
             val worker = Thread.currentThread()
             val overrideMs = runCatching {
                 com.hikari.app.HikariApp.instance.store.serverTimeoutFor(config.id)
-                    ?.coerceIn(20, 100)?.times(1000L)
+                    ?.coerceIn(
+                    com.hikari.app.data.ServerTimeDefaults.MIN_SECS,
+                    com.hikari.app.data.ServerTimeDefaults.MAX_SECS,
+                )?.times(1000L)
             }.getOrDefault(null)
             val pluginTimeout = overrideMs ?: effectivePluginTimeoutMs()
             var deadline =

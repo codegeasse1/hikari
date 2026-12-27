@@ -1,3 +1,8 @@
+## 0.12.285
+- Server Time controls: global (5–180s) and per-extension timeouts now apply to scraping, metadata, episodes, playback start and Cs3 plugin timeouts, with cached zero-latency sync lookups and backup/restore support.
+- Dedicated MPV start wait (5–120s, default 16s) configurable in Settings and Studio Hub's new Server Time tab; drives the player watchdog, MPV network-timeout, and Referer retry budget.
+- Playback diagnostics: full MPV state snapshot (diagnosticSnapshot) and demux log dump on slow/stalled/failed playback written to app.log.
+
 ## 0.12.284
 - MPV buffering watchdog: silent extension up to 30s now uses real MPV progress signals (video track, buffered ahead, duration) instead of ExoPlayer's bufferedPosition, avoiding false 8s stall errors during initial track selection while still timing out on 0-byte servers; hides the error panel on playback resume.
 
