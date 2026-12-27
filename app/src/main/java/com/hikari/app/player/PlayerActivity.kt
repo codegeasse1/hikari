@@ -20447,16 +20447,34 @@ class PlayerActivity : ComponentActivity() {
             if (stalled) {
                 val pos = if (mpvActive) posMs() else (player?.currentPosition ?: 0L)
                 if (pos > 0) return@Runnable
+                if (mpvActive && (renderedFirstFrame || readyFiredMpv)) return@Runnable
                 val src = sources.getOrNull(currentIndex)
                 if (isLiveSource(src)) {
                     retryLiveStart(budget)
                     return@Runnable
                 }
-                // Only extend when bytes are ACTUALLY arriving (bufferedPosition > 0);
-                // never keep waiting on a 0-byte dead/hostless server!
-                if (waitBudget == null && !torrent && !telegram && budget < 30_000L &&
-                    ((if (useMpv()) 0L else player?.bufferedPosition ?: 0L) > 0L)
-                ) {
+                // Match ExoPlayer: only extend silently (up to 30s total) when
+                // bytes, duration, or a real video track have ALREADY arrived.
+                // Never stall-error at 8s while MPV has found the stream and is
+                // just finishing track selection / initial buffering, and never
+                // wait past 8s on a truly dead 0-byte server.
+                val mpvSt = if (mpvActive) mpv?.state else null
+                val hasProgress = if (mpvActive) {
+                    currentHasVideoTrack() ||
+                        mpvTracks.any { it.type == C.TRACK_TYPE_VIDEO && !MpvEngine.isImageCodec(it.codec) } ||
+                        (mpvSt?.bufferedAheadMs ?: 0L) > 0L ||
+                        (mpvSt?.durMs ?: 0L) > 0L
+                } else {
+                    (player?.bufferedPosition ?: 0L) > 0L
+                }
+                if (waitBudget == null && !torrent && !telegram && budget < 30_000L && hasProgress) {
+                    if (mpvActive) {
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "mpv watchdog silent extend at ${budget / 1000}s for \"${src?.name ?: "?"}\" " +
+                                "(tracks=${mpvTracks.size} ahead=${mpvSt?.bufferedAheadMs ?: 0L}ms dur=${mpvSt?.durMs ?: 0L}ms)",
+                        )
+                    }
                     scheduleBufferingWatchdog(30_000L - budget)
                     return@Runnable
                 }
@@ -22197,9 +22215,14 @@ class PlayerActivity : ComponentActivity() {
         releaseSweepThrottled()
         firstFrameTask?.let { bufferingWatchdog.removeCallbacks(it) }
         firstFrameTask = null
+        watchdogTask?.let { bufferingWatchdog.removeCallbacks(it) }
+        watchdogTask = null
         liveStartRetries = 0
         liveStartRetryIndex = -1
+        errorPanel?.visibility = View.GONE
         hideLoadingBanner()
+        dismissSlowDialog()
+        dismissFailDialog()
         dismissTorrentDialog()
         sources.getOrNull(currentIndex)?.let { rememberPlayedSource(currentIndex, it) }
         sources.getOrNull(currentIndex)?.let {
@@ -22226,6 +22249,7 @@ class PlayerActivity : ComponentActivity() {
             badgeDuration?.text = durBadge
             badgeDuration?.visibility = View.VISIBLE
         }
+        errorPanel?.visibility = View.GONE
         dismissSlowDialog()
         dismissFailDialog()
         if (openDownloadPending) {
@@ -22300,6 +22324,9 @@ class PlayerActivity : ComponentActivity() {
         pokeTesting()
         syncDualAudio()
         if (isPlaying) {
+            errorPanel?.visibility = View.GONE
+            dismissSlowDialog()
+            dismissFailDialog()
             val pending = pendingPipelineArm
             if (pending != null && currentIndex in sources.indices && mainReady()) {
                 pendingPipelineArm = null
@@ -25978,6 +26005,7 @@ class PlayerActivity : ComponentActivity() {
         }
         saveTask?.let { saveHandler.removeCallbacks(it) }
         saveTask = null
+        errorPanel?.visibility = View.GONE
         dismissSlowDialog()
         dismissFailDialog()
         dismissSlowNetTip()

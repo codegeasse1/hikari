@@ -1,3 +1,6 @@
+## 0.12.284
+- MPV buffering watchdog: silent extension up to 30s now uses real MPV progress signals (video track, buffered ahead, duration) instead of ExoPlayer's bufferedPosition, avoiding false 8s stall errors during initial track selection while still timing out on 0-byte servers; hides the error panel on playback resume.
+
 ## 0.12.283
 - MPV startup diagnostics: synchronous MpvCrashGuard breadcrumbs around create/attach/load plus a native crash-loop guard that disables MPV for the session after a startup SIGSEGV/SIGABRT and records the exact step.
 - Historical exit logging on launch (ActivityManager.getHistoricalProcessExitReasons) reports the previous native crash/SIGNALED/ANR/LOW_MEMORY reason plus the last MPV step and native trace snippet in app.log.
