@@ -1,6 +1,7 @@
 package com.hikari.app.ui.screens
 import com.hikari.app.tv.TvUi
 import com.hikari.app.tv.TvMode
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Tv

@@ -1041,6 +1041,10 @@ fun SearchScreen(
                     )
                 } else {
                     val browseCols = if (TvMode.current()) TvUi.resultsColumns() else 3
+                    val browseStyle = rememberPosterStyle()
+                    val browseNamesById = remember(providers) {
+                        providers.associateBy({ it.config.id }, { it.config.name })
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(browseCols),
                         modifier = Modifier
@@ -1057,7 +1061,7 @@ fun SearchScreen(
                     ) {
                         items(tmdbVisible, key = { it.uniqueId }) { item ->
                             if (TvMode.current()) {
-                                val heroWide = style.isCinema(true)
+                                val heroWide = browseStyle.isCinema(true)
                                 val art = if (heroWide) Artwork.heroModel(item).first else Artwork.model(item)
                                 com.hikari.app.tv.TvObsidianMediaCard(
                                     title = item.title,
@@ -1066,7 +1070,7 @@ fun SearchScreen(
                                     rating = item.rating,
                                     year = item.year,
                                     badgeLabel = item.genres.firstOrNull(),
-                                    subtitle = namesById[item.providerId] ?: item.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    subtitle = browseNamesById[item.providerId] ?: item.type.name.lowercase().replaceFirstChar { it.uppercase() },
                                     onClick = { openSearchItem(item) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
