@@ -10987,6 +10987,7 @@ private fun SourcesOverviewView(
     nav: NavHostController? = null,
 ) {
     var extFilter by remember { mutableStateOf("") }
+    val tvInstalled = com.hikari.app.tv.TvMode.current()
     val backFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (!com.hikari.app.tv.TvMode.isTv) return@LaunchedEffect

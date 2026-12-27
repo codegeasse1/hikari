@@ -563,11 +563,6 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     /** What the last prefetch warmed, so leaving the screen can stop its
      *  sweep when no player took it (see [onCleared]). */
     private var prefetchTarget: Pair<MediaItem, Episode?>? = null
-    private var prefetchJob: kotlinx.coroutines.Job? = null
-    fun cancelPrefetch() {
-        prefetchJob?.cancel()
-        prefetchJob = null
-    }
 
     /** Starts the page's stream prefetch, superseding any earlier one. Held
      *  off while the episode list a series' prefetch would be for is still
