@@ -1301,7 +1301,7 @@ class AppStore(private val ctx: Context) {
     fun serverLayoutFlow(): Flow<String> =
         store.data.map {
             com.hikari.app.player.ServerLayouts.namespace(
-                it[K.SERVER_LAYOUT] ?: com.hikari.app.player.ServerLayouts.VERTICAL
+                it[K.SERVER_LAYOUT] ?: com.hikari.app.player.ServerLayouts.HORIZONTAL
             )
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -1312,7 +1312,7 @@ class AppStore(private val ctx: Context) {
     fun serverScreenStyleFlow(): Flow<String> =
         store.data.map {
             com.hikari.app.player.ServerScreenStyles.namespace(
-                it[K.SERVER_SCREEN_STYLE] ?: com.hikari.app.player.ServerScreenStyles.TIMELINE_RAIL,
+                it[K.SERVER_SCREEN_STYLE] ?: com.hikari.app.player.ServerScreenStyles.SPLIT_CONSOLE,
             )
         }
             .distinctUntilChanged().flowOn(Dispatchers.Default)

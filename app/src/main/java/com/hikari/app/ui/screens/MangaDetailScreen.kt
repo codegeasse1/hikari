@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import com.hikari.app.tv.tvObsidianFocus
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -1680,6 +1681,20 @@ private fun ChapterRow(
             .fillMaxWidth()
             .then(
                 when {
+                    com.hikari.app.tv.TvMode.current() -> Modifier
+                        .padding(vertical = 4.dp)
+                        .tvObsidianFocus(corner = 16.dp, scaleOnFocus = 1.02f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (isCurrent) com.hikari.app.tv.TvObsidian.AccentSoft
+                            else com.hikari.app.tv.TvObsidian.SurfaceGlass
+                        )
+                        .border(
+                            1.dp,
+                            if (isCurrent) com.hikari.app.tv.TvObsidian.Accent
+                            else com.hikari.app.tv.TvObsidian.GlassEdgeStrong,
+                            RoundedCornerShape(16.dp),
+                        )
                     chTpl == com.hikari.app.customization.MangaUiTemplate.EDITORIAL_MAG -> Modifier.padding(vertical = 1.dp)
                     chTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK -> Modifier
                         .padding(vertical = 3.dp)
@@ -1724,17 +1739,43 @@ private fun ChapterRow(
             .padding(horizontal = if (premChapter) 12.dp else 0.dp, vertical = if (premChapter) 11.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // A dot in the margin marks the chapter in progress — the same idiom the
-        // reference readers use, and it costs no extra text.
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    if (isCurrent) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        // NEW STRUCTURAL LAYOUT on TV: bold CH index well + status pill.
+        if (com.hikari.app.tv.TvMode.current()) {
+            Box(
+                Modifier
+                    .size(width = 44.dp, height = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isCurrent) com.hikari.app.tv.TvObsidian.Accent
+                        else com.hikari.app.tv.TvObsidian.AccentSoft
+                    )
+                    .border(
+                        1.dp,
+                        if (isCurrent) com.hikari.app.tv.TvObsidian.AccentGlow
+                        else com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.35f),
+                        RoundedCornerShape(10.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (readState?.finished == true) "✓" else "CH",
+                    color = if (isCurrent) com.hikari.app.tv.TvObsidian.OnAccent
+                    else com.hikari.app.tv.TvObsidian.AccentGlow,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.labelMedium,
                 )
-        )
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (isCurrent) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(

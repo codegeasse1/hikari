@@ -1456,9 +1456,12 @@ class PlayerActivity : ComponentActivity() {
             val b = requestType.uppercase()
             if (a != b && a != "UNKNOWN" && b != "UNKNOWN") return false
         }
-        if (requestEpisodeId.isNotBlank() && episodeId.isNotBlank() &&
-            episodeId != requestEpisodeId
-        ) return false
+        val hasBothEpisodeIds = requestEpisodeId.isNotBlank() && episodeId.isNotBlank()
+        if (hasBothEpisodeIds) {
+            // Exact episodeId is authoritative (prevents dropping the right stream
+            // when a stale/regrouped S/E label disagrees with the extension's own numbering).
+            return episodeId == requestEpisodeId
+        }
         if (season > 0 && requestSeason > 0 && season != requestSeason) return false
         if (episode > 0 && requestEpisode > 0 && episode != requestEpisode) return false
         return true

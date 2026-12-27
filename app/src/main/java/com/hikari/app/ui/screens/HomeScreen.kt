@@ -155,7 +155,7 @@ import com.hikari.app.data.WatchProgress
 import com.hikari.app.data.Profiles
 import com.hikari.app.tv.TvCinematicHero
 import com.hikari.app.tv.TvHomeBackdrop
-import com.hikari.app.tv.TvHomeHeaderBar
+import com.hikari.app.tv.TvHomeTopNav
 import com.hikari.app.tv.TvManageFeedDialog
 import com.hikari.app.tv.TvMode
 import com.hikari.app.tv.TvProfileMenuDialog
@@ -2274,40 +2274,7 @@ fun HomeScreen(nav: NavHostController) {
                     }
                     if (featured.isNotEmpty() && !tvHome) {
                         Spacer(Modifier.height(2.dp))
-                        // Television gets the cinematic hero (static backdrop,
-                        // title, meta, Play / View Details — no auto-advance
-                        // carousel, which a 1GB box cannot afford to repaint);
-                        // the phone keeps its own banner styles.
-                        if (TvMode.current()) {
-                            TvCinematicHero(
-                                items = featured,
-                                scale = heroConfig.scale,
-                                bookmarkedIds = favoriteIds,
-                                onToggleBookmark = { item ->
-                                    scope.launch {
-                                        runCatching {
-                                            if (item.uniqueId in favoriteIds) {
-                                                app.store.removeFavorite(item.uniqueId)
-                                            } else {
-                                                app.store.addFavorite(item)
-                                            }
-                                        }
-                                    }
-                                },
-                                onOpen = { item ->                                    Routes.safeNavigate(
-                                        nav,
-                                        if (isReadMediaItem(item)) {
-                                            Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
-                                        } else {
-                                            Routes.detail(
-                                                item.providerId, item.type, item.id,
-                                                item.title, item.posterUrl, item.rawType
-                                            )
-                                        }
-                                    )
-                                },
-                            )
-                        } else {
+                        run {
                             val cropDp2 = if (homeStudioCfg.fullscreenHeroBackdrop) 0.dp else ((homeStudioCfg.headerSideCropFraction * 72f).coerceAtLeast(10f)).dp
                             val heroEl2 = homeStudioCfg.headerPlacements.firstOrNull { it.id == "hero" }
                             // Keep the hero horizontally centred for every
@@ -2671,7 +2638,17 @@ fun HomeScreen(nav: NavHostController) {
             ) {
                 val pillProvider = providers.firstOrNull { it.config.id == selected }
                 val pillProfileName = profiles.firstOrNull { it.id == activeProfileId }?.name
-                TvHomeHeaderBar(
+                TvHomeTopNav(
+                    onNavigate = { route ->
+                        if (route == com.hikari.app.tv.TV_MUSIC_ROUTE) {
+                            com.hikari.app.music.MusicMode.setActive(context, true)
+                        } else {
+                            if (com.hikari.app.music.MusicMode.active) {
+                                com.hikari.app.music.MusicMode.setActive(context, false)
+                            }
+                            Routes.navigateTab(nav, route)
+                        }
+                    },
                     providerName = when {
                         selection.size > 1 -> selectedName
                         else -> pillProvider?.config?.name ?: selectedName
@@ -2686,45 +2663,79 @@ fun HomeScreen(nav: NavHostController) {
                     onVerify = openVerify,
                     onMouse = { com.hikari.app.tv.MouseMode.toggle() },
                     mouseOn = com.hikari.app.tv.MouseMode.enabled,
-                    onSettings = openSettings,
-                    compact = true,
                 )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(com.hikari.app.tv.TvHomeMetrics.infoHeight())
-                ) {
-                    val tvHeroList = featured.take(8)
-                    var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
-                    val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
-                    val heroShown = tvFocus.item ?: tvHeroList.getOrNull(safeHeroIndex) ?: tvShown
-                    com.hikari.app.tv.TvHomeHeroInfo(
-                        item = heroShown,
-                        dotCount = tvHeroList.size,
-                        dotActive = safeHeroIndex,
-                        onDiscover = heroShown?.let { h ->
-                            {
+                val tvLayout = homeStudioCfg.tvHomeLayout
+                if (tvLayout != com.hikari.app.customization.TvHomeLayoutStyle.GRID) {
+                    if (tvLayout == com.hikari.app.customization.TvHomeLayoutStyle.CLASSIC && featured.isNotEmpty()) {
+                        TvCinematicHero(
+                            items = featured,
+                            scale = heroConfig.scale,
+                            bookmarkedIds = favoriteIds,
+                            onToggleBookmark = { item ->
+                                scope.launch {
+                                    runCatching {
+                                        if (item.uniqueId in favoriteIds) {
+                                            app.store.removeFavorite(item.uniqueId)
+                                        } else {
+                                            app.store.addFavorite(item)
+                                        }
+                                    }
+                                }
+                            },
+                            onOpen = { item ->
                                 Routes.safeNavigate(
                                     nav,
-                                    if (isReadMediaItem(h)) Routes.mangaRoute(h.providerId, h.id, h.title, h.posterUrl)
-                                    else Routes.detail(h.providerId, h.type, h.id, h.title, h.posterUrl, h.rawType),
+                                    if (isReadMediaItem(item)) {
+                                        Routes.mangaRoute(item.providerId, item.id, item.title, item.posterUrl)
+                                    } else {
+                                        Routes.detail(
+                                            item.providerId, item.type, item.id,
+                                            item.title, item.posterUrl, item.rawType
+                                        )
+                                    }
                                 )
-                            }
-                        },
-                        onPrev = if (tvHeroList.size > 1) {
-                            {
-                                tvFocus.item = null
-                                tvHeroIndex = (safeHeroIndex - 1 + tvHeroList.size) % tvHeroList.size
-                            }
-                        } else null,
-                        onNext = if (tvHeroList.size > 1) {
-                            {
-                                tvFocus.item = null
-                                tvHeroIndex = (safeHeroIndex + 1) % tvHeroList.size
-                            }
-                        } else null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                            },
+                            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(com.hikari.app.tv.TvHomeMetrics.infoHeight())
+                        ) {
+                            val tvHeroList = featured.take(8)
+                            var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
+                            val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
+                            val heroShown = tvFocus.item ?: tvHeroList.getOrNull(safeHeroIndex) ?: tvShown
+                            com.hikari.app.tv.TvHomeHeroInfo(
+                                item = heroShown,
+                                dotCount = tvHeroList.size,
+                                dotActive = safeHeroIndex,
+                                onDiscover = heroShown?.let { h ->
+                                    {
+                                        Routes.safeNavigate(
+                                            nav,
+                                            if (isReadMediaItem(h)) Routes.mangaRoute(h.providerId, h.id, h.title, h.posterUrl)
+                                            else Routes.detail(h.providerId, h.type, h.id, h.title, h.posterUrl, h.rawType),
+                                        )
+                                    }
+                                },
+                                onPrev = if (tvHeroList.size > 1) {
+                                    {
+                                        tvFocus.item = null
+                                        tvHeroIndex = (safeHeroIndex - 1 + tvHeroList.size) % tvHeroList.size
+                                    }
+                                } else null,
+                                onNext = if (tvHeroList.size > 1) {
+                                    {
+                                        tvFocus.item = null
+                                        tvHeroIndex = (safeHeroIndex + 1) % tvHeroList.size
+                                    }
+                                } else null,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
                 LazyColumn(
                     state = feedState,

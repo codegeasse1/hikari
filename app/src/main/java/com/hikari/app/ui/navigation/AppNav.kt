@@ -161,7 +161,7 @@ import com.hikari.app.ui.theme.rememberGlassTokens
 import com.hikari.app.tv.TV_MUSIC_ROUTE
 import com.hikari.app.tv.TvMode
 import com.hikari.app.tv.TvMouseCursorOverlay
-import com.hikari.app.tv.TvNavRail
+import com.hikari.app.tv.TvTabTopBar
 import com.hikari.app.tv.TvUi
 import androidx.compose.runtime.collectAsState
 
@@ -1290,7 +1290,9 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                             }
                         )
                         .then(
-                            if (isTv && barVisible && tabRoute != Routes.HOME) Modifier.padding(start = TvUi.railWidth()) else Modifier
+                            if (isTv && barVisible && tabRoute != Routes.HOME) {
+                                Modifier.padding(top = TvUi.topBarHeight(), start = TvUi.railWidth())
+                            } else Modifier
                         )
                 ) {
             composable(Routes.HOME) { HeroScope { HomeScreen(nav) } }
@@ -1559,9 +1561,11 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             }
         }
         }
-        // HIKari music on a television. Drawn before the rail so the rail stays on top of it.
+        // HIKari music on a television. Drawn before the top bar so the bar stays on top of it.
         if (tvMusicOn) {
-            com.hikari.app.music.TvMusicRoot(startPad = TvUi.railWidth() + 24.dp)
+            Box(Modifier.padding(top = if (isTv && !tvMusicPlayerOpen) TvUi.topBarHeight() else 0.dp)) {
+                com.hikari.app.music.TvMusicRoot(startPad = TvUi.railWidth() + 24.dp)
+            }
         }
         if (barVisible && !isTv && !phoneMusicOn) {
             if (premiumUi) {
@@ -1601,11 +1605,11 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                 )
             }
         }
-        // The rail steps out of the way only while the full-screen music player is open.
-        if (isTv && (barVisible || tvMusicOn) && !tvMusicPlayerOpen) {
-            TvNavRail(
-                currentRoute = tabRoute,
-                hidden = visibleTabs,
+        // Television top bar on every non-Home main tab (Home draws TvHomeTopNav itself
+        // with its provider picker / search / translate / verify circles).
+        if (isTv && ((barVisible && tabRoute != Routes.HOME) || tvMusicOn) && !tvMusicPlayerOpen) {
+            TvTabTopBar(
+                activeRoute = if (tvMusicOn) TV_MUSIC_ROUTE else tabRoute,
                 onNavigate = { route ->
                     if (route == TV_MUSIC_ROUTE) {
                         // Music is a layer over Hikari, not a NavHost page.
@@ -1619,13 +1623,13 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                         Routes.navigateTab(nav, route)
                     }
                 },
-                modifier = Modifier.align(Alignment.CenterStart),
-                // TV FIX: the rail must never dim/shrink because the page scrolled. On a
-                // television `barExpanded` is driven by every list's scroll events (including
-                // the music layer, which does not reset it on tab change), so the rail used
-                // to stay faded/shrunk after scrolling down. Keep it constant on TV.
-                isScrolling = false,
-                musicActive = tvMusicOn,
+                onProfileSettings = {
+                    if (com.hikari.app.music.MusicMode.active) {
+                        com.hikari.app.music.MusicMode.setActive(context, false)
+                    }
+                    Routes.navigateTab(nav, Routes.SETTINGS)
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
             )
         }
         // HIKari music provider: full-screen music UI laid over Hikari (whose screens stay alive

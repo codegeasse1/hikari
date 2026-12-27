@@ -510,7 +510,8 @@ private fun SettingsCard(
         )
         return
     }
-    when (style) {
+    // TV settings styles apply ONLY on TV — never leak onto phone.
+    when (if (isTv) style else com.hikari.app.customization.TvSettingsStyle.DEFAULT) {
         com.hikari.app.customization.TvSettingsStyle.MINIMAL -> {
             Column(
                 modifier = modifier
@@ -1378,13 +1379,14 @@ fun SettingsScreen(nav: NavHostController) {
                 }
                 SettingsFolder.CUSTOMIZE -> {
                     item {
+                        val isTvCustomize = com.hikari.app.tv.TvMode.current()
                         val tvSetStyle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
                         val savedStudio by com.hikari.app.customization.HikariCustomStore.savedConfig.collectAsState()
                         val hubOn = savedStudio.studioHubEnabled
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = if (tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp)
+                                .padding(top = if (isTvCustomize && tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFF050507))
                                 .border(
@@ -6604,11 +6606,11 @@ private fun PlaybackStartCard(app: HikariApp) {
 @Composable
 private fun ServerScreenStyleCard(app: HikariApp) {
     val scope = rememberCoroutineScope()
-    var style by remember { mutableStateOf(com.hikari.app.player.ServerScreenStyles.CLASSIC) }
+    var style by remember { mutableStateOf(com.hikari.app.player.ServerScreenStyles.SPLIT_CONSOLE) }
 
     LaunchedEffect(Unit) {
         style = runCatching { app.store.serverScreenStyle() }
-            .getOrDefault(com.hikari.app.player.ServerScreenStyles.CLASSIC)
+            .getOrDefault(com.hikari.app.player.ServerScreenStyles.SPLIT_CONSOLE)
     }
 
     fun persist(next: String) {

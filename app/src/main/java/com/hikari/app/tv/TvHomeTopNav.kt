@@ -160,7 +160,7 @@ fun TvHomeTopNav(
             Icon(
                 Icons.Filled.Mouse,
                 contentDescription = null,
-                tint = if (mouseOn && tint == Color.White) Cs3.accent else tint,
+                tint = if (mouseOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -171,7 +171,7 @@ fun TvHomeTopNav(
                     tr("A\u3042"),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (translateOn && tint == Color.White) Cs3.accent else tint,
+                    color = if (translateOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
                 )
             }
             TvNavCircle(
@@ -231,7 +231,7 @@ fun TvTabTopBar(
             Icon(
                 Icons.Filled.Mouse,
                 contentDescription = null,
-                tint = if (mouseOn && tint == Color.White) Cs3.accent else tint,
+                tint = if (mouseOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
                 modifier = Modifier.size(19.dp),
             )
         }

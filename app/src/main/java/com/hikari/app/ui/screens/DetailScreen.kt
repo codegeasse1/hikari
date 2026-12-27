@@ -16,9 +16,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import com.hikari.app.tv.tvObsidianFocus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -1304,8 +1306,16 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                 } else {
                                     val rawDistinctSeasons = rawList.map { it.season }.distinct().size
-                                    val isSyntheticTmdbIds = meta.providerId.startsWith("nuvio|") ||
-                                        rawList.all { Regex("""^S\d+E\d+$""", RegexOption.IGNORE_CASE).matches(it.id.trim()) }
+                                    val isSiteScraperOrigin = manager.byId(meta.providerId)?.config?.type in setOf(
+                                        ProviderType.CS3, ProviderType.HIKARI, ProviderType.UNIVERSAL,
+                                        ProviderType.SKYSTREAM, ProviderType.ANIYOMI, ProviderType.VEGA,
+                                        ProviderType.SORA, ProviderType.ANYMEX, ProviderType.ZANGETSU,
+                                        ProviderType.FORK_VIDEO,
+                                    )
+                                    val isSyntheticTmdbIds = !isSiteScraperOrigin && (
+                                        meta.providerId.startsWith("nuvio|") ||
+                                            rawList.all { Regex("""^S\d+E\d+$""", RegexOption.IGNORE_CASE).matches(it.id.trim()) }
+                                    )
                                     // KizaKu parity: when a Nuvio/TMDB-backed provider returns a
                                     // flat list (like Doraemon's 1,555 S1Ex rows on TMDB 65733)
                                     // and Cinemeta has real multi-season TVDB/IMDb numbering
@@ -1319,15 +1329,27 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                                         )
                                         cinemetaEps
                                     } else {
-                                        // Extension-backed list (CloudStream / Vega / etc.): keep
-                                        // every ep.id untouched so playback always works.
-                                        var grouped = if (rawDistinctSeasons <= 1 && cinemetaSeasons.count { it > 0 } >= 2) {
+                                        // Extension-backed list (CloudStream / Vega / DonghuaStream / etc.):
+                                        // keep every ep.id, ep.season, and ep.number untouched unless the
+                                        // list is NOT a site-scraper and the user explicitly enabled
+                                        // episodeOrdering(). Never fabricate fake S1/S2/S3/S4 buckets on
+                                        // flat single-list donghua/anime (e.g. Renegade Immortal 1..173).
+                                        val isSiteScraper = isSiteScraperOrigin
+                                        val allowFlatRegroup = !isSiteScraper &&
+                                            rawDistinctSeasons <= 1 &&
+                                            runCatching { HikariApp.instance.store.episodeOrdering() }.getOrDefault(false)
+                                        var grouped = if (!allowFlatRegroup) {
+                                            rawList
+                                        } else if (cinemetaSeasons.count { it > 0 } >= 2) {
                                             com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByCinemetaSeasons(rawList, cinemetaEps)
                                         } else {
                                             com.hikari.app.data.TmdbMeta.regroupFlatEpisodesByTmdbSeasons(rawList, tmdbSeasonList)
                                         }
                                         val activeSeasons = grouped.map { it.season }.distinct()
                                             .sortedWith(compareBy({ if (it <= 0) Int.MAX_VALUE else it }))
+                                        if (isSiteScraper && activeSeasons.size <= 1 && gen == episodeGeneration) {
+                                            _tmdbSeasons.value = emptyList()
+                                        }
                                         val firstSeason = activeSeasons.firstOrNull { it > 0 } ?: activeSeasons.firstOrNull()
                                         if (firstSeason != null) {
                                             val sm = com.hikari.app.data.TmdbMeta.seasonEpisodes(resolved.tmdbId, firstSeason)
@@ -1347,9 +1369,9 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                                                 }
                                             }
                                         }
-                                        // Last-resort fallback: if a mega-show is flat on both
-                                        // TMDB & Cinemeta, split by TMDB air-date year.
-                                        if (grouped.map { it.season }.distinct().size <= 1) {
+                                        // Last-resort fallback: ONLY when flat regrouping is explicitly allowed
+                                        // (never on site-scrapers / flat donghua / anime extensions).
+                                        if (allowFlatRegroup && grouped.map { it.season }.distinct().size <= 1) {
                                             val byYear = com.hikari.app.data.TmdbMeta.groupFlatEpisodesByAirYear(grouped)
                                             if (byYear.map { it.season }.distinct().size >= 2) {
                                                 com.hikari.app.data.Logs.log(
@@ -4835,17 +4857,18 @@ fun DetailScreen(
                     ) {
                         Button(
                             onClick = { tryPlay(detailBtnEp) },
-                            // The reference look: a solid white pill with a
-                            // dark label, readable from the sofa at a glance.
+                            // Obsidian Glass primary CTA: luminous electric cyan pill with crisp dark label.
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black,
+                                containerColor = com.hikari.app.tv.TvObsidian.Accent,
+                                contentColor = com.hikari.app.tv.TvObsidian.OnAccent,
                             ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .focusRequester(playFocus)
                                 .requiredHeight(50.dp)
-                                .widthIn(min = 140.dp)
+                                .widthIn(min = 152.dp)
+                                .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
                                 .tvPress(
                                     previewPass = true,
                                     onClick = { tryPlay(detailBtnEp) }
@@ -4858,6 +4881,7 @@ fun DetailScreen(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Visible,
+                                fontWeight = FontWeight.ExtraBold,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontSize = 14.sp * (11f / detailActionLabel.length.toFloat()).coerceIn(0.45f, 1f)
                                 ),
@@ -4866,38 +4890,64 @@ fun DetailScreen(
                         if (isSaved) {
                             FilledTonalButton(
                                 onClick = openLibrary,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = com.hikari.app.tv.TvObsidian.AccentSoft,
+                                    contentColor = com.hikari.app.tv.TvObsidian.Accent,
+                                ),
+                                border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.6f)),
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.requiredSize(50.dp).tvPress(
-                                    previewPass = true,
-                                    onClick = openLibrary,
-                                )
+                                modifier = Modifier
+                                    .requiredSize(50.dp)
+                                    .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                                    .tvPress(
+                                        previewPass = true,
+                                        onClick = openLibrary,
+                                    )
                             ) {
                                 Icon(Icons.Filled.Favorite, contentDescription = null)
                             }
                         } else {
                             OutlinedButton(
                                 onClick = openLibrary,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = com.hikari.app.tv.TvObsidian.SurfaceGlass,
+                                    contentColor = com.hikari.app.tv.TvObsidian.TextPrimary,
+                                ),
+                                border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.requiredSize(50.dp).tvPress(
-                                    previewPass = true,
-                                    onClick = openLibrary,
-                                )
+                                modifier = Modifier
+                                    .requiredSize(50.dp)
+                                    .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                                    .tvPress(
+                                        previewPass = true,
+                                        onClick = openLibrary,
+                                    )
                             ) {
                                 Icon(Icons.Filled.FavoriteBorder, contentDescription = tr("Save"))
                             }
                         }
                         FilledTonalButton(
                             onClick = { openDlChoice() },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = com.hikari.app.tv.TvObsidian.SurfaceGlass,
+                                contentColor = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            ),
+                            border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.requiredSize(50.dp).tvPress(
-                                previewPass = true,
-                                onClick = { openDlChoice() }
-                            )
+                            modifier = Modifier
+                                .requiredSize(50.dp)
+                                .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                                .tvPress(
+                                    previewPass = true,
+                                    onClick = { openDlChoice() }
+                                )
                         ) {
                             Icon(Icons.Filled.Download, contentDescription = tr("Download"))
                         }
-                        // Trailer LAST: the title's own trailer instead of
-                        // scrolling for it.
+                        // Trailer LAST: frosted Obsidian Glass action circle.
                         extras?.trailers?.firstOrNull()?.let { tvTrailer ->
                             OutlinedButton(
                                 onClick = {
@@ -4907,17 +4957,26 @@ fun DetailScreen(
                                         (m?.title ?: title) + " — " + tvTrailer.name
                                     )
                                 },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = com.hikari.app.tv.TvObsidian.SurfaceGlass,
+                                    contentColor = com.hikari.app.tv.TvObsidian.TextPrimary,
+                                ),
+                                border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
                                 contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.requiredSize(50.dp).tvPress(
-                                    previewPass = true,
-                                    onClick = {
-                                        openYouTubeVideo(
-                                            context,
-                                            tvTrailer.youtubeKey,
-                                            (m?.title ?: title) + " — " + tvTrailer.name
-                                        )
-                                    }
-                                )
+                                modifier = Modifier
+                                    .requiredSize(50.dp)
+                                    .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                                    .tvPress(
+                                        previewPass = true,
+                                        onClick = {
+                                            openYouTubeVideo(
+                                                context,
+                                                tvTrailer.youtubeKey,
+                                                (m?.title ?: title) + " — " + tvTrailer.name
+                                            )
+                                        }
+                                    )
                             ) {
                                 Icon(Icons.Filled.OndemandVideo, contentDescription = tr("Trailer"))
                             }
@@ -4967,9 +5026,25 @@ fun DetailScreen(
                 // the hero. The fixed cinematic backdrop must remain visible behind
                 // the episode content as the single continuous image.
                 // Circular glass back button, like the reference client.
-                IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.align(Alignment.TopStart).padding(18.dp).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape).focusRequester(backFocus).tvPress(
-                    previewPass = true, onClick = { nav.popBackStack() })) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back"), tint = Color.White, modifier = Modifier.size(20.dp))
+                IconButton(
+                    onClick = { nav.popBackStack() },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(22.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(com.hikari.app.tv.TvObsidian.SurfaceNavCapsule)
+                        .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, CircleShape)
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.08f)
+                        .focusRequester(backFocus)
+                        .tvPress(previewPass = true, onClick = { nav.popBackStack() })
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = com.hikari.app.tv.TvObsidian.TextPrimary,
+                        modifier = Modifier.size(21.dp),
+                    )
                 }
                 if (detailIsSeries && !episodePosterStyle) {
                     Box(
@@ -5699,29 +5774,45 @@ fun DetailScreen(
                                         )
                                     }
                                     if (ranges.isNotEmpty()) {
-                                        Text(
-                                            tr("Episodes"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White.copy(alpha = 0.72f),
+                                        com.hikari.app.tv.TvObsidianSectionLabel(
+                                            title = tr("Episode Ranges"),
+                                            count = shownEps.size,
                                         )
                                         Row(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             ranges.forEach { start ->
                                                 val end = (start + epPageSize).coerceAtMost(shownEps.size)
-                                                OutlinedButton(
+                                                val rActive = start == rangeStart
+                                                Surface(
                                                     onClick = { rangeStart = start },
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                                    modifier = Modifier.tvPress(
-                                                        enabled = isTvLayout,
-                                                        previewPass = true,
-                                                        onClick = { rangeStart = start }
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (rActive) com.hikari.app.tv.TvObsidian.AccentSoft
+                                                    else com.hikari.app.tv.TvObsidian.SurfaceGlass,
+                                                    border = BorderStroke(
+                                                        if (rActive) 1.5.dp else 1.dp,
+                                                        if (rActive) com.hikari.app.tv.TvObsidian.Accent
+                                                        else com.hikari.app.tv.TvObsidian.GlassEdge,
                                                     ),
+                                                    modifier = Modifier
+                                                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                                                        .tvPress(
+                                                            enabled = isTvLayout,
+                                                            previewPass = true,
+                                                            onClick = { rangeStart = start }
+                                                        ),
                                                 ) {
-                                                    Text("${start + 1}–$end", maxLines = 1)
+                                                    Text(
+                                                        "${start + 1}–$end",
+                                                        color = if (rActive) com.hikari.app.tv.TvObsidian.AccentGlow
+                                                        else com.hikari.app.tv.TvObsidian.TextSecondary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                                    )
                                                 }
                                             }
                                         }
@@ -6234,13 +6325,24 @@ fun DetailScreen(
                                         Column(
                                             Modifier
                                                 .fillMaxSize()
-                                                .padding(20.dp)
+                                                .padding(24.dp)
                                         ) {
-                                            Cs3CastHeader(
-                                                title = tr(if (characters) "Characters" else "Cast & Crew"),
-                                                showViewAll = false,
-                                                onViewAll = {},
-                                            )
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(Modifier.weight(1f)) {
+                                                    Cs3CastHeader(
+                                                        title = tr(if (characters) "Characters" else "Cast & Crew"),
+                                                        showViewAll = false,
+                                                        onViewAll = {},
+                                                    )
+                                                }
+                                                com.hikari.app.tv.TvObsidianActionButton(
+                                                    text = tr("Close"),
+                                                    onClick = { showFullCast = false },
+                                                )
+                                            }
                                             Spacer(Modifier.height(12.dp))
                                             LazyVerticalGrid(
                                                 columns = GridCells.Adaptive(140.dp),

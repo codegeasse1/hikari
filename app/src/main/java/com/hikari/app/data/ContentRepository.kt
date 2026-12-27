@@ -5138,6 +5138,11 @@ class ContentRepository(private val manager: ProviderManager) {
     }
 
     private suspend fun restoreAnimeSeasons(item: MediaItem, episodes: List<Episode>): List<Episode> {
+        // Universal safeguard: NEVER rewrite episode season/number for any
+        // real site-scraper extension (CS3, Vega, Hikari, Universal, SkyStream,
+        // Aniyomi, Sora, AnyMex, Zangetsu, ForkVideo) — whether donghua, anime,
+        // drama, cartoon, or TV series. Keeps extension numbering 100% intact.
+        if (isSiteScraperOrigin(item)) return episodes
         if (!runCatching { HikariApp.instance.store.episodeOrdering() }.getOrDefault(false)) {
             com.hikari.app.data.Logs.log(
                 "Meta",
@@ -5172,6 +5177,11 @@ class ContentRepository(private val manager: ProviderManager) {
             if (own.isEmpty()) return episode
             if (isTmdbSyntheticList(item, own)) return episode
             val oneSeason = own.map { it.season }.distinct().size <= 1
+            // Exact origin episode id always wins over season/number (prevents a
+            // regrouped or stale history tag like S4E51 carrying Ep 172's URL from
+            // being replaced with Ep 51's URL on a flat Donghua/anime provider).
+            val exactIdMatch = if (episode.id.isNotBlank()) own.firstOrNull { it.id == episode.id } else null
+            if (exactIdMatch != null) return exactIdMatch
             val match = own.firstOrNull { it.season == episode.season && it.number == episode.number }
                 ?: own.firstOrNull {
                     it.number == episode.number && (oneSeason || episode.season <= 1)
