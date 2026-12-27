@@ -1,3 +1,9 @@
+## 0.12.280
+- Episode identity stamping: web-extracted and fallback streams now carry the exact requesting episode's mediaId/mediaType/season/episode/episodeId so PlayerActivity never accepts a stale or wrong-episode stream.
+- Player Testing UI episodes: new EPISODES tab with episode list (poster thumbnails, current indicator, titles/subtitles), Prev/Next episode buttons, and lazy episode loading; PlayerActivity pre-warms the episode list in the background for instant Prev/Next and drawer open.
+- DetailScreen: cancels any in-flight episode prefetch before playback and never runs background origin prefetches for site-scraper/WebView providers (prevents the previous episode's sniffed stream leaking into a tap); tighter TV card sizes for 10ft density.
+- TV performance: compact TvCs3 cards, fixed-width TvHomeStage cards with GPU focus scale instead of LazyRow width animation, TV provider picker skips bulk homeCatalogs() fan-out, and lighter provider selection animation.
+- Extensions TV: compact single-line toolbars for repo pages and Installed extensions (Back, title, search, filter chips, Install all / Repair all / Clone site) replacing the 3 stacked rows.
 ## 0.12.279
 - TV no-banner cleanup: removed the giant glass banner boxes from TV Search, Library, Catalog, Manga, Live TV, Extensions, and Anime Calendar (direct tabs/content, no "HIKARI TV" eyebrow bloat). TvObsidianBannerHeader is now a clean borderless single-line header with title/subtitle/stats/actions.
 - TV detail cinema stage: continuous Obsidian scrim, full-width bottom-anchored 2-column hero with portrait poster anchor, unified micro-pill meta bar, bold display wordmark, inline ratings+genres, 2-line synopsis with More/Less pill and cyan CTA dock; TV episodes default to the bottom cinema shelf (never the right-side list), while phone studio presets are untouched.

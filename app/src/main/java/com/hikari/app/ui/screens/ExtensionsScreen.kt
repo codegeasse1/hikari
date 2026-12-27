@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -7542,12 +7544,12 @@ private fun RepoKindChip(label: String, selected: Boolean, onClick: () -> Unit) 
         ) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                 color = if (selected) com.hikari.app.tv.TvObsidian.OnAccent
                 else com.hikari.app.tv.TvObsidian.TextPrimary,
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
         return
@@ -7733,36 +7735,152 @@ private fun RepoPluginsView(
                 },
             )
         } else if (tvRepoPage) {
-            com.hikari.app.tv.TvObsidianBannerHeader(
-                eyebrow = "",
-                title = repo.name,
-                subtitle = "${plugins.size} $unit" +
-                    (if (installedTotal > 0) " · $installedTotal ${tr("Installed")}" else "") +
-                    (if (updateTotal > 0) " · $updateTotal ${tr("Updates")}" else ""),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                actions = {
-                    if (notInstalledTotal > 0) {
-                        com.hikari.app.tv.TvObsidianActionButton(
-                            text = tr("Install all"),
-                            icon = Icons.Filled.Download,
-                            onClick = onInstallAll,
-                            primary = true,
+            // Compact single-line TV repo toolbar (~40dp total) replacing the
+            // 3 stacked rows (banner + full-width search + filter chip strip).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(999.dp),
+                    color = com.hikari.app.tv.TvObsidian.SurfaceElevated,
+                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .focusRequester(backFocus)
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                        .tvPress(previewPass = true, onClick = onBack),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("Back"),
+                            tint = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    com.hikari.app.tv.TvObsidianActionButton(
-                        text = tr("Refresh"),
-                        icon = Icons.Filled.Refresh,
-                        onClick = onRefresh,
-                        modifier = Modifier.focusRequester(headerRefreshFocus),
-                    )
-                    com.hikari.app.tv.TvObsidianActionButton(
-                        text = tr("Back"),
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        onClick = onBack,
-                        modifier = Modifier.focusRequester(backFocus),
-                    )
-                },
-            )
+                }
+                Text(
+                    repo.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 170.dp),
+                )
+                Text(
+                    "${plugins.size} ${unit}${if (plugins.size == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = com.hikari.app.tv.TvObsidian.TextMuted,
+                    maxLines = 1,
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (plugins.isNotEmpty()) {
+                        RepoKindChip(
+                            label = tr("All") + " " + plugins.size,
+                            selected = installFilter.isBlank(),
+                        ) { installFilter = "" }
+                        if (notInstalledTotal > 0) {
+                            RepoKindChip(
+                                label = tr("Not installed") + " " + notInstalledTotal,
+                                selected = installFilter == "not",
+                            ) { installFilter = if (installFilter == "not") "" else "not" }
+                        }
+                        if (installedTotal > 0) {
+                            RepoKindChip(
+                                label = tr("Installed") + " " + installedTotal,
+                                selected = installFilter == "installed",
+                            ) { installFilter = if (installFilter == "installed") "" else "installed" }
+                        }
+                        if (updateTotal > 0) {
+                            RepoKindChip(
+                                label = tr("Updates") + " " + updateTotal,
+                                selected = installFilter == "update",
+                            ) { installFilter = if (installFilter == "update") "" else "update" }
+                        }
+                    }
+                    if (mixed) {
+                        RepoKindChip(
+                            label = I18n.t("Manga (%s)").replace("%s", mangaCount.toString()),
+                            selected = kindFilter == "manga",
+                        ) { kindFilter = if (kindFilter == "manga") "" else "manga" }
+                        RepoKindChip(
+                            label = I18n.t("Anime (%s)").replace("%s", animeCount.toString()),
+                            selected = kindFilter == "anime",
+                        ) { kindFilter = if (kindFilter == "anime") "" else "anime" }
+                    }
+                }
+                GlassSearchField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    placeholder = tr("Search repo…"),
+                    height = 34.dp,
+                    modifier = Modifier.width(190.dp),
+                )
+                if (notInstalledTotal > 0) {
+                    Surface(
+                        onClick = onInstallAll,
+                        shape = RoundedCornerShape(999.dp),
+                        color = com.hikari.app.tv.TvObsidian.Accent,
+                        border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.AccentGlow),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                            .tvPress(onClick = onInstallAll),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Download,
+                                contentDescription = tr("Install all"),
+                                tint = com.hikari.app.tv.TvObsidian.OnAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                tr("Install all"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = com.hikari.app.tv.TvObsidian.OnAccent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(999.dp),
+                    color = com.hikari.app.tv.TvObsidian.SurfaceElevated,
+                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .focusRequester(headerRefreshFocus)
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                        .tvPress(previewPass = true, onClick = onRefresh),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = tr("Refresh repo"),
+                            tint = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         } else {
             Row(
                 Modifier
@@ -7854,97 +7972,99 @@ private fun RepoPluginsView(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
-        GlassSearchField(
-            value = filter,
-            onValueChange = { filter = it },
-            placeholder = tr("Search this repo…"),
-            height = 46.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-        if (mixed) {
-            if (isPremiumUi() && !tvRepoPage) {
-                val allLbl = I18n.t("All (%s)").replace("%s", plugins.size.toString())
-                val mangaLbl = I18n.t("Manga (%s)").replace("%s", mangaCount.toString())
-                val animeLbl = I18n.t("Anime (%s)").replace("%s", animeCount.toString())
-                PremiumSegmentedBar(
-                    labels = listOf(allLbl, mangaLbl, animeLbl),
-                    selectedIndex = when (kindFilter) {
-                        "manga" -> 1
-                        "anime" -> 2
-                        else -> 0
-                    },
-                    onSelect = { idx ->
-                        kindFilter = when (idx) {
-                            1 -> "manga"
-                            2 -> "anime"
-                            else -> ""
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RepoKindChip(
-                        label = I18n.t("All (%s)").replace("%s", plugins.size.toString()),
-                        selected = kindFilter.isBlank(),
-                    ) { kindFilter = "" }
-                    RepoKindChip(
-                        label = I18n.t("Manga (%s)").replace("%s", mangaCount.toString()),
-                        selected = kindFilter == "manga",
-                    ) { kindFilter = if (kindFilter == "manga") "" else "manga" }
-                    RepoKindChip(
-                        label = I18n.t("Anime (%s)").replace("%s", animeCount.toString()),
-                        selected = kindFilter == "anime",
-                    ) { kindFilter = if (kindFilter == "anime") "" else "anime" }
+        if (!tvRepoPage) {
+            GlassSearchField(
+                value = filter,
+                onValueChange = { filter = it },
+                placeholder = tr("Search this repo…"),
+                height = 46.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            if (mixed) {
+                if (isPremiumUi()) {
+                    val allLbl = I18n.t("All (%s)").replace("%s", plugins.size.toString())
+                    val mangaLbl = I18n.t("Manga (%s)").replace("%s", mangaCount.toString())
+                    val animeLbl = I18n.t("Anime (%s)").replace("%s", animeCount.toString())
+                    PremiumSegmentedBar(
+                        labels = listOf(allLbl, mangaLbl, animeLbl),
+                        selectedIndex = when (kindFilter) {
+                            "manga" -> 1
+                            "anime" -> 2
+                            else -> 0
+                        },
+                        onSelect = { idx ->
+                            kindFilter = when (idx) {
+                                1 -> "manga"
+                                2 -> "anime"
+                                else -> ""
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                } else {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RepoKindChip(
+                            label = I18n.t("All (%s)").replace("%s", plugins.size.toString()),
+                            selected = kindFilter.isBlank(),
+                        ) { kindFilter = "" }
+                        RepoKindChip(
+                            label = I18n.t("Manga (%s)").replace("%s", mangaCount.toString()),
+                            selected = kindFilter == "manga",
+                        ) { kindFilter = if (kindFilter == "manga") "" else "manga" }
+                        RepoKindChip(
+                            label = I18n.t("Anime (%s)").replace("%s", animeCount.toString()),
+                            selected = kindFilter == "anime",
+                        ) { kindFilter = if (kindFilter == "anime") "" else "anime" }
+                    }
                 }
             }
-        }
-        // Install-state pills: the answer to "show me only what is still not
-        // installed in this repo". Counts are the repo's own totals, not the
-        // current search's, so the numbers stay stable while typing.
-        if (plugins.isNotEmpty()) {
-            LazyRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item("state-all") {
-                    RepoKindChip(
-                        label = tr("All") + " " + plugins.size,
-                        selected = installFilter.isBlank(),
-                    ) { installFilter = "" }
-                }
-                if (notInstalledTotal > 0) {
-                    item("state-not") {
+            // Install-state pills: the answer to "show me only what is still not
+            // installed in this repo". Counts are the repo's own totals, not the
+            // current search's, so the numbers stay stable while typing.
+            if (plugins.isNotEmpty()) {
+                LazyRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item("state-all") {
                         RepoKindChip(
-                            label = tr("Not installed") + " " + notInstalledTotal,
-                            selected = installFilter == "not",
-                        ) { installFilter = if (installFilter == "not") "" else "not" }
+                            label = tr("All") + " " + plugins.size,
+                            selected = installFilter.isBlank(),
+                        ) { installFilter = "" }
                     }
-                }
-                if (installedTotal > 0) {
-                    item("state-installed") {
-                        RepoKindChip(
-                            label = tr("Installed") + " " + installedTotal,
-                            selected = installFilter == "installed",
-                        ) { installFilter = if (installFilter == "installed") "" else "installed" }
+                    if (notInstalledTotal > 0) {
+                        item("state-not") {
+                            RepoKindChip(
+                                label = tr("Not installed") + " " + notInstalledTotal,
+                                selected = installFilter == "not",
+                            ) { installFilter = if (installFilter == "not") "" else "not" }
+                        }
                     }
-                }
-                if (updateTotal > 0) {
-                    item("state-update") {
-                        RepoKindChip(
-                            label = tr("Updates") + " " + updateTotal,
-                            selected = installFilter == "update",
-                        ) { installFilter = if (installFilter == "update") "" else "update" }
+                    if (installedTotal > 0) {
+                        item("state-installed") {
+                            RepoKindChip(
+                                label = tr("Installed") + " " + installedTotal,
+                                selected = installFilter == "installed",
+                            ) { installFilter = if (installFilter == "installed") "" else "installed" }
+                        }
+                    }
+                    if (updateTotal > 0) {
+                        item("state-update") {
+                            RepoKindChip(
+                                label = tr("Updates") + " " + updateTotal,
+                                selected = installFilter == "update",
+                            ) { installFilter = if (installFilter == "update") "" else "update" }
+                        }
                     }
                 }
             }
@@ -8148,8 +8268,8 @@ private fun RepoPluginsView(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Box(Modifier.weight(1f)) {
                                         TvPluginCardEntry(
@@ -11165,6 +11285,7 @@ private fun SourcesOverviewView(
                     onRepairAll = onRepairAllMissing,
                 )
             }
+        if (!tvInstalled) {
             item {
                 GlassSearchField(
                     value = extFilter,
@@ -11176,6 +11297,7 @@ private fun SourcesOverviewView(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
+        }
             val filteredProviders = providers.filter {
                 extFilter.isBlank() || it.config.name.contains(extFilter, ignoreCase = true)
             }
@@ -11408,7 +11530,7 @@ private fun AllReposView(
                 eyebrow = "",
                 title = tr("All sources"),
                 subtitle = "${repos.size} ${tr("Repos")} · ${pluginsByRepo.values.sumOf { it.size }} ${tr("Extensions")}",
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 0.dp),
                 actions = {
                     com.hikari.app.tv.TvObsidianActionButton(
                         text = tr("Add repo"),
@@ -11581,6 +11703,7 @@ private fun InstalledExtensionsView(
         runCatching { backFocus.requestFocus() }
     }
 
+    val tvInstalled = com.hikari.app.tv.TvMode.current()
     var extFilter by remember { mutableStateOf("") }
     val packs = remember(providers, extFilter) {
         ProviderPacks.rows(
@@ -11589,7 +11712,7 @@ private fun InstalledExtensionsView(
         )
     }
     Column(Modifier.fillMaxSize()) {
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        if (isPremiumUi() && !tvInstalled) {
             val missingHere = providers.count { isMissingFile(it) }
             PremiumSubPageHeader(
                 title = tr("Installed extensions"),
@@ -11613,35 +11736,119 @@ private fun InstalledExtensionsView(
                     )
                 },
             )
-        } else if (com.hikari.app.tv.TvMode.current()) {
+        } else if (tvInstalled) {
             val missingHere = providers.count { isMissingFile(it) }
-            com.hikari.app.tv.TvObsidianBannerHeader(
-                eyebrow = "",
-                title = tr("Installed extensions"),
-                subtitle = "${providers.size}" + (if (missingHere > 0) " · $missingHere ${tr("Missing")}" else ""),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                actions = {
-                    if (onRepairAllMissing != null && missingHere > 0) {
-                        com.hikari.app.tv.TvObsidianActionButton(
-                            text = tr("Repair all"),
-                            icon = Icons.Filled.Download,
-                            onClick = onRepairAllMissing,
-                            primary = true,
+            // Compact single-line TV toolbar (~40dp) replacing header + full-width search bar.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(999.dp),
+                    color = com.hikari.app.tv.TvObsidian.SurfaceElevated,
+                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .focusRequester(backFocus)
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.06f)
+                        .tvPress(previewPass = true, onClick = onBack),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("Back"),
+                            tint = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    com.hikari.app.tv.TvObsidianActionButton(
-                        text = tr("Clone site"),
-                        icon = Icons.Filled.ContentCopy,
-                        onClick = onCloneSite,
-                    )
-                    com.hikari.app.tv.TvObsidianActionButton(
-                        text = tr("Back"),
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        onClick = onBack,
-                        modifier = Modifier.focusRequester(backFocus),
-                    )
-                },
-            )
+                }
+                Text(
+                    tr("Installed extensions"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                    maxLines = 1,
+                )
+                Text(
+                    "${providers.size}" + (if (missingHere > 0) " · $missingHere ${tr("Missing")}" else ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = com.hikari.app.tv.TvObsidian.TextMuted,
+                    maxLines = 1,
+                )
+                GlassSearchField(
+                    value = extFilter,
+                    onValueChange = { extFilter = it },
+                    placeholder = tr("Search installed…"),
+                    height = 34.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRepairAllMissing != null && missingHere > 0) {
+                    Surface(
+                        onClick = onRepairAllMissing,
+                        shape = RoundedCornerShape(999.dp),
+                        color = com.hikari.app.tv.TvObsidian.Accent,
+                        border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.AccentGlow),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                            .tvPress(onClick = onRepairAllMissing),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Download,
+                                contentDescription = tr("Repair all"),
+                                tint = com.hikari.app.tv.TvObsidian.OnAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                tr("Repair all"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = com.hikari.app.tv.TvObsidian.OnAccent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onCloneSite,
+                    shape = RoundedCornerShape(999.dp),
+                    color = com.hikari.app.tv.TvObsidian.SurfaceElevated,
+                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                        .tvPress(onClick = onCloneSite),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = tr("Clone site"),
+                            tint = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            tr("Clone site"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         } else {
         Row(
             Modifier
@@ -11736,6 +11943,7 @@ private fun InstalledExtensionsView(
                 bottom = LocalTaskbarInset.current + 24.dp,
             )
         ) {
+        if (!tvInstalled) {
             item {
                 GlassSearchField(
                     value = extFilter,
@@ -11747,6 +11955,7 @@ private fun InstalledExtensionsView(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
+        }
             val filteredProviders = providers.filter {
                 extFilter.isBlank() || it.config.name.contains(extFilter, ignoreCase = true)
             }

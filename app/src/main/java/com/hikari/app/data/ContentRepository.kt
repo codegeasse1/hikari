@@ -1423,7 +1423,16 @@ class ContentRepository(private val manager: ProviderManager) {
                                 " (this title's own extension): WebView fallback extracted " +
                                 "${webExtracted.size} server(s)",
                         )
-                        return webExtracted
+                        // Stamp exact requesting episode identity so PlayerActivity always rejects stale/other-episode streams.
+                        return webExtracted.map { s ->
+                            s.copy(
+                                mediaId = s.mediaId.ifBlank { item.id },
+                                mediaType = s.mediaType.ifBlank { item.type.name },
+                                season = if (s.season > 0) s.season else (playEp?.season ?: 0),
+                                episode = if (s.episode > 0) s.episode else (playEp?.number ?: 0),
+                                episodeId = s.episodeId.ifBlank { playEp?.id.orEmpty() },
+                            )
+                        }
                     }
                 }
                 val why = lastWhy ?: "no servers for this episode"
@@ -2877,7 +2886,18 @@ class ContentRepository(private val manager: ProviderManager) {
                             if (originGot.isNotEmpty()) return@async emptyList()
                         }
                         if (extracted.isEmpty()) emptyList() else {
-                            val tagged = tagGroup(extracted, origin)
+                            // Stamp exact requesting episode identity on every fallback stream
+                            // so PlayerActivity drops anything belonging to a different episode.
+                            val stamped = extracted.map { s ->
+                                s.copy(
+                                    mediaId = s.mediaId.ifBlank { item.id },
+                                    mediaType = s.mediaType.ifBlank { item.type.name },
+                                    season = if (s.season > 0) s.season else (epResolved?.season ?: 0),
+                                    episode = if (s.episode > 0) s.episode else (epResolved?.number ?: 0),
+                                    episodeId = s.episodeId.ifBlank { epResolved?.id.orEmpty() },
+                                )
+                            }
+                            val tagged = tagGroup(stamped, origin)
                             onOriginSettled?.invoke()
                             tagged
                         }

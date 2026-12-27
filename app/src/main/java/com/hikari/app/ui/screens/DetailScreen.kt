@@ -563,6 +563,11 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     /** What the last prefetch warmed, so leaving the screen can stop its
      *  sweep when no player took it (see [onCleared]). */
     private var prefetchTarget: Pair<MediaItem, Episode?>? = null
+    private var prefetchJob: kotlinx.coroutines.Job? = null
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+    }
 
     /** Starts the page's stream prefetch, superseding any earlier one. Held
      *  off while the episode list a series' prefetch would be for is still
@@ -2066,7 +2071,12 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
      *  prefetch above only warms the first), so its Resume tap is a cache hit.
      *  Same sharing as every other lookup (see [resolveStreams]). */
     fun prefetchEpisode(base: MediaItem, ep: Episode) {
-        viewModelScope.launch {
+        // Never run background origin prefetches for site-scraper/WebView providers:
+        // their single-slot extraction collides with the user's actual Play tap and
+        // can hand the previous episode's sniffed stream (e.g. Ep 172) to Ep 164.
+        if (isSiteScraperProviderId(base.providerId)) return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
             prefetchTarget = base to ep
             val key = cacheKey(base, ep, true)
             val cached = StreamCache.get(key)
@@ -3514,6 +3524,9 @@ fun DetailScreen(
         return true
     }
     val tryPlay: (Episode?) -> Unit = { ep ->
+        // Always cancel any in-flight episode prefetch before starting playback
+        // so an earlier episode's call can never leak its server into this tap.
+        vm.cancelPrefetch()
         com.hikari.app.data.Logs.log(
             "Detail",
             "tryPlay: ${if (ep == null) "movie/unspecified" else "S${ep.season}E${ep.number} id=${ep.id.take(8)} name=${ep.name?.take(20)}"}"
@@ -5358,9 +5371,9 @@ fun DetailScreen(
                     if (!hasSideEpisodePanel && tvPosterModel != null) {
                         Box(
                             modifier = Modifier
-                                .width(142.dp)
+                                .width(118.dp)
                                 .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
                                 .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, RoundedCornerShape(16.dp))
                         ) {
@@ -5469,8 +5482,8 @@ fun DetailScreen(
                         } else {
                             Text(
                                 artTitle,
-                                fontSize = (if (hasSideEpisodePanel) 27f else 32f).sp * tvText,
-                                lineHeight = (if (hasSideEpisodePanel) 32f else 38f).sp * tvText,
+                                fontSize = (if (hasSideEpisodePanel) 22f else 26f).sp * tvText,
+                                lineHeight = (if (hasSideEpisodePanel) 27f else 31f).sp * tvText,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.5).sp,
                                 color = com.hikari.app.tv.TvObsidian.TextPrimary,
@@ -5985,7 +5998,7 @@ fun DetailScreen(
                                                 isAnime = m?.rawType?.contains("anime", ignoreCase = true) == true,
                                                 onPlay = { tryPlay(ep) },
                                                 onDownload = { tryDownload(ep) },
-                                                modifier = Modifier.width(((if (episodeBigStyle) 420f else 300f) * tvEpisodeScale).dp),
+                                                modifier = Modifier.width(((if (episodeBigStyle) 310f else 228f) * tvEpisodeScale).dp),
                                             )
                                         }
                                     }
@@ -6431,14 +6444,14 @@ fun DetailScreen(
                                             },
                                             roleBadge = null,
                                             onClick = { Routes.safeNavigate(nav, Routes.searchQuery(query)) },
-                                            modifier = Modifier.width(140.dp),
+                                            modifier = Modifier.width(108.dp),
                                         )
                                     }
                                     if (showAll) {
                                         item(key = "tv-cast-viewall") {
                                             Cs3ViewAllCastCard(
                                                 onClick = { showFullCast = true },
-                                                modifier = Modifier.width(140.dp),
+                                                modifier = Modifier.width(108.dp),
                                             )
                                         }
                                     }

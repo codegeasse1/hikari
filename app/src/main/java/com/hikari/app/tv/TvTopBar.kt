@@ -926,6 +926,10 @@ fun TvManageFeedDialog(
         providers.forEach { p ->
             catalogNameCache[p.config.id]?.let { catalogNames[p.config.id] = it }
         }
+        // On TV with hundreds of installed providers, firing p.homeCatalogs()
+        // for all 866+ repos on dialog open freezes the UI thread & saturates JS/network.
+        // Reuse cached names only; load a single provider's catalogs lazily on Tune.
+        if (TvMode.isTv) return@LaunchedEffect
         val gate = Semaphore(4)
         providers.filter { it.config.id !in catalogNames }.forEach { p ->
             launch {
@@ -1376,8 +1380,9 @@ fun TvManageFeedDialog(
                     )
                 } else if (!isAdvancedMode) {
                     // SIMPLE MODE: 4 providers per row; a tap picks and closes.
-                    val filteredProviders = providers.filter { matches(it) }
-                    val sortedProviders = filteredProviders.sortedBy { it.config.name }
+                    val sortedProviders = remember(providers, providerTypeFilter, manageQuery) {
+                        providers.filter { matches(it) }.sortedBy { it.config.name }
+                    }
                     LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(12.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(sortedProviders.size, key = { index -> sortedProviders[index].config.name + "_" + sortedProviders[index].config.id + "_$index" }) { index ->
                             val provider = sortedProviders[index]
@@ -1944,11 +1949,13 @@ fun TvProviderCard(
     val shape = RoundedCornerShape(if (prem) 22.dp else 20.dp)
     val latestClick by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onHold)
-    val sel by androidx.compose.animation.core.animateFloatAsState(
-        if (selected) 1f else 0f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 500f),
-        label = "prov-sel",
-    )
+    val sel = if (prem) {
+        androidx.compose.animation.core.animateFloatAsState(
+            if (selected) 1f else 0f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 500f),
+            label = "prov-sel",
+        ).value
+    } else if (selected) 1f else 0f
     Row(
         modifier
             .fillMaxWidth()

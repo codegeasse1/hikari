@@ -874,17 +874,17 @@ fun Cs3PluginCard(
     val cardAction: () -> Unit = if (!isInstalled || installStatus == "Update available") onInstallClick else (onUninstallClick ?: {})
     val firstCardAction = if (showSettings) settingsFocus else actionFocus
     val hasUpdate = installStatus == "Update available"
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(14.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 188.dp)
+            .defaultMinSize(minHeight = 112.dp)
             .focusGroup()
             .focusRequester(cardFocus)
             .focusProperties {
                 down = firstCardAction
             }
-            .tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.025f)
+            .tvObsidianFocus(corner = 14.dp, scaleOnFocus = 1.02f)
             .tvPress(previewPass = false, onClick = cardAction),
         shape = cardShape,
         color = when {
@@ -902,7 +902,7 @@ fun Cs3PluginCard(
         ),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
@@ -911,15 +911,15 @@ fun Cs3PluginCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(TvObsidian.SurfaceHigh)
-                        .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(14.dp)),
+                        .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Cs3PluginIcon(iconUrl = iconUrl, name = name)
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -995,22 +995,22 @@ fun Cs3PluginCard(
                 }
             }
             if (!description.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
                     color = TvObsidian.TextSecondary,
-                    maxLines = 2,
-                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    lineHeight = 14.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (isInstalling) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 TvObsidianProgressStrip(progress = 0.6f, height = 4.dp)
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1355,7 +1355,7 @@ fun Cs3TrailerCard(
     // with centered glowing cyan Play disc + dedicated Obsidian title strip BELOW.
     Column(
         modifier = modifier
-            .width(320.dp)
+            .width(236.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(TvObsidian.SurfaceCard)
             .border(1.dp, TvObsidian.GlassEdgeStrong, RoundedCornerShape(18.dp))

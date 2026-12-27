@@ -52,10 +52,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,7 +126,18 @@ data class TServer(
     val index: Int,
 )
 
-enum class TTab { SOURCES, QUALITY, AUDIO, SUBTITLES, SPEED, MORE }
+data class TEpisode(
+    val id: String,
+    val number: Int,
+    val season: Int,
+    val title: String,
+    val image: String?,
+    val subtitle: String?,
+    val current: Boolean,
+    val index: Int,
+)
+
+enum class TTab { EPISODES, SOURCES, QUALITY, AUDIO, SUBTITLES, SPEED, MORE }
 
 data class TSubStyle(
     val sizePct: Int,
@@ -174,6 +188,10 @@ data class TState(
     val flashSeekTargetMs: Long? = null,
     val flashSeekDeltaMs: Long = 0L,
     val flashSeekSeq: Int = 0,
+    val isSeries: Boolean = false,
+    val hasPrevEpisode: Boolean = false,
+    val hasNextEpisode: Boolean = false,
+    val episodes: List<TEpisode> = emptyList(),
 )
 
 /** Every action the Testing overlay can take, wired by the activity to the
@@ -225,6 +243,10 @@ class TActions(
     val openDecoder: () -> Unit,
     val registerRefresher: ((() -> Unit)?) -> Unit = {},
     val onScrubPreview: (Long?) -> Unit = {},
+    val prevEpisode: () -> Unit = {},
+    val nextEpisode: () -> Unit = {},
+    val selectEpisode: (Int) -> Unit = {},
+    val loadEpisodes: () -> Unit = {},
 )
 
 private val TSheetBg = Color(0xFA12131A)
@@ -556,6 +578,24 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
+                if (s.isSeries) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(if (s.hasPrevEpisode) 0xA6101118 else 0x4D101118))
+                            .border(1.dp, Color(if (s.hasPrevEpisode) 0x28FFFFFF else 0x12FFFFFF), CircleShape)
+                            .clickable(enabled = s.hasPrevEpisode, onClick = act.prevEpisode),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.SkipPrevious,
+                            contentDescription = "Previous episode",
+                            tint = Color.White.copy(alpha = if (s.hasPrevEpisode) 1f else 0.35f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
                 Box(
                     Modifier
                         .size(50.dp)
@@ -603,6 +643,24 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Filled.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                if (s.isSeries) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(if (s.hasNextEpisode) 0xA6101118 else 0x4D101118))
+                            .border(1.dp, Color(if (s.hasNextEpisode) 0x28FFFFFF else 0x12FFFFFF), CircleShape)
+                            .clickable(enabled = s.hasNextEpisode, onClick = act.nextEpisode),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.SkipNext,
+                            contentDescription = "Next episode",
+                            tint = Color.White.copy(alpha = if (s.hasNextEpisode) 1f else 0.35f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
 
@@ -749,6 +807,12 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
+                    if (s.isSeries) {
+                        TPillIcon(Icons.Filled.VideoLibrary, "Episodes", s.episodes.isNotEmpty(), onClick = {
+                            if (s.episodes.isEmpty()) act.loadEpisodes()
+                            tab = TTab.EPISODES
+                        })
+                    }
                     TPillCc(on = s.captionsOn, onClick = act.toggleCaptions)
                     TPillIcon(Icons.Filled.GraphicEq, "Audio", s.audioOthers.isNotEmpty(), onClick = { tab = TTab.AUDIO })
                     TPillIcon(Icons.Filled.Tune, "More", false, onClick = { tab = TTab.MORE })
@@ -765,6 +829,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
             val cfg = LocalConfiguration.current
             val isPortrait = cfg.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
             val tabTitle = when (t) {
+                TTab.EPISODES -> "Episodes" + if (s.episodes.isNotEmpty()) " (${s.episodes.size})" else ""
                 TTab.SOURCES -> "Sources"
                 TTab.QUALITY -> "Quality"
                 TTab.AUDIO -> "Audio"
@@ -1146,6 +1211,7 @@ private fun TSection(label: String) {
 }
 
 private fun tabIcon(tt: TTab): androidx.compose.ui.graphics.vector.ImageVector = when (tt) {
+    TTab.EPISODES -> Icons.Filled.VideoLibrary
     TTab.SOURCES -> Icons.Filled.Layers
     TTab.QUALITY -> Icons.Filled.HighQuality
     TTab.AUDIO -> Icons.Filled.GraphicEq
@@ -1194,12 +1260,108 @@ private fun TTabContent(
     onCloseSheet: () -> Unit,
 ) {
     when (t) {
+        TTab.EPISODES -> TEpisodeList(s, act, onCloseSheet)
         TTab.SOURCES -> TSourceList(s, act)
         TTab.QUALITY -> TQualityList(s, act)
         TTab.AUDIO -> TAudioList(s, act)
         TTab.SUBTITLES -> TSubList(s, act, appearance, onAppearance = onAppearance)
         TTab.SPEED -> TSpeedList(s, act)
         TTab.MORE -> TMoreList(s, act, onCloseSheet)
+    }
+}
+
+@Composable
+private fun TEpisodeList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
+    val ac = tAccent()
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val curIdx = remember(s.episodes) { s.episodes.indexOfFirst { it.current }.coerceAtLeast(0) }
+    LaunchedEffect(s.episodes.size, curIdx) {
+        if (s.episodes.isNotEmpty()) {
+            runCatching { listState.scrollToItem((curIdx - 1).coerceAtLeast(0)) }
+        }
+    }
+    if (s.episodes.isEmpty()) {
+        Box(
+            Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(color = ac, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                Text("Loading episodes…", color = TMuted, fontSize = 13.sp)
+            }
+        }
+        return
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(s.episodes, key = { "tep-${it.index}-${it.id}" }) { ep ->
+            val shape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (ep.current) ac.copy(alpha = 0.16f) else TRowBg)
+                    .border(
+                        width = if (ep.current) 1.5.dp else 1.dp,
+                        color = if (ep.current) ac else TRowBorder,
+                        shape = shape,
+                    )
+                    .clickable {
+                        onCloseSheet()
+                        act.selectEpisode(ep.index)
+                    }
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(width = 112.dp, height = 64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0A0C12)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!ep.image.isNullOrBlank()) {
+                        coil.compose.AsyncImage(
+                            model = ep.image,
+                            contentDescription = ep.title,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            "E${ep.number}",
+                            color = ac,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        ep.title,
+                        color = if (ep.current) Color.White else Color.White.copy(alpha = 0.92f),
+                        fontWeight = if (ep.current) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!ep.subtitle.isNullOrBlank()) {
+                        Text(
+                            ep.subtitle,
+                            color = if (ep.current) ac else TMuted,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

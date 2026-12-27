@@ -1120,18 +1120,19 @@ private fun TvExpandingPosterCard(
         tvStudioCfg.tvHomeLayout == com.hikari.app.customization.TvHomeLayoutStyle.CLASSIC
     val expandOnFocus = tvStudioCfg.tvNetflixStyleHome &&
         tvStudioCfg.tvHomeLayout != com.hikari.app.customization.TvHomeLayoutStyle.GRID
-    val wide = (expandOnFocus && focused) || landscape || studioLandscape
-
-    // Poster-shaped at rest, landscape backdrop while focused; both derive
-    // from the solved card height so they follow the screen size.
-    val cardWidth by animateDpAsState(
-        targetValue = if (wide) {
-            cardHeight * TvHomeMetrics.EXPANDED_ASPECT * tvScale
-        } else {
-            cardHeight * TvHomeMetrics.CARD_ASPECT * tvScale
-        },
-        animationSpec = tween(durationMillis = 240),
-        label = "tv-card-width",
+    // Keep card width stable on TV so focus changes NEVER force full LazyRow relayout
+    // (width animation was the main D-pad scroll lag); lift focus cleanly on the GPU instead.
+    val fixedWide = landscape || studioLandscape
+    val wide = fixedWide
+    val cardWidth = if (fixedWide) {
+        cardHeight * TvHomeMetrics.EXPANDED_ASPECT * tvScale
+    } else {
+        cardHeight * TvHomeMetrics.CARD_ASPECT * tvScale
+    }
+    val focusScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (focused && expandOnFocus) 1.055f else if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 80),
+        label = "tv-card-scale",
     )
     val shape = RoundedCornerShape(12.dp)
 
@@ -1177,6 +1178,10 @@ private fun TvExpandingPosterCard(
         modifier = Modifier
             .width(cardWidth)
             .height(cardHeight)
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
+            }
             .onFocusChanged { state ->
                 val nowFocused = state.hasFocus
                 if (focused != nowFocused) {

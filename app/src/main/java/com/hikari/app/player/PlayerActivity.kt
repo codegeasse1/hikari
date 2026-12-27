@@ -4159,6 +4159,20 @@ class PlayerActivity : ComponentActivity() {
         prevEpBtn?.visibility = if (seriesKnown) View.VISIBLE else View.GONE
         nextEpBtn?.visibility = if (seriesKnown) View.VISIBLE else View.GONE
         autoplayBtn?.visibility = if (seriesKnown) View.VISIBLE else View.GONE
+        // KizaKu-style instant episode switch: warm the episode list once in the background
+        // so Prev/Next buttons light up and the Episodes drawer opens with zero wait.
+        if (seriesKnown && playerEpisodes.isEmpty()) {
+            val preloadItem = favouriteItem
+            if (preloadItem != null) {
+                lifecycleScope.launch {
+                    val eps = runCatching { contentRepo.episodesFor(preloadItem) }.getOrNull().orEmpty()
+                    if (eps.isNotEmpty() && playerEpisodes.isEmpty()) {
+                        playerEpisodes = eps
+                        requestTestingUiRefresh()
+                    }
+                }
+            }
+        }
 
         sources = runCatching {
             val arr = JSONArray(intent.getStringExtra("sources").orEmpty())
@@ -19538,6 +19552,31 @@ class PlayerActivity : ComponentActivity() {
             )
         )
 
+        val isSeriesNow = (favouriteItem != null && favouriteItem?.type != MediaType.MOVIE) ||
+            playerEpisodes.isNotEmpty() || liveEpisode != null
+        val liveIdx = if (playerEpisodes.isNotEmpty()) indexOfLive(playerEpisodes) else -1
+        val tEpisodes = if (playerEpisodes.isNotEmpty()) {
+            val fallbackImg = intent.getStringExtra("posterUrl").orEmpty().takeIf { it.isNotBlank() }
+            playerEpisodes.mapIndexed { idx, ep ->
+                val epLabel = if (ep.season > 1) "S${ep.season} E${ep.number}" else "E${ep.number}"
+                val titleText = ep.name?.trim()?.takeIf { it.isNotBlank() }?.let { "$epLabel · $it" } ?: "Episode ${ep.number}"
+                val subText = listOfNotNull(
+                    ep.runtime?.takeIf { it > 0 }?.let { "${it}m" },
+                    ep.released?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").takeIf { it.isNotBlank() }
+                TEpisode(
+                    id = ep.id,
+                    number = ep.number,
+                    season = ep.season,
+                    title = titleText,
+                    image = ep.image?.takeIf { it.isNotBlank() } ?: fallbackImg,
+                    subtitle = if (idx == liveIdx) "Playing" + (subText?.let { " · $it" } ?: "") else subText,
+                    current = idx == liveIdx,
+                    index = idx,
+                )
+            }
+        } else emptyList()
+
         return TState(
             title = intent.getStringExtra("title").orEmpty(),
             serverLine = src?.let { serverLabel(it) }.orEmpty(),
@@ -19583,6 +19622,10 @@ class PlayerActivity : ComponentActivity() {
             flashSeekTargetMs = flashSeekTargetMs,
             flashSeekDeltaMs = flashSeekDeltaMs,
             flashSeekSeq = flashSeekSeq,
+            isSeries = isSeriesNow,
+            hasPrevEpisode = liveIdx > 0,
+            hasNextEpisode = liveIdx >= 0 && liveIdx + 1 < playerEpisodes.size,
+            episodes = tEpisodes,
         )
     }
 
@@ -19976,6 +20019,33 @@ class PlayerActivity : ComponentActivity() {
         registerRefresher = { cb -> testingRefreshCallback = cb },
         onScrubPreview = { target ->
             if (target != null) pokeTesting()
+        },
+        prevEpisode = {
+            stepEpisode(-1)
+            pokeTesting()
+        },
+        nextEpisode = {
+            stepEpisode(1)
+            pokeTesting()
+        },
+        selectEpisode = { idx ->
+            playerEpisodes.getOrNull(idx)?.let { ep ->
+                if (ep.id != liveEpisode?.id) switchToEpisode(ep)
+            }
+            pokeTesting()
+        },
+        loadEpisodes = {
+            val item = favouriteItem
+            if (item != null && playerEpisodes.isEmpty()) {
+                lifecycleScope.launch {
+                    val eps = runCatching { contentRepo.episodesFor(item) }.getOrNull().orEmpty()
+                    if (eps.isNotEmpty()) {
+                        playerEpisodes = eps
+                        requestTestingUiRefresh()
+                    }
+                }
+            }
+            pokeTesting()
         },
     ).also { testingActionsCached = it }
 
