@@ -498,3 +498,11 @@
 # ---------------------------------------------------------------------------
 -keep class org.nehuatl.llamacpp.** { *; }
 -dontwarn org.nehuatl.llamacpp.**
+
+# ---------------------------------------------------------------------------
+# libmpv (mpv-android-lib): MPV, MPVNode, and EventObserver are invoked from
+# native C++ via JNI reflection; R8 must keep their names, constructors,
+# fields, and callback methods intact in minified release builds.
+# ---------------------------------------------------------------------------
+-keep class is.xyz.mpv.** { *; }
+-dontwarn is.xyz.mpv.**

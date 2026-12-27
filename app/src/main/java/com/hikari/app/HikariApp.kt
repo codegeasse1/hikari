@@ -207,6 +207,7 @@ class HikariApp : Application() {
         // crash handler below needs the log directory to already exist.
         Logs.init(this)
         Logs.log("App", "onCreate · version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) sha ${BuildConfig.GIT_SHA}")
+        logPreviousExitInfo()
         installCrashHandler()
         watchForTheUserClosingTheApp()
         startHeapWatcher()
@@ -1175,6 +1176,65 @@ class HikariApp : Application() {
     }
 
     private val NO_REFERER_HOSTS = setOf("fourhoi.com", "surrit.com")
+
+    /** Logs Android 11+ historical exit reason (including native SIGSEGV/SIGABRT
+     *  signals and last synchronous MPV breadcrumb) so hard native crashes leave
+     *  an exact cause in app.log on the next launch. */
+    private fun logPreviousExitInfo() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        Thread({
+            runCatching {
+                val am = getSystemService(android.app.ActivityManager::class.java) ?: return@runCatching
+                val exits = am.getHistoricalProcessExitReasons(packageName, 0, 3)
+                val lastCrash = exits.firstOrNull { info ->
+                    info.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                        info.reason == android.app.ApplicationExitInfo.REASON_CRASH ||
+                        info.reason == android.app.ApplicationExitInfo.REASON_SIGNALED ||
+                        info.reason == android.app.ApplicationExitInfo.REASON_ANR ||
+                        info.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY
+                } ?: return@runCatching
+                val reasonName = when (lastCrash.reason) {
+                    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                    android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH"
+                    android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                    android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+                    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                    else -> "REASON_${lastCrash.reason}"
+                }
+                val stepFile = java.io.File(filesDir, "mpv_step.txt")
+                val mpvStep = runCatching { if (stepFile.isFile) stepFile.readText().trim() else "" }.getOrDefault("")
+                val stepSuffix = if (mpvStep.isNotEmpty()) " mpvStep=$mpvStep" else ""
+                val desc = lastCrash.description?.take(240)?.replace('\n', ' ').orEmpty()
+                Logs.log(
+                    "ExitInfo",
+                    "prev exit: $reasonName status=${lastCrash.status} pid=${lastCrash.pid} " +
+                        "ts=${lastCrash.timestamp} desc=${desc.ifBlank { "-" }}$stepSuffix",
+                )
+                if (lastCrash.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                    lastCrash.reason == android.app.ApplicationExitInfo.REASON_SIGNALED
+                ) {
+                    runCatching {
+                        lastCrash.traceInputStream?.use { ins ->
+                            val buf = ByteArray(4096)
+                            val n = ins.read(buf)
+                            if (n > 0) {
+                                val snippet = String(buf, 0, n, Charsets.UTF_8)
+                                    .lineSequence()
+                                    .map { it.trimEnd() }
+                                    .filter { it.isNotBlank() }
+                                    .take(20)
+                                    .joinToString(" | ")
+                                    .take(1400)
+                                if (snippet.isNotBlank()) {
+                                    Logs.log("ExitInfo", "native trace: $snippet")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }, "hikari-exit-info").apply { isDaemon = true }.start()
+    }
 
     /** Clear the persisted crash banner after the user dismisses it. */
     fun clearCrash() {

@@ -18147,7 +18147,11 @@ class PlayerActivity : ComponentActivity() {
         // straight to Exo — there is nothing an mpv retry could do.
         val wantEngine = effectiveEngine()
         val mpvBlocked = mpvUnsupportedReason(src)
-            ?: if (MpvEngine.nativeLoadFailed) "native libmpv load failed" else null
+            ?: when {
+                MpvEngine.nativeLoadFailed -> "native libmpv load failed"
+                MpvEngine.MpvCrashGuard.initCrashedThisRun -> "previous MPV startup crash"
+                else -> null
+            }
         if (wantEngine == "mpv" && !forceExo && mpvBlocked == null) {
             com.hikari.app.data.Logs.log(
                 "Player",
@@ -22521,14 +22525,20 @@ class PlayerActivity : ComponentActivity() {
     /** Builds and loads the mpv engine for [src] (headers already walked).
      *  Caller returns right after — the mpv listener drives everything. */
     private fun buildMpvSource(src: PlayerSource, sourceHeaders: Map<String, String>, ua: String) {
-        if (MpvEngine.MpvCrashGuard.isBlocked(this@PlayerActivity, src.url)) {
+        if (MpvEngine.MpvCrashGuard.isInitBlocked(this@PlayerActivity) || MpvEngine.MpvCrashGuard.isBlocked(this@PlayerActivity, src.url)) {
             val notice = MpvEngine.MpvCrashGuard.takeNotice()
-            com.hikari.app.data.Logs.log("Player", "MpvCrashGuard blocked ${src.url.take(80)} — playing on ExoPlayer")
+            val isInit = notice == MpvEngine.MpvCrashGuard.INIT_MARKER || MpvEngine.MpvCrashGuard.initCrashedThisRun
+            com.hikari.app.data.Logs.log(
+                "Player",
+                if (isInit) "MpvCrashGuard blocked MPV startup (previous crash) — playing on ExoPlayer"
+                else "MpvCrashGuard blocked ${src.url.take(80)} — playing on ExoPlayer",
+            )
             if (notice != null) {
                 runOnUiThread {
                     android.widget.Toast.makeText(
                         this@PlayerActivity,
-                        "Previous MPV crash detected — switched this stream to ExoPlayer",
+                        if (isInit) "Previous MPV native crash detected — using ExoPlayer this session"
+                        else "Previous MPV crash detected — switched this stream to ExoPlayer",
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                 }

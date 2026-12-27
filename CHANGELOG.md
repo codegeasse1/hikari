@@ -1,3 +1,8 @@
+## 0.12.283
+- MPV startup diagnostics: synchronous MpvCrashGuard breadcrumbs around create/attach/load plus a native crash-loop guard that disables MPV for the session after a startup SIGSEGV/SIGABRT and records the exact step.
+- Historical exit logging on launch (ActivityManager.getHistoricalProcessExitReasons) reports the previous native crash/SIGNALED/ANR/LOW_MEMORY reason plus the last MPV step and native trace snippet in app.log.
+- R8 keeps is.xyz.mpv.** intact for JNI reflection.
+
 ## 0.12.282
 - MPV native-load failure handling: MpvEngine now latches dlopen/missing-symbol failures and PlayerActivity switches straight to ExoPlayer for the current and subsequent sources instead of retrying a broken native library.
 - Native runtime staging: stageTdJniLibs checks libc++_shared.so for __from_chars_floating_point and prefers a compatible AAR/NDK runtime over TDLib's older bundled copy, so libmpv can load.

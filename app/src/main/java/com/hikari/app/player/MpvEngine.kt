@@ -477,17 +477,27 @@ class MpvEngine(private val appCtx: Context) {
         lastDecoderMode = params.decoderMode
         lastShaders = params.glslShaders
 
+        // Arm crash guard + synchronous breadcrumbs BEFORE touching libmpv so
+        // any native SIGSEGV/SIGABRT during startup is caught on the next run
+        // (stopping crash loops) and records the exact crashing call.
+        MpvCrashGuard.playing(app, MpvCrashGuard.INIT_MARKER)
+        MpvCrashGuard.recordStep(app, "create:start")
+
         val createdInstance = runCatching {
             // Unpack libmpv's cacert.pem + fonts.conf assets and point fontconfig
             // at the cache-backed config BEFORE MPV starts libass (avoids 4s font scan).
+            MpvCrashGuard.recordStep(app, "create:copyAssets")
             runCatching { Utils.copyAssets(app) }
             val fontsConf = File(app.filesDir, "fonts.conf")
             if (fontsConf.isFile) {
+                MpvCrashGuard.recordStep(app, "create:setenv_fontconfig")
                 runCatching { Os.setenv("FONTCONFIG_FILE", fontsConf.path, true) }
             }
             val cfgDir = File(app.filesDir, "mpv").apply { mkdirs() }
             val cacheDir = File(app.cacheDir, "mpv").apply { mkdirs() }
+            MpvCrashGuard.recordStep(app, "create:before_MPV_ctor")
             val m = MPV(app, cfgDir.path, cacheDir.path)
+            MpvCrashGuard.recordStep(app, "create:after_MPV_ctor")
 
             // Start with vo=null until a real Surface is attached so
             // MediaCodec never opens twice against a missing ANativeWindow.
@@ -540,6 +550,7 @@ class MpvEngine(private val appCtx: Context) {
                 "volume" to ((params.volume01.coerceIn(0f, 1f)) * 100f).toInt().coerceIn(0, 200).toString(),
                 "speed" to params.speed.toString(),
             )
+            MpvCrashGuard.recordStep(app, "create:before_initOpts")
             initOpts.forEach { (k, v) -> opt(m, k, v) }
             if (surfaceWidth > 0 && surfaceHeight > 0) {
                 opt(m, "android-surface-size", "${surfaceWidth}x${surfaceHeight}")
@@ -548,10 +559,13 @@ class MpvEngine(private val appCtx: Context) {
             if (params.glslShaders.isNotEmpty()) {
                 opt(m, "glsl-shaders", params.glslShaders.joinToString(":"))
             }
+            MpvCrashGuard.recordStep(app, "create:before_addObserver")
             m.addObserver(observer)
             OBSERVED.forEach { (name, fmt) ->
+                MpvCrashGuard.recordStep(app, "create:observe:$name")
                 runCatching { m.observeProperty(name, fmt) }
             }
+            MpvCrashGuard.recordStep(app, "create:done")
             m
         }.onFailure {
             val detail = it.message ?: it.javaClass.simpleName
@@ -559,6 +573,8 @@ class MpvEngine(private val appCtx: Context) {
                 nativeLoadFailed = true
                 nativeLoadError = detail
             }
+            MpvCrashGuard.recordStep(app, "create:exception:${it.javaClass.simpleName}")
+            MpvCrashGuard.stopped(app)
             Logs.log("MpvEngine", "MPV create failed: $detail")
             recordError("MPV init failed: $detail")
         }.getOrNull() ?: return false
@@ -587,11 +603,14 @@ class MpvEngine(private val appCtx: Context) {
                     if (s !== attachedSurface) {
                         val waited = MpvSurfaceHandoff.awaitFree()
                         if (waited > 5L) Logs.log("MpvEngine", "surface handoff waited ${waited}ms")
+                        MpvCrashGuard.recordStep(app, "attachSurface:before_attach")
                         m.attachSurface(s)
                         attachedSurface = s
+                        MpvCrashGuard.recordStep(app, "attachSurface:after_attach")
                     }
                     runCatching { m.setOptionString("force-window", "yes") }
                     runCatching { m.setPropertyString("vo", "gpu") }
+                    MpvCrashGuard.recordStep(app, "attachSurface:after_vo_gpu")
                     if (w > 0 && h > 0) {
                         runCatching { m.setPropertyString("android-surface-size", "${w}x${h}") }
                     }
@@ -819,8 +838,10 @@ class MpvEngine(private val appCtx: Context) {
             }
 
             MpvCrashGuard.playing(app, rawUrl)
+            MpvCrashGuard.recordStep(app, "load:before_loadfile")
             m.setPropertyBoolean("pause", !wantPlaying || pausedByFocusLoss)
             m.command("loadfile", targetUrl, "replace")
+            MpvCrashGuard.recordStep(app, "load:after_loadfile")
             logLine("loadfile ${if (useProxy && proxySessionId != null) "[proxy]" else "[direct]"} ${rawUrl.take(90)}")
         }.onFailure { e ->
             Logs.log("MpvEngine", "load failed: ${e.message}")
@@ -1636,10 +1657,14 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     object MpvCrashGuard {
+        const val INIT_MARKER = "<mpv-init>"
         private const val FILE = "mpv_playing"
+        private const val STEP_FILE = "mpv_step.txt"
         private val blocked = Collections.synchronizedSet(mutableSetOf<String>())
         @Volatile private var checked = false
         @Volatile private var pendingNotice: String? = null
+        @Volatile var initCrashedThisRun: Boolean = false
+            private set
 
         private val CRASH_REASONS = if (Build.VERSION.SDK_INT >= 30) setOf(
             ApplicationExitInfo.REASON_CRASH_NATIVE,
@@ -1652,13 +1677,25 @@ class MpvEngine(private val appCtx: Context) {
             runCatching { File(context.filesDir, FILE).writeText("${Process.myPid()}\n$address") }
         }
 
+        fun recordStep(context: Context, step: String) {
+            runCatching { android.util.Log.i("MpvStep", step) }
+            runCatching { File(context.filesDir, STEP_FILE).writeText("${Process.myPid()}|$step") }
+        }
+
         fun stopped(context: Context) {
             runCatching { File(context.filesDir, FILE).delete() }
+            runCatching { File(context.filesDir, STEP_FILE).delete() }
+        }
+
+        fun isInitBlocked(context: Context): Boolean {
+            if (!checked) check(context)
+            return initCrashedThisRun
         }
 
         fun isBlocked(context: Context, address: String?): Boolean {
-            if (address.isNullOrBlank()) return false
             if (!checked) check(context)
+            if (initCrashedThisRun) return true
+            if (address.isNullOrBlank()) return false
             return address in blocked
         }
 
@@ -1672,6 +1709,10 @@ class MpvEngine(private val appCtx: Context) {
                 val lines = runCatching { if (f.exists()) f.readLines() else null }.getOrNull() ?: return
                 val pid = lines.getOrNull(0)?.trim()?.toIntOrNull()
                 val address = lines.getOrNull(1)?.trim().orEmpty()
+                val step = runCatching {
+                    val sf = File(context.filesDir, STEP_FILE)
+                    if (sf.exists()) sf.readText().trim() else ""
+                }.getOrDefault("")
                 val exitWasCrash: Boolean? = if (Build.VERSION.SDK_INT >= 30 && pid != null) {
                     runCatching {
                         context.getSystemService(ActivityManager::class.java)
@@ -1680,9 +1721,15 @@ class MpvEngine(private val appCtx: Context) {
                     }.getOrNull()
                 } else null
                 if (pid != null && pid != Process.myPid() && exitWasCrash != false && address.isNotEmpty()) {
-                    blocked += address
-                    pendingNotice = address
-                    Logs.log("MpvCrashGuard", "last run died inside mpv on ${address.take(80)}; preferring Exo this run")
+                    if (address == INIT_MARKER) {
+                        initCrashedThisRun = true
+                        pendingNotice = INIT_MARKER
+                        Logs.log("MpvCrashGuard", "last run died during MPV startup (step=${step.ifBlank { "?" }}); using Exo this run")
+                    } else {
+                        blocked += address
+                        pendingNotice = address
+                        Logs.log("MpvCrashGuard", "last run died inside mpv on ${address.take(80)} (step=${step.ifBlank { "?" }}); preferring Exo this run")
+                    }
                 }
                 if (pid != Process.myPid()) runCatching { f.delete() }
             } finally {
