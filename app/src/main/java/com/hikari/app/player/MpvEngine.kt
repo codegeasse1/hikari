@@ -467,6 +467,12 @@ class MpvEngine(private val appCtx: Context) {
     fun create(params: StartParams): Boolean {
         if (created) return true
         if (destroyed) return false
+        if (nativeLoadFailed) {
+            val why = nativeLoadError ?: "native libmpv unavailable"
+            Logs.log("MpvEngine", "MPV skipped (previous native load failure): $why")
+            recordError("MPV init failed: $why")
+            return false
+        }
         lastParams = params
         lastDecoderMode = params.decoderMode
         lastShaders = params.glslShaders
@@ -548,8 +554,13 @@ class MpvEngine(private val appCtx: Context) {
             }
             m
         }.onFailure {
-            Logs.log("MpvEngine", "MPV create failed: ${it.message ?: it.javaClass.simpleName}")
-            recordError("MPV init failed: ${it.message ?: it.javaClass.simpleName}")
+            val detail = it.message ?: it.javaClass.simpleName
+            if (isNativeLoadFailure(it)) {
+                nativeLoadFailed = true
+                nativeLoadError = detail
+            }
+            Logs.log("MpvEngine", "MPV create failed: $detail")
+            recordError("MPV init failed: $detail")
         }.getOrNull() ?: return false
 
         mpv = createdInstance
@@ -1681,6 +1692,30 @@ class MpvEngine(private val appCtx: Context) {
     }
 
     companion object {
+        /** Set once if libmpv fails native load (dlopen / missing symbol) so
+         *  subsequent sources skip MPV creation immediately and go straight to Exo. */
+        @Volatile
+        var nativeLoadFailed: Boolean = false
+            private set
+
+        @Volatile
+        var nativeLoadError: String? = null
+            private set
+
+        private fun isNativeLoadFailure(t: Throwable): Boolean {
+            var cur: Throwable? = t
+            while (cur != null) {
+                if (cur is LinkageError) return true
+                val msg = cur.message.orEmpty()
+                if (msg.contains("dlopen failed", ignoreCase = true) ||
+                    msg.contains("cannot locate symbol", ignoreCase = true) ||
+                    (msg.contains("libmpv", ignoreCase = true) && msg.contains("not found", ignoreCase = true))
+                ) return true
+                cur = cur.cause
+            }
+            return false
+        }
+
         private const val HW_STALL_MS = 6_000L
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"

@@ -1544,10 +1544,10 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     "(${elapsed}ms, type ${item.type})",
             )
             if (gen != episodeGeneration) return got
-            // Second chance only for a fast/transient miss. A slow empty
-            // means the sweep genuinely exhausted its providers — settle now
-            // with the retry button instead of searching twice as long.
-            if (attempt < tries && (threw || elapsed < 20_000L)) delay(EPISODE_LOAD_PAUSE_MS * attempt)
+            // Second chance only for a transient throw or a very fast empty
+            // hiccup (<4s). A slow empty sweep (e.g. 10s+) genuinely exhausted
+            // its providers — settle now instead of stacking another full wait.
+            if (attempt < tries && (threw || elapsed < 4_000L)) delay(EPISODE_LOAD_PAUSE_MS * attempt)
             else break
         }
         // Empty after every attempt: the extension could not answer. The page

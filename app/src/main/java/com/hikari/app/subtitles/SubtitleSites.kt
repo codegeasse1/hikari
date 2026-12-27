@@ -396,6 +396,7 @@ private object OpenSubtitlesSite : SubtitleSite {
             val lang = SubtitleLang.of(o.optString("lang"))
             val fileName = o.optString("subtitleFileName").trim()
             val release = fileName.ifBlank { o.optString("movieReleaseName").trim() }
+            if (q.isSeries && q.episode > 0 && EpisodeMatch.isMismatch(release, q)) continue
             out += SiteTrack(
                 siteId = id,
                 siteName = name,
@@ -442,21 +443,34 @@ private object OpenSubtitlesOrgSite : SubtitleSite {
             mapOf("Accept" to "application/json"),
         ) ?: return@withContext emptyList()
         val arr = runCatching { JSONArray(body) }.getOrNull() ?: return@withContext emptyList()
+        val usedTextSearch = !imdb.startsWith("tt")
         val out = ArrayList<SiteTrack>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("SubBad") == "1") continue
             val fileId = o.optString("IDSubtitleFile").trim()
             if (fileId.isBlank() || fileId == "0") continue
+            val fileName = o.optString("SubFileName").trim()
+            val release = fileName.ifBlank { o.optString("MovieReleaseName").trim() }
+            val showName = o.optString("MovieName").trim()
+            // When falling back to full-text search (no IMDb id), enforce title match
+            // so unrelated shows/movies never slip through.
+            if (usedTextSearch && !TitleMatch.matches(showName.ifBlank { release }, q.title)) continue
+            if (q.isSeries && q.episode > 0) {
+                val subSeason = o.optString("SeriesSeason").toIntOrNull() ?: 0
+                val subEp = o.optString("SeriesEpisode").toIntOrNull() ?: 0
+                if (subEp > 0 && subEp != q.episode) continue
+                if (q.season > 0 && subSeason > 0 && subSeason != q.season) continue
+                if (subEp <= 0 && EpisodeMatch.isMismatch(release, q)) continue
+            }
             val langRaw = o.optString("ISO639").ifBlank { o.optString("SubLanguageID") }
             val lang = SubtitleLang.of(langRaw.ifBlank { o.optString("LanguageName") })
-            val fileName = o.optString("SubFileName").trim()
             out += SiteTrack(
                 siteId = id,
                 siteName = name,
                 lang = lang.code,
                 langLabel = lang.label.ifBlank { o.optString("LanguageName").trim() },
-                release = fileName.ifBlank { o.optString("MovieReleaseName").trim() },
+                release = release,
                 url = FILES + fileId,
                 format = o.optString("SubFormat").trim().ifBlank { H.fileExt(fileName).ifBlank { "srt" } },
                 downloads = o.optString("SubDownloadsCnt").toIntOrNull() ?: 0,
@@ -467,6 +481,181 @@ private object OpenSubtitlesOrgSite : SubtitleSite {
             )
         }
         out.sortedByDescending { it.downloads }.take(60)
+    }
+}
+
+
+/** Title matcher shared by text-search subtitle scrapers so unrelated
+ *  shows/movies (e.g. "Shaolin Kung Fu Movie ... martial arts master" for
+ *  "Martial Master") are never attached. */
+private object TitleMatch {
+    private val STOP_WORDS = setOf("the", "a", "an", "of", "in", "on", "at", "to", "for", "and", "or")
+    private val POSSESSIVE_RX = Regex("""['’]s\b""", RegexOption.IGNORE_CASE)
+
+    private fun normKey(s: String): String =
+        H.key(s.replace(POSSESSIVE_RX, "s"))
+
+    private fun significantTokens(norm: String): List<String> =
+        norm.split(' ').filter { it.length >= 2 && it !in STOP_WORDS }
+
+    fun matches(candidate: String, wantedTitle: String): Boolean {
+        val wantKey = normKey(wantedTitle)
+        val candKey = normKey(candidate)
+        if (wantKey.length < 2 || candKey.isBlank()) return false
+        val wantWords = wantKey.split(' ').filter { it.isNotBlank() }
+        val sigWant = significantTokens(wantKey)
+        if (sigWant.isEmpty()) {
+            return candKey == wantKey || candKey.startsWith("$wantKey ")
+        }
+        val candWordSet = candKey.split(' ').filter { it.isNotBlank() }.toSet()
+        val hits = sigWant.count { it in candWordSet }
+        val required = if (sigWant.size <= 3) sigWant.size else ((sigWant.size * 3 + 3) / 4)
+        if (hits < required) return false
+        // Short titles (<= 2 significant words) must also appear as a contiguous
+        // whole-word phrase (using significant words so dropped "The"/"A" still
+        // matches) so spammy long titles cannot match scattered words.
+        if (wantWords.size <= 2 || sigWant.size <= 2) {
+            val phrase = sigWant.joinToString(" ")
+            val candSig = significantTokens(candKey).joinToString(" ")
+            if (!" $candSig ".contains(" $phrase ")) return false
+        }
+        return true
+    }
+
+    /** Picks the best matching title entry, or null when nothing matches
+     *  (never falls back blindly to the first unrelated search hit). */
+    fun <T> pickBest(entries: List<T>, wantedTitle: String, nameOf: (T) -> String): T? {
+        val want = normKey(wantedTitle)
+        return entries.firstOrNull { normKey(nameOf(it).substringBefore('(')) == want }
+            ?: entries.firstOrNull {
+                val k = normKey(nameOf(it).substringBefore('('))
+                k.startsWith("$want ") || k == want
+            }
+            ?: entries.firstOrNull { matches(nameOf(it), wantedTitle) }
+    }
+}
+
+
+/** Episode/season matcher shared by HTML scrapers that search by title only
+ *  (SubDL, SubtitleCat, Subscene) so e.g. Episode 08 subs are never attached
+ *  to Episode 96 of a series or donghua. */
+private object EpisodeMatch {
+    private val RX_SXE = Regex(
+        """(?<![A-Za-z0-9])S(\d{1,3})[ ._-]?E(\d{1,4})(?:\s*[-–~]\s*E?(\d{1,4}))?(?![0-9])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RX_NXN = Regex(
+        """(?<![A-Za-z0-9])(\d{1,2})x(\d{1,4})(?:\s*[-–~]\s*(\d{1,4}))?(?![0-9])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RX_EP_WORD = Regex(
+        """(?<![A-Za-z0-9])(?:episodes?|ep\.?|eps\.?)[ ._-]*(\d{1,4})(?:\s*[-–~]\s*(\d{1,4}))?(?![0-9])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RX_E_PREFIX = Regex(
+        """(?:^|[\s\[\(\-–_.])(?:E|EP)(\d{1,4})(?:v\d)?(?=[\s\]\)\-–_.]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RX_DASH_EP = Regex(
+        """[-–]\s*(\d{1,4})(?:v\d)?(?=\s*(?:[\[\(\.\-–_]|sub|eng|1080|720|480|2160|4k|web|bluray|bd|dvd|hevc|x264|x265|aac|flac|srt|ass|$))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RX_SEASON_WORD = Regex(
+        """(?<![A-Za-z0-9])(?:season[ ._-]*(\d{1,3})|S(\d{1,3})(?![0-9A-Za-z]))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RESOLUTIONS = setOf(480, 720, 1080, 1440, 2160, 4320)
+
+    private fun isPlausibleEpisode(n: Int): Boolean = n in 1..2500 && n !in RESOLUTIONS && n !in 1900..2099
+
+    private data class Parsed(
+        val explicitSeasons: Set<Int>,
+        val episodeRanges: List<Triple<Int?, Int, Int>>, // (seasonOrNull, startEp, endEp)
+    )
+
+    private fun parse(rawName: String): Parsed {
+        // Normalize underscores/dots inside release tokens while keeping separators readable.
+        val name = rawName.replace('_', ' ')
+        val seasons = LinkedHashSet<Int>()
+        val ranges = ArrayList<Triple<Int?, Int, Int>>()
+
+        RX_SXE.findAll(name).forEach { m ->
+            val s = m.groupValues[1].toIntOrNull()
+            val e1 = m.groupValues[2].toIntOrNull() ?: return@forEach
+            val e2 = m.groupValues[3].toIntOrNull() ?: e1
+            if (s != null && s in 0..99) seasons += s
+            if (e1 in 0..2500 && e2 >= e1) ranges += Triple(s, e1, e2)
+        }
+        if (ranges.isEmpty()) {
+            RX_NXN.findAll(name).forEach { m ->
+                val s = m.groupValues[1].toIntOrNull()
+                val e1 = m.groupValues[2].toIntOrNull() ?: return@forEach
+                val e2 = m.groupValues[3].toIntOrNull() ?: e1
+                if (s != null && s in 0..99) seasons += s
+                if (e1 in 0..2500 && e2 >= e1) ranges += Triple(s, e1, e2)
+            }
+        }
+        RX_EP_WORD.findAll(name).forEach { m ->
+            val e1 = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val e2 = m.groupValues[2].toIntOrNull() ?: e1
+            if (e1 in 0..2500 && e2 >= e1) ranges += Triple(null, e1, e2)
+        }
+        if (ranges.isEmpty()) {
+            RX_E_PREFIX.findAll(name).forEach { m ->
+                val e = m.groupValues[1].toIntOrNull() ?: return@forEach
+                if (isPlausibleEpisode(e)) ranges += Triple(null, e, e)
+            }
+        }
+        if (ranges.isEmpty()) {
+            RX_DASH_EP.findAll(name).forEach { m ->
+                val e = m.groupValues[1].toIntOrNull() ?: return@forEach
+                if (isPlausibleEpisode(e)) ranges += Triple(null, e, e)
+            }
+        }
+        RX_SEASON_WORD.findAll(name).forEach { m ->
+            val s = (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+            if (s != null && s in 1..99) seasons += s
+        }
+        return Parsed(seasons, ranges)
+    }
+
+    /** True when [releaseName] explicitly names the requested episode (and does
+     *  not conflict with the requested season when both are present). */
+    fun matches(releaseName: String, q: SubtitleQuery): Boolean {
+        if (!q.isSeries || q.episode <= 0) return true
+        val p = parse(releaseName)
+        if (p.episodeRanges.isEmpty()) return false
+        return p.episodeRanges.any { (s, e1, e2) ->
+            q.episode in e1..e2 && (q.season <= 0 || s == null || s == q.season)
+        }
+    }
+
+    /** True when [releaseName] explicitly names a DIFFERENT episode or season
+     *  than requested — such rows must be dropped. */
+    fun isMismatch(releaseName: String, q: SubtitleQuery): Boolean {
+        if (!q.isSeries || q.episode <= 0) return false
+        val p = parse(releaseName)
+        if (p.episodeRanges.isNotEmpty()) {
+            val anyHit = p.episodeRanges.any { (s, e1, e2) ->
+                q.episode in e1..e2 && (q.season <= 0 || s == null || s == q.season)
+            }
+            return !anyHit
+        }
+        // No explicit episode token (e.g. season pack): reject only when a
+        // different season is explicitly named.
+        if (q.season > 0 && p.explicitSeasons.isNotEmpty() && q.season !in p.explicitSeasons) {
+            return true
+        }
+        return false
+    }
+
+    /** For zip-pack sites (SubDL / Subscene): drop wrong episodes/seasons, and
+     *  put exact episode matches first ahead of full-season packs. */
+    fun filterPackTracks(tracks: List<SiteTrack>, q: SubtitleQuery): List<SiteTrack> {
+        if (!q.isSeries || q.episode <= 0) return tracks
+        val valid = tracks.filterNot { isMismatch(it.release, q) }
+        val exact = valid.filter { matches(it.release, q) }
+        return if (exact.isNotEmpty()) exact + valid.filterNot { matches(it.release, q) } else valid
     }
 }
 
@@ -491,12 +680,10 @@ private object SubdlSite : SubtitleSite {
             .distinctBy { it.first }
             .toList()
         if (found.isEmpty()) return@withContext emptyList()
-        val want = H.key(title)
-        val pick = found.firstOrNull { H.key(it.second) == want }
-            ?: found.firstOrNull { H.key(it.second).startsWith(want) || want.startsWith(H.key(it.second)) }
-            ?: found.first()
+        val pick = TitleMatch.pickBest(found, title) { it.second }
+            ?: return@withContext emptyList()
         val page = Http.getStringQuiet(BASE + pick.first) ?: return@withContext emptyList()
-        parse(page).take(70)
+        EpisodeMatch.filterPackTracks(parse(page), q).take(70)
     }
 
     /** One track per release row of the title page, grouped by language. The
@@ -545,22 +732,53 @@ private object SubtitleCatSite : SubtitleSite {
     override val name = "SubtitleCat"
     private const val BASE = "https://subtitlecat.com"
 
+    private val ROW_RX = Regex(
+        "<tr>\\s*<td>\\s*<a href=\"(subs/[^\"]+\\.html)\"[^>]*>([\\s\\S]*?)</a>([\\s\\S]*?)</tr>",
+    )
+    private val DL_RX = Regex("Downloads</span><span class=\"sub-table__metric-value\">(\\d+)")
+
+    private fun parseRows(html: String): List<Triple<String, String, Int>> =
+        ROW_RX.findAll(html).map { m ->
+            val downloads = DL_RX.find(m.groupValues[3])?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            Triple(m.groupValues[1], H.clean(m.groupValues[2]), downloads)
+        }.toList()
+
     override suspend fun search(q: SubtitleQuery): List<SiteTrack> = withContext(Dispatchers.IO) {
         val title = q.title.trim()
         if (title.length < 2) return@withContext emptyList()
-        val search = Http.getStringQuiet("$BASE/index.php?search=" + H.enc(title))
-            ?: return@withContext emptyList()
-        val releases = Regex("<tr>\\s*<td>\\s*<a href=\"(subs/[^\"]+\\.html)\"[^>]*>([\\s\\S]*?)</a>([\\s\\S]*?)</tr>")
-            .findAll(search)
-            .map { m ->
-                val downloads = Regex("Downloads</span><span class=\"sub-table__metric-value\">(\\d+)")
-                    .find(m.groupValues[3])?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                Triple(m.groupValues[1], H.clean(m.groupValues[2]), downloads)
+        val seriesEp = q.isSeries && q.episode > 0
+        val queries = if (seriesEp) {
+            buildList {
+                if (q.season > 0) {
+                    val s2 = q.season.toString().padStart(2, '0')
+                    val e2 = q.episode.toString().padStart(2, '0')
+                    add("$title S${s2}E${e2}")
+                }
+                add("$title ${q.episode}")
+                add("$title Episode ${q.episode}")
+                add(title)
+            }.distinct()
+        } else {
+            listOf(title)
+        }
+
+        val candidates = LinkedHashMap<String, Triple<String, String, Int>>()
+        for (queryStr in queries) {
+            val html = Http.getStringQuiet("$BASE/index.php?search=" + H.enc(queryStr)) ?: continue
+            for (row in parseRows(html)) {
+                if (!TitleMatch.matches(row.second, title)) continue
+                if (seriesEp && !EpisodeMatch.matches(row.second, q)) continue
+                val prev = candidates[row.first]
+                if (prev == null || row.third > prev.third) candidates[row.first] = row
             }
-            .distinctBy { it.first }
+            // Stop once we already have strong exact matches for the episode.
+            if (seriesEp && candidates.size >= 3) break
+        }
+
+        // For series episodes, NEVER fall back to an unmatched episode (e.g. Ep 08 on Ep 96).
+        val releases = candidates.values
             .sortedByDescending { it.third }
             .take(3)
-            .toList()
         if (releases.isEmpty()) return@withContext emptyList()
         val perRelease = coroutineScope {
             releases.map { (href, releaseName, downloads) ->
@@ -597,7 +815,7 @@ private object SubtitleCatSite : SubtitleSite {
             .sortedByDescending { it.downloads }
             .distinctBy { it.langLabel }
             .take(60)
-        }
+    }
 }
 
 
@@ -616,12 +834,10 @@ private object SubsceneSite : SubtitleSite {
             .map { it.groupValues[1] to H.clean(it.groupValues[2]) }
             .toList()
         if (entries.isEmpty()) return@withContext emptyList()
-        val want = H.key(title)
-        val pick = entries.firstOrNull { H.key(it.second.substringBefore('(')) == want }
-            ?: entries.firstOrNull { H.key(it.second).startsWith(want) }
-            ?: entries.first()
+        val pick = TitleMatch.pickBest(entries, title) { it.second }
+            ?: return@withContext emptyList()
         val page = Http.getStringQuiet("$BASE/subscene/" + pick.first) ?: return@withContext emptyList()
-        parse(page).take(80)
+        EpisodeMatch.filterPackTracks(parse(page), q).take(80)
     }
 
     /** The title page is one `<table>` whose rows are

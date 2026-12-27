@@ -5326,6 +5326,7 @@ class ContentRepository(private val manager: ProviderManager) {
         isRetry: Boolean = false,
         forceRefresh: Boolean = false,
     ): List<Episode>? = withContext(Dispatchers.IO) {
+        val innerStartMs = System.currentTimeMillis()
         val detailMem = EpisodeDetailMemory()
         val publish: (List<Episode>) -> List<Episode> = { list ->
             val enriched = detailMem.carry(list)
@@ -5597,17 +5598,24 @@ class ContentRepository(private val manager: ProviderManager) {
         }
         val merged = cachedSeasoned?.let { EpisodeDubSub.mergedFor(item.uniqueId, it) }
             ?: run {
-                // Cold-open total miss (every leg timed out on first contact —
+                // Cold-open total miss (every leg timed out fast on first contact —
                 // the reported "Episodes (0), reopen shows rows"): run the
-                // pipeline once more with warm caches instead of publishing
-                // an empty page as final. A second miss returns null for
-                // real, and the tracker's own fallback still runs after.
+                // pipeline once more only if the first pass finished quickly (<5s).
+                // A 10+ second exhausted sweep must settle immediately instead of
+                // doubling the wait before DetailScreen's TMDB fallback runs.
+                val innerElapsedMs = System.currentTimeMillis() - innerStartMs
+                if (!isRetry && !triedMetaAddons && innerElapsedMs < 5_000L) {
+                    com.hikari.app.data.Logs.log(
+                        "Meta",
+                        "episodes retry for \"${item.title.take(50)}\" (fast miss in ${innerElapsedMs}ms)",
+                    )
+                    return@withContext episodesForInner(item, onPartial, true, forceRefresh = forceRefresh)
+                }
                 if (!isRetry && !triedMetaAddons) {
                     com.hikari.app.data.Logs.log(
                         "Meta",
-                        "episodes retry for \"${item.title.take(50)}\" (first pass missed everything)",
+                        "episodes skip internal retry for \"${item.title.take(50)}\" (exhausted sweep took ${innerElapsedMs}ms)",
                     )
-                    return@withContext episodesForInner(item, onPartial, true, forceRefresh = forceRefresh)
                 }
                 return@withContext null
             }

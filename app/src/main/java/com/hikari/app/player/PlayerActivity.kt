@@ -18147,6 +18147,7 @@ class PlayerActivity : ComponentActivity() {
         // straight to Exo — there is nothing an mpv retry could do.
         val wantEngine = effectiveEngine()
         val mpvBlocked = mpvUnsupportedReason(src)
+            ?: if (MpvEngine.nativeLoadFailed) "native libmpv load failed" else null
         if (wantEngine == "mpv" && !forceExo && mpvBlocked == null) {
             com.hikari.app.data.Logs.log(
                 "Player",
@@ -18157,10 +18158,12 @@ class PlayerActivity : ComponentActivity() {
         }
         if (wantEngine == "mpv") {
             engineMode = "exo"
-            com.hikari.app.data.Logs.log(
-                "Player",
-                "mpv cannot play $mpvBlocked — ExoPlayer this source",
-            )
+            val logReason = when {
+                mpvBlocked != null -> "mpv cannot play $mpvBlocked — ExoPlayer this source"
+                forceExo -> "mpv fallback — ExoPlayer this source"
+                else -> "mpv unavailable — ExoPlayer this source"
+            }
+            com.hikari.app.data.Logs.log("Player", logReason)
         } else {
             engineMode = "exo"
         }
@@ -22605,7 +22608,19 @@ class PlayerActivity : ComponentActivity() {
                     if (gen != mpvBuildGen) return@withContext
                     engine.listener = null
                     runCatching { engine.destroy() }
-                    showMpvFailure(MpvEngine.cleanMpvError("mpv failed to start"))
+                    if (MpvEngine.nativeLoadFailed) {
+                        val detail = MpvEngine.cleanMpvError(
+                            MpvEngine.nativeLoadError ?: "native libmpv failed to load",
+                        )
+                        com.hikari.app.data.Logs.log(
+                            "Player",
+                            "mpv native load failed ($detail) — switching straight to ExoPlayer (no retry)",
+                        )
+                        engineMode = "exo"
+                        playDirectInner(currentIndex, forceExo = true)
+                    } else {
+                        showMpvFailure(MpvEngine.cleanMpvError("mpv failed to start"))
+                    }
                 }
                 return@launch
             }

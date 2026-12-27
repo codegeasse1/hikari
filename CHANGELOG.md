@@ -1,3 +1,8 @@
+## 0.12.282
+- MPV native-load failure handling: MpvEngine now latches dlopen/missing-symbol failures and PlayerActivity switches straight to ExoPlayer for the current and subsequent sources instead of retrying a broken native library.
+- Native runtime staging: stageTdJniLibs checks libc++_shared.so for __from_chars_floating_point and prefers a compatible AAR/NDK runtime over TDLib's older bundled copy, so libmpv can load.
+- Subtitle scrapers: shared TitleMatch and EpisodeMatch filtering across OpenSubtitles, SubDL, SubtitleCat and Subscene prevents unrelated shows and wrong episodes from attaching; fast-miss episode retries are limited to <5s sweeps.
+
 ## 0.12.281
 - RAM fix: MPV engine migrated to instance-based mpv-android-lib:0.2.2 (FFmpeg 8 ABI matching NextLib) with a rewritten MpvEngine, plus broad memory/timeout tuning across ContentRepository, Translator, PlayerActivity and the universal resolvers.
 - New provider/dialog stack: DebridManager, Seanime (parser + provider + JS runtime assets), JellyfinProvider, PlexProvider and DebridAndServersDialogs wired into ProviderManager/AppStore/Settings, with BackupManager, Models and ProviderType updates.

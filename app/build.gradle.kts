@@ -14,8 +14,8 @@ android {
         applicationId = "com.hikari.app"
         minSdk = 26 // libmpv (MPV engine) declares minSdk 26; Android 8.0+.
        targetSdk = 34
-        versionCode = 670
-        versionName = "0.12.281"
+        versionCode = 671
+        versionName = "0.12.282"
         // CI injects the exact commit SHA the APK was built from, so the
         // in-app update checker can compare it against main's HEAD.
         val gitSha = System.getenv("GIT_SHA") ?: "unknown"
@@ -157,12 +157,137 @@ android {
 }
 
 val tdJniStageDir = layout.buildDirectory.dir("td-jni").get().asFile.apply { mkdirs() }
-val stageTdJniLibs = tasks.register<Sync>("stageTdJniLibs") {
-    from(layout.projectDirectory.dir("src/main/jniLibs")) {
-        include("**/libcxx_shared.so")
+val stageTdJniLibs = tasks.register("stageTdJniLibs") {
+    // Always re-evaluate so changing NDK or mpv-android-lib versions never
+    // leaves a stale libc++_shared.so behind in build/td-jni.
+    outputs.upToDateWhen { false }
+    val jniSrcDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
+    val outDir = tdJniStageDir
+    doLast {
+        // libmpv (mpv-android-lib:0.2.2) needs std::__ndk1::__from_chars_floating_point,
+        // which Telegram X 0.29.0.1813's bundled libcxx_shared.so does NOT export.
+        // Local jniLibs beat AAR libs in AGP's native merger, so unconditionally
+        // staging TDLib's old copy crashed MPV with dlopen failed on every play.
+        val neededSymbol = "__from_chars_floating_point".toByteArray(Charsets.US_ASCII)
+        fun hasSymbol(bytes: ByteArray): Boolean {
+            if (neededSymbol.isEmpty() || bytes.size < neededSymbol.size) return false
+            val limit = bytes.size - neededSymbol.size
+            val first = neededSymbol[0]
+            var i = 0
+            while (i <= limit) {
+                if (bytes[i] == first) {
+                    var ok = true
+                    var j = 1
+                    while (j < neededSymbol.size) {
+                        if (bytes[i + j] != neededSymbol[j]) { ok = false; break }
+                        j++
+                    }
+                    if (ok) return true
+                }
+                i++
+            }
+            return false
+        }
+
+        val abis = listOf(
+            "arm64-v8a" to "aarch64-linux-android",
+            "armeabi-v7a" to "arm-linux-androideabi",
+        )
+
+        // Collect runtime AARs once (safely at execution time), preferring mpv-android-lib.
+        val runtimeAars = linkedSetOf<java.io.File>()
+        listOf("releaseRuntimeClasspath", "debugRuntimeClasspath").forEach { cfgName ->
+            runCatching {
+                configurations.findByName(cfgName)?.files?.forEach { f ->
+                    if (f.isFile && f.extension.equals("aar", ignoreCase = true)) runtimeAars.add(f)
+                }
+            }
+        }
+        val sortedAars = runtimeAars.sortedBy { if (it.name.contains("mpv", ignoreCase = true)) 0 else 1 }
+
+        // Collect candidate NDK root directories (newest version first).
+        val ndkRoots = linkedSetOf<java.io.File>()
+        runCatching { android.ndkDirectory }.getOrNull()?.takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
+        listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME").forEach { key ->
+            System.getenv(key)?.let { p -> java.io.File(p) }?.takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
+        }
+        val sdkRoots = linkedSetOf<java.io.File>()
+        runCatching { android.sdkDirectory }.getOrNull()?.takeIf { it.isDirectory }?.let { sdkRoots.add(it) }
+        listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").forEach { key ->
+            System.getenv(key)?.let { p -> java.io.File(p) }?.takeIf { it.isDirectory }?.let { sdkRoots.add(it) }
+        }
+        sdkRoots.forEach { sdk ->
+            val ndkParent = java.io.File(sdk, "ndk")
+            if (ndkParent.isDirectory) {
+                ndkParent.listFiles()
+                    ?.filter { it.isDirectory }
+                    ?.sortedByDescending { it.name }
+                    ?.forEach { ndkRoots.add(it) }
+            }
+            java.io.File(sdk, "ndk-bundle").takeIf { it.isDirectory }?.let { ndkRoots.add(it) }
+        }
+
+        for ((abi, triple) in abis) {
+            val dest = java.io.File(outDir, "$abi/libc++_shared.so")
+            if (dest.exists()) dest.delete()
+
+            // 1) If a runtime AAR (mpv-android-lib first) ships a compatible libc++_shared.so,
+            //    skip staging TDLib's copy so AGP merges the AAR's runtime cleanly.
+            var winningAar: String? = null
+            for (aar in sortedAars) {
+                val matched = runCatching {
+                    java.util.zip.ZipFile(aar).use { zf ->
+                        val entry = zf.getEntry("jni/$abi/libc++_shared.so") ?: return@use false
+                        val bytes = zf.getInputStream(entry).use { it.readBytes() }
+                        hasSymbol(bytes)
+                    }
+                }.getOrDefault(false)
+                if (matched) {
+                    winningAar = aar.name
+                    break
+                }
+            }
+            if (winningAar != null) {
+                logger.lifecycle("[stageTdJniLibs] $abi: skipping TDLib libcxx_shared.so; using AAR runtime from $winningAar")
+                continue
+            }
+
+            // 2) Otherwise prefer a newer Android NDK libc++_shared.so (ABI backwards-compatible
+            //    with TDLib and exports __from_chars_floating_point required by libmpv).
+            var winningNdk: java.io.File? = null
+            for (ndk in ndkRoots) {
+                val prebuilt = java.io.File(ndk, "toolchains/llvm/prebuilt")
+                if (!prebuilt.isDirectory) continue
+                val found = prebuilt.listFiles()
+                    ?.filter { it.isDirectory }
+                    ?.map { java.io.File(it, "sysroot/usr/lib/$triple/libc++_shared.so") }
+                    ?.firstOrNull { cand ->
+                        cand.isFile && runCatching { hasSymbol(cand.readBytes()) }.getOrDefault(false)
+                    }
+                if (found != null) {
+                    winningNdk = found
+                    break
+                }
+            }
+            if (winningNdk != null) {
+                dest.parentFile?.mkdirs()
+                winningNdk.copyTo(dest, overwrite = true)
+                logger.lifecycle("[stageTdJniLibs] $abi: staged newer NDK libc++_shared.so from ${winningNdk.absolutePath}")
+                continue
+            }
+
+            // 3) Fallback: keep TDLib's bundled copy so libtdjni.so does not fail with ENOENT.
+            val fallback = java.io.File(jniSrcDir, "$abi/libcxx_shared.so")
+            if (fallback.isFile) {
+                dest.parentFile?.mkdirs()
+                fallback.copyTo(dest, overwrite = true)
+                logger.warn(
+                    "[stageTdJniLibs] $abi: WARNING no AAR or NDK libc++_shared.so with __from_chars_floating_point found; " +
+                        "falling back to TDLib's old libcxx_shared.so (libmpv will dlopen-fail and fall back to ExoPlayer)"
+                )
+            }
+        }
     }
-    into(tdJniStageDir)
-    rename { name -> if (name == "libcxx_shared.so") "libc++_shared.so" else name }
 }
 android.sourceSets.getByName("main").jniLibs.srcDir(tdJniStageDir)
 tasks.matching {
