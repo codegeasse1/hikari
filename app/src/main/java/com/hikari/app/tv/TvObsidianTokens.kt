@@ -126,19 +126,13 @@ fun Modifier.tvObsidianFocus(
     ringWidth: Dp = 2.dp,
 ): Modifier {
     var focused by remember { mutableStateOf(false) }
+    // Lightweight fast tween instead of bouncy springs: keeps 60fps smooth on low-end TV hardware.
     val scale by animateFloatAsState(
         targetValue = if (focused) scaleOnFocus else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 80),
         label = "tvObsidianFocusScale",
     )
-    val glow by animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tvObsidianFocusGlow",
-    )
+    val glow = if (focused) 1f else 0f
     val shape = RoundedCornerShape(corner)
     return this
         .onFocusChanged { focused = it.hasFocus }

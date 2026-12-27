@@ -1673,22 +1673,21 @@ fun HomeScreen(nav: NavHostController) {
     }
     val feedState = com.hikari.app.ui.components.keptListState("home", itemKeys = feedKeys)
 
-    // ---- Television Home (Nuvio style) ----
-    // The card the remote is on drives the fixed backdrop + info block, and
-    // the shelf it sits in is snapped to the top of the rows area.
+    // ---- Television Home ----
+    // Hero stays locked strictly to the featured carousel (Android-style) — moving
+    // D-pad across shelves below must NEVER hijack the hero backdrop or cause lag.
     val tvFocus = remember { com.hikari.app.tv.TvHomeFocus() }
+    val tvHeroList = remember(featured) { featured.take(8) }
+    var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
+    val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
+    val heroFeaturedItem = tvHeroList.getOrNull(safeHeroIndex) ?: featured.firstOrNull()
     LaunchedEffect(selection) { tvFocus.item = null }
     val tvShown = com.hikari.app.tv.rememberTvSettled(
-        item = tvFocus.item ?: featured.firstOrNull(),
+        item = heroFeaturedItem,
         resetKey = selection,
     )
-    val tvOnFocus: (String, MediaItem) -> Unit = { rowKey, picked ->
-        tvFocus.item = picked
-        scope.launch {
-            val at = feedKeys.indexOf(rowKey)
-            if (at >= 0) runCatching { feedState.animateScrollToItem(at) }
-        }
-    }
+    // No forced full-screen backdrop switch or animateScrollToItem jitter on card focus.
+    val tvOnFocus: (String, MediaItem) -> Unit = { _, _ -> }
 
     Box(Modifier.fillMaxSize()) {
         if (TvMode.current()) {
@@ -2703,10 +2702,7 @@ fun HomeScreen(nav: NavHostController) {
                                 .fillMaxWidth()
                                 .height(com.hikari.app.tv.TvHomeMetrics.infoHeight())
                         ) {
-                            val tvHeroList = featured.take(8)
-                            var tvHeroIndex by remember(selection, tvHeroList.size) { mutableStateOf(0) }
-                            val safeHeroIndex = if (tvHeroList.isNotEmpty()) tvHeroIndex.coerceIn(tvHeroList.indices) else 0
-                            val heroShown = tvFocus.item ?: tvHeroList.getOrNull(safeHeroIndex) ?: tvShown
+                            val heroShown = heroFeaturedItem ?: tvShown
                             com.hikari.app.tv.TvHomeHeroInfo(
                                 item = heroShown,
                                 dotCount = tvHeroList.size,

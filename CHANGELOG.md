@@ -1,3 +1,9 @@
+## 0.12.279
+- TV no-banner cleanup: removed the giant glass banner boxes from TV Search, Library, Catalog, Manga, Live TV, Extensions, and Anime Calendar (direct tabs/content, no "HIKARI TV" eyebrow bloat). TvObsidianBannerHeader is now a clean borderless single-line header with title/subtitle/stats/actions.
+- TV detail cinema stage: continuous Obsidian scrim, full-width bottom-anchored 2-column hero with portrait poster anchor, unified micro-pill meta bar, bold display wordmark, inline ratings+genres, 2-line synopsis with More/Less pill and cyan CTA dock; TV episodes default to the bottom cinema shelf (never the right-side list), while phone studio presets are untouched.
+- TV Home hero stays locked to the featured carousel (no D-pad focus hijack / scroll jitter); TvHomeStage debounces TMDB art fetches (160ms); TvObsidian focus uses a fast 80ms tween instead of springs for 60fps on low-end TV boxes.
+- Prominent labeled Provider Pill under the clock island in TvHomeTopNav; 3 compact repo cards per row in Extensions with fixed 34dp Open/Copy/Refresh/Remove circles.
+- TV mouse cursor upgraded to a real white arrow with click ripple, smooth acceleration while holding D-pad, exact root-coordinate SOURCE_TOUCHSCREEN clicks (Back/Escape exits), in both the Compose overlay and WebViewActivity cursor.
 ## 0.12.278
 - Full TV wire-up: TV detail now uses Obsidian Glass (cyan primary CTA, frosted action circles, back capsule, episode range pills/section label and full-cast close button with glowing D-pad focus); manga detail chapter rows get Obsidian glass focus, CH index well and progress dot on TV (phone layouts unchanged).
 - TV navigation wired end-to-end: Home uses TvHomeTopNav with TV layout styles (Classic/Modern/Grid), and all other TV tabs use TvTabTopBar with the top-bar inset; TvHomeTopNav icons/accents now use Obsidian tokens.

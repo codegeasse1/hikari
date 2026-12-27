@@ -23,10 +23,10 @@ fun TvScreenHeader(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     TvObsidianBannerHeader(
-        eyebrow = "Hikari TV",
+        eyebrow = "",
         title = title,
         subtitle = subtitle,
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 2.dp),
         actions = actions,
     )
 }

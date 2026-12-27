@@ -126,18 +126,6 @@ fun AnimeCalendarScreen(nav: NavHostController) {
                 }
             )
     ) {
-        if (isTvCal) {
-            com.hikari.app.tv.TvObsidianBannerHeader(
-                eyebrow = "Hikari TV · Schedule",
-                title = "Release Calendar",
-                subtitle = when (tab) {
-                    TAB_MOVIES -> "Upcoming movies"
-                    TAB_SERIES -> "Airing series"
-                    else -> "Anime episodes"
-                },
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-            )
-        }
         if (premCal) {
             PremiumSegmentedBar(
                 labels = listOf("Anime", "Movies", "Series"),
@@ -159,7 +147,7 @@ fun AnimeCalendarScreen(nav: NavHostController) {
                     tab = target
                     scope.launch { runCatching { pager.animateScrollToPage(target) } }
                 },
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 36.dp, vertical = 8.dp),
             )
         } else {
             Row(
@@ -366,7 +354,12 @@ private fun AnimePage(nav: NavHostController) {
         // Calendar position held per query + template (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState(animeListKey),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(
+            start = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
+            top = 12.dp,
+            end = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
+            bottom = 120.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
@@ -674,7 +667,12 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
         // Calendar position held per tab+query+template (see ScrollKeeper).
         state = com.hikari.app.ui.components.keptListState(tmdbListKey),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(
+            start = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
+            top = 12.dp,
+            end = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
+            bottom = 120.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {

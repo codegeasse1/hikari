@@ -320,14 +320,7 @@ fun LiveTvHomeScreen(nav: NavHostController) {
         }
 
         item {
-            if (com.hikari.app.tv.TvMode.current()) {
-                com.hikari.app.tv.TvObsidianBannerHeader(
-                    eyebrow = "Hikari TV · Live IPTV",
-                    title = tr("Live TV"),
-                    subtitle = tr("Channels, EPG guide, sports, and on-demand"),
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
-            }
+            // Direct Live TV action row — no giant banner box above it.
             LiveTvActionRow(
                 onSearch = { searchOpen = !searchOpen; if (!searchOpen) query = "" },
                 onGuide = { nav.navigate(Routes.LIVETV_GUIDE) },

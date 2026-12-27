@@ -244,15 +244,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
     ) {
         item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 2.dp)) {
-                if (com.hikari.app.tv.TvMode.current() && !embedded) {
-                    com.hikari.app.tv.TvObsidianBannerHeader(
-                        eyebrow = "Hikari TV · Your Space",
-                        title = tr("Library"),
-                        subtitle = tr("Saved movies, series, manga, and watch history"),
-                        stats = listOf(tr("Saved") to shown.size.toString()),
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                }
+                // Direct tabs/content on TV — no giant banner box above the library grid.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         if (!embedded && !com.hikari.app.tv.TvMode.current()) {

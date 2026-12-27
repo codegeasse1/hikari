@@ -2436,14 +2436,14 @@ fun DetailScreen(
     val episodeViewMode by episodeViewState.collectAsState()
     LaunchedEffect(episodeViewPref, tvEpPref, isTvLayout) {
         val mapped = if (isTvLayout) {
-            if (tvEpPref >= 0) tvEpPref
-            else if (episodeViewPref < 0) 1 else episodeViewPref
+            // TV always defaults to bottom cinema shelf (1), never inheriting phone LIST (0).
+            if (tvEpPref >= 0) tvEpPref else 1
         } else {
             if (episodeViewPref < 0) 0 else episodeViewPref
         }
         if (episodeViewState.value != mapped) episodeViewState.value = mapped
     }
-    val activeEpPreset = if (customCfg.studioHubEnabled) {
+    val activeEpPreset = if (customCfg.studioHubEnabled && !isTvLayout) {
         customCfg.episodeUiPreset
     } else {
         when (episodeViewMode) {
@@ -2452,12 +2452,17 @@ fun DetailScreen(
             else -> com.hikari.app.customization.EpisodeUiPreset.LIST
         }
     }
-    val episodePosterStyle = activeEpPreset == com.hikari.app.customization.EpisodeUiPreset.GRID_3
+    // On TV, default episodes strictly to the bottom cinema shelf (never right side list).
+    val episodePosterStyle = if (isTvLayout) {
+        episodeViewMode != 0
+    } else {
+        activeEpPreset == com.hikari.app.customization.EpisodeUiPreset.GRID_3
+    }
     val episodeBigStyle = activeEpPreset == com.hikari.app.customization.EpisodeUiPreset.BIG_CAROUSEL
     val episodeGlassFlow = remember { detailApp.store.episodeGlassFlow() }
     val episodeGlass by episodeGlassFlow.collectAsState(initial = false)
     fun cycleEpisodeView() {
-        if (customCfg.studioHubEnabled) {
+        if (customCfg.studioHubEnabled && !isTvLayout) {
             val all = com.hikari.app.customization.EpisodeUiPreset.entries
             val nextPreset = all[(all.indexOf(customCfg.episodeUiPreset) + 1) % all.size]
             com.hikari.app.customization.HikariCustomStore.update { it.copy(episodeUiPreset = nextPreset) }
@@ -5025,12 +5030,37 @@ fun DetailScreen(
                 // Do not paint an opaque page-background strip at the bottom of
                 // the hero. The fixed cinematic backdrop must remain visible behind
                 // the episode content as the single continuous image.
+                // Continuous cinema scrim: bright artwork shines through top/right
+                // while left + bottom fade seamlessly into Obsidian canvas for crisp 10ft contrast.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.88f),
+                                0.48f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.42f),
+                                0.85f to Color.Transparent,
+                            )
+                        )
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.52f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.22f),
+                                0.86f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.84f),
+                                1.0f to com.hikari.app.tv.TvObsidian.Background,
+                            )
+                        )
+                )
                 // Circular glass back button, like the reference client.
                 IconButton(
                     onClick = { nav.popBackStack() },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(22.dp)
+                        .padding(start = 36.dp, top = 22.dp)
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(com.hikari.app.tv.TvObsidian.SurfaceNavCapsule)
@@ -5050,14 +5080,17 @@ fun DetailScreen(
                     Box(
                         Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(top = 58.dp, end = 14.dp, bottom = 24.dp)
-                            .fillMaxWidth(0.37f)
+                            .padding(top = 56.dp, end = 36.dp, bottom = 26.dp)
+                            .fillMaxWidth(0.39f)
                             .fillMaxHeight(0.88f)
-                            .clip(RoundedCornerShape(18.dp))
-                            // Keep this alternate list view translucent too, so
-                            // the same backdrop remains visible behind every detail section.
-                            .background(Color.Black.copy(alpha = 0.30f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.18f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.58f),
+                                    1.0f to com.hikari.app.tv.TvObsidian.Background.copy(alpha = 0.82f),
+                                )
+                            )
                     ) {
                         Column(
                             Modifier
@@ -5301,138 +5334,239 @@ fun DetailScreen(
                         }
                     }
                 }
-                Column(
-                    Modifier
+                // NEW 2026 CINEMA STAGE TV HERO:
+                // Full-width bottom-anchored 2-column stage with crisp portrait poster
+                // anchor (on movies & poster-shelf series), unified micro-pill meta bar,
+                // bold display title/logo, inline synopsis + More chip, and cyan CTA dock.
+                val hasSideEpisodePanel = detailIsSeries && !episodePosterStyle
+                val tvPosterModel = remember(m?.posterUrl, posterUrl) {
+                    PosterLoader.model(m?.posterUrl?.takeIf { it.isNotBlank() } ?: posterUrl)
+                }
+                Row(
+                    modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.52f)
+                        .fillMaxWidth(if (hasSideEpisodePanel) 0.56f else 0.90f)
                         .padding(
-                            start = 44.dp,
-                            end = 12.dp,
-                            top = 8.dp,
+                            start = 36.dp,
+                            end = 16.dp,
+                            top = 12.dp,
                             bottom = 28.dp,
-                        )
+                        ),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    // Provider eyebrow, like the reference client's blue
-                    // extension name above the wordmark.
-                    val tvProviderName = remember(providers, livePid) {
-                        providers.firstOrNull { it.config.id == livePid }
-                            ?.config?.name?.trim().takeUnless { it.isNullOrEmpty() }
-                    }
-                    if (!tvProviderName.isNullOrBlank()) {
-                        Text(
-                            tvProviderName,
-                            color = Color(0xFF4DA3FF),
-                            fontSize = 12.sp * tvText,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    val heroLogoEff = if (detailLogoOn) heroLogo else null
-                    if (!heroLogoEff.isNullOrBlank()) {
-                        AsyncImage(model = heroLogoEff, contentDescription = artTitle, contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth(0.90f).heightIn(max = 96.dp))
-                    } else {
-                        Text(artTitle, fontSize = 24.sp * tvText, lineHeight = 30.sp * tvText, fontWeight = FontWeight.Bold,
-                            color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(6.dp))
-
-                    val tvMetaHead = buildList {
-                        m?.year?.let { add(it.toString()) }
-                        when (m?.type) {
-                            com.hikari.app.data.MediaType.MOVIE -> add(tr("Movie"))
-                            com.hikari.app.data.MediaType.SERIES -> add(tr("TV Series"))
-                            else -> {}
+                    if (!hasSideEpisodePanel && tvPosterModel != null) {
+                        Box(
+                            modifier = Modifier
+                                .width(142.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
+                                .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, RoundedCornerShape(16.dp))
+                        ) {
+                            AsyncImage(
+                                model = tvPosterModel,
+                                contentDescription = artTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
-                    }.joinToString("  •  ")
-                    val tvRuntime = extras?.details?.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
-                        if (mins >= 60) (mins / 60).toString() + "h " + (mins % 60).toString() + "m" else mins.toString() + "m"
                     }
-                    val tvGenreLine = m?.genres?.takeIf { it.isNotEmpty() }?.take(3)?.joinToString(", ")
-                    val tvMetaTail = listOfNotNull(tvRuntime, tvGenreLine).joinToString("  •  ")
-                    val tvCert = extras?.details?.certification?.trim()?.takeIf { it.isNotEmpty() }
-                    if (tvMetaHead.isNotBlank() || !tvCert.isNullOrBlank() || tvMetaTail.isNotBlank()) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        // Unified top metadata micro-pill row (Provider + Type + Year + Runtime + Cert)
+                        val tvProviderName = remember(providers, livePid) {
+                            providers.firstOrNull { it.config.id == livePid }
+                                ?.config?.name?.trim().takeUnless { it.isNullOrEmpty() }
+                        }
+                        val tvTypeLabel = when (m?.type) {
+                            com.hikari.app.data.MediaType.MOVIE -> tr("Movie")
+                            com.hikari.app.data.MediaType.SERIES -> tr("Series")
+                            else -> null
+                        }
+                        val tvRuntime = extras?.details?.runtimeMinutes?.takeIf { it > 0 }?.let { mins ->
+                            if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                        }
+                        val tvCert = extras?.details?.certification?.trim()?.takeIf { it.isNotEmpty() }
+                        val tvGenreLine = m?.genres?.takeIf { it.isNotEmpty() }?.take(3)?.joinToString("  ·  ")
                         Row(
-                            Modifier.fillMaxWidth().padding(top = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (tvMetaHead.isNotBlank()) Text(
-                                tvMetaHead,
-                                fontSize = 11.sp * tvText,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 1,
-                            )
-                            if (!tvCert.isNullOrBlank()) com.hikari.app.tv.TvCertChip(tvCert)
-                            if (tvMetaTail.isNotBlank()) Text(
-                                (if (tvMetaHead.isNotBlank() || !tvCert.isNullOrBlank()) "•  " else "") + tvMetaTail,
-                                fontSize = 11.sp * tvText,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
-                    }
-                    // The reference's ratings row: small IMDb + TMDB badges
-                    // only (plus the AniList badge for anime). Genres moved
-                    // up into the meta line; every other source is gone.
-                    if (showDetailRating) {
-                        val tvBadges = ratings
-                            .filter {
-                                it.source == com.hikari.app.data.RatingSource.IMDB ||
-                                    it.source == com.hikari.app.data.RatingSource.TMDB ||
-                                    it.source == com.hikari.app.data.RatingSource.ANILIST
-                            }
-                            .sortedBy {
-                                when (it.source) {
-                                    com.hikari.app.data.RatingSource.IMDB -> 0
-                                    com.hikari.app.data.RatingSource.TMDB -> 1
-                                    else -> 2
+                            if (!tvProviderName.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = com.hikari.app.tv.TvObsidian.AccentSoft,
+                                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.Accent.copy(alpha = 0.45f)),
+                                ) {
+                                    Text(
+                                        tvProviderName,
+                                        color = com.hikari.app.tv.TvObsidian.AccentGlow,
+                                        fontSize = 10.5.sp * tvText,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                    )
                                 }
                             }
-                        if (tvBadges.isNotEmpty()) {
-                            Cs3RatingBadges(
-                                ratings = tvBadges,
-                                cert = null,
-                                onRatingClick = { ratingInfo = it },
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            )
+                            if (!tvTypeLabel.isNullOrBlank()) {
+                                Text(
+                                    tvTypeLabel.uppercase(),
+                                    color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                                    fontSize = 10.5.sp * tvText,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            m?.year?.let { yr ->
+                                Text(
+                                    "·  $yr",
+                                    color = com.hikari.app.tv.TvObsidian.TextPrimary.copy(alpha = 0.88f),
+                                    fontSize = 11.5.sp * tvText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (!tvRuntime.isNullOrBlank()) {
+                                Text(
+                                    "·  $tvRuntime",
+                                    color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                                    fontSize = 11.5.sp * tvText,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (!tvCert.isNullOrBlank()) com.hikari.app.tv.TvCertChip(tvCert)
+                            if (detailIsSeries && shownEps.isNotEmpty()) {
+                                Text(
+                                    if (seasons.size > 1) "·  ${seasons.size}S · ${shownEps.size}E"
+                                    else "·  ${shownEps.size} ${tr("Episodes")}",
+                                    color = com.hikari.app.tv.TvObsidian.AccentGlow.copy(alpha = 0.9f),
+                                    fontSize = 11.sp * tvText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    }
-                    if (!displayOverview.isNullOrBlank()) {
-                        var tvOverviewFull by remember(displayOverview) { safeStateOf(false) }
-                        Text(
-                            displayOverview!!,
-                            fontSize = 12.5.sp * tvText,
-                            lineHeight = 17.sp * tvText,
-                            color = Color.White.copy(alpha = 0.88f),
-                            maxLines = if (tvOverviewFull) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                                .clickable { tvOverviewFull = !tvOverviewFull },
-                        )
-                        TextButton(
-                            onClick = { tvOverviewFull = !tvOverviewFull },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.padding(top = 4.dp).tvPress(
-                                previewPass = true,
-                                onClick = { tvOverviewFull = !tvOverviewFull }
+                        Spacer(Modifier.height(10.dp))
+
+                        // Bold Hero Wordmark / Display Headline
+                        val heroLogoEff = if (detailLogoOn) heroLogo else null
+                        if (!heroLogoEff.isNullOrBlank()) {
+                            AsyncImage(
+                                model = heroLogoEff,
+                                contentDescription = artTitle,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.BottomStart,
+                                modifier = Modifier
+                                    .fillMaxWidth(if (hasSideEpisodePanel) 0.92f else 0.70f)
+                                    .heightIn(max = 104.dp),
                             )
-                        ) {
+                        } else {
                             Text(
-                                if (tvOverviewFull) tr("Less") else tr("More"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 1,
+                                artTitle,
+                                fontSize = (if (hasSideEpisodePanel) 27f else 32f).sp * tvText,
+                                lineHeight = (if (hasSideEpisodePanel) 32f else 38f).sp * tvText,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp,
+                                color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+
+                        // Ratings + Genres inline strip
+                        val tvBadges = if (showDetailRating) {
+                            ratings
+                                .filter {
+                                    it.source == com.hikari.app.data.RatingSource.IMDB ||
+                                        it.source == com.hikari.app.data.RatingSource.TMDB ||
+                                        it.source == com.hikari.app.data.RatingSource.ANILIST
+                                }
+                                .sortedBy {
+                                    when (it.source) {
+                                        com.hikari.app.data.RatingSource.IMDB -> 0
+                                        com.hikari.app.data.RatingSource.TMDB -> 1
+                                        else -> 2
+                                    }
+                                }
+                        } else emptyList()
+                        if (tvBadges.isNotEmpty() || !tvGenreLine.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (tvBadges.isNotEmpty()) {
+                                    Cs3RatingBadges(
+                                        ratings = tvBadges,
+                                        cert = null,
+                                        onRatingClick = { ratingInfo = it },
+                                    )
+                                }
+                                if (!tvGenreLine.isNullOrBlank()) {
+                                    Text(
+                                        tvGenreLine,
+                                        fontSize = 11.5.sp * tvText,
+                                        fontWeight = FontWeight.Medium,
+                                        color = com.hikari.app.tv.TvObsidian.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Crisp 2-line synopsis + compact inline More/Less pill
+                        if (!displayOverview.isNullOrBlank()) {
+                            var tvOverviewFull by remember(displayOverview) { safeStateOf(false) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (hasSideEpisodePanel) 1f else 0.88f)
+                                    .padding(top = 10.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    displayOverview!!,
+                                    fontSize = 12.5.sp * tvText,
+                                    lineHeight = 18.sp * tvText,
+                                    color = com.hikari.app.tv.TvObsidian.TextPrimary.copy(alpha = 0.82f),
+                                    maxLines = if (tvOverviewFull) Int.MAX_VALUE else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { tvOverviewFull = !tvOverviewFull },
+                                )
+                                Surface(
+                                    onClick = { tvOverviewFull = !tvOverviewFull },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = com.hikari.app.tv.TvObsidian.SurfaceGlass,
+                                    border = BorderStroke(1.dp, com.hikari.app.tv.TvObsidian.GlassEdge),
+                                    modifier = Modifier
+                                        .tvObsidianFocus(corner = 999.dp, scaleOnFocus = 1.05f)
+                                        .tvPress(previewPass = true, onClick = { tvOverviewFull = !tvOverviewFull }),
+                                ) {
+                                    Text(
+                                        if (tvOverviewFull) tr("Less") else tr("More"),
+                                        fontSize = 10.5.sp * tvText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = com.hikari.app.tv.TvObsidian.TextPrimary,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Primary CTA dock
+                        tvPlayRow(14.dp)
                     }
-                    tvPlayRow(8.dp)
                 }
             }
         } else {
@@ -5658,10 +5792,10 @@ fun DetailScreen(
                                     .fillMaxWidth()
                                     .zIndex(2f)
                                     .padding(
-                                        start = 20.dp,
-                                        end = 20.dp,
-                                        top = 6.dp,
-                                        bottom = 10.dp,
+                                        start = 36.dp,
+                                        end = 36.dp,
+                                        top = 12.dp,
+                                        bottom = 14.dp,
                                     )
                             ) {
                                 // One action row per page (desktop parity):

@@ -599,14 +599,7 @@ fun CatalogScreen(
         }
         // Television opens on the shared cinematic header; the phone keeps
         // its own title block.
-        if (com.hikari.app.tv.TvMode.current()) {
-            com.hikari.app.tv.TvObsidianBannerHeader(
-                eyebrow = "Hikari TV · Catalog",
-                title = tr(shownName),
-                subtitle = providerName.takeIf { it.isNotBlank() },
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-            )
-        }
+        // Direct Popular/Latest tabs and poster grid on TV — no banner box above it.
         if (premCatalog) {
             // Popular/Latest and search live above the grid, directly under the
             // top bar. Removing the old masthead row gives the posters the

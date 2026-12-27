@@ -1140,6 +1140,8 @@ private fun TvExpandingPosterCard(
 
     LaunchedEffect(focused, item.uniqueId) {
         if (focused) {
+            // Debounce TMDB art fetches so rapid D-pad scrolling cancels stale requests instead of lagging TV.
+            kotlinx.coroutines.delay(160L)
             if (tmdbBackdrop == null) {
                 tmdbBackdrop = runCatching {
                     com.hikari.app.data.TmdbScreenshots.backdropsFor(item).firstOrNull()

@@ -87,89 +87,53 @@ fun TvObsidianGlassPanel(
 
 @Composable
 fun TvObsidianBannerHeader(
-    eyebrow: String,
+    @Suppress("UNUSED_PARAMETER") eyebrow: String,
     title: String,
     subtitle: String? = null,
     modifier: Modifier = Modifier,
     stats: List<Pair<String, String>> = emptyList(),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(TvObsidian.CornerPanel)
-    Box(
+    // Clean, borderless single-line TV header: NO giant rectangle card,
+    // NO gradient box, NO border, NO "HIKARI TV" eyebrow bloat.
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFF0F1926),
-                        TvObsidian.SurfaceCard,
-                        Color(0xFF0B1018),
-                    )
-                )
-            )
-            .border(1.dp, TvObsidian.GlassEdgeStrong, shape)
-            .padding(horizontal = 24.dp, vertical = 18.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 18.dp, height = 3.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(TvObsidian.Accent)
-                    )
-                    Text(
-                        text = eyebrow.uppercase(),
-                        color = TvObsidian.AccentGlow,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        maxLines = 1,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = title,
-                    color = TvObsidian.TextPrimary,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = subtitle,
-                        color = TvObsidian.TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (stats.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        stats.forEach { (label, value) ->
-                            TvObsidianStatBadge(label = label, value = value)
-                        }
-                    }
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                content = actions,
+        Text(
+            text = title,
+            color = TvObsidian.TextPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                color = TvObsidian.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
+        if (stats.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                stats.forEach { (label, value) ->
+                    TvObsidianStatBadge(label = label, value = value)
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = actions,
+        )
     }
 }
 

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
@@ -148,58 +150,86 @@ fun TvHomeTopNav(
     onProviderClick: () -> Unit,
     onProfileClick: () -> Unit,
     selected: String?,
-    onSearch: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSearch: () -> Unit,
     onTranslate: () -> Unit,
     onVerify: () -> Unit,
     onMouse: () -> Unit,
     mouseOn: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    TvTopBarFrame(activeRoute = Routes.HOME, onNavigate = onNavigate, modifier = modifier) {
-        TvNavCircle(onClick = onMouse, description = tr("Mouse cursor")) { tint ->
-            Icon(
-                Icons.Filled.Mouse,
-                contentDescription = null,
-                tint = if (mouseOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        if (selected != null) {
-            val translateOn = com.hikari.app.data.Translator.isOn(selected)
-            TvNavCircle(onClick = onTranslate, description = tr("Translate")) { tint ->
-                Text(
-                    tr("A\u3042"),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (translateOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
-                )
-            }
-            TvNavCircle(
-                onClick = onVerify,
-                description = tr("Open this extension's site in a web view"),
-            ) { tint ->
+    Column(modifier = modifier.fillMaxWidth()) {
+        TvTopBarFrame(activeRoute = Routes.HOME, onNavigate = onNavigate) {
+            TvNavCircle(onClick = onMouse, description = tr("Mouse cursor")) { tint ->
                 Icon(
-                    Icons.Filled.Public,
+                    Icons.Filled.Mouse,
                     contentDescription = null,
-                    tint = tint,
+                    tint = if (mouseOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
                     modifier = Modifier.size(19.dp),
                 )
             }
+            if (selected != null) {
+                val translateOn = com.hikari.app.data.Translator.isOn(selected)
+                TvNavCircle(onClick = onTranslate, description = tr("Translate")) { tint ->
+                    Text(
+                        tr("A\u3042"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (translateOn && tint == TvObsidian.TextPrimary) TvObsidian.Accent else tint,
+                    )
+                }
+                TvNavCircle(
+                    onClick = onVerify,
+                    description = tr("Open this extension's site in a web view"),
+                ) { tint ->
+                    Icon(
+                        Icons.Filled.Public,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            TvNavAvatar(name = profileName, onClick = onProfileClick)
         }
-        TvNavCircle(onClick = onSearch, description = tr("Search")) { tint ->
+        // Prominent labeled Provider Pill right under the clock island — impossible
+        // to miss, never confused with the profile avatar, always shows active provider.
+        val labelText = providerName?.takeIf { it.isNotBlank() } ?: tr("All providers")
+        var pillFocused by remember { mutableStateOf(false) }
+        val pillShape = RoundedCornerShape(999.dp)
+        Row(
+            modifier = Modifier
+                .padding(start = 28.dp, top = 2.dp, bottom = 2.dp)
+                .onFocusChanged { pillFocused = it.hasFocus }
+                .clip(pillShape)
+                .background(if (pillFocused) TvObsidian.Accent else TvObsidian.SurfaceNavCapsule)
+                .border(
+                    width = if (pillFocused) 1.5.dp else 1.dp,
+                    color = if (pillFocused) TvObsidian.AccentGlow else TvObsidian.Accent.copy(alpha = 0.45f),
+                    shape = pillShape,
+                )
+                .tvPress(onClick = onProviderClick)
+                .clickable(onClick = onProviderClick)
+                .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TvProviderIcon(iconUrl = providerIconUrl, name = labelText, size = 22.dp)
+            Text(
+                text = labelText,
+                color = if (pillFocused) TvObsidian.OnAccent else TvObsidian.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Icon(
-                Icons.Filled.Search,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(20.dp),
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = tr("Switch provider"),
+                tint = if (pillFocused) TvObsidian.OnAccent else TvObsidian.AccentGlow,
+                modifier = Modifier.size(16.dp),
             )
         }
-        // The provider / feed picker, as one round button.
-        TvNavCircle(onClick = onProviderClick, description = providerName ?: tr("All providers")) { _ ->
-            TvProviderIcon(iconUrl = providerIconUrl, name = providerName, size = 24.dp)
-        }
-        Spacer(Modifier.width(4.dp))
-        TvNavAvatar(name = profileName, onClick = onProfileClick)
     }
 }
 

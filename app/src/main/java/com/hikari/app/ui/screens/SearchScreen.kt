@@ -641,9 +641,7 @@ fun SearchScreen(
             .background(if (premSearch) pageBackground() else MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        if (TvMode.current()) {
-            com.hikari.app.tv.TvScreenHeader(title = tr("Search"), subtitle = if (selected.isEmpty()) tr("All providers") else if (soleName != null) soleName else tr("%s sources").replace("%s", selected.size.toString()))
-        }
+        // Start directly with the search box on both phone and TV — no wasted banner box above it.
         // Premium: the search field is the first thing on the screen — no
         // oversized DISCOVER/Search masthead pushing it below the fold.
     var showProviders by remember { mutableStateOf(false) }

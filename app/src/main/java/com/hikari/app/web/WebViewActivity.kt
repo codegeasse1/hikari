@@ -9,7 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +30,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -4409,29 +4413,69 @@ class WebViewActivity : ComponentActivity() {
 
     // ---- TV Mouse Cursor ----
 
+    private var cursorLastDir: Int = 0
+    private var cursorHoldCount: Int = 0
+    private val cursorHandler = Handler(Looper.getMainLooper())
+
     private fun toggleMouse() {
         mouseMode = !mouseMode
         MouseMode.enabled = mouseMode
+        cursorLastDir = 0
+        cursorHoldCount = 0
         if (mouseMode) showCursor(center = true) else hideCursor()
     }
 
-    private fun cursorStep(): Int = dp(44)
+    private fun cursorStep(dirCode: Int, repeatCount: Int): Float {
+        if (repeatCount == 0 || dirCode != cursorLastDir) {
+            cursorLastDir = dirCode
+            cursorHoldCount = 0
+            return dp(12).toFloat()
+        }
+        cursorHoldCount = (cursorHoldCount + 1).coerceAtMost(14)
+        return (dp(12) + dp(32) * (cursorHoldCount / 14f))
+    }
 
     private fun showCursor(center: Boolean) {
         hideCursor()
-        val ring = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setStroke(dp(3), 0xFFFF5252.toInt())
-            setColor(Color.TRANSPARENT)
+        val size = dp(28)
+        val v = object : View(this) {
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xEE07090D.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            private val arrowPath = Path()
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val sx = width / 24f
+                val sy = height / 24f
+                arrowPath.reset()
+                arrowPath.moveTo(1.5f * sx, 1.5f * sy)
+                arrowPath.lineTo(1.5f * sx, 20.5f * sy)
+                arrowPath.lineTo(6.8f * sx, 15.6f * sy)
+                arrowPath.lineTo(10.6f * sx, 22.4f * sy)
+                arrowPath.lineTo(13.6f * sx, 20.8f * sy)
+                arrowPath.lineTo(9.9f * sx, 14.0f * sy)
+                arrowPath.lineTo(16.8f * sx, 14.0f * sy)
+                arrowPath.close()
+                canvas.drawPath(arrowPath, strokePaint)
+                canvas.drawPath(arrowPath, fillPaint)
+            }
         }
-        val size = dp(52)
-        val v = View(this).apply { background = ring }
+        v.isClickable = false
+        v.isFocusable = false
         if (center) {
             cursorX = (contentFrame.width / 2f).takeIf { it > 0 } ?: dp(400).toFloat()
             cursorY = (contentFrame.height / 3f).takeIf { it > 0 } ?: dp(300).toFloat()
         }
-        cursorX = cursorX.coerceIn(0f, (contentFrame.width - size).coerceAtLeast(0).toFloat())
-        cursorY = cursorY.coerceIn(0f, (contentFrame.height - size).coerceAtLeast(0).toFloat())
+        cursorX = cursorX.coerceIn(0f, (contentFrame.width - dp(6)).coerceAtLeast(0).toFloat())
+        cursorY = cursorY.coerceIn(0f, (contentFrame.height - dp(6)).coerceAtLeast(0).toFloat())
         contentFrame.addView(v, FrameLayout.LayoutParams(size, size).apply {
             leftMargin = cursorX.toInt()
             topMargin = cursorY.toInt()
@@ -4445,40 +4489,77 @@ class WebViewActivity : ComponentActivity() {
     }
 
     private fun moveCursor(dx: Float, dy: Float): Boolean {
-        val v = cursorView ?: return false
-        val lp = v.layoutParams as? FrameLayout.LayoutParams ?: return false
-        cursorX = (cursorX + dx).coerceIn(0f, (contentFrame.width - v.width).coerceAtLeast(0).toFloat())
-        cursorY = (cursorY + dy).coerceIn(0f, (contentFrame.height - v.height).coerceAtLeast(0).toFloat())
+        cursorView ?: return false
+        val lp = cursorView?.layoutParams as? FrameLayout.LayoutParams ?: return false
+        cursorX = (cursorX + dx).coerceIn(0f, (contentFrame.width - dp(6)).coerceAtLeast(0).toFloat())
+        cursorY = (cursorY + dy).coerceIn(0f, (contentFrame.height - dp(6)).coerceAtLeast(0).toFloat())
         lp.leftMargin = cursorX.toInt()
         lp.topMargin = cursorY.toInt()
-        v.layoutParams = lp
-        val edge = dp(100)
+        cursorView?.layoutParams = lp
+        val edge = dp(90)
         val wv = currentTab?.webView ?: return true
-        if (cursorY < edge && dy < 0) wv.scrollBy(0, -dp(80))
-        if (cursorY > contentFrame.height - edge && dy > 0) wv.scrollBy(0, dp(80))
+        if (cursorY < edge && dy < 0) wv.scrollBy(0, -dp(72))
+        if (cursorY > contentFrame.height - edge && dy > 0) wv.scrollBy(0, dp(72))
         return true
     }
 
     private fun clickAtCursor(): Boolean {
-        val v = cursorView ?: return false
+        cursorView ?: return false
         val wv = currentTab?.webView ?: return false
-        val cx = cursorX + v.width / 2f
-        val cy = cursorY + v.height / 2f
-        val t = System.currentTimeMillis()
-        wv.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0))
-        wv.dispatchTouchEvent(MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, cx, cy, 0))
+        val frameLoc = IntArray(2)
+        val wvLoc = IntArray(2)
+        contentFrame.getLocationOnScreen(frameLoc)
+        wv.getLocationOnScreen(wvLoc)
+        // Exact arrow tip hotspot translated into WebView coordinates, using uptimeMillis!
+        val cx = cursorX + (frameLoc[0] - wvLoc[0])
+        val cy = cursorY + (frameLoc[1] - wvLoc[1])
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, cx, cy, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        wv.dispatchTouchEvent(down)
+        down.recycle()
+        cursorHandler.postDelayed({
+            val upTime = SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, cx, cy, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            runCatching { wv.dispatchTouchEvent(up) }
+            up.recycle()
+        }, 45L)
         return true
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (mouseMode && event.action == KeyEvent.ACTION_DOWN && currentTab != null) {
-            val step = cursorStep().toFloat()
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> if (moveCursor(0f, -step)) return true
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (moveCursor(0f, step)) return true
-                KeyEvent.KEYCODE_DPAD_LEFT -> if (moveCursor(-step, 0f)) return true
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (moveCursor(step, 0f)) return true
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (clickAtCursor()) return true
+        if (mouseMode && currentTab != null) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP,
+                    KeyEvent.KEYCODE_DPAD_DOWN,
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        cursorLastDir = 0
+                        cursorHoldCount = 0
+                        return true
+                    }
+                }
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val rep = event.repeatCount
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> if (moveCursor(0f, -cursorStep(1, rep))) return true
+                    KeyEvent.KEYCODE_DPAD_DOWN -> if (moveCursor(0f, cursorStep(2, rep))) return true
+                    KeyEvent.KEYCODE_DPAD_LEFT -> if (moveCursor(-cursorStep(3, rep), 0f)) return true
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (moveCursor(cursorStep(4, rep), 0f)) return true
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (rep == 0 && clickAtCursor()) return true
+                        return true
+                    }
+                    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                        toggleMouse()
+                        return true
+                    }
+                }
             }
         }
         return super.dispatchKeyEvent(event)

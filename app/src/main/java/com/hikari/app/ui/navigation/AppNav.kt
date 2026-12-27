@@ -1065,16 +1065,41 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
     val mouseView = LocalView.current
     val mouseDrive = Modifier.onPreviewKeyEvent { event ->
         if (!com.hikari.app.tv.MouseMode.enabled) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyUp) {
+            when (event.key) {
+                Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                    com.hikari.app.tv.MouseMode.resetAccel()
+                    return@onPreviewKeyEvent true
+                }
+                else -> return@onPreviewKeyEvent false
+            }
+        }
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        val step = com.hikari.app.tv.MouseMode.STEP
+        val rep = event.nativeKeyEvent.repeatCount
         when (event.key) {
-            Key.DirectionUp -> { com.hikari.app.tv.MouseMode.move(0f, -step); true }
-            Key.DirectionDown -> { com.hikari.app.tv.MouseMode.move(0f, step); true }
-            Key.DirectionLeft -> { com.hikari.app.tv.MouseMode.move(-step, 0f); true }
-            Key.DirectionRight -> { com.hikari.app.tv.MouseMode.move(step, 0f); true }
+            Key.DirectionUp -> {
+                com.hikari.app.tv.MouseMode.move(0f, -com.hikari.app.tv.MouseMode.nextStep(1, rep))
+                true
+            }
+            Key.DirectionDown -> {
+                com.hikari.app.tv.MouseMode.move(0f, com.hikari.app.tv.MouseMode.nextStep(2, rep))
+                true
+            }
+            Key.DirectionLeft -> {
+                com.hikari.app.tv.MouseMode.move(-com.hikari.app.tv.MouseMode.nextStep(3, rep), 0f)
+                true
+            }
+            Key.DirectionRight -> {
+                com.hikari.app.tv.MouseMode.move(com.hikari.app.tv.MouseMode.nextStep(4, rep), 0f)
+                true
+            }
             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                if (event.nativeKeyEvent.repeatCount != 0) return@onPreviewKeyEvent true
+                if (rep != 0) return@onPreviewKeyEvent true
                 com.hikari.app.tv.MouseMode.clickAt(mouseView)
+                true
+            }
+            Key.Back, Key.Escape -> {
+                com.hikari.app.tv.MouseMode.exit()
                 true
             }
             else -> false
