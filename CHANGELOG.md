@@ -1,3 +1,21 @@
+## 0.12.287
+- **New extensions & media servers:** added Seanime plus Jellyfin / Emby, Plex and Debrid service support alongside new extension tooling and provider dialogs.
+- **MPV player fixed:** rebuilt on instance-based mpv-android-lib with a compatible libc++ runtime, native-load and crash-loop guards, dedicated start-wait watchdog, image-only MpvHttpProxy retry, HTTP-error fallback to ExoPlayer without changing your saved engine, expanded image-codec detection, and full diagnostics demux logging.
+- **Fixed lagging & extension cooldowns:** coalesced server-arrival bursts, trimmed host cooldowns and cache TTLs to ~30s, added hard cancelAll() cleanup for in-flight QuickJS/HTTP work on source switch, and reduced memory pressure across ContentRepository, Translator and resolvers.
+- **Studio Hub & customization:** dedicated Server Time tab with per-extension and bulk 5–180s timeout controls, dedicated MPV start wait (5–120s), new Studio presets, and many theme/layout/customization options.
+- **Extension content translation:** added offline ML Kit and Google batch translation for extension content, with rewritten translator and crash-free initialization.
+- **Swipe-to-seek sensitivity:** adjustable seek sensitivity in player settings.
+- **TV UI fixes:** Obsidian TV redesign without oversized banners, cinema-style detail hero, fixed-width smooth-scrolling cards, compact TV toolbars, visible D-pad focus, and a new arrow mouse cursor.
+- **Anime4K upscaler & enhancer:** improved shader presets and GPU enhancement pipeline.
+- **Auto subtitles & sync:** automatic subtitle find-and-select on playback, stricter title/episode matchers across OpenSubtitles, SubDL, SubtitleCat and Subscene, and corrected subtitle sync behavior.
+- **Season & episode numbering fixes:** corrected wrong season division for series, preserved original numbering for flat donghua/anime lists, restored multi-season TMDb grouping, and stopped showing every episode as an unnumbered entry.
+- **Manga fixes & fast chapters:** fixed broken manga extensions (MangaFire v2 client, disguised-HLS interceptor, in-WebView fetch pagination), progressive chapter/page loading, sliding-window page prefetch, and superfast multi-chapter downloads.
+- **Sniffing, WebView & server reliability:** fixed WebView looping and verification-failed issues, hardened Web Sniffer and CF challenge handling, corrected clone-host Referer/Origin, and auto-advance past dead servers.
+- **Hikari Music UI & playback:** new Hikari Music interface and fixed playback stalling at 30s / 1 min.
+- **Player episode controls:** added an EPISODES tab with thumbnails plus Previous / Next episode buttons in the player.
+- **Extension management fixes:** fixed auto-update continuing when the off toggle was set, and fixed deleted extensions reappearing.
+- **And many more fixes** to backup/restore, TV navigation, search, downloads, and playback stability.
+
 ## 0.12.286
 - Trimmed host cooldowns, empty-cache TTLs, and runtime timeouts to ~30s across Nuvio, Anymex, Vega, SkyStream, Sora, Zangetsu, StremioAddon, StreamProbe, UniversalExtractor and HeadlessCapture so failed hosts recover quickly; manual Refresh/Sniff clears cooldowns.
 - Added cancelAll() hard-stops with active HTTP/QuickJS/Future tracking to all QuickJS runtimes, called by ContentRepository and PlayerActivity when closing or switching sources; Server Time overrides wired into runtime budgets.
