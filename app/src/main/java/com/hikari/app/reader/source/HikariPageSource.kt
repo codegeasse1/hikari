@@ -59,10 +59,10 @@ class HikariPageSource(
          *  daemon pool so stalled CDNs cannot spawn unbounded OS threads. */
         internal fun submitExtImage(
             deferred: kotlinx.coroutines.CompletableDeferred<okhttp3.Response?>,
-            block: () -> Unit,
+            block: suspend () -> Unit,
         ) {
             try {
-                extImgPool.execute(block)
+                extImgPool.execute { kotlinx.coroutines.runBlocking { block() } }
             } catch (t: Throwable) {
                 deferred.completeExceptionally(IOException("Extension image loader busy — try again", t))
             }
