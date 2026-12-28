@@ -177,7 +177,7 @@ class ContentRepository(private val manager: ProviderManager) {
 
         val crossEmpty = ConcurrentHashMap<String, Long>()
 
-        const val CROSS_EMPTY_TTL_MS = 3 * 60 * 1000L
+        const val CROSS_EMPTY_TTL_MS = 30_000L
 
         class CrossMatch(val item: MediaItem, val at: Long)
 
@@ -606,6 +606,11 @@ class ContentRepository(private val manager: ProviderManager) {
             runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
             runCatching { com.hikari.app.web.HeadlessCapture.cancelAll() }
             runCatching { com.hikari.app.nuvio.NuvioRuntime.cancelAll() }
+            runCatching { com.hikari.app.anymex.AnymexRuntime.cancelAll() }
+            runCatching { com.hikari.app.providers.vega.VegaRuntime.cancelAll() }
+            runCatching { com.hikari.app.skystream.SkyStreamRuntime.cancelAll() }
+            runCatching { com.hikari.app.sora.SoraRuntime.cancelAll() }
+            runCatching { com.hikari.app.zangetsu.ZangetsuRuntime.cancelAll() }
             if (scopes.isNotEmpty()) {
                 Logs.log(
                     "Search",

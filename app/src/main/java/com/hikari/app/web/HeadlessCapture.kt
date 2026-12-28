@@ -62,7 +62,7 @@ object HeadlessCapture {
     private const val PROGRESSIVE_GRACE_MS = 1_500L
     private const val MULTI_SETTLE_MS = 2_400L
     private const val PROGRESSIVE_SETTLE_MS = 3_600L
-    private const val HOST_COOLDOWN_MS = 3 * 60_000L
+    private const val HOST_COOLDOWN_MS = 30_000L
 
     /** Global lock shared with [com.hikari.app.universal.UniversalWebViewSniffer]
      *  so at most ONE off-screen Chromium WebView exists across the whole app

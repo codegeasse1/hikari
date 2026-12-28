@@ -42,6 +42,10 @@ object AnymexRuntime {
     private const val CALL_TIMEOUT_MS = 28_000L
     private const val CATALOG_TIMEOUT_MS = 75_000L
     private const val VALIDATE_TIMEOUT_MS = 20_000L
+
+    private fun effectiveTimeoutMs(providerId: String, fallbackMs: Long): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: fallbackMs
     private const val CALL_GRACE_MS = 20_000L
     private const val TIMER_MAX_WAIT_MS = 1_500L
     private const val ENGINE_MEMORY_LIMIT = 256L * 1024 * 1024
@@ -66,6 +70,20 @@ object AnymexRuntime {
     private val anymexHarnessJs: String by lazy { readAsset("anymex/harness.js") }
 
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
+    private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
+
+    /** Hard stop when the server page/player closes: cancels all in-flight
+     *  HTTP calls and closes active QuickJS runtimes right away. */
+    fun cancelAll() {
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     private class Kv(private val file: File) {
         val obj: JSONObject = runCatching {
@@ -146,9 +164,11 @@ object AnymexRuntime {
         kv: Kv,
         inFlight: AtomicInteger,
         hostMetaJson: String,
+        providerId: String = "",
+        callTimeoutMs: Long = CALL_TIMEOUT_MS,
     ): QuickJs {
         val qjs = QuickJs.create(jobDispatcher = Dispatchers.Default)
-        qjs.evaluationTimeoutMillis = CALL_TIMEOUT_MS
+        qjs.evaluationTimeoutMillis = callTimeoutMs
         qjs.memoryLimit = engineMemoryLimit
 
         qjs.asyncFunction("__hikariFetch") { args ->
@@ -159,7 +179,7 @@ object AnymexRuntime {
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             inFlight.incrementAndGet()
             try {
-                bridgeFetchAsync(url, method, headersJson, body, followRedirects)
+                bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
             } finally {
                 inFlight.decrementAndGet()
             }
@@ -246,13 +266,16 @@ object AnymexRuntime {
         val kv = Kv(File(moduleFile.parentFile, "kv.json"))
         val hostMetaJson = hostMetaOf(moduleFile)
         val inFlight = AtomicInteger(0)
+        val effBudgetMs = effectiveTimeoutMs(providerId, budgetMs)
         return gate.withPermit {
-            withTimeoutOrNull(budgetMs + CALL_GRACE_MS) {
+            withTimeoutOrNull(effBudgetMs + CALL_GRACE_MS) {
                 withContext(Dispatchers.Default) {
                     val deferred = CompletableDeferred<String>()
+                    val runKey = java.util.UUID.randomUUID().toString()
                     var qjs: QuickJs? = null
                     try {
-                        qjs = createEngine(deferred, kv, inFlight, hostMetaJson)
+                        qjs = createEngine(deferred, kv, inFlight, hostMetaJson, providerId = providerId, callTimeoutMs = effBudgetMs)
+                        activeRuns[runKey] = qjs to deferred
                         qjs.evaluateCached(
                             "anymex/v2/$providerId/${source.hashCode()}",
                             source,
@@ -263,7 +286,7 @@ object AnymexRuntime {
                             "anymex-call.js",
                             false,
                         )
-                        val deadline = System.currentTimeMillis() + budgetMs
+                        val deadline = System.currentTimeMillis() + effBudgetMs
                         var idleRounds = 0
                         var idleBail = false
                         while (!deferred.isCompleted && System.currentTimeMillis() < deadline) {
@@ -298,17 +321,18 @@ object AnymexRuntime {
                         else if (idleBail) {
                             "{\"ok\":false,\"error\":${quote("the extension stopped responding before it could finish")}}"
                         } else {
-                            "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+                            "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
                         }
                     } catch (e: Throwable) {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
                     } finally {
+                        activeRuns.remove(runKey)
                         runCatching { qjs?.close() }
                         kv.save()
                     }
                 }
-            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
         }
     }
 
@@ -681,6 +705,7 @@ object AnymexRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
+        providerId: String = "",
     ): String {
         val m = method.uppercase()
         val request = try {
@@ -688,7 +713,8 @@ object AnymexRuntime {
         } catch (t: Throwable) {
             return failureJson(url, t.message ?: "bad request")
         }
-        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
+        val fetchTimeoutMs = effectiveTimeoutMs(providerId, FETCH_TIMEOUT_MS)
+        val fetched = withTimeoutOrNull(fetchTimeoutMs) { executeFetch(request, followRedirects) }
         if (fetched == null) {
             return failureJson(url, "fetch timed out")
         }
@@ -701,14 +727,20 @@ object AnymexRuntime {
     private suspend fun executeFetch(request: Request, followRedirects: Boolean): Fetched =
         suspendCancellableCoroutine { cont ->
             val call = clientFor(followRedirects).newCall(request)
-            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            activeHttpCalls[call] = true
+            cont.invokeOnCancellation {
+                activeHttpCalls.remove(call)
+                runCatching { call.cancel() }
+            }
             runCatching {
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        activeHttpCalls.remove(call)
                         if (!cont.isCancelled) cont.resume(Fetched.Failure(e.message ?: e.javaClass.simpleName))
                     }
 
                     override fun onResponse(call: Call, response: Response) {
+                        activeHttpCalls.remove(call)
                         val outcome = try {
                             val bytes = response.body?.bytes() ?: ByteArray(0)
                             Fetched.Ok(
@@ -727,6 +759,7 @@ object AnymexRuntime {
                     }
                 })
             }.onFailure { t ->
+                activeHttpCalls.remove(call)
                 if (!cont.isCancelled) cont.resume(Fetched.Failure(t.message ?: t.javaClass.simpleName))
             }
         }

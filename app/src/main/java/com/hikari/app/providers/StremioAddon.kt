@@ -168,7 +168,13 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
 
         /** How long a FAILED manifest fetch is remembered, so a dead host is not
          *  re-probed by every search/meta/episode/stream call in between. */
-        private const val MANIFEST_RETRY_MS = 45_000L
+        private const val MANIFEST_RETRY_MS = 15_000L
+
+        private val manifestRetryGen = java.util.concurrent.atomic.AtomicLong(0L)
+
+        fun clearAllManifestRetries() {
+            manifestRetryGen.incrementAndGet()
+        }
 
         /** "3 catalogs, streams, metadata" — the manifest's `resources` list in
          *  plain words, for the addon's info dialog. */
@@ -298,10 +304,15 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
         return null
     }
 
+    private fun overrideTimeoutMs(): Long? =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(config.id) }
+            .getOrNull()?.let { it * 1000L }
+
     private suspend fun getStreamJson(url: String): JSONObject? {
         val headers = mapOf("Accept" to "application/json, text/plain, */*")
+        val timeoutMs = overrideTimeoutMs() ?: STREAM_JSON_TIMEOUT_MS
         for (u in listOf(url, url.replaceFirst("https://", "http://")).distinct()) {
-            val body = withTimeoutOrNull(STREAM_JSON_TIMEOUT_MS) { Http.getString(u, headers) }
+            val body = withTimeoutOrNull(timeoutMs) { Http.getString(u, headers) }
             val json = body?.let { runCatching { JSONObject(it) }.getOrNull() }
             if (json != null) return json
         }
@@ -311,8 +322,15 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
     override fun partialStreams(): List<StreamSource> =
         partialFor(config.id)
 
+    private var lastManifestRetryGen: Long = 0L
+
     private suspend fun loadManifest(): JSONObject? {
         manifest?.let { return it }
+        val genNow = manifestRetryGen.get()
+        if (lastManifestRetryGen != genNow) {
+            lastManifestRetryGen = genNow
+            manifestFailedAt = 0L
+        }
         if (System.currentTimeMillis() - manifestFailedAt < MANIFEST_RETRY_MS) return null
         val flight = manifestFetch?.takeIf { it.isActive } ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
             .async {
@@ -326,7 +344,7 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
                 }
             }
             .also { manifestFetch = it }
-        val m = withTimeoutOrNull(MANIFEST_TIMEOUT_MS) { flight.await() }
+        val m = withTimeoutOrNull(overrideTimeoutMs() ?: MANIFEST_TIMEOUT_MS) { flight.await() }
         if (m == null) manifestFailedAt = System.currentTimeMillis()
         return m
     }
@@ -1446,7 +1464,7 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
         item: MediaItem,
         episode: Episode?,
         kind: String,
-    ): List<String> = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+    ): List<String> = withTimeoutOrNull(overrideTimeoutMs() ?: RESOLVE_TIMEOUT_MS) {
         val resolved = runCatching {
             com.hikari.app.nuvio.TmdbResolver.resolve(item)
         }.getOrNull() ?: return@withTimeoutOrNull emptyList()

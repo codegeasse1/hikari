@@ -202,7 +202,9 @@ class MpvEngine(private val appCtx: Context) {
     private var lastSubLook: Map<String, String> = emptyMap()
     private var lastShaders: List<String> = emptyList()
     private var lastDecoderMode: String = "auto"
-    private var proxyFallbackUsed = false
+    @Volatile private var proxyFallbackUsed = false
+    @Volatile private var imageProxyRetryQueued = false
+    @Volatile private var imageProxyFailFired = false
 
     @Volatile
     private var wantPlaying: Boolean = true
@@ -392,6 +394,9 @@ class MpvEngine(private val appCtx: Context) {
                 cachedTracks = parsed
                 if (parsed.any { it.type == C.TRACK_TYPE_VIDEO && !isImageCodec(it.codec) }) {
                     sawVideoTrack = true
+                }
+                if (loaded && !firstFrameFired && maybeRetryImageOnlyTrackViaProxy(parsed)) {
+                    return
                 }
                 ensureBestVideoTrackAsync(parsed)
                 post { listener?.onTracksChanged() }
@@ -716,6 +721,8 @@ class MpvEngine(private val appCtx: Context) {
         MpvHttpProxy.unregister(proxySessionId)
         proxySessionId = null
         proxyFallbackUsed = false
+        imageProxyRetryQueued = false
+        imageProxyFailFired = false
 
         // Pass direct HTTP URL with structured MPVNode.ArrayNode headers
         // & shared cookies first (avoids loopback proxy overhead on standard CDNs).
@@ -780,7 +787,15 @@ class MpvEngine(private val appCtx: Context) {
                     proxySessionId = reg.first
                     proxyFallbackUsed = true
                     reg.second
-                } else rawUrl
+                } else {
+                    if (imageProxyRetryQueued && !imageProxyFailFired) {
+                        imageProxyFailFired = true
+                        Logs.log("MpvEngine", "image-only stream fallback aborted: MpvHttpProxy.register returned null")
+                        post { listener?.onError("image-only stream (proxy unavailable)") }
+                        return@runCatching
+                    }
+                    rawUrl
+                }
             } else {
                 rawUrl
             }
@@ -1436,6 +1451,22 @@ class MpvEngine(private val appCtx: Context) {
         if (timePosS <= 0.0) return
         firstFrameFired = true
         main.removeCallbacks(stallCheck)
+        val vidSummary = cachedTracks
+            .filter { it.type == C.TRACK_TYPE_VIDEO }
+            .joinToString(",") { t ->
+                val star = if (t.selected) "*" else ""
+                "${t.codec ?: "?"}/${t.width}x${t.height}$star"
+            }.ifBlank { "none" }
+        val audSummary = cachedTracks
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .joinToString(",") { t ->
+                val star = if (t.selected) "*" else ""
+                "${t.codec ?: "?"}/${t.channels}ch/${t.lang ?: "-"}$star"
+            }.ifBlank { "none" }
+        Logs.log(
+            "MpvEngine",
+            "playing \"${lastParams?.title ?: "?"}\" video=[$vidSummary] ${w}x$h audio=[$audSummary] proxy=$proxyFallbackUsed",
+        )
         post {
             listener?.onVideoSize(w, h)
             listener?.onFirstFrame()
@@ -1454,11 +1485,53 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
+    private fun maybeRetryImageOnlyTrackViaProxy(tracks: List<MpvTrack>): Boolean {
+        if (firstFrameFired || sawVideoTrack || !created || destroyed) return false
+        val params = lastParams ?: return false
+        val vids = tracks.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val auds = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (vids.isEmpty() || !vids.all { isImageCodec(it.codec) }) return false
+        // Progressive audio files can legitimately carry mjpeg album art; only
+        // treat image+audio as a disguised probe frame on HLS/DASH manifests.
+        if (auds.isNotEmpty() && !params.isM3u8 && !params.isMpd) return false
+        val imgCodecs = vids.joinToString(",") { "${it.codec ?: "?"}:${it.width}x${it.height}" }
+        if (imageProxyRetryQueued) {
+            if (!imageProxyFailFired) {
+                imageProxyFailFired = true
+                Logs.log("MpvEngine", "still image-only after MpvHttpProxy retry [$imgCodecs]; failing to fallback")
+                logLine("image-only after proxy [$imgCodecs] -> fallback")
+                post { listener?.onError("image-only stream after proxy [$imgCodecs]") }
+            }
+            return true
+        }
+        if (proxyFallbackUsed || params.httpClient == null) return false
+        if (!lastUrl.startsWith("http://", true) && !lastUrl.startsWith("https://", true)) return false
+        imageProxyRetryQueued = true
+        loaded = false
+        sawVideoTrack = false
+        Logs.log("MpvEngine", "direct mpv saw only image track(s) [$imgCodecs] (auds=${auds.size}); retrying via MpvHttpProxy")
+        logLine("image-only track [$imgCodecs] -> MpvHttpProxy fallback")
+        mpvCalls.execute {
+            val m = mpv ?: return@execute
+            if (!created || destroyed) return@execute
+            loadOnMpvThread(
+                m,
+                lastUrl,
+                params,
+                useProxy = true,
+                startOverrideMs = pendingStartMs.coerceAtLeast(0L),
+                isHttp = true,
+            )
+        }
+        return true
+    }
+
     private fun onFileLoaded() {
         loaded = true
         main.removeCallbacks(stallCheck)
         main.postDelayed(stallCheck, HW_STALL_MS)
         if (!created || destroyed) return
+        if (maybeRetryImageOnlyTrackViaProxy(cachedTracks)) return
         mpvCalls.execute {
             val m = mpv ?: return@execute
             runCatching {
@@ -1923,7 +1996,9 @@ class MpvEngine(private val appCtx: Context) {
         fun isImageCodec(codec: String?): Boolean {
             if (codec.isNullOrBlank()) return false
             val c = codec.lowercase()
-            return c == "mjpeg" || c == "mjpg" || c == "png" || c == "bmp" || c == "webp" || c == "gif" || "mjpeg" in c
+            return c == "mjpeg" || c == "mjpg" || c == "png" || c == "apng" ||
+                c == "bmp" || c == "webp" || c == "gif" || c == "tiff" ||
+                c == "ico" || c == "svg" || "mjpeg" in c || "apng" in c
         }
 
         fun isBitmapSubCodec(codec: String?): Boolean {

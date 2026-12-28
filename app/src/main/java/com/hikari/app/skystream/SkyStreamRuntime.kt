@@ -26,6 +26,30 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 object SkyStreamRuntime {
+    private val activeRuns = java.util.concurrent.ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = java.util.concurrent.ConcurrentHashMap<okhttp3.Call, Boolean>()
+    private val activeFutures = java.util.concurrent.ConcurrentHashMap<java.util.concurrent.Future<*>, Boolean>()
+    private val cancelGen = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun effectiveTimeoutMs(providerId: String, fallbackMs: Long): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: fallbackMs
+
+    /** Hard stop when the server page/player closes: bumps cancelGen so queued
+     *  fetchExecutor tasks bail before hitting the network, cancels Futures and
+     *  in-flight HTTP calls, and closes active QuickJS runtimes right away. */
+    fun cancelAll() {
+        cancelGen.incrementAndGet()
+        activeFutures.keys.toList().forEach { runCatching { it.cancel(true) } }
+        activeFutures.clear()
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     // Same reasoning as NuvioRuntime: each engine is a native VM plus a ~450KB
     // cheerio parse, so bound how many run at once and let the rest queue.
@@ -180,7 +204,7 @@ object SkyStreamRuntime {
             val headersJson = args.getOrNull(2)?.toString() ?: "{}"
             val body = args.getOrNull(3)?.toString() ?: ""
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
-            bridgeFetch(url, method, headersJson, body, followRedirects)
+            bridgeFetch(url, method, headersJson, body, followRedirects, pluginId)
         }
         // The asynchronous bridge the shim prefers: fire the request on the pool,
         // return immediately, and let the pump loop in [invoke] resolve the
@@ -194,24 +218,36 @@ object SkyStreamRuntime {
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             val promiseId = args.getOrNull(5)?.toString().orEmpty()
             if (promiseId.isNotEmpty()) {
+                val gen = cancelGen.get()
                 fetches.pending.incrementAndGet()
-                fetchExecutor.submit {
-                    val json = runCatching {
-                        fetchOnce(url, method, headersJson, body, System.currentTimeMillis())
-                    }.getOrElse { e ->
-                        val o = JSONObject()
-                        o.put("ok", false)
-                        o.put("status", 0)
-                        o.put("statusText", e.message ?: "network error")
-                        o.put("url", url)
-                        o.put("headers", JSONObject())
-                        o.put("body", "")
-                        o.put("error", e.message ?: "network error")
-                        o.toString()
+                var fut: java.util.concurrent.Future<*>? = null
+                val submitted = fetchExecutor.submit {
+                    try {
+                        val json = if (cancelGen.get() != gen) {
+                            "{\"ok\":false,\"status\":0,\"statusText\":\"cancelled\",\"url\":${quote(url)},\"headers\":{},\"body\":\"\",\"error\":\"cancelled\"}"
+                        } else {
+                            runCatching {
+                                fetchOnce(url, method, headersJson, body, System.currentTimeMillis())
+                            }.getOrElse { e ->
+                                val o = JSONObject()
+                                o.put("ok", false)
+                                o.put("status", 0)
+                                o.put("statusText", e.message ?: "network error")
+                                o.put("url", url)
+                                o.put("headers", JSONObject())
+                                o.put("body", "")
+                                o.put("error", e.message ?: "network error")
+                                o.toString()
+                            }
+                        }
+                        fetches.results.add(promiseId to json)
+                    } finally {
+                        fetches.pending.decrementAndGet()
+                        fut?.let { activeFutures.remove(it) }
                     }
-                    fetches.results.add(promiseId to json)
-                    fetches.pending.decrementAndGet()
                 }
+                fut = submitted
+                if (!submitted.isDone) activeFutures[submitted] = true
             }
             ""
         }
@@ -219,7 +255,7 @@ object SkyStreamRuntime {
         // parallel (the single-fetch bridge blocks the engine thread).
         qjs.function("__hikariFetchMany") { args ->
             val requestsJson = args.getOrNull(0)?.toString() ?: "[]"
-            bridgeFetchMany(requestsJson)
+            bridgeFetchMany(requestsJson, pluginId)
         }
         // Legacy `loadExtractor(url, cb)`: a plugin can hand an embed URL to the
         // app's own extraction stack (see FallbackResolver.resolveEmbedUrl).
@@ -281,16 +317,18 @@ object SkyStreamRuntime {
         val source = runCatching { scriptFile.readText() }.getOrNull()
         if (source.isNullOrBlank()) return failure("plugin file missing — reinstall this extension")
         val manifestJson = readManifest(scriptFile, manifestExtra)
-        val budget = budgetFor(fnName)
+        val budget = effectiveTimeoutMs(pluginId, budgetFor(fnName))
         return gate.withPermit {
             withTimeoutOrNull(budget + CALL_GRACE_MS) {
                 withContext(Dispatchers.Default) {
                     val deferred = CompletableDeferred<String>()
                     val prefs = Prefs(settingsFile(pluginId))
                     val fetches = AsyncFetches()
+                    val runKey = java.util.UUID.randomUUID().toString()
                     var qjs: QuickJs? = null
                     try {
                         qjs = createEngine(deferred, pluginId, manifestJson, source, prefs, fetches, budget)
+                        activeRuns[runKey] = qjs to deferred
                         qjs.evaluate<Any?>(buildCall(fnName, argsJson), "call.js", false)
                         val deadline = System.currentTimeMillis() + budget
                         var idleRounds = 0
@@ -332,6 +370,7 @@ object SkyStreamRuntime {
                         if (deferred.isCompleted) normalise(deferred.await())
                         else failure(e.message ?: e.javaClass.simpleName)
                     } finally {
+                        activeRuns.remove(runKey)
                         runCatching { qjs?.close() }
                         prefs.save()
                     }
@@ -487,22 +526,33 @@ object SkyStreamRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
+        providerId: String = "",
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
-        val task = fetchExecutor.submit<String> { fetchOnce(url, m, headersJson, body, started) }
+        val gen = cancelGen.get()
+        val fetchTimeoutMs = effectiveTimeoutMs(providerId, FETCH_TIMEOUT_MS)
+        val task = fetchExecutor.submit<String> {
+            if (cancelGen.get() != gen) "{\"ok\":false,\"status\":0,\"statusText\":\"cancelled\",\"url\":${quote(url)},\"headers\":{},\"body\":\"\"}"
+            else fetchOnce(url, m, headersJson, body, started)
+        }
+        activeFutures[task] = true
         return try {
-            task.get(FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            task.get(fetchTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
-            fetchLogLine(hostOf(url), m, "TIMEOUT", 0, System.currentTimeMillis() - started, " fetch did not finish in ${FETCH_TIMEOUT_MS / 1000}s")
+            task.cancel(true)
+            fetchLogLine(hostOf(url), m, "TIMEOUT", 0, System.currentTimeMillis() - started, " fetch did not finish in ${fetchTimeoutMs / 1000}s")
             "{\"ok\":false,\"status\":0,\"statusText\":\"fetch timed out\",\"url\":${quote(url)},\"headers\":{},\"body\":\"\"}"
+        } finally {
+            activeFutures.remove(task)
         }
     }
 
     /** A batch of requests fired in one native call (the shim's http_parallel). */
-    private fun bridgeFetchMany(requestsJson: String): String {
+    private fun bridgeFetchMany(requestsJson: String, providerId: String = ""): String {
         val arr = runCatching { org.json.JSONArray(requestsJson) }.getOrNull()
             ?: return "[]"
+        val fetchTimeoutMs = effectiveTimeoutMs(providerId, FETCH_TIMEOUT_MS)
         val futures = ArrayList<java.util.concurrent.Future<String>>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: JSONObject()
@@ -511,12 +561,22 @@ object SkyStreamRuntime {
             val headers = o.optJSONObject("headers")?.toString() ?: "{}"
             val body = o.optString("body")
             val started = System.currentTimeMillis()
-            futures += fetchExecutor.submit<String> { fetchOnce(url, m, headers, body, started) }
+            val gen = cancelGen.get()
+            val f = fetchExecutor.submit<String> {
+                if (cancelGen.get() != gen) "{\"ok\":false,\"status\":0,\"headers\":{},\"body\":\"\"}"
+                else fetchOnce(url, m, headers, body, started)
+            }
+            activeFutures[f] = true
+            futures += f
         }
         val out = org.json.JSONArray()
         for (f in futures) {
-            out.put(runCatching { f.get(FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
-                .getOrElse { "{\"ok\":false,\"status\":0,\"headers\":{},\"body\":\"\"}" })
+            try {
+                out.put(runCatching { f.get(fetchTimeoutMs, TimeUnit.MILLISECONDS) }
+                    .getOrElse { f.cancel(true); "{\"ok\":false,\"status\":0,\"headers\":{},\"body\":\"\"}" })
+            } finally {
+                activeFutures.remove(f)
+            }
         }
         return out.toString()
     }
@@ -524,7 +584,9 @@ object SkyStreamRuntime {
     private fun extractOnce(url: String, referer: String?): String {
         if (!url.startsWith("http")) return "[]"
         val started = System.currentTimeMillis()
+        val gen = cancelGen.get()
         val task = fetchExecutor.submit<String> {
+            if (cancelGen.get() != gen) return@submit "[]"
             val sources = kotlinx.coroutines.runBlocking {
                 runCatching { com.hikari.app.cs3.FallbackResolver.resolveEmbedUrl(url, referer) }
                     .getOrDefault(emptyList())
@@ -540,6 +602,7 @@ object SkyStreamRuntime {
             }
             arr.toString()
         }
+        activeFutures[task] = true
         return try {
             val out = task.get(EXTRACT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             fetchLogLine(
@@ -549,12 +612,15 @@ object SkyStreamRuntime {
             )
             out
         } catch (e: Exception) {
+            task.cancel(true)
             fetchLogLine(
                 hostOf(url), "EXTRACT", "TIMEOUT", 0,
                 System.currentTimeMillis() - started,
                 " extractor did not finish in ${EXTRACT_TIMEOUT_MS / 1000}s",
             )
             "[]"
+        } finally {
+            activeFutures.remove(task)
         }
     }
 
@@ -579,7 +645,15 @@ object SkyStreamRuntime {
             } else {
                 builder.method(if (m == "HEAD") "HEAD" else "GET", null)
             }
-            val resp = client.newCall(builder.build()).execute()
+            val call = client.newCall(builder.build())
+            activeHttpCalls[call] = true
+            val resp = try {
+                call.execute()
+            } catch (t: Throwable) {
+                activeHttpCalls.remove(call)
+                throw t
+            }
+            try {
             resp.use { r ->
                 val bytes = r.body?.bytes() ?: ByteArray(0)
                 val extra = StringBuilder()
@@ -622,6 +696,9 @@ object SkyStreamRuntime {
                 out.put("body", String(bytes, charset))
                 out.put("ms", System.currentTimeMillis() - started)
                 out.toString()
+            }
+            } finally {
+                activeHttpCalls.remove(call)
             }
         } catch (e: Throwable) {
             fetchLogLine(hostOf(url), m, "ERR", 0, System.currentTimeMillis() - started, " ${e.message ?: "network error"}")

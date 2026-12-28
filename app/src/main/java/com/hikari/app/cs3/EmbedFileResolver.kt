@@ -36,7 +36,7 @@ object EmbedFileResolver {
     private val refreshedIds = ConcurrentHashMap.newKeySet<String>()
     private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
     private val hostStrikes = ConcurrentHashMap<String, Int>()
-    private const val HOST_COOLDOWN_MS = 2 * 60_000L
+    private const val HOST_COOLDOWN_MS = 30_000L
 
     fun isHostCooling(url: String): Boolean {
         val h = hostOf(url) ?: return false

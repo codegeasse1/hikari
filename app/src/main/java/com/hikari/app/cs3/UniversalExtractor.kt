@@ -42,8 +42,8 @@ object UniversalExtractor {
     private val emptyUrls = ConcurrentHashMap<String, Long>()
     private val failedHostStrikes = ConcurrentHashMap<String, Int>()
     private val failedHostUntil = ConcurrentHashMap<String, Long>()
-    private const val EMPTY_TTL_MS = 2 * 60_000L
-    private const val HOST_COOLDOWN_MS = 3 * 60_000L
+    private const val EMPTY_TTL_MS = 30_000L
+    private const val HOST_COOLDOWN_MS = 30_000L
 
     fun isKnownEmptyOrCooling(url: String): Boolean {
         val now = System.currentTimeMillis()

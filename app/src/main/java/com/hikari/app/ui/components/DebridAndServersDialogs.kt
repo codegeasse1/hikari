@@ -1,14 +1,14 @@
 package com.hikari.app.ui.components
 
-import com.hikari.app.i18n.tr
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +65,7 @@ import com.hikari.app.debrid.DebridManager
 import com.hikari.app.providers.servers.JellyfinProvider
 import com.hikari.app.providers.servers.PlexProvider
 import com.hikari.app.tv.tvObsidianFocus
+import com.hikari.app.i18n.tr
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -304,25 +305,56 @@ fun MediaServersDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
-                                onClick = { resetForm(); isEmby = false; usePassword = false; mode = "jellyfin" },
-                                modifier = Modifier.weight(1f).tvObsidianFocus(),
-                            ) {
-                                Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr("Jellyfin / Emby"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            OutlinedButton(
-                                onClick = { resetForm(); mode = "plex" },
-                                modifier = Modifier.weight(1f).tvObsidianFocus(),
-                            ) {
-                                Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr("Plex"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackButtons = maxWidth < 290.dp
+                            if (stackButtons) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = { resetForm(); isEmby = false; usePassword = false; mode = "jellyfin" },
+                                        modifier = Modifier.fillMaxWidth().tvObsidianFocus(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(tr("Jellyfin / Emby"), maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { resetForm(); mode = "plex" },
+                                        modifier = Modifier.fillMaxWidth().tvObsidianFocus(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(tr("Plex"), maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = { resetForm(); isEmby = false; usePassword = false; mode = "jellyfin" },
+                                        modifier = Modifier.weight(1.65f).tvObsidianFocus(),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(tr("Jellyfin / Emby"), maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { resetForm(); mode = "plex" },
+                                        modifier = Modifier.weight(0.95f).tvObsidianFocus(),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(tr("Plex"), maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
                         if (servers.isEmpty()) {

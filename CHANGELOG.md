@@ -1,3 +1,8 @@
+## 0.12.286
+- Trimmed host cooldowns, empty-cache TTLs, and runtime timeouts to ~30s across Nuvio, Anymex, Vega, SkyStream, Sora, Zangetsu, StremioAddon, StreamProbe, UniversalExtractor and HeadlessCapture so failed hosts recover quickly; manual Refresh/Sniff clears cooldowns.
+- Added cancelAll() hard-stops with active HTTP/QuickJS/Future tracking to all QuickJS runtimes, called by ContentRepository and PlayerActivity when closing or switching sources; Server Time overrides wired into runtime budgets.
+- MPV: image-only track retry via MpvHttpProxy, expanded isImageCodec list, ANR trace diagnostics, torrent prefetch engine-down detection, and coalesced server-arrival bursts.
+
 ## 0.12.285
 - Server Time controls: global (5–180s) and per-extension timeouts now apply to scraping, metadata, episodes, playback start and Cs3 plugin timeouts, with cached zero-latency sync lookups and backup/restore support.
 - Dedicated MPV start wait (5–120s, default 16s) configurable in Settings and Studio Hub's new Server Time tab; drives the player watchdog, MPV network-timeout, and Referer retry budget.

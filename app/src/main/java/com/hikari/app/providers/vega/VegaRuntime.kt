@@ -43,6 +43,10 @@ object VegaRuntime {
     private const val FETCH_TIMEOUT_MS = 12_000L
     /** One provider call. Bounded so stuck sites free the JS engine quickly. */
     private const val CALL_TIMEOUT_MS = 24_000L
+
+    private fun effectiveTimeoutMs(providerId: String, fallbackMs: Long): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: fallbackMs
     /** getPosts/getSearchPosts/getMeta — a catalog or a detail page needs
      *  several page fetches and can outlast [CALL_TIMEOUT_MS] on a slow link. */
     private const val CATALOG_TIMEOUT_MS = 50_000L
@@ -84,6 +88,20 @@ object VegaRuntime {
      *  scripts are keyed by name; a provider module by provider+file+hash so a
      *  re-install (or an update) invalidates it. */
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
+    private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
+
+    /** Hard stop when the server page/player closes: cancels all in-flight
+     *  HTTP calls and closes active QuickJS runtimes right away. */
+    fun cancelAll() {
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     /** Diagnostic ring buffer (host, status, size, latency), mirrored to the log
      *  so a failing provider is diagnosable from a log file. */
@@ -278,9 +296,11 @@ object VegaRuntime {
          *  half answers, so the caller can paint the page's header while the very
          *  same engine is still fetching the seasons. */
         onProgress: ((String, String) -> Unit)? = null,
+        providerId: String = "",
+        callTimeoutMs: Long = CALL_TIMEOUT_MS,
     ): QuickJs {
         val qjs = QuickJs.create(jobDispatcher = Dispatchers.Default)
-        qjs.evaluationTimeoutMillis = CALL_TIMEOUT_MS
+        qjs.evaluationTimeoutMillis = callTimeoutMs
         qjs.memoryLimit = engineMemoryLimit
 
         qjs.asyncFunction("__hikariFetch") { args ->
@@ -291,7 +311,7 @@ object VegaRuntime {
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             inFlight.incrementAndGet()
             try {
-                bridgeFetchAsync(url, method, headersJson, body, followRedirects)
+                bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
             } finally {
                 inFlight.decrementAndGet()
             }
@@ -438,13 +458,16 @@ object VegaRuntime {
         val kv = Kv(File(providerDir, "kv.json"))
         val started = System.currentTimeMillis()
         val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
+        val effBudgetMs = effectiveTimeoutMs(providerId, budgetMs)
         return gate.withPermit {
-            withTimeoutOrNull(budgetMs + CALL_GRACE_MS) {
+            withTimeoutOrNull(effBudgetMs + CALL_GRACE_MS) {
                 withContext(Dispatchers.Default) {
                     val deferred = CompletableDeferred<String>()
+                    val runKey = java.util.UUID.randomUUID().toString()
                     var qjs: QuickJs? = null
                     try {
-                        qjs = createEngine(deferred, kv, value, withCheerio, inFlight, onProgress)
+                        qjs = createEngine(deferred, kv, value, withCheerio, inFlight, onProgress, providerId = providerId, callTimeoutMs = effBudgetMs)
+                        activeRuns[runKey] = qjs to deferred
                         val key = "vega/v2/$providerId/$fileName/${source.hashCode()}"
                         qjs.loadModule(key, fileName, source)
                         for ((extraName, extraSource) in extraModules) {
@@ -461,7 +484,7 @@ object VegaRuntime {
                             }
                         }
                         qjs.evaluate<Any?>("$callScript\n;void 0;", "vega-call.js", false)
-                        val deadline = System.currentTimeMillis() + budgetMs
+                        val deadline = System.currentTimeMillis() + effBudgetMs
                         var idleRounds = 0
                         var idleBail = false
                         while (!deferred.isCompleted && System.currentTimeMillis() < deadline) {
@@ -496,18 +519,19 @@ object VegaRuntime {
                         else if (idleBail) {
                             "{\"ok\":false,\"error\":${quote("the provider stopped responding before it could finish")}}"
                         } else {
-                            "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+                            "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
                         }
                     } catch (e: Throwable) {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
                     } finally {
+                        activeRuns.remove(runKey)
                         runCatching { qjs?.close() }
                         kv.save()
                         logCall(providerId, fileName, System.currentTimeMillis() - started)
                     }
                 }
-            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
         }
     }
 
@@ -687,6 +711,7 @@ object VegaRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
+        providerId: String = "",
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
@@ -695,9 +720,10 @@ object VegaRuntime {
         } catch (t: Throwable) {
             return failureJson(url, t.message ?: "bad request")
         }
-        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
+        val fetchTimeoutMs = effectiveTimeoutMs(providerId, FETCH_TIMEOUT_MS)
+        val fetched = withTimeoutOrNull(fetchTimeoutMs) { executeFetch(request, followRedirects) }
         if (fetched == null) {
-            fetchLogLine(hostOf(url), m, "TIMEOUT", 0, System.currentTimeMillis() - started, " fetch did not finish in ${FETCH_TIMEOUT_MS / 1000}s")
+            fetchLogLine(hostOf(url), m, "TIMEOUT", 0, System.currentTimeMillis() - started, " fetch did not finish in ${fetchTimeoutMs / 1000}s")
             return failureJson(url, "fetch timed out")
         }
         return when (fetched) {
@@ -712,14 +738,20 @@ object VegaRuntime {
     private suspend fun executeFetch(request: Request, followRedirects: Boolean): Fetched =
         suspendCancellableCoroutine { cont ->
             val call = clientFor(followRedirects).newCall(request)
-            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            activeHttpCalls[call] = true
+            cont.invokeOnCancellation {
+                activeHttpCalls.remove(call)
+                runCatching { call.cancel() }
+            }
             runCatching {
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        activeHttpCalls.remove(call)
                         if (!cont.isCancelled) cont.resume(Fetched.Failure(e.message ?: e.javaClass.simpleName))
                     }
 
                     override fun onResponse(call: Call, response: Response) {
+                        activeHttpCalls.remove(call)
                         fun finish(resp: Response): Fetched {
                             return try {
                             val bytes = resp.body?.bytes() ?: ByteArray(0)
@@ -753,7 +785,9 @@ object VegaRuntime {
                                             val merged = jarCookiesFor(u)
                                             if (merged.isNotEmpty()) header("Cookie", merged.entries.joinToString("; ") { it.key + "=" + it.value })
                                         }.build()
-                                        clientFor(followRedirects).newCall(req).execute()
+                                        val retryCall = clientFor(followRedirects).newCall(req)
+                                        activeHttpCalls[retryCall] = true
+                                        try { retryCall.execute() } finally { activeHttpCalls.remove(retryCall) }
                                     }.getOrNull()
                                     if (retry != null) {
                                         rememberCookies(retry.request.url.toString(), retry.headers)
@@ -770,6 +804,7 @@ object VegaRuntime {
                     }
                 })
             }.onFailure { t ->
+                activeHttpCalls.remove(call)
                 if (!cont.isCancelled) cont.resume(Fetched.Failure(t.message ?: t.javaClass.simpleName))
             }
         }

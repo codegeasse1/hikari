@@ -55,7 +55,7 @@ object StreamProbe {
     private val deadHostUntil = ConcurrentHashMap<String, Long>()
     private val deadHostStrikes = ConcurrentHashMap<String, Int>()
     private val hostLocks = ConcurrentHashMap<String, Mutex>()
-    private const val DEAD_HOST_COOLDOWN_MS = 2 * 60_000L
+    private const val DEAD_HOST_COOLDOWN_MS = 30_000L
 
     private fun hostLockFor(host: String): Mutex {
         val h = host.lowercase()
@@ -118,6 +118,8 @@ object StreamProbe {
         runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
         runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
         runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+        runCatching { com.hikari.app.nuvio.NuvioRuntime.clearCooldowns() }
+        runCatching { com.hikari.app.providers.StremioAddon.clearAllManifestRetries() }
         runCatching { HlsPlaylistCleaner.clearCapturedManifests() }
         cache.clear()
         cacheAt.clear()

@@ -42,12 +42,23 @@ object NuvioRuntime {
      *  to a crawl. */
     private const val PERF_CONCURRENT = 24
     private const val TV_CONCURRENT = 8
-    private const val FETCH_TIMEOUT_MS = 6_000L
-    private const val CALL_TIMEOUT_MS = 14_000L
+    private const val FETCH_TIMEOUT_MS = 12_000L
+    private const val CALL_TIMEOUT_MS = 25_000L
     private const val VALIDATE_TIMEOUT_MS = 15_000L
 
     private const val ENGINE_MEMORY_LIMIT = 96L * 1024 * 1024
-    private const val HOST_COOLDOWN_MS = 3 * 60 * 1000L
+    private const val HOST_COOLDOWN_MS = 30_000L
+
+    private fun effectiveCallTimeoutMs(providerId: String): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: CALL_TIMEOUT_MS
+
+    private fun effectiveFetchTimeoutMs(providerId: String): Long {
+        val custom = runCatching {
+            com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId)
+        }.getOrNull()?.let { it * 1000L }
+        return custom ?: FETCH_TIMEOUT_MS
+    }
 
     /** Dedicated bounded IO pool so JS engines never queue behind stalled ones. */
     private val engineDispatcher = Dispatchers.IO.limitedParallelism(28)
@@ -102,9 +113,26 @@ object NuvioRuntime {
     private val providerRunStart = ConcurrentHashMap<String, Long>()
 
     private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
-    private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
+    private val activeHttpCalls = ConcurrentHashMap<Call, String>()
     private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
     private val hostFailureStrikes = ConcurrentHashMap<String, Int>()
+
+    /** Clears all host cooldowns and timeout strike counts (e.g. manual Refresh / Sniff). */
+    fun clearCooldowns() {
+        hostCooldownUntil.clear()
+        hostFailureStrikes.clear()
+    }
+
+    /** Cancels only the in-flight HTTP calls belonging to [runId] (frees worker slots immediately on timeout/finish). */
+    private fun cancelRunCalls(runId: String) {
+        if (runId.isBlank()) return
+        activeHttpCalls.entries.toList().forEach { (call, owner) ->
+            if (owner == runId) {
+                activeHttpCalls.remove(call)
+                runCatching { call.cancel() }
+            }
+        }
+    }
 
     /** Hard stop when the server page/player closes: cancels all in-flight
      *  QuickJS bridge fetches and closes running JS runtimes right away. */
@@ -284,9 +312,11 @@ object NuvioRuntime {
     private suspend fun createEngine(
         deferred: CompletableDeferred<String>,
         withCheerio: Boolean = true,
+        runId: String = "",
+        callTimeoutMs: Long = CALL_TIMEOUT_MS,
     ): QuickJs {
         val qjs = QuickJs.create(jobDispatcher = engineDispatcher)
-        qjs.evaluationTimeoutMillis = CALL_TIMEOUT_MS
+        qjs.evaluationTimeoutMillis = callTimeoutMs
         qjs.memoryLimit = engineMemoryLimit
 
         qjs.asyncFunction("__hikariFetch") { args ->
@@ -296,7 +326,7 @@ object NuvioRuntime {
             val body = args.getOrNull(3)?.toString() ?: ""
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             val providerId = args.getOrNull(5)?.toString() ?: ""
-            bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
+            bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId, runId)
         }
         qjs.function("__hikariOnStreamsDone") { args ->
             val payload = args.getOrNull(1)?.toString() ?: ""
@@ -428,12 +458,13 @@ object NuvioRuntime {
         withCheerio: Boolean = true,
         buildCall: (String) -> String,
     ): String {
+        val callTimeoutMs = effectiveCallTimeoutMs(providerId)
         return gate.withPermit {
-            withTimeoutOrNull(CALL_TIMEOUT_MS) {
+            val cid = java.util.UUID.randomUUID().toString()
+            withTimeoutOrNull(callTimeoutMs) {
                 withContext(engineDispatcher) {
-                    val cid = java.util.UUID.randomUUID().toString()
                     val deferred = CompletableDeferred<String>()
-                    val qjs = createEngine(deferred, withCheerio)
+                    val qjs = createEngine(deferred, withCheerio, runId = cid, callTimeoutMs = callTimeoutMs)
                     activeRuns[cid] = qjs to deferred
                     providerRunStart[providerId] = System.currentTimeMillis()
                     try {
@@ -453,11 +484,15 @@ object NuvioRuntime {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
                     } finally {
+                        cancelRunCalls(cid)
                         activeRuns.remove(cid)
                         runCatching { qjs.close() }
                     }
                 }
-            } ?: "{\"ok\":false,\"error\":\"provider timed out after ${CALL_TIMEOUT_MS / 1000}s\"}"
+            } ?: run {
+                cancelRunCalls(cid)
+                "{\"ok\":false,\"error\":\"provider timed out after ${callTimeoutMs / 1000}s\"}"
+            }
         }
     }
 
@@ -522,6 +557,7 @@ object NuvioRuntime {
         body: String,
         followRedirects: Boolean,
         providerId: String = "",
+        runId: String = "",
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
@@ -541,18 +577,22 @@ object NuvioRuntime {
             fetchLogLine(host, m, "ERR", 0, 0L, " " + (t.message ?: "bad request"))
             return failureJson(url, t.message ?: "bad request")
         }
-        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
+        val fetchTimeoutMs = effectiveFetchTimeoutMs(providerId)
+        val fetched = withTimeoutOrNull(fetchTimeoutMs) { executeFetch(request, followRedirects, runId) }
         if (fetched == null) {
-            noteHostFetchFailure(host, providerId, strikeLimit = 1)
+            noteHostFetchFailure(host, providerId, strikeLimit = 3)
             fetchLogLine(
                 host, m, "TIMEOUT", 0, System.currentTimeMillis() - started,
-                " fetch did not finish in " + (FETCH_TIMEOUT_MS / 1000) + "s",
+                " fetch did not finish in " + (fetchTimeoutMs / 1000) + "s",
             )
             return failureJson(url, "fetch timed out")
         }
         return when (fetched) {
             is Fetched.Ok -> {
-                hostFailureStrikes.remove(key)
+                if (fetched.status in 200..299) {
+                    hostFailureStrikes.remove(key)
+                    hostCooldownUntil.remove(key)
+                }
                 okFetchJson(url, m, started, fetched, providerId)
             }
             is Fetched.Failure -> {
@@ -582,10 +622,10 @@ object NuvioRuntime {
         }
     }
 
-    private suspend fun executeFetch(request: Request, followRedirects: Boolean): Fetched =
+    private suspend fun executeFetch(request: Request, followRedirects: Boolean, runId: String = ""): Fetched =
         suspendCancellableCoroutine { cont ->
             val call = clientFor(followRedirects).newCall(request)
-            activeHttpCalls[call] = true
+            activeHttpCalls[call] = runId
             cont.invokeOnCancellation {
                 activeHttpCalls.remove(call)
                 runCatching { call.cancel() }

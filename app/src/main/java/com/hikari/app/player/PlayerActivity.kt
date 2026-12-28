@@ -1360,26 +1360,12 @@ class PlayerActivity : ComponentActivity() {
         // read back (see [com.hikari.app.data.TitleQuality]). The player used to
         // record it only when the user switched EPISODE, which is why a title
         // that was simply played showed no badge on its poster.
-        rememberTitleQuality()
-        // A torrent row warms its engine + peers while the user is still
-        // choosing (see [maybePrefetchTorrent]): by the tap it is instant.
-        // Guarded and session-keyed inside; safe from any thread.
-        maybePrefetchTorrent()
-        // A server that lands late may be the one that carries the default audio. Posted to the
-        // main looper (this runs on background threads too), and a no-op once it has been used.
+        // Coalesce rapid server-arrival bursts (e.g. 38 servers from 115
+        // extensions) so title-quality bookkeeping, torrent prefetch, and open
+        // choosers run once per burst instead of thrashing or ANRing the main thread.
         if (defaultAudio.isNotBlank()) {
             rebuildHandler.post { if (renderedFirstFrame) applyDefaultAudio(allowServerSwitch = true) }
         }
-        // Servers can be appended (and re-probed) from background threads, and a
-        // watcher touches views — always rebuild on the main looper.
-        //
-        // Coalesced: a search that lands ten servers in one go used to run the
-        // whole rebuild ten times back to back (every watcher re-created its
-        // chip strip and re-walked its list), which is what made scrolling the
-        // server list stutter while results were still arriving — and what made
-        // the app feel briefly heavy right after coming back from the player,
-        // when the sweep lands its results. One rebuild per [REBUILD_COALESCE_MS]
-        // is imperceptible and costs a fraction of the work.
         if (rebuildPosted) return
         rebuildPosted = true
         rebuildHandler.removeCallbacks(rebuildSources)
@@ -1391,15 +1377,16 @@ class PlayerActivity : ComponentActivity() {
     private var rebuildPosted = false
 
     /** Files the best quality among the servers currently known for this title
-     *  (see [com.hikari.app.data.TitleQuality]). Cheap and idempotent: the store
-     *  only ever keeps/upgrades a label and does its file I/O on its own scope,
-     *  so this is safe from the background threads that append servers. */
+     *  (see [com.hikari.app.data.TitleQuality]). Copies the list on a snapshot
+     *  and runs the mapping off the main thread. */
     private fun rememberTitleQuality() {
-        val list = sources
+        val list = sources.toList()
         if (list.isEmpty()) return
         val item = favouriteItem ?: return
-        runCatching {
-            com.hikari.app.data.TitleQuality.remember(item, list.map { it.toStreamSource() })
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.hikari.app.data.TitleQuality.remember(item, list.map { it.toStreamSource() })
+            }
         }
     }
 
@@ -1407,12 +1394,14 @@ class PlayerActivity : ComponentActivity() {
 
     private val rebuildSources = Runnable {
         rebuildPosted = false
+        rememberTitleQuality()
+        runCatching { maybePrefetchTorrent() }
         sourcesWatchers.toList().forEach { runCatching { it() } }
     }
 
     /** How long bursts of new servers are gathered before the open choosers are
      *  rebuilt (see [notifySourcesChanged]). */
-    private val REBUILD_COALESCE_MS = 100L
+    private val REBUILD_COALESCE_MS = 350L
 
     /** The detail screen's live-search session id, when the player was opened
      *  through it. Lets a player whose every server has died ask the still-
@@ -11109,8 +11098,13 @@ class PlayerActivity : ComponentActivity() {
         if (playerSources.isEmpty()) return
         // Same as the detail page's search: the server names are the only
         // quality data the app gets, and the poster's quality badge reads it
-        // back (see [com.hikari.app.data.TitleQuality]).
-        runCatching { com.hikari.app.data.TitleQuality.remember(item, playerSources.map { it.toStreamSource() }) }
+        // back (see [com.hikari.app.data.TitleQuality]). Run off the main thread.
+        val qualitySnap = playerSources.toList()
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.hikari.app.data.TitleQuality.remember(item, qualitySnap.map { it.toStreamSource() })
+            }
+        }
         // The origin session's servers belong to the episode we just left —
         // stop appending them, and stop restoring its remembered server. The
         // old session is abandoned outright: its background search ends with
@@ -13250,6 +13244,11 @@ class PlayerActivity : ComponentActivity() {
                 com.hikari.app.net.StreamProbe.invalidateAll(sources.map { it.url })
                 com.hikari.app.cs3.PlayableResolver.clearCache()
                 invalidateStreamCacheForRequest()
+        runCatching { com.hikari.app.nuvio.NuvioRuntime.clearCooldowns() }
+        runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+        runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
+        runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
+        runCatching { com.hikari.app.providers.StremioAddon.clearAllManifestRetries() }
                 triedUrls.clear()
                 deadHosts.clear()
                 refreshedUrls.clear()
@@ -16917,16 +16916,29 @@ class PlayerActivity : ComponentActivity() {
      *  keeps them even if the user picks another row (replay is then instant
      *  too). Called from [notifySourcesChanged], so every list path is
      *  covered; the guards make repeat calls free. */
+    @Volatile
+    private var torrentEngineDownKey: String? = null
+
+    private fun isTorrentEngineError(msg: String): Boolean {
+        val low = msg.lowercase()
+        return "torrserver" in low || "not running" in low ||
+            "not found" in low || "permission" in low || "binary" in low ||
+            "connection refused" in low || "econnrefused" in low ||
+            "failed to start" in low
+    }
+
     private fun maybePrefetchTorrent() {
         val key = (liveSessionId ?: "") + "|" + historyKey
         if (torrentPrefetchKey != key) {
             torrentPrefetchKey = key
             torrentPrefetched.clear()
             torrentPrefetchRunning = false
+            torrentEngineDownKey = null
         }
-        if (torrentPrefetchRunning) return
-        val snaps = sources.indices.mapNotNull { i ->
-            val s = sources[i]
+        if (torrentPrefetchRunning || torrentEngineDownKey == key) return
+        val listSnap = sources.toList()
+        val snaps = listSnap.indices.mapNotNull { i ->
+            val s = listSnap[i]
             if (s.isTorrent && (s.infoHash != null || s.url.startsWith("magnet:", ignoreCase = true)) &&
                 !torrentPrefetched.containsKey(i)
             ) i to s else null
@@ -16935,16 +16947,57 @@ class PlayerActivity : ComponentActivity() {
         torrentPrefetchRunning = true
         val myKey = key
         lifecycleScope.launch(Dispatchers.IO) {
-            coroutineScope {
-                snaps.map { (idx, snap) ->
-                    async {
-                        val playable = runCatching { transformTorrent(snap) }.getOrNull()
-                        if (playable != null && torrentPrefetchKey == myKey) {
-                            torrentPrefetched[idx] = playable
-                            com.hikari.app.data.Logs.log("Player", "torrent prefetch ready — tap plays instantly")
+            // Probe the first torrent row before fanning out so an unavailable
+            // TorrServer fails once instead of spamming every row in parallel.
+            val (firstIdx, firstSnap) = snaps.first()
+            val firstRes = try {
+                Result.success(transformTorrent(firstSnap))
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            if (torrentPrefetchKey != myKey) return@launch
+            val firstOk = firstRes.getOrNull()
+            if (firstOk != null) {
+                torrentPrefetched[firstIdx] = firstOk
+                com.hikari.app.data.Logs.log("Player", "torrent prefetch ready — tap plays instantly")
+            } else {
+                val err = firstRes.exceptionOrNull()
+                val msg = err?.let { rootMessage(it) }.orEmpty()
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "torrent prefetch failed \"${firstSnap.name}\": ${err?.javaClass?.simpleName ?: "Error"}: $msg",
+                )
+                if (isTorrentEngineError(msg)) {
+                    torrentEngineDownKey = myKey
+                    torrentPrefetchRunning = false
+                    return@launch
+                }
+            }
+            val rest = snaps.drop(1)
+            if (rest.isNotEmpty() && torrentEngineDownKey != myKey) {
+                coroutineScope {
+                    rest.map { (idx, snap) ->
+                        async {
+                            if (torrentEngineDownKey == myKey || torrentPrefetchKey != myKey) return@async
+                            try {
+                                val playable = transformTorrent(snap)
+                                if (torrentPrefetchKey == myKey) {
+                                    torrentPrefetched[idx] = playable
+                                    com.hikari.app.data.Logs.log("Player", "torrent prefetch ready — tap plays instantly")
+                                }
+                            } catch (t: Throwable) {
+                                val msg = rootMessage(t)
+                                com.hikari.app.data.Logs.log(
+                                    "Player",
+                                    "torrent prefetch failed \"${snap.name}\": ${t.javaClass.simpleName}: $msg",
+                                )
+                                if (isTorrentEngineError(msg)) {
+                                    torrentEngineDownKey = myKey
+                                }
+                            }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
             }
             if (torrentPrefetchKey == myKey) torrentPrefetchRunning = false
         }
@@ -17068,11 +17121,25 @@ class PlayerActivity : ComponentActivity() {
             res.onFailure { e ->
                 if (currentIndex != index) return@onFailure
                 val msg = rootMessage(e)
-                val hasNext = currentIndex + 1 < sources.size
-                if (hasNext) {
+                com.hikari.app.data.Logs.log(
+                    "Player",
+                    "torrent failed \"${src.name}\" (${index + 1}/${sources.size}): ${e.javaClass.simpleName}: $msg",
+                )
+                val engineDown = isTorrentEngineError(msg)
+                if (engineDown) {
+                    torrentEngineDownKey = (liveSessionId ?: "") + "|" + historyKey
+                }
+                val nextIdx = if (engineDown) {
+                    (currentIndex + 1 until sources.size).firstOrNull { !sources[it].isTorrent } ?: -1
+                } else {
+                    if (currentIndex + 1 < sources.size) currentIndex + 1 else -1
+                }
+                if (nextIdx >= 0) {
                     noSubsRetry = false
-                    Toast.makeText(this@PlayerActivity, I18n.t("Torrent failed — trying next"), Toast.LENGTH_SHORT).show()
-                    playSource(currentIndex + 1)
+                    val note = if (engineDown) "Torrent engine unavailable — trying next server"
+                    else "Torrent failed — trying next"
+                    Toast.makeText(this@PlayerActivity, I18n.t(note), Toast.LENGTH_SHORT).show()
+                    playSource(nextIdx)
                 } else {
                     showError(I18n.t("Torrent playback failed:\n%s").replace("%s", msg), false)
                 }
@@ -22158,18 +22225,30 @@ class PlayerActivity : ComponentActivity() {
             val w = fmts.maxOfOrNull { it.width } ?: 0
             val h = fmts.maxOfOrNull { it.height } ?: 0
             val range = fmts.firstOrNull()?.let { rangeLabel(it) }.orEmpty()
+            val audioSummary = tracks.groups
+                .filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+                .flatMap { g ->
+                    (0 until g.length).mapNotNull { i ->
+                        val af = runCatching { g.getTrackFormat(i) }.getOrNull() ?: return@mapNotNull null
+                        val sel = if (g.isTrackSelected(i)) "*" else ""
+                        "${af.codecs ?: af.sampleMimeType ?: "?"}/${af.channelCount}ch/${af.language ?: "-"}$sel"
+                    }
+                }.distinct().joinToString(",").ifBlank { "none" }
             com.hikari.app.data.Logs.log(
                 "Player",
                 "video track \"${sources.getOrNull(currentIndex)?.name ?: "?"}\" " +
                     "codecs=${codecs.ifEmpty { listOf("?") }} ${w}x$h " +
-                    "range=$range decoder=${videoDecoderName ?: "?"}",
+                    "range=$range decoder=${videoDecoderName ?: "?"} audio=[$audioSummary]",
             )
-            // A 320x250-class "video" is a banner ad, not the title. These
-            // reach the player from pages whose ad clip sits in the same
-            // <video> tag the real stream uses (no host list can tell them
-            // apart). Reject it here by the decoded size and walk on —
-            // never let an ad play as a server.
-            if (w in 1..480 && h in 1..270) {
+            // Ignore image/probe tracks (e.g. FFmpeg reading disguised PNG-header
+            // HLS segments as 1x1 apng before switching to H.264) so real streams
+            // like Vidrock Nova are never falsely rejected as banner ads.
+            val allImageCodecs = codecs.isNotEmpty() && codecs.all { c ->
+                val cl = c.lowercase()
+                MpvEngine.isImageCodec(cl) || cl.contains("image/")
+            }
+            val tinyProbeFrame = w <= 16 && h <= 16
+            if (!allImageCodecs && !tinyProbeFrame && w in 1..480 && h in 1..270) {
                 bufferingWatchdog.post { rejectAdClip(w, h) }
             }
             return
@@ -22913,7 +22992,24 @@ class PlayerActivity : ComponentActivity() {
         }
         when (prefMpvPolicy) {
             "always_exo" -> {
-                persistEngine("exo")
+                // Single-server HTTP errors (403/404/410/502/503/504) are NOT
+                // MPV engine failures — fall back for THIS stream without
+                // permanently overwriting the user's saved MPV default.
+                val isHttpServerErr = cleanReason.startsWith("HTTP 403") ||
+                    cleanReason.startsWith("HTTP 404") ||
+                    cleanReason.startsWith("HTTP 410") ||
+                    cleanReason.startsWith("HTTP 502") ||
+                    cleanReason.startsWith("HTTP 503") ||
+                    cleanReason.startsWith("HTTP 504")
+                if (!isHttpServerErr) {
+                    persistEngine("exo")
+                } else {
+                    engineOverrideOnce = "exo"
+                    com.hikari.app.data.Logs.log(
+                        "Player",
+                        "mpv HTTP server error ($cleanReason) — ExoPlayer this source only (keeping MPV default)",
+                    )
+                }
                 rebuildExo()
                 return
             }
@@ -23587,6 +23683,11 @@ class PlayerActivity : ComponentActivity() {
                 // Drop it first, or the re-extraction can hand the same dead
                 // link straight back.
                 invalidateStreamCacheForRequest()
+        runCatching { com.hikari.app.nuvio.NuvioRuntime.clearCooldowns() }
+        runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+        runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
+        runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
+        runCatching { com.hikari.app.providers.StremioAddon.clearAllManifestRetries() }
                 // Resume at the exact position the user was on. A fresh link
                 // otherwise restarts the film from the beginning.
                 val keepOnRelink = posMs().takeIf { it > 2_000L } ?: 0L
@@ -24692,6 +24793,11 @@ class PlayerActivity : ComponentActivity() {
         val failedName = failedSrc?.name.orEmpty()
         val prevUrls = sources.mapTo(HashSet()) { it.url }
         invalidateStreamCacheForRequest()
+        runCatching { com.hikari.app.nuvio.NuvioRuntime.clearCooldowns() }
+        runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+        runCatching { com.hikari.app.web.HeadlessCapture.clearHostCooldowns() }
+        runCatching { com.hikari.app.cs3.EmbedFileResolver.clearCooldowns() }
+        runCatching { com.hikari.app.providers.StremioAddon.clearAllManifestRetries() }
         // Seek-aware recovery: a fresh link continues where the old one died,
         // not at 0:00. Capture the position before the player is replaced.
         val keepOnRecovery = posMs().takeIf { it > 2_000L } ?: 0L

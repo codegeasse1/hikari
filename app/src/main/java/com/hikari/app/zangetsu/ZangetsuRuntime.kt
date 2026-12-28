@@ -26,6 +26,30 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 object ZangetsuRuntime {
+    private val activeRuns = java.util.concurrent.ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = java.util.concurrent.ConcurrentHashMap<okhttp3.Call, Boolean>()
+    private val activeFutures = java.util.concurrent.ConcurrentHashMap<java.util.concurrent.Future<*>, Boolean>()
+    private val cancelGen = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun effectiveTimeoutMs(providerId: String, fallbackMs: Long): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: fallbackMs
+
+    /** Hard stop when the server page/player closes: bumps cancelGen so queued
+     *  fetchExecutor tasks bail before hitting the network, cancels Futures and
+     *  in-flight HTTP calls, and closes active QuickJS runtimes right away. */
+    fun cancelAll() {
+        cancelGen.incrementAndGet()
+        activeFutures.keys.toList().forEach { runCatching { it.cancel(true) } }
+        activeFutures.clear()
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     private const val MAX_CONCURRENT = 14
     private const val TV_CONCURRENT = 3
@@ -277,7 +301,10 @@ object ZangetsuRuntime {
                 val mt = (contentType ?: "application/x-www-form-urlencoded").toMediaTypeOrNull()
                 builder.method(m, body.toByteArray(Charsets.UTF_8).toRequestBody(mt))
             }
-            client.newCall(builder.build()).execute().use { res ->
+            val call = client.newCall(builder.build())
+            activeHttpCalls[call] = true
+            try {
+            call.execute().use { res ->
                 val bytes = res.body?.bytes() ?: ByteArray(0)
                 val hs = JSONObject()
                 val multi = LinkedHashMap<String, MutableList<String>>()
@@ -302,6 +329,9 @@ object ZangetsuRuntime {
                     val host = runCatching { res.request.url.host }.getOrDefault("?")
                     runCatching { Logs.log("Zangetsu", "fetch " + host + " HTTP " + res.code) }
                 }
+            }
+            } finally {
+                activeHttpCalls.remove(call)
             }
         } catch (e: Throwable) {
             out.put("ok", false)
@@ -333,12 +363,24 @@ object ZangetsuRuntime {
             val body = args.getOrNull(3)?.toString() ?: ""
             val promiseId = args.getOrNull(4)?.toString().orEmpty()
             if (promiseId.isNotEmpty()) {
+                val gen = cancelGen.get()
                 fetches.pending.incrementAndGet()
-                fetchExecutor.submit {
-                    val json = fetchOnce(url, method, headersJson, body)
-                    fetches.results.add(promiseId to json)
-                    fetches.pending.decrementAndGet()
+                var fut: java.util.concurrent.Future<*>? = null
+                val submitted = fetchExecutor.submit {
+                    try {
+                        val json = if (cancelGen.get() != gen) {
+                            "{\"ok\":false,\"status\":0,\"headers\":{},\"body\":\"\",\"url\":${quote(url)},\"error\":\"cancelled\"}"
+                        } else {
+                            fetchOnce(url, method, headersJson, body)
+                        }
+                        fetches.results.add(promiseId to json)
+                    } finally {
+                        fetches.pending.decrementAndGet()
+                        fut?.let { activeFutures.remove(it) }
+                    }
                 }
+                fut = submitted
+                if (!submitted.isDone) activeFutures[submitted] = true
             }
             ""
         }
@@ -386,16 +428,19 @@ object ZangetsuRuntime {
         val settingsJson = runCatching {
             File(providerDir, "settings.json").takeIf { it.isFile }?.readText() ?: "{}"
         }.getOrDefault("{}")
+        val effBudgetMs = effectiveTimeoutMs(sourceId, budgetMs)
         return gate.withPermit {
-            withTimeoutOrNull(budgetMs + CALL_GRACE_MS) {
+            withTimeoutOrNull(effBudgetMs + CALL_GRACE_MS) {
                 withContext(Dispatchers.Default) {
                     val deferred = CompletableDeferred<String>()
                     val fetches = AsyncFetches()
+                    val runKey = java.util.UUID.randomUUID().toString()
                     var qjs: QuickJs? = null
                     try {
-                        qjs = createEngine(deferred, sourceId, settingsJson, source, fetches, budgetMs)
+                        qjs = createEngine(deferred, sourceId, settingsJson, source, fetches, effBudgetMs)
+                        activeRuns[runKey] = qjs to deferred
                         qjs.evaluate<Any?>("__zCall(${quote(fnName)}, ${quote(argsJson)});", "call.js", false)
-                        val deadline = System.currentTimeMillis() + budgetMs
+                        val deadline = System.currentTimeMillis() + effBudgetMs
                         var idleRounds = 0
                         var idleBail = false
                         while (!deferred.isCompleted && System.currentTimeMillis() < deadline) {
@@ -437,7 +482,7 @@ object ZangetsuRuntime {
                             payload
                         }
                         else if (idleBail) failure("the extension stopped responding before it could finish")
-                        else failure("timed out after ${budgetMs / 1000}s")
+                        else failure("timed out after ${effBudgetMs / 1000}s")
                     } catch (e: Throwable) {
                         if (deferred.isCompleted) runCatching { deferred.await() }.getOrDefault(failure("failed"))
                         else {
@@ -445,10 +490,11 @@ object ZangetsuRuntime {
                             failure(e.message ?: e.javaClass.simpleName)
                         }
                     } finally {
+                        activeRuns.remove(runKey)
                         runCatching { qjs?.close() }
                     }
                 }
-            } ?: failure("timed out after ${budgetMs / 1000}s")
+            } ?: failure("timed out after ${effBudgetMs / 1000}s")
         }
     }
 

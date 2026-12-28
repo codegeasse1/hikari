@@ -39,6 +39,10 @@ object SoraRuntime {
     private const val TV_CONCURRENT = 3
     private const val FETCH_TIMEOUT_MS = 12_000L
     private const val CALL_TIMEOUT_MS = 30_000L
+
+    private fun effectiveTimeoutMs(providerId: String, fallbackMs: Long): Long =
+        runCatching { com.hikari.app.HikariApp.instance.store.serverTimeoutForSync(providerId) }
+            .getOrNull()?.let { it * 1000L } ?: fallbackMs
     /** Stream extraction must answer fast — users expect ~3–4s. */
     private const val STREAM_TIMEOUT_MS = 15_000L
     private const val CATALOG_TIMEOUT_MS = 75_000L
@@ -66,6 +70,20 @@ object SoraRuntime {
     private val soraHarnessJs: String by lazy { readAsset("sora/harness.js") }
 
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
+    private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
+    private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
+
+    /** Hard stop when the server page/player closes: cancels all in-flight
+     *  HTTP calls and closes active QuickJS runtimes right away. */
+    fun cancelAll() {
+        activeHttpCalls.keys.toList().forEach { runCatching { it.cancel() } }
+        activeHttpCalls.clear()
+        activeRuns.entries.toList().forEach { (_, pair) ->
+            runCatching { pair.second.complete("{\"ok\":false,\"error\":\"cancelled\"}") }
+            runCatching { pair.first.close() }
+        }
+        activeRuns.clear()
+    }
 
     private fun readAsset(path: String): String =
         runCatching {
@@ -108,9 +126,11 @@ object SoraRuntime {
     private suspend fun createEngine(
         deferred: CompletableDeferred<String>,
         inFlight: AtomicInteger,
+        providerId: String = "",
+        callTimeoutMs: Long = CALL_TIMEOUT_MS,
     ): QuickJs {
         val qjs = QuickJs.create(jobDispatcher = Dispatchers.Default)
-        qjs.evaluationTimeoutMillis = CALL_TIMEOUT_MS
+        qjs.evaluationTimeoutMillis = callTimeoutMs
         qjs.memoryLimit = engineMemoryLimit
 
         qjs.asyncFunction("__hikariFetch") { args ->
@@ -121,7 +141,7 @@ object SoraRuntime {
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             inFlight.incrementAndGet()
             try {
-                bridgeFetchAsync(url, method, headersJson, body, followRedirects)
+                bridgeFetchAsync(url, method, headersJson, body, followRedirects, providerId)
             } finally {
                 inFlight.decrementAndGet()
             }
@@ -182,13 +202,16 @@ object SoraRuntime {
         }
         val started = System.currentTimeMillis()
         val inFlight = AtomicInteger(0)
+        val effBudgetMs = effectiveTimeoutMs(providerId, budgetMs)
         return gate.withPermit {
-            withTimeoutOrNull(budgetMs + CALL_GRACE_MS) {
+            withTimeoutOrNull(effBudgetMs + CALL_GRACE_MS) {
                 withContext(Dispatchers.Default) {
                     val deferred = CompletableDeferred<String>()
+                    val runKey = java.util.UUID.randomUUID().toString()
                     var qjs: QuickJs? = null
                     try {
-                        qjs = createEngine(deferred, inFlight)
+                        qjs = createEngine(deferred, inFlight, providerId = providerId, callTimeoutMs = effBudgetMs)
+                        activeRuns[runKey] = qjs to deferred
                         runCatching {
                             val settingsJson = readModuleSettings(moduleFile).toString()
                             qjs.evaluate<Any?>(
@@ -207,7 +230,7 @@ object SoraRuntime {
                             "sora-call.js",
                             false,
                         )
-                        val deadline = System.currentTimeMillis() + budgetMs
+                        val deadline = System.currentTimeMillis() + effBudgetMs
                         var idleRounds = 0
                         var idleBail = false
                         while (!deferred.isCompleted && System.currentTimeMillis() < deadline) {
@@ -242,16 +265,17 @@ object SoraRuntime {
                         else if (idleBail) {
                             "{\"ok\":false,\"error\":${quote("the module stopped responding before it could finish")}}"
                         } else {
-                            "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+                            "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
                         }
                     } catch (e: Throwable) {
                         if (deferred.isCompleted) deferred.await()
                         else "{\"ok\":false,\"error\":${quote(e.message ?: e.javaClass.simpleName)}}"
                     } finally {
+                        activeRuns.remove(runKey)
                         runCatching { qjs?.close() }
                     }
                 }
-            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${budgetMs / 1000}s")}}"
+            } ?: "{\"ok\":false,\"error\":${quote("timed out after ${effBudgetMs / 1000}s")}}"
         }
     }
 
@@ -456,6 +480,7 @@ object SoraRuntime {
         headersJson: String,
         body: String,
         followRedirects: Boolean,
+        providerId: String = "",
     ): String {
         val started = System.currentTimeMillis()
         val m = method.uppercase()
@@ -464,7 +489,8 @@ object SoraRuntime {
         } catch (t: Throwable) {
             return failureJson(url, t.message ?: "bad request")
         }
-        val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { executeFetch(request, followRedirects) }
+        val fetchTimeoutMs = effectiveTimeoutMs(providerId, FETCH_TIMEOUT_MS)
+        val fetched = withTimeoutOrNull(fetchTimeoutMs) { executeFetch(request, followRedirects) }
         if (fetched == null) {
             return failureJson(url, "fetch timed out")
         }
@@ -477,14 +503,20 @@ object SoraRuntime {
     private suspend fun executeFetch(request: Request, followRedirects: Boolean): Fetched =
         suspendCancellableCoroutine { cont ->
             val call = clientFor(followRedirects).newCall(request)
-            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            activeHttpCalls[call] = true
+            cont.invokeOnCancellation {
+                activeHttpCalls.remove(call)
+                runCatching { call.cancel() }
+            }
             runCatching {
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        activeHttpCalls.remove(call)
                         if (!cont.isCancelled) cont.resume(Fetched.Failure(e.message ?: e.javaClass.simpleName))
                     }
 
                     override fun onResponse(call: Call, response: Response) {
+                        activeHttpCalls.remove(call)
                         val outcome = try {
                             val bytes = response.body?.bytes() ?: ByteArray(0)
                             Fetched.Ok(
@@ -503,6 +535,7 @@ object SoraRuntime {
                     }
                 })
             }.onFailure { t ->
+                activeHttpCalls.remove(call)
                 if (!cont.isCancelled) cont.resume(Fetched.Failure(t.message ?: t.javaClass.simpleName))
             }
         }

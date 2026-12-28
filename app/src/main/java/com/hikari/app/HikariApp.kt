@@ -1218,22 +1218,24 @@ class HikariApp : Application() {
                         "ts=${lastCrash.timestamp} desc=${desc.ifBlank { "-" }}$stepSuffix",
                 )
                 if (lastCrash.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                    lastCrash.reason == android.app.ApplicationExitInfo.REASON_SIGNALED
+                    lastCrash.reason == android.app.ApplicationExitInfo.REASON_SIGNALED ||
+                    lastCrash.reason == android.app.ApplicationExitInfo.REASON_ANR
                 ) {
+                    val isAnr = lastCrash.reason == android.app.ApplicationExitInfo.REASON_ANR
                     runCatching {
                         lastCrash.traceInputStream?.use { ins ->
-                            val buf = ByteArray(4096)
+                            val buf = ByteArray(if (isAnr) 8192 else 4096)
                             val n = ins.read(buf)
                             if (n > 0) {
                                 val snippet = String(buf, 0, n, Charsets.UTF_8)
                                     .lineSequence()
                                     .map { it.trimEnd() }
                                     .filter { it.isNotBlank() }
-                                    .take(20)
+                                    .take(if (isAnr) 28 else 20)
                                     .joinToString(" | ")
-                                    .take(1400)
+                                    .take(if (isAnr) 2000 else 1400)
                                 if (snippet.isNotBlank()) {
-                                    Logs.log("ExitInfo", "native trace: $snippet")
+                                    Logs.log("ExitInfo", "${if (isAnr) "anr" else "native"} trace: $snippet")
                                 }
                             }
                         }
