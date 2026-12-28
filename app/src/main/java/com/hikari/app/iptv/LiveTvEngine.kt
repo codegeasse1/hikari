@@ -766,12 +766,25 @@ object LiveTvEngine {
         val f = File(u)
         if (!f.isFile) return null
         return runCatching {
-            val raw = f.readBytes().take(256 * 1024 * 1024).toByteArray()
-            val stream = if (u.endsWith(".gz", true)) {
-                runCatching { java.util.zip.GZIPInputStream(raw.inputStream()) }.getOrNull()?.readBytes()?.inputStream()
-                    ?: raw.inputStream()
-            } else raw.inputStream()
-            stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val maxBytes = 64L * 1024L * 1024L
+            f.inputStream().use { fis ->
+                val rawStream = if (u.endsWith(".gz", true)) {
+                    runCatching { java.util.zip.GZIPInputStream(fis) }.getOrNull() ?: fis
+                } else fis
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                rawStream.use { ins ->
+                    while (total < maxBytes) {
+                        val toRead = minOf(buf.size.toLong(), maxBytes - total).toInt()
+                        val n = ins.read(buf, 0, toRead)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         }.getOrNull()
     }
 

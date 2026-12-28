@@ -990,7 +990,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
     val tabLabelsFlow = remember { app.store.tabLabelsFlow() }
     val showTabLabels by tabLabelsFlow.collectAsState(initial = true)
     val fullscreenOffFlow = remember { app.store.fullscreenOffFlow() }
-    val fullscreenOff by fullscreenOffFlow.collectAsState(initial = false)
+    val fullscreenOff by fullscreenOffFlow.collectAsState(initial = com.hikari.app.HikariApp.fullscreenOffCached)
     val isTv = TvMode.current()
     // Load MusicMode before composing the video scaffold on both TV and phones so
     // switching into Hikari Music never flashes or bleeds the video Home screen
@@ -1238,6 +1238,9 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
         // While the music layer is active (phone or TV), pause composition of Hikari's video
         // pages so Home art never bleeds through in Dark Glass mode and D-pad focus stays put.
         if (!musicOn) hikariPages.SaveableStateProvider("hikari-pages") {
+        val isReaderRoute = currentRoute?.startsWith("manga-reader") == true ||
+            currentRoute?.startsWith("novel-reader") == true ||
+            currentRoute?.startsWith("scraper-reader") == true
         Scaffold(
             // Transparent: the backdrop above is the page, so the cards' glass
             // has something to sit on (see the comment on the backdrop).
@@ -1256,7 +1259,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
             // (see the navigationBars padding on the NavHost below). A
             // television is always immersive, so that preference is ignored
             // there (its card is hidden on a TV too — see MainActivity).
-            contentWindowInsets = if (fullscreenOff && !isTv) {
+            contentWindowInsets = if (fullscreenOff && !isTv && !isReaderRoute) {
                 WindowInsets.statusBars
             } else {
                 WindowInsets(0, 0, 0, 0)
@@ -1308,7 +1311,7 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                         // would otherwise end under the three buttons; the bar
                         // itself already lifts above them.
                         .then(
-                            if (fullscreenOff && !barVisible && !isTv) {
+                            if (fullscreenOff && !barVisible && !isTv && !isReaderRoute) {
                                 Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                             } else {
                                 Modifier

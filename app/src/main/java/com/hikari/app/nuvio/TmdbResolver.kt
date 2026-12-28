@@ -41,6 +41,17 @@ object TmdbResolver {
 
     private val memory = ConcurrentHashMap<String, Resolved>()
     private val negativeCache = ConcurrentHashMap<String, Long>()
+
+    /** Drop only in-memory TMDB resolution memos (disk cache untouched).
+     *  Reset [cacheLoaded] so the next [saveCache] reloads disk instead of
+     *  overwriting `tmdb-cache-v4.json` with a single entry. */
+    fun clearMemory() {
+        synchronized(cacheLock) {
+            memory.clear()
+            cacheLoaded = false
+        }
+        negativeCache.clear()
+    }
     private val loggedResolveKeys = ConcurrentHashMap.newKeySet<String>()
     private const val NEGATIVE_TTL_MS = 6L * 60L * 60L * 1000L
 

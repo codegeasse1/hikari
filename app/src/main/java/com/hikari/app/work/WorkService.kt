@@ -40,7 +40,7 @@ class WorkService : Service() {
             stopSelfWork()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -51,8 +51,21 @@ class WorkService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         BackgroundWork.cancelAll("the app was swiped off the recents list")
+        runCatching { com.hikari.app.data.ContentRepository.cancelAllSearches() }
+        runCatching { com.hikari.app.data.ContentRepository.cancelAllSweeps() }
+        runCatching { com.hikari.app.net.StreamProbe.cancelAll() }
+        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        runCatching { com.hikari.app.download.DownloadsRepository.cancelActiveForStop() }
+        runCatching { stopService(Intent(this, com.hikari.app.download.DownloadService::class.java)) }
+        runCatching { stopService(Intent(this, com.hikari.app.iptv.LiveTvRecordService::class.java)) }
         stopSelfWork()
         super.onTaskRemoved(rootIntent)
+        val app = application as? com.hikari.app.HikariApp
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (app?.hasForegroundActivity() != true && !com.hikari.app.music.MusicService.isActivelyPlaying()) {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }, 250L)
     }
 
     private fun startInForeground() {

@@ -60,6 +60,15 @@ object TrackerLibraryRepository {
     private data class EntryCached(val atMs: Long, val entry: EntryState?)
     private val entryCache = java.util.concurrent.ConcurrentHashMap<String, EntryCached>()
 
+    /** Drop in-memory tracker shelf/entry memos (leaves user state, progress notes, and active flights untouched). */
+    fun clearMemory() {
+        shelfCache.clear()
+        entryCache.clear()
+        anilistUserCache.clear()
+        traktTmdbPosters.clear()
+        traktTmdbBare.clear()
+    }
+
     private fun entryKey(providerId: String, trackerId: String) =
         providerId.lowercase() + "|" + trackerId
 

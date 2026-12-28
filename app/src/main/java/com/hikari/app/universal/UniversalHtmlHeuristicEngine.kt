@@ -1951,16 +1951,18 @@ class UniversalHtmlHeuristicEngine constructor(
             if (!href.any { it.isDigit() }) continue
             if (!slugSeg.isNullOrBlank() && !href.contains("/$slugSeg/") && !href.contains(slugSeg)) continue
             if (seen.containsKey(href)) continue
+            val txt = cleanText(a.text())
+            val numInText = Regex("""(?i)(?:\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)|(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$))""")
+                .find(txt)?.let { m -> m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] } }
+                ?.takeIf { it.isNotBlank() }
             val strictUrlNum = Regex("""/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
                 .find(href)?.groupValues?.get(1)
             val numInHref = strictUrlNum
                 ?: Regex("""chapter[-_/ ]?(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
                     .find(href)?.groupValues?.get(1)
-            val txt = cleanText(a.text())
-            val numInText = Regex("""(?i)\bch(?:apter)?\.?\s*(\d+(?:\.\d+)?)\b""").find(txt)?.groupValues?.get(1)
-            val num = numInHref?.toDoubleOrNull()
-                ?: numInText?.toDoubleOrNull()
-                ?: Regex("""(\d+(?:\.\d+)?)""").find(txt)?.value?.toDoubleOrNull()
+            val num = numInText?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: numInHref?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                ?: Regex("""(\d+(?:\.\d+)?)""").find(txt)?.value?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
             val label = txt.ifBlank { "Chapter ${numInHref.orEmpty()}" }
             decimalSort[href] = num ?: Double.MAX_VALUE
             seen[href] = Episode(
@@ -2667,12 +2669,21 @@ class UniversalHtmlHeuristicEngine constructor(
         val working = if (nonShortcuts.size >= 2) nonShortcuts else raw
 
         val strictChapterUrlRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
-        val chapterNumRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
+        val chapterNumRe = Regex("""(?i)(?:\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)|(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$))""")
+        val chapterUrlRe = Regex("""(?i)\b(?:chapter|chap|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
+        fun finitePos(v: Double?): Double? = v?.takeIf { it.isFinite() && it >= 0.0 }
         fun parseDecimalChapter(ep: Episode): Double? {
-            strictChapterUrlRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
-            chapterNumRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
-            chapterNumRe.find(ep.name)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { return it }
-            return ep.episodeNumber?.toDouble()
+            // Prefer the explicit chapter label over URL digits so sites with numeric
+            // upload IDs in `/chapter/<id>` never scramble chapter order.
+            chapterNumRe.find(ep.name)?.let { m ->
+                finitePos(m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] }.toDoubleOrNull())
+            }?.let { return it }
+            val fromField = finitePos(ep.episodeNumber?.toDouble())
+            val fromUrl = finitePos(strictChapterUrlRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull())
+                ?: finitePos(chapterUrlRe.find(ep.dataUrl)?.groupValues?.getOrNull(1)?.toDoubleOrNull())
+            if (fromField != null && (fromUrl == null || fromField <= 5000.0 || fromUrl > 50000.0)) return fromField
+            if (fromUrl != null) return fromUrl
+            return fromField
         }
         val byKey = LinkedHashMap<String, Episode>()
         for (ep in working) {

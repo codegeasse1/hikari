@@ -65,6 +65,21 @@ class AniyomiProvider(override val config: ProviderConfig) : ContentProvider {
          *  Video, kept UNRESOLVED at list time and resolved once on tap. */
         private val playCache = ConcurrentHashMap<String, Pair<String, Video>>()
 
+        /** Drop re-fetchable Aniyomi caches under memory pressure. */
+        fun trimMemory(deep: Boolean) {
+            val snap = instances.values.toList()
+            for (inst in snap) {
+                synchronized(inst.episodesByAnime) { inst.episodesByAnime.clear() }
+                synchronized(inst.metaByAnime) { inst.metaByAnime.clear() }
+                synchronized(inst.episodesMissAt) { inst.episodesMissAt.clear() }
+                if (deep) {
+                    synchronized(inst.animeCache) { inst.animeCache.clear() }
+                    synchronized(inst.episodeCache) { inst.episodeCache.clear() }
+                }
+            }
+            if (deep && playCache.size > 256) playCache.clear()
+        }
+
         /** packageName -> the extension's started local HTTP server (ext-lib 17
          *  `createHttpServer` — the app starts it and rewrites the
          *  `http://localhost:1…` placeholder to the live port, like Yomi). */
@@ -406,10 +421,10 @@ class AniyomiProvider(override val config: ProviderConfig) : ContentProvider {
         if (!url.startsWith("http")) return
         val base = artSite() ?: return
         runCatching {
-            val host = java.net.URI(url).host?.lowercase() ?: return@runCatching
-            com.hikari.app.cs3.Cs3MainApiProvider.imageHeaders[url] =
-                mapOf("Referer" to base + "/", "User-Agent" to Http.UA)
-            com.hikari.app.cs3.Cs3MainApiProvider.imageHostReferers[host] = base + "/"
+            com.hikari.app.cs3.Cs3MainApiProvider.recordPosterHeaders(
+                url,
+                mapOf("Referer" to "$base/", "User-Agent" to Http.UA),
+            )
         }
     }
 

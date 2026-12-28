@@ -470,6 +470,19 @@ fun MangaReaderScreen(
     LaunchedEffect(pages, chapter, isWebtoon) {
         if (!isWebtoon) return@LaunchedEffect
         if (pages.isEmpty()) return@LaunchedEffect
+        val existingIdx = streamQueue.indexOfFirst { it.id == chapter }
+        if (existingIdx >= 0 && streamSegments.size == streamQueue.size) {
+            // Incremental batch update for the active chapter: swap only that segment in place
+            // without wiping other streamed chapters or resetting the user's current scroll position.
+            val prevSeg = streamSegments[existingIdx]
+            if (prevSeg != pages) {
+                streamSegments = streamSegments.toMutableList().also { it[existingIdx] = pages }
+                if (viewerPos.first == existingIdx) {
+                    viewerPos = Triple(existingIdx, viewerPos.second.coerceIn(1, pages.size), pages.size)
+                }
+            }
+            return@LaunchedEffect
+        }
         // Render the opened chapter immediately; never block initial render waiting on previous chapter.
         streamQueue = listOf(ReaderChapter(chapter, labelOf(chapter)))
         streamSegments = listOf(pages)
@@ -840,8 +853,10 @@ fun MangaReaderScreen(
     }
 
     // The system bars get out of the way while reading and come back with the
-    // chrome, so a page is never drawn under a status bar.
-    DisposableEffect(showHud, activity) {
+    // chrome, so a page is never drawn under a status bar. Only restore system
+    // bars on exit when the user turned off app-wide fullscreen mode.
+    val appFullscreenOff by remember { app.store.fullscreenOffFlow() }.collectAsState(initial = com.hikari.app.HikariApp.fullscreenOffCached)
+    DisposableEffect(showHud, appFullscreenOff, activity) {
         val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         if (controller != null) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -851,7 +866,25 @@ fun MangaReaderScreen(
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            if (appFullscreenOff && !com.hikari.app.tv.TvMode.isTv) {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Resume recovery: returning from background can leave sockets half-open and
+    // holders stuck on an error or spinner. Re-bind visible pages cleanly once
+    // HikariApp evicts stale pools and cancels hung in-flight downloads.
+    val initialResumeTick = remember { com.hikari.app.HikariApp.resumeSignal.value }
+    val resumeTick by com.hikari.app.HikariApp.resumeSignal.collectAsState()
+    LaunchedEffect(resumeTick) {
+        if (resumeTick > initialResumeTick) {
+            viewerRef.value?.reloadPages()
+            pagerRef.value?.refreshPages()
+        }
     }
 
     // The hardware/edge back closes the chrome first, the way every reader does —
@@ -1633,13 +1666,17 @@ private fun navIndexOf(nav: List<MangaChapter>, url: String, all: List<MangaChap
 }
 
 private fun chapterNo(c: MangaChapter): Float {
-    if (c.number > 0f) return c.number
     val name = c.name
+    if (name.isNotBlank()) {
+        val match = Regex("""(?i)(?:\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)|(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$))""").find(name)
+        match?.let { m ->
+            m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] }.toFloatOrNull()
+        }?.takeIf { it.isFinite() && it >= 0f }?.let { return it }
+    }
+    if (c.number.isFinite() && c.number >= 0f) return c.number
     if (name.isBlank()) return -1f
-    val match = Regex("""(?i)\bch(?:apter|ap)?\.?\s*(\d+(?:\.\d+)?)""").find(name)
-        ?: Regex("""(\d+(?:\.\d+)?)""").find(name)
-        ?: return -1f
-    return match.groupValues.getOrNull(1)?.toFloatOrNull() ?: -1f
+    val fallback = Regex("""(\d+(?:\.\d+)?)""").find(name) ?: return -1f
+    return fallback.groupValues.getOrNull(1)?.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: -1f
 }
 
 private fun dedupeChapters(list: List<MangaChapter>, preferScanlator: String?): List<MangaChapter> {

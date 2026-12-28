@@ -95,6 +95,12 @@ object MangaFireV2Client {
     private val catalogCache = ConcurrentHashMap<String, Pair<Long, List<MediaItem>>>()
     private val detailsCache = ConcurrentHashMap<String, Pair<Long, DetailsBundle>>()
 
+    /** Drop in-memory catalog and detail memos. */
+    fun clearMemory() {
+        catalogCache.clear()
+        detailsCache.clear()
+    }
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(PlayerHttp.cookieJar)

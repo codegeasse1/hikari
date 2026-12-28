@@ -228,6 +228,13 @@ object DonghuaDetails {
      *  are NOT remembered and the next open tries again. */
     private val mem = ConcurrentHashMap<String, AnimeInfo>()
 
+    fun clearMemory() {
+        mem.clear()
+        pickMem.clear()
+        missMem.clear()
+        animMem.clear()
+    }
+
     suspend fun load(item: MediaItem): AnimeInfo? {
         val key = item.providerId.lowercase() + "|" + item.type + "|" +
             item.searchTitle.lowercase() + "|" + (item.year ?: 0)

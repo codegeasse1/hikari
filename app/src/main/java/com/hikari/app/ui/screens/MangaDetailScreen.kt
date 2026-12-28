@@ -400,24 +400,66 @@ fun MangaDetailScreen(
     }
 
     val shown = remember(chapters, newestFirst) {
-        val chNumRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
+        val chNumRe = Regex("""(?i)(?:\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)|(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$))""")
         val urlNumRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
-        fun displayChapterNum(ch: MangaChapter): Float {
-            urlNumRe.find(ch.url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
-            chNumRe.find(ch.name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
-            return ch.number
+        fun finitePositive(v: Float?): Float? = v?.takeIf { it.isFinite() && it >= 0f }
+        fun extractNameNum(name: String): Float? {
+            val m = chNumRe.find(name) ?: return null
+            val raw = m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] }
+            return finitePositive(raw.toFloatOrNull())
         }
-        val normalizedOrdered = chapters
-            .map { displayChapterNum(it) to it }
-            .groupBy { "CH:${"%.4f".format(java.util.Locale.US, it.first)}" }
-            .values
-            .map { group ->
-                // Prefer non-volume-noise label, or one with read/downloaded progress.
-                group.firstOrNull { !it.second.name.contains("vol.", true) } ?: group.first()
+        fun displayChapterNum(ch: MangaChapter): Float {
+            // Prefer the explicit chapter label / finite source number over URL digits:
+            // sites with numeric upload IDs in `/chapter/<id>` otherwise sort random old
+            // chapters above the latest chapter (e.g. Ch. 799 / Ch. 116 above Ch. 804).
+            val fromName = extractNameNum(ch.name)
+            val fromField = finitePositive(ch.number)
+            val fromUrl = finitePositive(urlNumRe.find(ch.url)?.groupValues?.getOrNull(1)?.toFloatOrNull())
+            return when {
+                fromName != null -> fromName
+                fromField != null && (fromUrl == null || fromField <= 5000f || fromUrl > 50000f) -> fromField
+                fromUrl != null -> fromUrl
+                else -> -1f
             }
-            .sortedWith(compareBy({ it.first }, { it.second.url }))
-            .map { it.second }
-        val ordered = if (newestFirst) normalizedOrdered.asReversed() else normalizedOrdered
+        }
+        val keyed = chapters.map { ch ->
+            val n = displayChapterNum(ch)
+            val hasNum = n >= 0f && n.isFinite()
+            Triple(hasNum, if (hasNum) n else Float.MAX_VALUE, ch)
+        }
+        // Only dedupe when the parsed number is real AND the normalized chapter titles match
+        // (or one is a "Vol." duplicate), so distinct chapters never collapse together.
+        val deduped = keyed
+            .groupBy { (hasNum, n, ch) ->
+                if (hasNum) "CH:${"%.4f".format(java.util.Locale.US, n)}"
+                else "URL:${ch.url}"
+            }
+            .values
+            .flatMap { group ->
+                if (group.size <= 1) group
+                else {
+                    val hasVolVariant = group.any { it.third.name.contains("vol.", true) }
+                    val hasPlainVariant = group.any { !it.third.name.contains("vol.", true) }
+                    if (hasVolVariant && hasPlainVariant) {
+                        listOf(group.first { !it.third.name.contains("vol.", true) })
+                    } else {
+                        group.distinctBy { it.third.url }
+                    }
+                }
+            }
+        val numberedAsc = deduped
+            .filter { it.first }
+            .sortedWith(compareBy({ it.second }, { it.third.dateUpload }, { it.third.url }))
+            .map { it.third }
+        val unnumbered = deduped
+            .filterNot { it.first }
+            .sortedWith(compareBy({ it.third.dateUpload }, { it.third.url }))
+            .map { it.third }
+        val ordered = if (newestFirst) {
+            numberedAsc.asReversed() + unnumbered.asReversed()
+        } else {
+            numberedAsc + unnumbered
+        }
         ordered.distinctBy { it.url }
     }
 

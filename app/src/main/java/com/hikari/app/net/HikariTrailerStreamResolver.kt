@@ -87,6 +87,11 @@ object HikariTrailerStreamResolver {
     private val streamCache = ConcurrentHashMap<String, CacheEntry>()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ResolvedDirectStream?>>()
 
+    /** Drop in-memory resolved trailer URL memos. */
+    fun clearMemory() {
+        streamCache.clear()
+    }
+
     private data class InnerTubeClientProfile(
         val clientName: String,
         val clientVersion: String,

@@ -23,13 +23,42 @@ object WebtoonPageCache {
         if (width <= 0 || height <= 0) true
         else height.toFloat() > width.toFloat() * TALL_RATIO
 
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<File>>()
+    private class InFlightEntry(
+        val deferred: CompletableDeferred<File>,
+        val job: kotlinx.coroutines.Job,
+        val startedAtMs: Long,
+    )
+
+    private val inFlight = ConcurrentHashMap<String, InFlightEntry>()
     private val dims = ConcurrentHashMap<String, Pair<Int, Int>>()
     private val animated = ConcurrentHashMap<String, Boolean>()
 
     // Downloads run in this shared scope so no single caller's cancellation (e.g. a page item
     // scrolling off-screen mid-download) can kill a fetch that other callers are awaiting.
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private const val STUCK_INFLIGHT_MS = 45_000L
+
+    /** Cancels and clears in-flight downloads that may be wedged on half-open
+     *  sockets after the app returns from background (so fresh retries start cleanly). */
+    fun cancelStuckInFlight(maxAgeMs: Long = 0L) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val it = inFlight.entries.iterator()
+        var cleared = 0
+        while (it.hasNext()) {
+            val e = it.next()
+            if (maxAgeMs <= 0L || now - e.value.startedAtMs >= maxAgeMs) {
+                if (inFlight.remove(e.key, e.value)) {
+                    e.value.job.cancel()
+                    e.value.deferred.completeExceptionally(IOException("Download reset after resume"))
+                    cleared++
+                }
+            }
+        }
+        if (cleared > 0) {
+            com.hikari.app.data.Logs.log("Manga", "reset $cleared stuck in-flight page download(s)")
+        }
+    }
 
     private const val MAX_CACHE_BYTES = 400L * 1024 * 1024
     private const val EVICT_EVERY_N_WRITES = 25
@@ -132,64 +161,77 @@ object WebtoonPageCache {
         }
 
         val existing = inFlight[key]
-        if (existing != null) return existing.await()
+        if (existing != null) {
+            val age = android.os.SystemClock.elapsedRealtime() - existing.startedAtMs
+            if (age < STUCK_INFLIGHT_MS && existing.job.isActive) {
+                return existing.deferred.await()
+            }
+            if (inFlight.remove(key, existing)) {
+                existing.job.cancel()
+                existing.deferred.completeExceptionally(IOException("Stale download timed out"))
+            }
+        }
 
         val deferred = CompletableDeferred<File>()
-        val winner = inFlight.putIfAbsent(key, deferred)
-        if (winner != null) return winner.await()
-
-        // We own the fetch. Launch it in the shared scope: the caller below only awaits the result,
-        // so if the caller is cancelled the download still completes for the other waiters.
-        downloadScope.launch {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        lateinit var entry: InFlightEntry
+        val job = downloadScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val downloaded = withContext(Dispatchers.IO) {
-                    dir.mkdirs()
-                    val tmp = File(dir, "$key.tmp")
-                    tmp.delete()
-                    var lastErr: Throwable? = null
-                    for (attempt in 0 until 2) {
-                        try {
-                            source.downloadPageImage(desc, tmp)
-                            lastErr = null
-                            break
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (e: Throwable) {
-                            lastErr = e
-                            tmp.delete()
-                            if (attempt == 0) kotlinx.coroutines.delay(180L)
+                val downloaded = kotlinx.coroutines.withTimeout(STUCK_INFLIGHT_MS) {
+                    withContext(Dispatchers.IO) {
+                        dir.mkdirs()
+                        val tmp = File(dir, "$key.tmp")
+                        tmp.delete()
+                        var lastErr: Throwable? = null
+                        for (attempt in 0 until 2) {
+                            try {
+                                source.downloadPageImage(desc, tmp)
+                                lastErr = null
+                                break
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                lastErr = e
+                                tmp.delete()
+                                if (attempt == 0) kotlinx.coroutines.delay(180L)
+                            }
                         }
+                        if (lastErr != null) throw lastErr
+                        if (!hasValidImageMagic(tmp)) {
+                            tmp.delete()
+                            throw IOException("Non-image payload (HTML/blocked/blank) for ${desc.imageUrl.take(80)}")
+                        }
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(tmp.absolutePath, opts)
+                        if (opts.outWidth < 8 || opts.outHeight < 8) {
+                            tmp.delete()
+                            throw IOException("Blank or corrupt image payload for ${desc.imageUrl.take(80)}")
+                        }
+                        dims[key] = Pair(opts.outWidth, opts.outHeight)
+                        if (!tmp.renameTo(target)) {
+                            tmp.copyTo(target, overwrite = true)
+                            tmp.delete()
+                        }
+                        target
                     }
-                    if (lastErr != null) throw lastErr
-                    if (!hasValidImageMagic(tmp)) {
-                        tmp.delete()
-                        throw IOException("Non-image payload (HTML/blocked/blank) for ${desc.imageUrl.take(80)}")
-                    }
-                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(tmp.absolutePath, opts)
-                    if (opts.outWidth < 8 || opts.outHeight < 8) {
-                        tmp.delete()
-                        throw IOException("Blank or corrupt image payload for ${desc.imageUrl.take(80)}")
-                    }
-                    dims[key] = Pair(opts.outWidth, opts.outHeight)
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
-                    }
-                    target
                 }
                 maybeEvict(dir)
                 deferred.complete(downloaded)
             } catch (e: Throwable) {
-                // Never happens in practice (the scope's jobs are never cancelled), but don't
-                // mislabel a cancellation as a network failure.
                 deferred.completeExceptionally(
                     if (e is CancellationException) IOException("Download cancelled") else e,
                 )
             } finally {
-                inFlight.remove(key)
+                inFlight.remove(key, entry)
             }
         }
+        entry = InFlightEntry(deferred, job, startedAt)
+        val winner = inFlight.putIfAbsent(key, entry)
+        if (winner != null) {
+            job.cancel()
+            return winner.deferred.await()
+        }
+        job.start()
         return deferred.await()
     }
 

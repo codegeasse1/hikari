@@ -169,6 +169,7 @@ class MainActivity : AppCompatActivity() {
         applyImmersiveMode()
         lifecycleScope.launch {
             val off = runCatching { store.fullscreenOff() }.getOrNull() ?: false
+            HikariApp.fullscreenOffCached = off
             if (off != fullscreenOff) {
                 fullscreenOff = off
                 applyImmersiveMode()
@@ -263,9 +264,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val fullscreenOffFlow = remember { store.fullscreenOffFlow() }
-            val fullscreenOffPref by fullscreenOffFlow.collectAsState(initial = fullscreenOff)
+            val fullscreenOffPref by fullscreenOffFlow.collectAsState(initial = HikariApp.fullscreenOffCached)
             LaunchedEffect(fullscreenOffPref) {
                 fullscreenOff = fullscreenOffPref
+                HikariApp.fullscreenOffCached = fullscreenOffPref
                 applyImmersiveMode()
             }
 
@@ -377,8 +379,8 @@ class MainActivity : AppCompatActivity() {
                         com.hikari.app.customization.applyRefreshRateHint(this@MainActivity, studioCfg.preferredRefreshHz)
                     }
                 }
-                LaunchedEffect(studioCfg.immersiveFullscreen) {
-                    com.hikari.app.customization.applyImmersiveFullscreen(this@MainActivity, studioCfg.immersiveFullscreen)
+                LaunchedEffect(studioCfg.studioHubEnabled, studioCfg.immersiveFullscreen, fullscreenOffPref) {
+                    applyImmersiveMode()
                 }
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     if (studioCfg.ambientBloomIntensity > 0.01f) {

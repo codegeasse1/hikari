@@ -49,6 +49,25 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
     companion object {
         val streamErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<Cs3MainApiProvider, Boolean>(),
+        )
+
+        /** Drops re-fetchable per-provider caches under memory pressure or OOM guard. */
+        fun trimMemory(deep: Boolean) {
+            val snap = synchronized(liveInstances) { liveInstances.toList() }
+            snap.forEach { p ->
+                runCatching { p.homePageCache.clear() }
+                runCatching { p.catalogSnapshot.clear() }
+                if (deep) runCatching { p.loadCache.clear() }
+            }
+            if (deep) {
+                runCatching { partialServers.clear() }
+                runCatching { imageHeaders.clear() }
+                runCatching { iconFallbackCache.clear() }
+            }
+        }
+
         /** True mainUrl per plugin file+index, captured before any clone
          *  rewrite — lets original rows heal back after a clone pass. */
         val origMain = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -182,13 +201,25 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
             imageHostReferers["www.pic.xustgq.cn"] = "https://51cg1.com/"
         }
 
-        private fun recordPosterHeaders(url: String?, headers: Map<String, String>?) {
+        fun recordHostReferer(host: String?, ref: String?) {
+            val h = host?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it.length <= 253 } ?: return
+            val r = ref?.trim()?.takeIf { it.isNotBlank() && it.length <= 1500 } ?: return
+            if (imageHostReferers.size > 512) imageHostReferers.clear()
+            imageHostReferers.putIfAbsent(h, r)
+            imageHostReferers.putIfAbsent("www.$h", r)
+        }
+
+        fun recordPosterHeaders(url: String?, headers: Map<String, String>?) {
             if (url.isNullOrBlank() || headers.isNullOrEmpty()) return
             val trimmed = url.trim()
+            // Never pin giant inline base64 data: URIs as permanent map keys in memory.
+            if (trimmed.startsWith("data:", ignoreCase = true) || trimmed.length > 1500) return
+            if (imageHeaders.size > 512) imageHeaders.clear()
             imageHeaders[trimmed] = headers
             headers["Referer"]?.let { ref ->
                 runCatching {
                     val host = java.net.URI(trimmed).host ?: return@runCatching
+                    if (imageHostReferers.size > 512) imageHostReferers.clear()
                     imageHostReferers[host.lowercase()] = ref
                     // Also cover the scheme-relative/wrapped variants
                     imageHostReferers["www." + host.lowercase()] = ref
@@ -441,6 +472,10 @@ class Cs3MainApiProvider(override val config: ProviderConfig) : ContentProvider,
     }
 
     private val loadCache = ConcurrentHashMap<String, Pair<Long, LoadResponse>>()
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     private fun cachedLoad(url: String): LoadResponse? {
         val (at, resp) = loadCache[url] ?: return null

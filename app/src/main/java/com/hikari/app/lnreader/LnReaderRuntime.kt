@@ -44,6 +44,11 @@ object LnReaderRuntime {
      *  NuvioRuntime's bytecodeCache for why). */
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
 
+    /** Drop compiled QuickJS bytecode memos on memory pressure. */
+    fun clearMemory() {
+        bytecodeCache.clear()
+    }
+
     private suspend fun QuickJs.evaluateCached(name: String, source: String) {
         val compiled = bytecodeCache[name]
             ?: runCatching { compile(source, name, false) }

@@ -38,6 +38,13 @@ object EpisodeTitles {
 
     private val cache = ConcurrentHashMap<String, Entry>()
 
+    /** Drop in-memory episode title, season count, and detail memos. */
+    fun clearMemory() {
+        cache.clear()
+        countsCache.clear()
+        detailsCache.clear()
+    }
+
     /** "Episode 33" / "第33集" — a placeholder rather than a title. */
     fun isGeneric(name: String?): Boolean = GENERIC.matches(name?.trim().orEmpty())
 

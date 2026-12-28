@@ -939,9 +939,7 @@ class AnymexMangaProvider(override val config: ProviderConfig) : ContentProvider
         }.getOrNull() ?: return
         runCatching {
             val host = java.net.URI(u).host?.lowercase() ?: return@runCatching
-            val m = com.hikari.app.cs3.Cs3MainApiProvider.imageHostReferers
-            m.putIfAbsent(host, ref)
-            m.putIfAbsent("www." + host, ref)
+            com.hikari.app.cs3.Cs3MainApiProvider.recordHostReferer(host, ref)
         }
     }
 

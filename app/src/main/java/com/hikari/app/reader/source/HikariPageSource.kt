@@ -38,10 +38,50 @@ class HikariPageSource(
     /** Clones the extension's own OkHttpClient (preserving ALL cookies, Cloudflare
      *  clearance, auth headers & image descrambler interceptors!) while lifting
      *  OkHttp's default 5-per-host socket cap to 16 for fast parallel chapter loading. */
+    companion object {
+        private val allFastPools = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<okhttp3.ConnectionPool, Boolean>(),
+        )
+        private val webViewFetchGate = kotlinx.coroutines.sync.Semaphore(2)
+        private val extImgCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        private val extImgPool = java.util.concurrent.ThreadPoolExecutor(
+            4,
+            10,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue<Runnable>(24),
+            java.util.concurrent.ThreadFactory { r ->
+                Thread(r, "hikari-ext-img-${extImgCounter.incrementAndGet()}").apply { isDaemon = true }
+            },
+        ).apply { allowCoreThreadTimeOut(true) }
+
+        /** Run a blocking third-party `source.getImage()` call on a shared bounded
+         *  daemon pool so stalled CDNs cannot spawn unbounded OS threads. */
+        internal fun submitExtImage(
+            deferred: kotlinx.coroutines.CompletableDeferred<okhttp3.Response?>,
+            block: () -> Unit,
+        ) {
+            try {
+                extImgPool.execute(block)
+            } catch (t: Throwable) {
+                deferred.completeExceptionally(IOException("Extension image loader busy — try again", t))
+            }
+        }
+
+        /** Evicts idle (and potentially dead post-background) sockets from every
+         *  extension fastClient pool, not just Http.client/quietClient. */
+        fun evictAllIdleConnections() {
+            val pools = synchronized(allFastPools) { allFastPools.toList() }
+            pools.forEach { pool -> runCatching { pool.evictAll() } }
+        }
+    }
+
     private fun fastClientFor(ext: HttpSource): OkHttpClient =
         fastClients.getOrPut(ext) {
+            val pool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+            synchronized(allFastPools) { allFastPools.add(pool) }
             ext.client.newBuilder()
-                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectionPool(pool)
                 .dispatcher(
                     Dispatcher().apply {
                         maxRequests = 64
@@ -76,6 +116,7 @@ class HikariPageSource(
                 ?: runCatching { ext.baseUrl.trimEnd('/') + "/" }.getOrNull()
             if (!ref.isNullOrBlank()) merged["Referer"] = sanitizeHeader(ref)
         }
+        var lastReason = "unknown"
         for (attempt in 0 until 2) {
             val rb = Request.Builder().url(page.imageUrl)
             merged.forEach { (k, v) ->
@@ -86,21 +127,37 @@ class HikariPageSource(
             if (attempt == 1 && page.pageUrl.startsWith("http", true)) {
                 runCatching { rb.header("Referer", sanitizeHeader(page.pageUrl)) }
             }
-            val ok = runCatching {
+            val res = try {
                 client.newCall(rb.build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use false
-                    val body = resp.body ?: return@use false
+                    if (!resp.isSuccessful) {
+                        return@use false to "HTTP ${resp.code}"
+                    }
+                    val body = resp.body ?: return@use false to "empty body (HTTP ${resp.code})"
                     val ct = resp.header("Content-Type").orEmpty().lowercase()
-                    if (ct.startsWith("text/html")) return@use false
+                    if (ct.startsWith("text/") || ct.contains("json") || ct.contains("html")) {
+                        return@use false to "non-image ($ct, HTTP ${resp.code})"
+                    }
                     target.parentFile?.mkdirs()
                     body.byteStream().use { input ->
                         target.outputStream().use { out -> input.copyTo(out) }
                     }
-                    target.length() > 16L
+                    if (!looksLikeImageFile(target)) {
+                        val sz = target.length()
+                        target.delete()
+                        false to "invalid image bytes (${sz}B, ct=${ct.ifBlank { "-" }})"
+                    } else {
+                        true to "OK"
+                    }
                 }
-            }.getOrDefault(false)
-            if (ok) return true
+            } catch (t: Throwable) {
+                false to "${t.javaClass.simpleName}: ${t.message?.take(60)}"
+            }
+            if (res.first) return true
+            lastReason = res.second
             target.delete()
+        }
+        Logs.traceSampledEvery("MangaPage", "fast-fail:${originOf(page.imageUrl).orEmpty()}", 8L) {
+            "fast extension fetch failed ($lastReason) url=${Logs.safeUrl(page.imageUrl)}"
         }
         return false
     }
@@ -120,8 +177,24 @@ class HikariPageSource(
             // Fast path: 16-per-host pooled client preserving all extension interceptors.
             if (downloadFastViaExtension(ext, page, target)) return@withContext target
             // Fallback: extension's own getImage() for sources needing custom per-page request signing.
+            // Run via a cancellable deferred so a hung third-party client cannot block the reader
+            // coroutine forever, and close any late response body safely.
             val spage = Page(0, url = page.pageUrl, imageUrl = page.imageUrl)
-            val response = ext.getImage(spage)
+            val lateDone = kotlinx.coroutines.CompletableDeferred<okhttp3.Response?>()
+            submitExtImage(lateDone) {
+                var resp: okhttp3.Response? = null
+                try {
+                    resp = ext.getImage(spage)
+                    if (!lateDone.complete(resp)) {
+                        runCatching { resp.body?.close() }
+                    }
+                } catch (t: Throwable) {
+                    runCatching { resp?.body?.close() }
+                    lateDone.completeExceptionally(t)
+                }
+            }
+            val response = withTimeoutOrNull(20_000L) { lateDone.await() }
+                ?: throw IOException("Timed out fetching page image for ${page.imageUrl.take(80)}")
             val body = response.body
                 ?: throw IOException("Empty image body for ${page.imageUrl.take(80)}")
             try {
@@ -131,6 +204,11 @@ class HikariPageSource(
                 target.parentFile?.mkdirs()
                 body.byteStream().use { input ->
                     target.outputStream().use { out -> input.copyTo(out) }
+                }
+                if (!looksLikeImageFile(target)) {
+                    val sz = target.length()
+                    target.delete()
+                    throw IOException("Invalid image bytes (${sz}B) for ${page.imageUrl.take(80)}")
                 }
             } finally {
                 body.close()
@@ -207,6 +285,7 @@ class HikariPageSource(
         if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true // PNG
         if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46) return true // GIF
         if (b0 == 0x42 && b1 == 0x4D) return true // BMP
+        if (b0 == 0xFF && b1 == 0x0A) return true // JXL bare codestream
         if (n >= 12 &&
             head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte() &&
             head[2] == 'F'.code.toByte() && head[3] == 'F'.code.toByte() &&
@@ -216,7 +295,12 @@ class HikariPageSource(
         if (n >= 12 &&
             head[4] == 'f'.code.toByte() && head[5] == 't'.code.toByte() &&
             head[6] == 'y'.code.toByte() && head[7] == 'p'.code.toByte()
-        ) return true // AVIF / HEIF
+        ) {
+            val brand = String(head, 8, 4, Charsets.US_ASCII).lowercase()
+            if (brand in setOf("avif", "avis", "heic", "heix", "hevc", "heim", "mif1", "msf1", "jxl ")) {
+                return true
+            }
+        }
         // Reject obvious HTML/JSON/XML error payloads saved with HTTP 200
         val txt = String(head, 0, n, Charsets.ISO_8859_1).trimStart().lowercase()
         if (txt.startsWith("<!do") || txt.startsWith("<htm") || txt.startsWith("<xml") ||
@@ -276,9 +360,14 @@ class HikariPageSource(
         val origin = pageUrl.takeIf { it.startsWith("http", true) }?.let { originOf(it) }
             ?: originOf(url)
             ?: return false
-        val b64 = withTimeoutOrNull(12_000L) {
-            withContext(Dispatchers.Main) {
-                suspendCancellableCoroutine<String?> { cont ->
+        if (!webViewFetchGate.tryAcquire()) {
+            // Never queue dozens of ephemeral WebViews on the main thread when a CDN blocks a whole chapter.
+            return false
+        }
+        val b64 = try {
+            withTimeoutOrNull(12_000L) {
+                withContext(Dispatchers.Main) {
+                    suspendCancellableCoroutine<String?> { cont ->
                     var done = false
                     var wv: WebView? = null
                     fun finish(v: String?) {
@@ -352,9 +441,13 @@ class HikariPageSource(
                         }
                         handler.postDelayed(poll, 350L)
                     }.onFailure { finish(null) }
+                    }
                 }
             }
-        } ?: return false
+        } finally {
+            webViewFetchGate.release()
+        }
+        if (b64 == null) return false
         return runCatching {
             val bytes = Base64.decode(b64, Base64.DEFAULT)
             target.parentFile?.mkdirs()

@@ -142,6 +142,9 @@ class ContentRepository(private val manager: ProviderManager) {
             }
             if (deep) {
                 runCatching { synchronized(lastGoodCatalogPage) { lastGoodCatalogPage.clear() } }
+                if (repo != null) {
+                    runCatching { repo.tmdbSeasonLayouts.clear() }
+                }
             }
         }
 

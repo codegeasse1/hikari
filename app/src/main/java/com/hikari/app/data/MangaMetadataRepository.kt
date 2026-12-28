@@ -71,6 +71,15 @@ object MangaMetadataRepository {
     private val reviewCache = ConcurrentHashMap<String, Pair<Long, List<MangaReview>>>()
     private val hintCache = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
 
+    /** Drop in-memory manga metadata memos (disk caches untouched). */
+    fun clearMemory() {
+        cache.clear()
+        charCache.clear()
+        threadCache.clear()
+        reviewCache.clear()
+        hintCache.clear()
+    }
+
     private fun isNullWord(s: String): Boolean {
         val t = s.trim().lowercase()
         return t == "null" || t == "undefined" || t == "none"

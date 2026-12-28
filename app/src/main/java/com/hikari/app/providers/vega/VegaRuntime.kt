@@ -88,6 +88,11 @@ object VegaRuntime {
      *  scripts are keyed by name; a provider module by provider+file+hash so a
      *  re-install (or an update) invalidates it. */
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
+
+    /** Drop compiled QuickJS bytecode memos on memory pressure. */
+    fun clearMemory() {
+        bytecodeCache.clear()
+    }
     private val activeRuns = ConcurrentHashMap<String, Pair<QuickJs, CompletableDeferred<String>>>()
     private val activeHttpCalls = ConcurrentHashMap<Call, Boolean>()
 

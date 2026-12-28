@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -197,6 +198,8 @@ fun IptvPlayerScreen(
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
 
     // Keep immersive landscape & screen awake during IPTV playback
+    val appFullscreenOff by remember { com.hikari.app.HikariApp.instance.store.fullscreenOffFlow() }.collectAsState(initial = com.hikari.app.HikariApp.fullscreenOffCached)
+    val fullscreenOffLatest by rememberUpdatedState(appFullscreenOff)
     DisposableEffect(context, isTv) {
         val activity = context.findActivity()
         val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -216,8 +219,9 @@ fun IptvPlayerScreen(
                 if (!isTv) {
                     activity.requestedOrientation = prevOrientation
                 }
-                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                val ctrl = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                if (fullscreenOffLatest && !isTv) ctrl.show(WindowInsetsCompat.Type.systemBars())
+                else ctrl.hide(WindowInsetsCompat.Type.systemBars())
             }
         }
     }

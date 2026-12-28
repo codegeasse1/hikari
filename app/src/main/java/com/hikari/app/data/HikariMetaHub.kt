@@ -89,6 +89,19 @@ object HikariMetaHub {
     private val networkFallbackMem = ConcurrentHashMap<String, ListCacheEntry<List<CompanyRef>>>()
     private val similarFallbackMem = ConcurrentHashMap<String, ListCacheEntry<List<MediaItem>>>()
 
+    fun clearMemory() {
+        docMem.clear()
+        idBridgeMem.clear()
+        tmdbToImdbMem.clear()
+        trailerFallbackMem.clear()
+        networkFallbackMem.clear()
+        similarFallbackMem.clear()
+        synchronized(diskLock) {
+            diskRoot = null
+            diskLoaded = false
+        }
+    }
+
     @Volatile
     private var diskLoaded = false
     private val diskLock = Any()

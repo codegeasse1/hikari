@@ -553,6 +553,8 @@ class MpvEngine(private val appCtx: Context) {
                 // Subtitles: libass handles SRT/VTT/TTML/ASS/SSA cleanly.
                 "sub-ass" to "yes",
                 "sub-auto" to "no",
+                // libmpv owns subtitle rendering (libass) directly so SRT/VTT/ASS/PGS/DVD
+                // all render identically without relying on sub-text callbacks while hidden.
                 "sub-visibility" to "no",
                 "sub-ass-override" to "strip",
                 "subs-with-matching-audio" to "yes",
@@ -573,8 +575,8 @@ class MpvEngine(private val appCtx: Context) {
                 "cache-pause-wait" to "0.75",
                 "cache-secs" to "40",
                 "demuxer-readahead-secs" to "24",
-                "demuxer-max-bytes" to if (lowEnd) "48MiB" else "128MiB",
-                "demuxer-max-back-bytes" to if (lowEnd) "16MiB" else "40MiB",
+                "demuxer-max-bytes" to if (lowEnd) "48MiB" else "96MiB",
+                "demuxer-max-back-bytes" to if (lowEnd) "16MiB" else "32MiB",
                 "volume-max" to if (params.volumeBoostOn) "200" else "100",
                 "volume" to ((params.volume01.coerceIn(0f, 1f)) * 100f).toInt().coerceIn(0, 200).toString(),
                 "speed" to params.speed.toString(),
@@ -1110,7 +1112,7 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
-    fun selectSub(mpvId: Int?, bitmap: Boolean = false) {
+    fun selectSub(mpvId: Int?, bitmap: Boolean = false, external: Boolean = false) {
         if (!created || destroyed) return
         mpvCalls.execute {
             val m = mpv ?: return@execute
@@ -1122,7 +1124,12 @@ class MpvEngine(private val appCtx: Context) {
                     post { listener?.onCue("") }
                 } else {
                     m.setPropertyString("sid", mpvId.toString())
-                    m.setPropertyString("sub-visibility", if (bitmap) "yes" else "no")
+                    // Render all selected subtitles (text + bitmap) via libmpv/libass directly so
+                    // tracks never disappear when sub-text fails to emit while sub-visibility=no.
+                    // PlayerActivity suppresses SubtitleView draw on MPV so nothing double-renders.
+                    m.setPropertyString("sub-visibility", "yes")
+                    m.setPropertyDouble("sub-delay", if (external) 0.0 else lastSubDelayMs / 1000.0)
+                    lastSubLook.forEach { (k, v) -> runCatching { m.setPropertyString(k, v) } }
                     if (bitmap) {
                         lastCue = ""
                         post { listener?.onCue("") }
@@ -1903,7 +1910,10 @@ class MpvEngine(private val appCtx: Context) {
 
         private fun isLowEndDevice(context: Context): Boolean = runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@runCatching false
-            am.isLowRamDevice || am.memoryClass <= 192
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val totalMb = mi.totalMem / (1024L * 1024L)
+            am.isLowRamDevice || am.memoryClass <= 192 || (totalMb in 1..4200L)
         }.getOrDefault(false)
 
         private fun seconds(ms: Long): String = String.format(Locale.US, "%.3f", ms / 1000.0)

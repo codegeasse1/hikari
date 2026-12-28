@@ -139,13 +139,14 @@ class PagerPageHolder(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                setError()
+                setError(e)
             }
         }
     }
 
-    /** Re-runs the bind with the current viewer config (a render setting changed). */
+    /** Re-runs the bind with the current viewer config (a render setting or resume). */
     fun reload() {
+        autoTriesLeft = AUTO_RETRY_MAX
         load()
     }
 
@@ -173,7 +174,11 @@ class PagerPageHolder(
     }
 
     /** Called when the page has an error. */
-    private fun setError() {
+    private fun setError(err: Throwable? = null) {
+        val reasonText = err?.let {
+            val m = it.message?.trim().orEmpty()
+            if (m.isNotBlank()) m.take(96) else it.javaClass.simpleName
+        }
         WebtoonPageCache.invalidate(page.desc.imageUrl, viewer.cacheDir)
         progressContainer.isVisible = false
         if (errorLayout == null) {
@@ -182,8 +187,10 @@ class PagerPageHolder(
                 gravity = Gravity.CENTER
                 layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                 val msg = TextView(context).apply {
-                    text = "Couldn't load page"
+                    tag = "err_msg"
+                    text = if (reasonText != null) "Couldn't load page\n$reasonText" else "Couldn't load page"
                     textSize = 14f
+                    gravity = Gravity.CENTER
                     setTextColor(viewer.textColor)
                 }
                 addView(msg)
@@ -194,6 +201,9 @@ class PagerPageHolder(
                 addView(retry, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             }
             addView(errorLayout)
+        } else {
+            (errorLayout?.findViewWithTag<TextView>("err_msg"))?.text =
+                if (reasonText != null) "Couldn't load page\n$reasonText" else "Couldn't load page"
         }
         // The page retries itself: a transient 403/5xx is the common case, and
         // tapping Retry by hand until it loads is what this replaces. Up to

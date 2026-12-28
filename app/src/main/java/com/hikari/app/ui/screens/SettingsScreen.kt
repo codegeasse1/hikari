@@ -782,12 +782,18 @@ fun SettingsScreen(nav: NavHostController) {
     var clonePickOpen by remember { mutableStateOf(false) }
     var cloneEditId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var openFolder by remember { mutableStateOf<SettingsFolder?>(null) }
+    val folderSaver = remember {
+        androidx.compose.runtime.saveable.Saver<SettingsFolder?, String>(
+            save = { it?.name.orEmpty() },
+            restore = { raw -> raw.takeIf { it.isNotBlank() }?.let { n -> SettingsFolder.entries.firstOrNull { it.name == n } } },
+        )
+    }
+    var openFolder by rememberSaveable(stateSaver = folderSaver) { mutableStateOf<SettingsFolder?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
     val searchHits = remember(settingsQuery) {
         if (settingsQuery.isBlank()) emptyList() else searchSettings(settingsQuery)
     }
-    var openSub by remember { mutableStateOf<SettingsFolder?>(null) }
+    var openSub by rememberSaveable(stateSaver = folderSaver) { mutableStateOf<SettingsFolder?>(null) }
     // Settings -> Customize -> Player UI style: its own full page (a live
     // preview + one editor per button). Gestures & decoder is a full page too.
     var showPlayerStyle by remember { mutableStateOf(false) }
@@ -1295,7 +1301,6 @@ fun SettingsScreen(nav: NavHostController) {
                                     com.hikari.app.customization.HikariCustomStore.setStudioHubEnabled(on)
                                     (context as? android.app.Activity)?.let { act ->
                                         com.hikari.app.customization.applyRefreshRateHint(act, if (on) savedStudio.preferredRefreshHz else 0)
-                                        com.hikari.app.customization.applyImmersiveFullscreen(act, if (on) savedStudio.immersiveFullscreen else false)
                                     }
                                     runCatching { com.hikari.app.net.DohDns.invalidate() }
                                 },
@@ -5719,7 +5724,7 @@ private fun SubtitlesDefaultCard(app: HikariApp) {
 private fun FullscreenCard(app: HikariApp) {
     val scope = rememberCoroutineScope()
     val flow = remember { app.store.fullscreenOffFlow() }
-    val off by flow.collectAsState(initial = false)
+    val off by flow.collectAsState(initial = com.hikari.app.HikariApp.fullscreenOffCached)
 
     Column(Modifier.padding(16.dp)) {
         SettingsCardHeading(
@@ -5731,6 +5736,8 @@ private fun FullscreenCard(app: HikariApp) {
             supporting = tr("Shows the phone's status bar on every screen"),
             checked = off,
             onCheckedChange = { value ->
+                com.hikari.app.HikariApp.fullscreenOffCached = value
+                com.hikari.app.customization.HikariCustomStore.update { it.copy(immersiveFullscreen = !value) }
                 scope.launch { runCatching { app.store.setFullscreenOff(value) } }
             },
         )

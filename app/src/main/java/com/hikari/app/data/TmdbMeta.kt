@@ -9,6 +9,17 @@ import org.json.JSONObject
 
 object TmdbMeta {
 
+    /** Drop in-memory TMDB/Cinemeta memos (disk caches untouched). */
+    fun clearMemory() {
+        logoCache.clear()
+        companyLogoCache.clear()
+        synchronized(titleCache) { titleCache.clear() }
+        seasonMetaCache.clear()
+        tvSeasonsCache.clear()
+        tvImdbIdCache.clear()
+        cinemetaEpsCache.clear()
+    }
+
     private const val IMG = "https://image.tmdb.org/t/p/w500"
     private const val IMG_WIDE = "https://image.tmdb.org/t/p/w1280"
     /** Cast headshots: TMDB's small profile size renders well in a circle. */

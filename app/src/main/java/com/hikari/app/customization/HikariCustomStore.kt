@@ -470,7 +470,7 @@ data class HikariCustomConfig(
     val radiusMultiplier: Float = 1.2f,
     val blurMultiplier: Float = 1.0f,
     val cardRoundnessDp: Int = 22,
-    val immersiveFullscreen: Boolean = false,
+    val immersiveFullscreen: Boolean = true,
 
     // 5. Poster Showcase
     val posterPreset: PosterCardStylePreset = PosterCardStylePreset.GALLERY_CLASSIC,
@@ -716,7 +716,7 @@ object HikariCustomStore {
         radiusMultiplier = 1.0f,
         blurMultiplier = 1.0f,
         cardRoundnessDp = 14,
-        immersiveFullscreen = false,
+        immersiveFullscreen = true,
         posterPreset = PosterCardStylePreset.GALLERY_CLASSIC,
         showPosterTitles = true,
         showRatingBadge = true,

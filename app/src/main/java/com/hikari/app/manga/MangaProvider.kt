@@ -1039,8 +1039,17 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
             val seenPageUrls = HashSet<String>()
             val seenNorm = HashSet<String>()
             val pageSem = kotlinx.coroutines.sync.Semaphore(16)
+            val orderedPages = if (
+                pages.size >= 2 &&
+                pages.all { it.index >= 0 } &&
+                pages.map { it.index }.distinct().size == pages.size
+            ) {
+                pages.sortedBy { it.index }
+            } else {
+                pages
+            }
             val resolvedPages = kotlinx.coroutines.coroutineScope {
-                pages.mapIndexed { i, page ->
+                orderedPages.mapIndexed { i, page ->
                     async {
                         val rawUrl = if (!page.imageUrl.isNullOrBlank()) {
                             page.imageUrl.orEmpty().trim()
@@ -1231,8 +1240,32 @@ class MangaProvider(override val config: ProviderConfig) : ContentProvider {
         name.ifBlank { if (chapter_number >= 0f) "Chapter $chapter_number" else "Chapter" }
 
     private fun sortChapters(list: List<SChapter>): List<SChapter> {
-        val numbered = list.filter { it.chapter_number > 0f }
-        if (numbered.size >= 2) return list.sortedBy { if (it.chapter_number > 0f) it.chapter_number else Float.MAX_VALUE }
+        val chNumRe = Regex("""(?i)(?:\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)|(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$))""")
+        val urlNumRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
+        fun chapterKey(c: SChapter): Float? {
+            val fromName = chNumRe.find(c.name)?.let { m ->
+                m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] }.toFloatOrNull()
+            }?.takeIf { it.isFinite() && it >= 0f }
+            if (fromName != null) return fromName
+            val fromField = c.chapter_number.takeIf { it.isFinite() && it > 0f }
+            val fromUrl = urlNumRe.find(c.url)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                ?.takeIf { it.isFinite() && it >= 0f }
+            if (fromField != null && (fromUrl == null || fromField <= 5000f || fromUrl > 50000f)) return fromField
+            if (fromUrl != null) return fromUrl
+            return c.chapter_number.takeIf { it.isFinite() && it >= 0f }
+        }
+        val keyed = list.map { it to chapterKey(it) }
+        val numberedCount = keyed.count { it.second != null && it.second!! > 0f }
+        if (numberedCount >= 2) {
+            return keyed.sortedWith(
+                compareBy(
+                    { it.second == null },
+                    { it.second ?: Float.MAX_VALUE },
+                    { it.first.date_upload },
+                    { it.first.url },
+                ),
+            ).map { it.first }
+        }
         return list.reversed()
     }
 

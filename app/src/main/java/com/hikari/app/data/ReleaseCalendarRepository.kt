@@ -55,6 +55,11 @@ object ReleaseCalendarRepository {
     private data class Cache(val at: Long, val groups: List<DayGroup>)
     private val caches = java.util.concurrent.ConcurrentHashMap<String, Cache>()
 
+    /** Drop in-memory release calendar memos. */
+    fun clearMemory() {
+        caches.clear()
+    }
+
     suspend fun loadForDate(kind: Kind, region: String, date: LocalDate): List<DayGroup> = withContext(Dispatchers.IO) {
         val dateStr = date.toString()
         val key = kind.key + "|" + region.uppercase() + "|" + dateStr

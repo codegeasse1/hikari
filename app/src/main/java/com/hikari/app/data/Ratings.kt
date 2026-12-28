@@ -54,12 +54,18 @@ data class TitleRating(
 )
 
 object Ratings {
-    /** Clear metadata/rating cache after credentials change. */
-    fun clearCache() {
+    /** Drop only in-memory ratings/attempts/revisions without deleting disk cache. */
+    fun clearMemory() {
         memory.clear()
         attempts.clear()
         revisions.clear()
-        synchronized(lock) { disk = null; runCatching { cacheFile.delete() } }
+        synchronized(lock) { disk = null }
+    }
+
+    /** Clear metadata/rating cache after credentials change. */
+    fun clearCache() {
+        clearMemory()
+        synchronized(lock) { runCatching { cacheFile.delete() } }
     }
 
 

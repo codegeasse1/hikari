@@ -110,7 +110,7 @@ open class ExtensionCloudflareInterceptor(
     private fun peekText(response: Response): String = runCatching {
         val bytes = response.peekBody(64L * 1024).bytes()
         val raw = if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
-            java.util.zip.GZIPInputStream(bytes.inputStream().buffered()).readBytes()
+            java.util.zip.GZIPInputStream(bytes.inputStream().buffered()).use { it.readBytes() }
         } else bytes
         String(raw, 0, minOf(raw.size, 64 * 1024), Charsets.UTF_8)
     }.getOrNull().orEmpty()

@@ -40,12 +40,38 @@ class ExtensionPageImageFetcherFactory : Fetcher.Factory<ExtensionPageImage> {
         return object : Fetcher {
             override suspend fun fetch(): FetchResult? {
                 val page = Page(0, url = data.pageUrl, imageUrl = data.imageUrl)
+                val lateDone = kotlinx.coroutines.CompletableDeferred<Response?>()
+                HikariPageSource.submitExtImage(lateDone) {
+                    var resp: Response? = null
+                    try {
+                        resp = data.source.getImage(page)
+                        if (!lateDone.complete(resp)) {
+                            runCatching { resp.body?.close() }
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { resp?.body?.close() }
+                        lateDone.completeExceptionally(t)
+                    }
+                }
                 val response = try {
-                    data.source.getImage(page)
+                    withTimeoutOrNull(20_000L) { lateDone.await() }
+                        ?: throw IOException("${data.source.name} page load timed out (${data.imageUrl.take(80)})")
+                } catch (e: IOException) {
+                    throw e
                 } catch (e: Exception) {
                     throw IOException("${data.source.name} page load failed (${data.imageUrl.take(80)}): ${e.message}", e)
                 }
+                if (!response.isSuccessful) {
+                    val code = response.code
+                    runCatching { response.body?.close() }
+                    throw IOException("${data.source.name} page HTTP $code (${data.imageUrl.take(80)})")
+                }
                 val body = response.body ?: throw IOException("Null response body")
+                val ct = body.contentType()?.toString()?.lowercase().orEmpty()
+                if (ct.startsWith("text/") || ct.contains("html") || ct.contains("json")) {
+                    runCatching { body.close() }
+                    throw IOException("${data.source.name} non-image ($ct) for ${data.imageUrl.take(80)}")
+                }
                 return SourceResult(
                     source = ImageSource(
                         source = body.source(),
@@ -56,6 +82,24 @@ class ExtensionPageImageFetcherFactory : Fetcher.Factory<ExtensionPageImage> {
                 )
             }
         }
+    }
+}
+
+/** Public handle for evicting idle sockets across all extension cover clients
+ *  on memory pressure or background-to-foreground resume. */
+object ExtensionCoverPool {
+    private val pools = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<okhttp3.ConnectionPool, Boolean>(),
+    )
+
+    internal fun track(pool: okhttp3.ConnectionPool): okhttp3.ConnectionPool {
+        synchronized(pools) { pools.add(pool) }
+        return pool
+    }
+
+    fun evictAllIdleConnections() {
+        val snap = synchronized(pools) { pools.toList() }
+        snap.forEach { p -> runCatching { p.evictAll() } }
     }
 }
 
@@ -140,7 +184,7 @@ private object ExtensionCoverLoader {
     private fun coverClient(source: HttpSource): OkHttpClient =
         coverClients.getOrPut(source) {
             source.client.newBuilder()
-                .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectionPool(ExtensionCoverPool.track(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES)))
                 .dispatcher(
                     okhttp3.Dispatcher().apply {
                         maxRequests = 64

@@ -117,6 +117,7 @@ class WebtoonPageHolder(
     /** Binds the given [page] to this holder and starts loading its cache file. */
     fun bind(item: WebtoonItem.Page) {
         val syncT0 = SystemClock.elapsedRealtime()
+        val prevUrl = this.item?.desc?.imageUrl
         this.item = item
         val label = item.desc.imageUrl
         ReaderDiagnostics.init(frame.context)
@@ -127,9 +128,8 @@ class WebtoonPageHolder(
         autoJob?.cancel()
         // A new page earns a fresh automatic budget; re-binding the SAME page
         // (the automatic retry below) keeps spending the current one, or the
-        // budget would refill on every try and never run out. Compared by URL
-        // because `item` is already assigned above.
-        if (this.item?.desc?.imageUrl != item.desc.imageUrl) autoTriesLeft = AUTO_RETRY_MAX
+        // budget would refill on every try and never run out.
+        if (prevUrl != label) autoTriesLeft = AUTO_RETRY_MAX
         removeErrorLayout()
         progressContainer.isVisible = true
         refreshLayoutParams()

@@ -100,7 +100,7 @@ internal object ScanHttp {
         val b = bytes(url, headers, max) ?: return null
         return try {
             val plain = if (b.size > 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) {
-                GZIPInputStream(b.inputStream()).readBytes()
+                GZIPInputStream(b.inputStream()).use { it.readBytes() }
             } else {
                 b
             }

@@ -17,6 +17,7 @@ class MusicService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -36,8 +37,20 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         session?.release()
         session = null
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: MusicService? = null
+
+        /** True only while music playback is actively running with a loaded queue. */
+        fun isActivelyPlaying(): Boolean {
+            val p = instance?.session?.player ?: return false
+            return p.playWhenReady && p.mediaItemCount > 0
+        }
     }
 }

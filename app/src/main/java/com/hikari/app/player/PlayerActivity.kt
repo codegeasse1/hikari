@@ -422,8 +422,21 @@ class PlayerActivity : ComponentActivity() {
             runCatching { MpvSelectionBridge.sync(m, p, currentTracksObj(), mpvTracks) }
             val activeExt = mpvTracks.any { it.type == C.TRACK_TYPE_TEXT && it.selected && it.external }
             runCatching { m.setSubDelayMs(if (activeExt) 0L else subtitleOffsetMs) }
+            runCatching {
+                mpvBridge?.clearCues()
+                playerView?.getSubtitleView()?.visibility = View.GONE
+            }
         } else {
             player?.trackSelectionParameters = p
+            val subsDisabled = p.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+            runCatching {
+                val sub = playerView?.getSubtitleView()
+                if (sub != null) {
+                    sub.visibility = if (subsDisabled) View.GONE else View.VISIBLE
+                    sub.alpha = 1f
+                    if (!subsDisabled) anchorSubtitlesToScreen()
+                }
+            }
         }
     }
     /** Last UI volume 0..1 (the mpv engine's volume source of truth). */
@@ -8365,7 +8378,7 @@ class PlayerActivity : ComponentActivity() {
          */
         fun matches(format: androidx.media3.common.Format, i: Int, loose: Boolean = false): Boolean {
             if (loose) {
-                if (!label.isNullOrBlank() && format.label == label) return true
+                if (!label.isNullOrBlank()) return format.label == label
                 if (!lang.isNullOrBlank() && format.language == lang) return true
                 return lang.isNullOrBlank() && label.isNullOrBlank() && i == index
             }
@@ -8375,6 +8388,9 @@ class PlayerActivity : ComponentActivity() {
                 else -> i == index
             }
         }
+
+        fun matchesLangOnly(format: androidx.media3.common.Format): Boolean =
+            !lang.isNullOrBlank() && format.language == lang
     }
 
     /** "~2.6 Mbps" / "~759 kbps" — the data-use badge on a quality row. */
@@ -13661,6 +13677,8 @@ class PlayerActivity : ComponentActivity() {
             pick.matches(r.group.mediaTrackGroup.getFormat(r.index), r.index)
         } ?: rows.firstOrNull { r ->
             pick.matches(r.group.mediaTrackGroup.getFormat(r.index), r.index, loose = true)
+        } ?: rows.firstOrNull { r ->
+            pick.matchesLangOnly(r.group.mediaTrackGroup.getFormat(r.index))
         }
     }
 
@@ -13937,11 +13955,16 @@ class PlayerActivity : ComponentActivity() {
                         val liveGroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
                         var targetGroup: Tracks.Group? = null
                         var targetIndex = -1
-                        outer@ for (loose in listOf(false, true)) {
+                        outer@ for (mode in 0..2) {
                             for (g in liveGroups) {
                                 val mg = g.mediaTrackGroup
                                 for (i in 0 until mg.length) {
-                                    if (!pick.matches(mg.getFormat(i), i, loose)) continue
+                                    val hit = when (mode) {
+                                        0 -> pick.matches(mg.getFormat(i), i, loose = false)
+                                        1 -> pick.matches(mg.getFormat(i), i, loose = true)
+                                        else -> pick.matchesLangOnly(mg.getFormat(i))
+                                    }
+                                    if (!hit) continue
                                     targetGroup = g
                                     targetIndex = i
                                     break@outer
@@ -15517,11 +15540,22 @@ class PlayerActivity : ComponentActivity() {
         runCatching {
             val pv = playerView ?: return
             val sub = pv.getSubtitleView() ?: return
+            sub.alpha = 1f
+            if (!useMpv() && !trackParams().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                sub.visibility = View.VISIBLE
+            }
             if (sub.parent === pv) return
             (sub.parent as? android.view.ViewGroup)?.removeView(sub)
+            val contentFrameIdx = (0 until pv.childCount).firstOrNull {
+                pv.getChildAt(it)?.id == androidx.media3.ui.R.id.exo_content_frame
+            } ?: 0
+            val shutterIdx = (0 until pv.childCount).firstOrNull {
+                pv.getChildAt(it)?.id == androidx.media3.ui.R.id.exo_shutter
+            } ?: contentFrameIdx
+            val insertAt = (maxOf(contentFrameIdx, shutterIdx) + 1).coerceIn(0, pv.childCount)
             pv.addView(
                 sub,
-                1,
+                insertAt,
                 android.widget.FrameLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -15552,6 +15586,11 @@ class PlayerActivity : ComponentActivity() {
             applySubtitleSize(subtitleScale)
             applySubtitlePosition(subtitlePosition)
             anchorSubtitlesToScreen()
+            view.visibility = if (useMpv() || trackParams().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                View.GONE
+            } else {
+                View.VISIBLE
+            }
         }
         runCatching {
             val fontKey = subtitleStyle.font.takeIf { it.isNotBlank() && !it.startsWith("file:") }
@@ -18410,6 +18449,14 @@ class PlayerActivity : ComponentActivity() {
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
         this.player = player
+        // Restore SubtitleView visibility when building/rebuilding ExoPlayer (e.g. after MPV->Exo failover).
+        runCatching {
+            val sub = playerView?.getSubtitleView()
+            if (sub != null) {
+                sub.visibility = if (noSubsRetry || (!subsDefaultOn && !userPickedSubs)) View.GONE else View.VISIBLE
+                sub.alpha = 1f
+            }
+        }
         // Fast sync-frame snapping makes interactive seeking smooth and
         // avoids heavy P/B-frame catchup stalls on large 4K/MKV streams.
         player.setSeekParameters(SeekParameters(2_000_000L, 2_000_000L))
@@ -19223,7 +19270,8 @@ class PlayerActivity : ComponentActivity() {
         exoView("exo_center_controls")?.visibility = vis
         exoView("exo_minimal_controls")?.visibility = vis
         exoView("exo_controls_background")?.visibility = vis
-        findViewById<View>(R.id.play_hint)?.visibility = vis
+        val currentlyPlaying = if (useMpv()) mpvBridge?.isPlaying() == true else player?.isPlaying == true
+        findViewById<View>(R.id.play_hint)?.visibility = if (v && !currentlyPlaying) View.VISIBLE else View.GONE
     }
 
     private fun syncTestingOverlay() {
@@ -19941,11 +19989,16 @@ class PlayerActivity : ComponentActivity() {
                     val liveGroups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
                     var tg: Tracks.Group? = null
                     var ti = -1
-                    outer@ for (loose in listOf(false, true)) {
+                    outer@ for (mode in 0..2) {
                         for (g in liveGroups) {
                             val mg = g.mediaTrackGroup
                             for (i in 0 until mg.length) {
-                                if (!pick.matches(mg.getFormat(i), i, loose)) continue
+                                val hit = when (mode) {
+                                    0 -> pick.matches(mg.getFormat(i), i, loose = false)
+                                    1 -> pick.matches(mg.getFormat(i), i, loose = true)
+                                    else -> pick.matchesLangOnly(mg.getFormat(i))
+                                }
+                                if (!hit) continue
                                 tg = g
                                 ti = i
                                 break@outer
@@ -19953,7 +20006,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                     val live = tg
-                    if (live != null) {
+                    val applied = if (live != null) {
                         applyTrackParams(trackParams().buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -19961,23 +20014,21 @@ class PlayerActivity : ComponentActivity() {
                                 TrackSelectionOverride(live.mediaTrackGroup, ImmutableList.of(ti))
                             )
                             .build())
-                        Toast.makeText(
-                            this,
-                            I18n.t("Subtitle: %s").replace(
-                                "%s",
-                                format.label ?: trackLabel(format.id, ti),
-                            ),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        confirmTrackPick(C.TRACK_TYPE_TEXT)
-                    } else {
-                        Toast.makeText(
-                            this,
-                            I18n.t("Subtitle will apply when tracks load"),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+                        currentTracksObj().groups.any { it.mediaTrackGroup === live.mediaTrackGroup } &&
+                            overrideSelects(trackParams(), live, ti)
+                    } else false
+                    Toast.makeText(
+                        this,
+                        if (applied) I18n.t("Subtitle: %s").replace(
+                            "%s",
+                            format.label ?: trackLabel(format.id, ti),
+                        ) else I18n.t("Subtitle will apply when tracks load"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    confirmTrackPick(C.TRACK_TYPE_TEXT)
                 }
+            } else {
+                Toast.makeText(this, I18n.t("Subtitle list updated — tap again"), Toast.LENGTH_SHORT).show()
             }
             pokeTesting()
         },
@@ -22638,7 +22689,9 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onCue(text: String) {
             if (!useMpv()) return
-            mpvBridge?.fireCue(text)
+            // libmpv renders subtitles directly via libass (sub-visibility=yes), so clear
+            // SubtitleView cues to prevent double text while still feeding AI Dub.
+            mpvBridge?.clearCues()
             commonCue(text)
         }
 
@@ -25737,11 +25790,16 @@ class PlayerActivity : ComponentActivity() {
         // and reopening the sheet showed the choice had "reverted" — the
         // reported Hindi→English flip. Loose matches the same name/language
         // wherever it now sits instead of losing the choice.
-        for (loose in listOf(false, true)) {
+        for (mode in 0..2) {
             for (group in groups) {
                 val mediaGroup = group.mediaTrackGroup
                 for (i in 0 until mediaGroup.length) {
-                    if (!pick.matches(mediaGroup.getFormat(i), i, loose)) continue
+                    val hit = when (mode) {
+                        0 -> pick.matches(mediaGroup.getFormat(i), i, loose = false)
+                        1 -> pick.matches(mediaGroup.getFormat(i), i, loose = true)
+                        else -> pick.matchesLangOnly(mediaGroup.getFormat(i))
+                    }
+                    if (!hit) continue
                     val params = trackParams()
                     if (params.overrides[mediaGroup]?.trackIndices?.contains(i) == true) return true
                     applyTrackParams(

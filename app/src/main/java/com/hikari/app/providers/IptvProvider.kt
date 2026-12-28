@@ -168,6 +168,11 @@ class IptvProvider(override val config: ProviderConfig) : ContentProvider {
 
         private val previewCache = ConcurrentHashMap<String, Int>()
 
+        /** Drop in-memory playlist preview counts. */
+        fun clearMemory() {
+            previewCache.clear()
+        }
+
         /** True when a downloaded body is a Stremio addon manifest, not a
          *  playlist of any kind. */
         private fun isManifestText(text: String): Boolean =

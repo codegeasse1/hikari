@@ -83,10 +83,22 @@ fun YomiWebtoonReader(
         return
     }
 
-    // The item list only changes when a chapter is streamed in; use a cheap signature so the
-    // update block doesn't re-run a DiffUtil (and re-scroll) on every recomposition while reading.
+    // The item list only changes when a chapter is streamed in or page URLs reorder; include a
+    // fast URL-order hash so reordered updates with the same page count still refresh WebtoonViewer.
     val itemsSignature = remember(streamQueue, streamSegments) {
-        streamQueue.joinToString("|") { it.id } + "::" + streamSegments.joinToString("|") { it.size.toString() }
+        buildString {
+            streamQueue.forEach { append(it.id).append('|') }
+            append("::")
+            streamSegments.forEach { seg ->
+                append(seg.size).append('#')
+                var h = 17
+                seg.forEach { p ->
+                    val u = (p as? MangaSource.PageDescriptor)?.imageUrl.orEmpty()
+                    h = 31 * h + u.hashCode()
+                }
+                append(h).append('|')
+            }
+        }
     }
     var lastSignature by remember { mutableStateOf("") }
     var lastIds by remember { mutableStateOf<List<String>>(emptyList()) }

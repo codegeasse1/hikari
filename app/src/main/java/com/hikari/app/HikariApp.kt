@@ -73,6 +73,22 @@ class HikariApp : Application() {
         @Volatile
         var mainActivity: MainActivity? = null
 
+        /** Incremented whenever the app returns to the foreground after being backgrounded,
+         *  so active screens (like MangaReaderScreen) can re-bind stalled/errored holders. */
+        val resumeSignal = MutableStateFlow(0L)
+
+        /** Synchronous mirror of `store.fullscreenOffFlow()` so screens never flicker
+         *  the system bars for one frame while DataStore emits its stored value. */
+        @Volatile
+        var fullscreenOffCached: Boolean = false
+
+        @Volatile
+        private var coilConnectionPool: ConnectionPool? = null
+
+        fun evictCoilConnections() {
+            runCatching { coilConnectionPool?.evictAll() }
+        }
+
         private val DEFAULT_EXTENSION_REPOS = listOf(
             Cs3Repo(
                 url = "https://raw.githubusercontent.com/codegeasse1/hikari-extensions/builds/repo.json",
@@ -901,8 +917,42 @@ class HikariApp : Application() {
             else com.hikari.app.ui.PosterLoader.clearMemory()
         }
         runCatching { com.hikari.app.data.ContentRepository.trimMemory(deep) }
+        runCatching { com.hikari.app.cs3.Cs3MainApiProvider.trimMemory(deep) }
         runCatching { com.hikari.app.data.MetaCache.clearMemory() }
         runCatching { com.hikari.app.data.DetailSnapshotCache.clearMemory() }
+        runCatching { com.hikari.app.data.AioMetadata.clearMemory() }
+        runCatching { com.hikari.app.data.HikariMetaHub.clearMemory() }
+        runCatching { com.hikari.app.data.AnimeMetadataRepository.clearMemory() }
+        runCatching { com.hikari.app.data.DonghuaDetails.clearMemory() }
+        runCatching { com.hikari.app.data.AnimeCast.clearMemory() }
+        runCatching { com.hikari.app.data.TmdbMeta.clearMemory() }
+        runCatching { com.hikari.app.data.MangaMetadataRepository.clearMemory() }
+        runCatching { com.hikari.app.data.TrackerAnimeResolver.clearMemory() }
+        runCatching { com.hikari.app.data.TrackerLibraryRepository.clearMemory() }
+        runCatching { com.hikari.app.data.AnimeReleaseCalendarRepository.clearMemory() }
+        runCatching { com.hikari.app.data.TmdbScreenshots.clearMemory() }
+        runCatching { com.hikari.app.manga.MangaFireV2Client.clearMemory() }
+        runCatching { com.hikari.app.nuvio.EpisodeTitles.clearMemory() }
+        runCatching { com.hikari.app.providers.IptvProvider.clearMemory() }
+        runCatching { com.hikari.app.net.HikariTrailerStreamResolver.clearMemory() }
+        runCatching { com.hikari.app.providers.UniversalScraper.trimMemory(deep) }
+        runCatching { com.hikari.app.sora.SoraProvider.trimMemory() }
+        runCatching { com.hikari.app.zangetsu.ZangetsuProvider.trimMemory() }
+        runCatching { com.hikari.app.providers.vega.VegaProvider.trimMemory() }
+        runCatching { com.hikari.app.providers.StremioAddon.trimMemory() }
+        runCatching { com.hikari.app.aniyomi.AniyomiProvider.trimMemory(deep) }
+        runCatching { com.hikari.app.data.ReleaseCalendarRepository.clearMemory() }
+        runCatching { com.hikari.app.nuvio.BangumiMeta.clearMemory() }
+        runCatching { com.hikari.app.nuvio.TmdbResolver.clearMemory() }
+        if (deep) {
+            runCatching { com.hikari.app.nuvio.NuvioRuntime.clearMemory() }
+            runCatching { com.hikari.app.lnreader.LnReaderRuntime.clearMemory() }
+            runCatching { com.hikari.app.providers.vega.VegaRuntime.clearMemory() }
+            runCatching { com.hikari.app.cs3.PlayableResolver.clearCache() }
+            runCatching { com.hikari.app.cs3.UniversalExtractor.clearCache() }
+            runCatching { com.hikari.app.data.Ratings.clearMemory() }
+            runCatching { com.hikari.app.net.StreamProbe.trimMemory() }
+        }
         runCatching { com.hikari.app.telegram.Td.dropMediaIndexes() }
         if (deep) runCatching { com.hikari.app.ui.screens.trimHomeFeedCache() }
     }
@@ -912,6 +962,9 @@ class HikariApp : Application() {
     /** Activities between onStart and onStop (see the lifecycle callbacks):
      *  the heap watcher only ticks while something of ours is on screen. */
     private val foregroundActivities = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** True while at least one Activity of ours is started on screen. */
+    fun hasForegroundActivity(): Boolean = foregroundActivities.get() > 0
 
     /** Foreground heap watch: between the system's own trim callbacks, poll
      *  the ratio every 20s and clean in tiers — stills first, the full image
@@ -1005,12 +1058,21 @@ class HikariApp : Application() {
         // OOM guard: probes hold the largest transient buffers (okio segments
         // over HTTP/2). On pressure, unblock their sockets first — withTimeout
         // alone cannot interrupt a parked read; cancelling the Calls can.
-        runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
-        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
-        runCatching { com.hikari.app.data.Translator.closeMlKit() }
         val onTv = com.hikari.app.data.PerfMode.tvDevice
         val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        // OOM guard: probes hold the largest transient buffers (okio segments
+        // over HTTP/2). Only cancel in-flight probes and close ML Kit when the
+        // heap is actually pressured or the OS signals a critical trim — a
+        // background MODERATE trim with healthy heap keeps active work alive.
+        if (critical || pressured) {
+            runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
+            runCatching { com.hikari.app.data.Translator.closeMlKit() }
+        }
+        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        runCatching { com.hikari.app.reader.source.HikariPageSource.evictAllIdleConnections() }
+        runCatching { com.hikari.app.reader.source.ExtensionCoverPool.evictAllIdleConnections() }
+        runCatching { evictCoilConnections() }
         if (onTv || critical || pressured) {
             // TV already drops stills via the poster path; on a pressured
             // phone every re-fetchable cache goes, plus a GC nudge.
@@ -1042,18 +1104,42 @@ class HikariApp : Application() {
             /** Activities between onStart and onStop — 0 means nothing of ours is
              *  on screen (backgrounded OR closing). */
             private var started = 0
+            private var stoppedAtMs = 0L
 
             override fun onActivityStarted(activity: Activity) {
+                val wasBg = started == 0 && stoppedAtMs > 0L
+                val bgDurMs = if (wasBg) android.os.SystemClock.elapsedRealtime() - stoppedAtMs else 0L
                 started++
                 foregroundActivities.incrementAndGet()
                 // An Activity is up: background work may hold the process again
                 // (see BackgroundWork.reopen — closing the app latches it shut).
                 com.hikari.app.work.BackgroundWork.reopen()
+                if (wasBg) {
+                    stoppedAtMs = 0L
+                    // Short Home-button switches keep everything alive untouched.
+                    // After >= 5s backgrounded, evict only idle pooled TCP sockets (never
+                    // active downloads/requests); after >= 15s, also reset truly wedged
+                    // manga page downloads and nudge visible holders to retry cleanly.
+                    if (bgDurMs >= 5_000L) {
+                        runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+                        runCatching { com.hikari.app.reader.source.HikariPageSource.evictAllIdleConnections() }
+                        runCatching { com.hikari.app.reader.source.ExtensionCoverPool.evictAllIdleConnections() }
+                        runCatching { evictCoilConnections() }
+                    }
+                    if (bgDurMs >= 15_000L) {
+                        runCatching { com.hikari.app.reader.cache.WebtoonPageCache.cancelStuckInFlight(maxAgeMs = 15_000L) }
+                        resumeSignal.value = resumeSignal.value + 1L
+                        Logs.log("App", "resumed after ${bgDurMs / 1000}s in background — evicted stale pools & reset stuck page downloads")
+                    }
+                }
             }
 
             override fun onActivityStopped(activity: Activity) {
                 started = (started - 1).coerceAtLeast(0)
                 foregroundActivities.decrementAndGet()
+                if (started == 0) {
+                    stoppedAtMs = android.os.SystemClock.elapsedRealtime()
+                }
             }
 
             override fun onActivityDestroyed(activity: Activity) {
@@ -1173,6 +1259,9 @@ class HikariApp : Application() {
                 runCatching { dropMemoryCaches(deep = true) }
                 runCatching { com.hikari.app.net.StreamProbe.cancelInFlight() }
         runCatching { com.hikari.app.net.Http.evictIdleConnections() }
+        runCatching { com.hikari.app.reader.source.HikariPageSource.evictAllIdleConnections() }
+        runCatching { com.hikari.app.reader.source.ExtensionCoverPool.evictAllIdleConnections() }
+        runCatching { evictCoilConnections() }
         runCatching { com.hikari.app.data.Translator.closeMlKit() }
                 runCatching { System.gc() }
             }
@@ -1306,10 +1395,12 @@ class HikariApp : Application() {
                 maxRequests = 40
                 maxRequestsPerHost = 10
             }
+            val imgPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+            coilConnectionPool = imgPool
             val client = OkHttpClient.Builder()
                 .dns(DohDns)
                 .dispatcher(dispatcher)
-                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectionPool(imgPool)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(18, TimeUnit.SECONDS)
                 // Clone-site host moves (see CloneHosts): posters scraped
@@ -1383,6 +1474,40 @@ class HikariApp : Application() {
                 .crossfade(true)
                 .components {
                     add(coil.decode.SvgDecoder.Factory())
+                    // Decode inline `data:image/...;base64,...` posters instead of spamming
+                    // Coil "Unable to create a fetcher" retries (seen in crash (17).log).
+                    add(object : coil.fetch.Fetcher.Factory<String> {
+                        override fun create(
+                            data: String,
+                            options: coil.request.Options,
+                            imageLoader: ImageLoader,
+                        ): coil.fetch.Fetcher? {
+                            if (!data.startsWith("data:image/", ignoreCase = true)) return null
+                            val comma = data.indexOf(',')
+                            if (comma <= 0) return null
+                            val header = data.substring(5, comma).lowercase()
+                            if (!header.contains(";base64")) return null
+                            val mime = header.substringBefore(';').ifBlank { "image/jpeg" }
+                            return object : coil.fetch.Fetcher {
+                                override suspend fun fetch(): coil.fetch.FetchResult {
+                                    val bytes = try {
+                                        android.util.Base64.decode(
+                                            data.substring(comma + 1).trim(),
+                                            android.util.Base64.DEFAULT,
+                                        )
+                                    } catch (e: Throwable) {
+                                        throw java.io.IOException("Invalid base64 image", e)
+                                    }
+                                    val buf = okio.Buffer().apply { write(bytes) }
+                                    return coil.fetch.SourceResult(
+                                        source = coil.decode.ImageSource(buf, options.context),
+                                        mimeType = mime,
+                                        dataSource = coil.decode.DataSource.MEMORY,
+                                    )
+                                }
+                            }
+                        }
+                    })
                     add(com.hikari.app.reader.coil.TachiyomiReaderDecoder.Factory())
                     // IMAGES LOADED THROUGH AN EXTENSION'S OWN CLIENT — the fetcher
                     // layer Nekoread registers into its image loader, ported whole

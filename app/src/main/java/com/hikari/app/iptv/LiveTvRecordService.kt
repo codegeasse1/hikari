@@ -61,6 +61,20 @@ class LiveTvRecordService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        job?.cancel()
+        scope.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+        val app = application as? com.hikari.app.HikariApp
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (app?.hasForegroundActivity() != true && !com.hikari.app.music.MusicService.isActivelyPlaying()) {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }, 250L)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()

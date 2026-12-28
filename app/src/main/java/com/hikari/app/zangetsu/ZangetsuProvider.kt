@@ -31,6 +31,16 @@ class ZangetsuProvider(override val config: ProviderConfig) : ContentProvider {
             "hdhub4u" to "hdh://",
             "vegamovies" to "vega://",
         )
+
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<ZangetsuProvider, Boolean>()
+        )
+
+        /** Drop in-memory harvested link caches across live Zangetsu providers. */
+        fun trimMemory() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (inst in snapshot) inst.harvestCache.clear()
+        }
     }
 
     private val sourceId: String get() = config.id.removePrefix("zangetsu|")
@@ -453,6 +463,10 @@ function _bypassNaukri(url) {
     /** One harvest per detail page per session: the page is fetched once and
      *  both the packed-episode builder and the stream fallback share it. */
     private val harvestCache = ConcurrentHashMap<String, List<String>>()
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     private fun harvestedEpisode(item: MediaItem): Episode? {
         val scheme = PACK_SCHEMES[sourceId] ?: return null

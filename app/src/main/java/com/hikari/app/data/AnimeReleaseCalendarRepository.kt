@@ -32,6 +32,12 @@ object AnimeReleaseCalendarRepository {
     @Volatile private var cache: Cache? = null
     private val dateCache = ConcurrentHashMap<LocalDate, Cache>()
 
+    /** Drop in-memory calendar memos. */
+    fun clearMemory() {
+        cache = null
+        dateCache.clear()
+    }
+
     suspend fun loadForDate(date: LocalDate): List<Release> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         dateCache[date]?.takeIf { now - it.at < 3 * 60 * 60 * 1000L }?.let { return@withContext it.items }

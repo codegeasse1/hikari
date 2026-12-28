@@ -26,6 +26,16 @@ class SoraProvider(override val config: ProviderConfig) : ContentProvider {
         private const val MAX_ITEMS = 120
         private const val MAX_EPISODES = 2000
         private const val MAX_STREAMS = 60
+
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<SoraProvider, Boolean>()
+        )
+
+        /** Drop in-memory episode caches across live Sora providers. */
+        fun trimMemory() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (inst in snapshot) inst.episodeCache.clear()
+        }
     }
 
     suspend fun moduleSettings(): String {
@@ -41,6 +51,10 @@ class SoraProvider(override val config: ProviderConfig) : ContentProvider {
     override val searchOnly = false
 
     private val episodeCache = ConcurrentHashMap<String, List<Episode>>()
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     // AnymeX parity: Sora modules expose no browse endpoint — AnymeX fills
     // Popular/Latest with search("One Piece"). The old "", "a", "the" seeds

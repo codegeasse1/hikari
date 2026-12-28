@@ -111,6 +111,17 @@ object StreamProbe {
         inflight.clear()
     }
 
+    /** Releases resolved/negative probe caches under memory pressure without
+     *  cancelling active work or erasing host cooldown state mid-play. */
+    @Synchronized
+    fun trimMemory() {
+        cache.clear()
+        cacheAt.clear()
+        badUrls.clear()
+        deadHtmlUrls.clear()
+        loaded = false
+    }
+
     /** Clears all resolved/bad/dead probe caches on a new Play tap so every play
      *  extracts and validates fresh links instead of reusing stale tokens. */
     fun clearCacheForFreshPlay() {
@@ -281,8 +292,9 @@ object StreamProbe {
                 val u = o.optString("u")
                 val at = o.optLong("at", 0L)
                 if (u.isNotBlank() && at > 0L && System.currentTimeMillis() - at < CACHE_TTL_MS) {
-                    cache[k] = Resolved(u, o.optString("m").ifBlank { null })
-                    cacheAt[k] = at
+                    if (cache.putIfAbsent(k, Resolved(u, o.optString("m").ifBlank { null })) == null) {
+                        cacheAt[k] = at
+                    }
                 }
             }
         }
@@ -290,6 +302,7 @@ object StreamProbe {
 
     private fun persist() {
         runCatching {
+            ensureLoaded()
             val f = cacheFile() ?: return
             val obj = JSONObject()
             cache.entries.toList().takeLast(CACHE_MAX).forEach { (k, v) ->

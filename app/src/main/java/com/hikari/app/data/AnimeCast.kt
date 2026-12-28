@@ -29,6 +29,11 @@ object AnimeCast {
     private val lock = Any()
     private var disk: JSONObject? = null
 
+    fun clearMemory() {
+        memory.clear()
+        synchronized(lock) { disk = null }
+    }
+
     private val cacheFile: File get() = File(HikariApp.instance.filesDir, "anime-cast-cache.json")
 
     suspend fun characters(title: String, year: Int?, cacheKey: String): List<CastMember> =

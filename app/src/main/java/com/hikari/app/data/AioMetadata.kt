@@ -78,6 +78,10 @@ object AioMetadata {
     private val mem = ConcurrentHashMap<String, Entry>()
     private val inflight = ConcurrentHashMap<String, CompletableDeferred<JSONObject?>>()
 
+    fun clearMemory() {
+        mem.clear()
+    }
+
     /** Persist the Install URL (or its bare ID part). Blank disables. */
     suspend fun configure(baseUrl: String, apiKey: String = "") {
         runCatching {

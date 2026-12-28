@@ -80,6 +80,15 @@ object DownloadsRepository {
     fun cancelFlag(id: String): AtomicBoolean =
         cancelFlags.getOrPut(id) { AtomicBoolean(false) }
 
+    /** Signal all currently running/converting downloads to stop when the task is swiped away. */
+    fun cancelActiveForStop() {
+        for (task in _tasks.value) {
+            if (task.status == DownloadStatus.RUNNING || task.status == DownloadStatus.CONVERTING) {
+                cancelFlag(task.id).set(true)
+            }
+        }
+    }
+
     private var lastFlush = 0L
 
     private suspend fun flush(ctx: Context, force: Boolean) {

@@ -1,3 +1,11 @@
+## 0.12.288
+- **Subtitles rendered properly:** MPV now renders text, SRT/VTT/ASS and bitmap (PGS/DVD) subtitles directly via libass with no double-rendering, ExoPlayer's SubtitleView is restored on failover, and subtitle track selection matches by exact ID, label and language with clearer applied/pending feedback.
+- **Chapter order & dedupe fixed:** explicit chapter labels now take priority over numeric upload IDs in chapter URLs across native extensions, universal scraper and the manga detail/reader screens; only true duplicate scan-group or "Vol." entries are collapsed.
+- **Manga page order & reader recovery:** network-arrival image URLs no longer pollute page reading order (ordered API/DOM first, numeric filename fallback), incremental chapter updates no longer reset your scroll position, and returning from background re-binds stalled page holders and resets wedged downloads.
+- **Memory & background lifecycle:** cascading in-memory cache trimming on pressure, idle HTTP/Coil/extension connection pool eviction, bounded extension image threads with 20s timeouts and non-image rejection, plus clean service stop when swiped away from Recents (active music playback is preserved).
+- **Fullscreen & settings state:** app-wide fullscreen-off is synchronized immediately without bar flicker and respected by the IPTV and manga reader screens; Settings folders now survive rotation/recreation.
+- **Hardening:** bounded 64 MB IPTV playlist reads, GZIP stream closing, and safer poster-referer caching.
+
 ## 0.12.287
 - **New extensions & media servers:** added Seanime plus Jellyfin / Emby, Plex and Debrid service support alongside new extension tooling and provider dialogs.
 - **MPV player fixed:** rebuilt on instance-based mpv-android-lib with a compatible libc++ runtime, native-load and crash-loop guards, dedicated start-wait watchdog, image-only MpvHttpProxy retry, HTTP-error fallback to ExoPlayer without changing your saved engine, expanded image-codec detection, and full diagnostics demux logging.

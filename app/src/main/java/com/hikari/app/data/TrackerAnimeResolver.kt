@@ -95,6 +95,14 @@ object TrackerAnimeResolver {
     private val jikanCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, Map<Int, JikanEp>>>()
     private const val DAY_MS = 24 * 60 * 60 * 1000L
 
+    /** Drop in-memory tracker anime resolution memos (disk caches untouched). */
+    fun clearMemory() {
+        showCache.clear()
+        kitsuMapCache.clear()
+        tmdbIdCache.clear()
+        jikanCache.clear()
+    }
+
     private class StreamEp(val name: String?, val thumbnail: String?)
     private class JikanEp(val name: String?, val aired: String?, val score: Double?)
     private class Prequel(val id: Int, val count: Int)

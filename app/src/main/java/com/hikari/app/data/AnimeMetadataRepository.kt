@@ -188,6 +188,11 @@ object AnimeMetadataRepository {
     private val fullCache = ConcurrentHashMap<String, FullEntry>()
     private const val FULL_TTL_MS = 24 * 60 * 60 * 1000L
 
+    fun clearMemory() {
+        seasonCache.clear()
+        fullCache.clear()
+    }
+
         suspend fun animeFull(title: String): AnimeFull? {
         val key = title.trim().lowercase()
         if (key.isBlank()) return null

@@ -177,6 +177,11 @@ object NuvioRuntime {
 
     private val bytecodeCache = ConcurrentHashMap<String, ByteArray>()
 
+    /** Drop compiled QuickJS bytecode memos on memory pressure (recompiled lazily on demand). */
+    fun clearMemory() {
+        bytecodeCache.clear()
+    }
+
     /** Evaluates [source] in this engine through the bytecode cache: compile
      *  once, evaluate the bytecode from then on. Falls back to evaluating the
      *  source directly if compiling (or running the bytecode) fails, so a

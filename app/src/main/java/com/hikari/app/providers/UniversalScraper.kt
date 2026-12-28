@@ -76,6 +76,17 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         private val inflightChapters = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<List<StreamSource>>>()
         private const val CHAPTER_PAGES_TTL_MS = 2L * 60_000L
 
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<UniversalScraper, Boolean>()
+        )
+
+        /** Drop in-memory catalog caches (and chapter page memos on deep trim). */
+        fun trimMemory(deep: Boolean) {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (inst in snapshot) inst.catalogCache.clear()
+            if (deep) synchronized(chapterPagesCache) { chapterPagesCache.clear() }
+        }
+
         fun isAutoSite(config: ProviderConfig): Boolean {
             if (config.type != ProviderType.UNIVERSAL) return false
             if (config.id.startsWith("uni|auto|")) return true
@@ -271,9 +282,7 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
         runCatching {
             val host = java.net.URI(u).host?.lowercase() ?: return@runCatching
             val ref = base + "/"
-            val m = com.hikari.app.cs3.Cs3MainApiProvider.imageHostReferers
-            m.putIfAbsent(host, ref)
-            m.putIfAbsent("www." + host, ref)
+            com.hikari.app.cs3.Cs3MainApiProvider.recordHostReferer(host, ref)
         }
     }
 
@@ -575,6 +584,10 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
 
     private val catalogCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MediaItem>>>()
     private val CATALOG_CACHE_TTL_MS = 5L * 60_000L
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     private fun cleanMangaBadgeTitle(raw: String): String {
         var s = raw.trim()
@@ -971,16 +984,25 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
     }
 
     private val strictChapterUrlRe = Regex("""(?i)/chapter[-_/](\d+(?:\.\d+)?)(?:[/?#]|$)""")
-    private val chapterFloatRe = Regex("""(?i)\b(?:chapter|ch\.?)[-_/ ]*(\d+(?:\.\d+)?)\b""")
+    private val chapterFloatRe = Regex("""(?i)\b(?:chapter|chap|ch|episode|ep)\.?\s*[-_/ #]*(\d+(?:\.\d+)?)\b""")
+    private val chapterNameExtraRe = Regex("""(?i)(?:^|\s)#(\d+(?:\.\d+)?)\b|^\s*(\d+(?:\.\d+)?)\s*(?:[-–—:.]|$)""")
 
     private fun parseChapterFloat(name: String?, url: String, fallback: Int): Float {
-        strictChapterUrlRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
-        chapterFloatRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+        fun clean(v: Float?): Float? = v?.takeIf { it.isFinite() && it >= 0f }
+        // Prefer the explicit chapter label over URL digits so sites with numeric
+        // upload IDs in `/chapter/<id>` never scramble chapter order.
         if (!name.isNullOrBlank()) {
-            chapterFloatRe.find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
-            Regex("""(\d+(?:\.\d+)?)""").find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { return it }
+            clean(chapterFloatRe.find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull())?.let { return it }
+            chapterNameExtraRe.find(name)?.let { m ->
+                clean(m.groupValues[1].ifBlank { m.groupValues[2] }.toFloatOrNull())
+            }?.let { return it }
         }
-        return fallback.toFloat()
+        clean(strictChapterUrlRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull())?.let { return it }
+        if (!name.isNullOrBlank()) {
+            clean(Regex("""(\d+(?:\.\d+)?)""").find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull())?.let { return it }
+        }
+        clean(chapterFloatRe.find(url)?.groupValues?.getOrNull(1)?.toFloatOrNull())?.let { return it }
+        return fallback.toFloat().takeIf { it.isFinite() } ?: 0f
     }
 
     /** Progressive chapter loader for manga/novel detail screens: emits Page 1
@@ -1040,25 +1062,23 @@ class UniversalScraper(override val config: ProviderConfig) : ContentProvider {
                 runtime = ep.runtimeMinutes,
             )
         }
-        // Smart float-keyed dedupe: keeps decimal chapters (158.1 vs 158.2) distinct
-        // while collapsing duplicate scanlator uploads (Ch.38Vol.3 / Ch.38) into one clean row.
-        val dedupedMap = LinkedHashMap<String, Pair<Float, Episode>>()
-        for (pair in raw) {
-            val (chNum, ep) = pair
-            if (ep.id.isBlank()) continue
-            val key = "CH:${"%.4f".format(java.util.Locale.US, chNum)}"
-            val existing = dedupedMap[key]
-            if (existing == null) {
-                dedupedMap[key] = pair
-            } else {
-                val exName = existing.second.name.orEmpty()
-                val nwName = ep.name.orEmpty()
-                if (exName.contains("vol.", true) && !nwName.contains("vol.", true)) {
-                    dedupedMap[key] = pair
+        // Sort distinct chapters cleanly; only collapse duplicate scanlator uploads
+        // when one entry carries volume noise ("Vol.") for the same chapter number.
+        val dedupedList = raw
+            .filter { it.second.id.isNotBlank() }
+            .groupBy { "CH:${"%.4f".format(java.util.Locale.US, it.first)}" }
+            .values
+            .flatMap { group ->
+                if (group.size <= 1) group
+                else if (group.any { it.second.name.orEmpty().contains("vol.", true) } &&
+                    group.any { !it.second.name.orEmpty().contains("vol.", true) }
+                ) {
+                    listOf(group.first { !it.second.name.orEmpty().contains("vol.", true) })
+                } else {
+                    group.distinctBy { it.second.id }
                 }
             }
-        }
-        val deduped = dedupedMap.values
+        val deduped = dedupedList
             .sortedWith(compareBy({ it.second.season }, { it.first }, { it.second.id }))
         val out = deduped.map { it.second }
         runCatching {

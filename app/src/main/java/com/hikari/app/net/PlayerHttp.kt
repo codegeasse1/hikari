@@ -125,10 +125,15 @@ object PlayerHttp {
                 val buf = src.buffer
                 if (buf.size < 2 || buf[0] != 0x1f.toByte() || buf[1] != 0x8b.toByte()) return@runCatching null
                 val gz = java.util.zip.GZIPInputStream(src.inputStream())
+                val gzSource = gz.source().buffer()
                 object : okhttp3.ResponseBody() {
                     override fun contentType(): okhttp3.MediaType? = body.contentType()
                     override fun contentLength(): Long = -1L
-                    override fun source(): okio.BufferedSource = gz.source().buffer()
+                    override fun source(): okio.BufferedSource = gzSource
+                    override fun close() {
+                        runCatching { gzSource.close() }
+                        runCatching { body.close() }
+                    }
                 }
             }.getOrNull()
             if (gunzipped != null) return@addInterceptor resp.newBuilder().removeHeader("Content-Encoding").body(gunzipped).build()

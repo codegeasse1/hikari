@@ -43,6 +43,16 @@ object TmdbScreenshots {
      *  Empty until loaded. Never throws. */
     private val listPosterByKey = ConcurrentHashMap<String, List<String>>()
 
+    /** Drop in-memory TMDB backdrop/poster memos. */
+    fun clearMemory() {
+        mem.clear()
+        posterMem.clear()
+        firstByKey.clear()
+        listByKey.clear()
+        firstPosterByKey.clear()
+        listPosterByKey.clear()
+    }
+
     /** Synchronous read of the portrait art (null until loaded). */
     fun firstPosterCached(uniqueId: String): String? = firstPosterByKey[uniqueId]
 

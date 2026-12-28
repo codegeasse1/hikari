@@ -44,6 +44,22 @@ class VegaProvider(override val config: ProviderConfig) : ContentProvider {
         /** Detail jobs kept per provider — an LRU, because a session opens
          *  hundreds of titles and each job holds one season list's raw JSON. */
         private const val DETAIL_JOBS_MAX = 8
+
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<VegaProvider, Boolean>()
+        )
+
+        /** Drop in-memory catalog, info, episode, and movie-link memos across live Vega providers. */
+        fun trimMemory() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (inst in snapshot) {
+                inst.catalogCache = null
+                inst.catalogReadAt = 0L
+                inst.infoCache.clear()
+                inst.episodeCache.clear()
+                inst.movieLinkCache.clear()
+            }
+        }
     }
 
     /** `vega|<value>` → the provider's manifest value (its dist folder name, clone-safe). */
@@ -67,6 +83,10 @@ class VegaProvider(override val config: ProviderConfig) : ContentProvider {
 
     /** The stream link a movie's own meta resolved to. */
     private val movieLinkCache = ConcurrentHashMap<String, String>()
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     /** Item ids whose raw entry list was already logged this session. */
     private val loggedLists = ConcurrentHashMap.newKeySet<String>()

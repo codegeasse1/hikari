@@ -1291,6 +1291,9 @@ class UniversalWebViewSniffer constructor(
             var fallbackHtml = ""
             var bestCards = -1
             val harvestedImages = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+            // Separate fallback bucket for shouldInterceptRequest hits: network arrival order
+            // is scrambled vs reading order, so these must NEVER pollute API/DOM reading order.
+            val networkImages = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
             val adImageRegex = Regex("(logo|avatar|icon|banner|sponsor|promo|advert|gotaku|favicon|emoji|badge|doubleclick|googlesyndication|tracker|analytics)", RegexOption.IGNORE_CASE)
             val pageImgExtRegex = Regex("""\.(jpe?g|png|webp|avif)(\?|#|$)""", RegexOption.IGNORE_CASE)
             val pageImgCdnRegex = Regex("""/(chapter|chapters|manga|comic|pages?|reader|webtoon|uploads?|media|storage|img|images?)/""", RegexOption.IGNORE_CASE)
@@ -1324,7 +1327,7 @@ class UniversalWebViewSniffer constructor(
                                 if (awaitReaderImages && !adImageRegex.containsMatchIn(reqUrl) && !nonImageExtRegex.containsMatchIn(reqUrl)) {
                                     val looksLikePage = pageImgExtRegex.containsMatchIn(reqUrl) || pageImgCdnRegex.containsMatchIn(reqUrl)
                                     if (looksLikePage && !reqUrl.contains("/assets/", true) && !reqUrl.contains("/static/", true)) {
-                                        harvestedImages.add(reqUrl)
+                                        networkImages.add(reqUrl)
                                     }
                                 }
                                 if (!allowImages && DOM_BLOCKED_EXTENSIONS.any { path.endsWith(it) }) return emptyWebResponse()
@@ -1481,7 +1484,7 @@ class UniversalWebViewSniffer constructor(
                             runCatching {
                                 val hJson = evaluateJsValue(
                                     webView,
-                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var s=new Set(window.__hikariHarvested);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||i.getAttribute('data-url')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){s.add(u);}});document.querySelectorAll('[style*=\"background-image\"]').forEach(function(el){var st=el.getAttribute('style')||'';var m=st.match(/url\\([\"']?(https?:\\/\\/[^\"')]+)[\"']?\\)/i);if(m&&m[1])s.add(m[1]);});var arr=Array.from(s);window.__hikariHarvested=arr;return JSON.stringify(arr);})()",
+                                    "(function(){window.__hikariHarvested=window.__hikariHarvested||[];var a=[];var s=new Set();function push(u){if(u&&u.indexOf('http')===0&&!s.has(u)){s.add(u);a.push(u);}}(window.__hikariApiImages||[]).forEach(push);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||i.getAttribute('data-lazy-src')||i.getAttribute('data-url')||'';if(u.indexOf('http')!==0)return;var cn=(i.className||'')+' '+(i.id||'');var isReader=/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn);if(isReader||(i.naturalWidth>=240&&i.naturalHeight>=240&&i.naturalWidth<=i.naturalHeight*2.1)){push(u);}});document.querySelectorAll('[style*=\"background-image\"]').forEach(function(el){var st=el.getAttribute('style')||'';var m=st.match(/url\\([\"']?(https?:\\/\\/[^\"')]+)[\"']?\\)/i);if(m&&m[1])push(m[1]);});(window.__hikariHarvested||[]).forEach(push);window.__hikariHarvested=a;return JSON.stringify(a);})()",
                                 )
                                 if (onReaderImagesUpdate != null && !hJson.isNullOrBlank() && hJson != "null") {
                                     val unq = JSONObject("{\"v\":$hJson}").optString("v", "")
@@ -1536,11 +1539,14 @@ class UniversalWebViewSniffer constructor(
                         if (lastSnap != null && lastSnap.html.length > bestHtml.length) {
                             bestHtml = lastSnap.html
                         }
-                        // Drain both persistent virtualised harvest Set + any live <img> URLs
+                        // Drain ordered API list first, then live DOM reading order, then
+                        // network-arrival URLs (naturally sorted by filename digits as fallback)
+                        // so scrambled network completion order never overwrites true page order.
+                        val orderedFinal = LinkedHashSet<String>()
                         runCatching {
                             val liveJson = evaluateJsValue(
                                 webView,
-                                "(function(){var s=new Set((window.__hikariApiImages||[]).concat(window.__hikariHarvested||[]));document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||'';if(u.indexOf('http')===0){var cn=(i.className||'')+'';if(/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn)||(i.naturalWidth>=240&&i.naturalHeight>=240))s.add(u);}});return JSON.stringify(Array.from(s));})()",
+                                "(function(){var a=[];var s=new Set();function push(u){if(u&&u.indexOf('http')===0&&!s.has(u)){s.add(u);a.push(u);}}(window.__hikariApiImages||[]).forEach(push);document.querySelectorAll('img').forEach(function(i){var u=i.currentSrc||i.src||i.getAttribute('data-src')||i.getAttribute('data-original')||'';if(u.indexOf('http')===0){var cn=(i.className||'')+'';if(/rpage|page-img|chapter|comic|reader|manga|webtoon/i.test(cn)||(i.naturalWidth>=240&&i.naturalHeight>=240))push(u);}});(window.__hikariHarvested||[]).forEach(push);return JSON.stringify(a);})()",
                             )
                             if (!liveJson.isNullOrBlank() && liveJson != "null") {
                                 val unq = JSONObject("{\"v\":$liveJson}").optString("v", "")
@@ -1553,15 +1559,35 @@ class UniversalWebViewSniffer constructor(
                                             (low.contains("/chapters/") && !low.contains(".jpg") && !low.contains(".jpeg") && !low.contains(".png") && !low.contains(".webp") && !low.contains(".avif")) ||
                                             low.substringBefore('?').endsWith(".json")
                                         if (u.startsWith("http") && !isApiEndpoint && !adImageRegex.containsMatchIn(u) && !nonImageExtRegex.containsMatchIn(u)) {
-                                            harvestedImages.add(u)
+                                            orderedFinal.add(u)
                                         }
                                     }
                                 }
                             }
                         }
-                        if (harvestedImages.isNotEmpty()) {
+                        if (orderedFinal.isEmpty() && harvestedImages.isNotEmpty()) {
+                            orderedFinal.addAll(harvestedImages)
+                        }
+                        if (orderedFinal.size < networkImages.size) {
+                            val tailDigitsRe = Regex("""(?:page|p|img|ch)?[-_/]?(\d+)(?:\.[a-z0-9]{2,5})?(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+                            val missingFromOrdered = networkImages.filter { it !in orderedFinal }
+                            val numHits = missingFromOrdered.count { tailDigitsRe.find(it.substringAfterLast('/')) != null }
+                            val sortedMissing = if (missingFromOrdered.size >= 2 && numHits >= missingFromOrdered.size / 2) {
+                                missingFromOrdered.sortedWith(
+                                    compareBy(
+                                        { tailDigitsRe.find(it.substringAfterLast('/'))?.groupValues?.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE },
+                                        { it },
+                                    ),
+                                )
+                            } else missingFromOrdered
+                            orderedFinal.addAll(sortedMissing)
+                        }
+                        if (orderedFinal.isNotEmpty()) {
                             val injectImgs = "<div id=\"hikari-reader-harvest\" style=\"display:none\">" +
-                                harvestedImages.joinToString("") { "<img data-hikari-harvested=\"1\" src=\"${it.replace("\"", "&quot;")}\">" } +
+                                orderedFinal.joinToString("") { urlItem ->
+                                    val safe = urlItem.replace("\"", "&quot;")
+                                    "<img data-hikari-harvested=\"1\" src=\"$safe\">"
+                                } +
                                 "</div>"
                             bestHtml = if (bestHtml.contains("</body>", ignoreCase = true)) {
                                 bestHtml.replace(Regex("(?i)</body>")) { injectImgs + "</body>" }
@@ -1571,7 +1597,7 @@ class UniversalWebViewSniffer constructor(
                         }
                         Logs.log(
                             "UniversalSniff",
-                            "reader image wait done count=$finalCount max=$maxCount harvested=${harvestedImages.size} polls=$polls url=$latestUrl",
+                            "reader image wait done count=$finalCount max=$maxCount harvested=${orderedFinal.size} net=${networkImages.size} polls=$polls url=$latestUrl",
                         )
                     }
 

@@ -256,9 +256,13 @@ fun HikariStudioHubScreen(
             }
             IconButton(onClick = {
                 HikariCustomStore.resetAll()
+                com.hikari.app.HikariApp.fullscreenOffCached = false
+                com.hikari.app.HikariApp.instance.appScope.launch {
+                    runCatching { com.hikari.app.HikariApp.instance.store.setFullscreenOff(false) }
+                }
                 (context as? Activity)?.let {
                     applyRefreshRateHint(it, 0)
-                    applyImmersiveFullscreen(it, false)
+                    applyImmersiveFullscreen(it, true)
                 }
                 runCatching { DohDns.invalidate() }
                 Toast.makeText(context, "All Studio Hub settings reset", Toast.LENGTH_SHORT).show()
@@ -284,7 +288,6 @@ fun HikariStudioHubScreen(
                     HikariCustomStore.setStudioHubEnabled(next)
                     (context as? Activity)?.let { act ->
                         applyRefreshRateHint(act, if (next) cfg.preferredRefreshHz else 0)
-                        applyImmersiveFullscreen(act, if (next) cfg.immersiveFullscreen else false)
                     }
                     runCatching { DohDns.invalidate() }
                     Toast.makeText(
@@ -338,7 +341,6 @@ fun HikariStudioHubScreen(
                     HikariCustomStore.setStudioHubEnabled(next)
                     (context as? Activity)?.let { act ->
                         applyRefreshRateHint(act, if (next) cfg.preferredRefreshHz else 0)
-                        applyImmersiveFullscreen(act, if (next) cfg.immersiveFullscreen else false)
                     }
                     runCatching { DohDns.invalidate() }
                 },
@@ -1705,6 +1707,10 @@ private fun DockAndMotionSection(cfg: HikariCustomConfig) {
             }
             StudioToggleRow("Immersive Fullscreen", "Hide status & navigation bars", cfg.immersiveFullscreen) { v ->
                 HikariCustomStore.update { it.copy(immersiveFullscreen = v) }
+                com.hikari.app.HikariApp.fullscreenOffCached = !v
+                com.hikari.app.HikariApp.instance.appScope.launch {
+                    runCatching { com.hikari.app.HikariApp.instance.store.setFullscreenOff(!v) }
+                }
                 (context as? Activity)?.let { applyImmersiveFullscreen(it, v) }
             }
         }

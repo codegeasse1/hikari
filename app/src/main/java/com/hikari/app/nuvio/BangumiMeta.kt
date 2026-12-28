@@ -32,6 +32,11 @@ object BangumiMeta {
     /** Search → episodes survives across detail-page visits for the session. */
     private val cache = ConcurrentHashMap<String, List<Ep>>()
 
+    /** Drop in-memory Bangumi episode memos. */
+    fun clearMemory() {
+        cache.clear()
+    }
+
     fun isGenericName(name: String?): Boolean {
         val n = name?.trim().orEmpty()
         return n.isEmpty() || GENERIC.matches(n)

@@ -361,14 +361,20 @@ class WebtoonViewer(context: Context) {
 
     /** Tap zones via the config's navigation scheme (port of chimahon's tap listener). */
     private fun handleTap(event: MotionEvent) {
-        onUserScroll?.invoke()
         val width = recycler.width.coerceAtLeast(1)
         val height = recycler.originalHeight.coerceAtLeast(1)
         val pos = PointF(event.x / width, event.y / height)
         when (navigator.getAction(pos)) {
+            // Tapping the menu zone hides/shows reader controls without killing auto-scroll.
             NavigationRegion.MENU -> onMenuTap?.invoke()
-            NavigationRegion.NEXT, NavigationRegion.RIGHT -> scrollDown()
-            NavigationRegion.PREV, NavigationRegion.LEFT -> scrollUp()
+            NavigationRegion.NEXT, NavigationRegion.RIGHT -> {
+                onUserScroll?.invoke()
+                scrollDown()
+            }
+            NavigationRegion.PREV, NavigationRegion.LEFT -> {
+                onUserScroll?.invoke()
+                scrollUp()
+            }
         }
     }
 

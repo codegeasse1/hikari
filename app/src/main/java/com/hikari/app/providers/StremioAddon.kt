@@ -86,6 +86,16 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
          *  the playback sheet so "no playable sources found" is explainable. */
         val streamErrors = ConcurrentHashMap<String, String>()
 
+        private val liveInstances = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<StremioAddon, Boolean>()
+        )
+
+        /** Drop in-memory Stremio meta JSON caches across live addons. */
+        fun trimMemory() {
+            val snapshot = synchronized(liveInstances) { liveInstances.toList() }
+            for (inst in snapshot) inst.metaCache.clear()
+        }
+
         private val partialServers = ConcurrentHashMap<String, List<StreamSource>>()
 
         fun partialFor(providerId: String): List<StreamSource> =
@@ -276,6 +286,10 @@ class StremioAddon(override val config: ProviderConfig) : ContentProvider {
      *  which hit the SAME document — caching it halves the network calls on
      *  every detail open. Cleared entries simply refetch. */
     private val metaCache = ConcurrentHashMap<String, JSONObject>()
+
+    init {
+        synchronized(liveInstances) { liveInstances.add(this) }
+    }
 
     private suspend fun getMetaJson(url: String): JSONObject? {
         metaCache[url]?.let { return it }

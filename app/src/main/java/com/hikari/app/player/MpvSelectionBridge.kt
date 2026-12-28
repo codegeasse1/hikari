@@ -66,7 +66,15 @@ object MpvSelectionBridge {
                     if (ov != null && !ov.trackIndices.isEmpty()) {
                         val idx = ov.trackIndices.get(0)
                         if (idx in 0 until g.length) {
-                            sid = g.getTrackFormat(idx).id?.toIntOrNull()
+                            val fmt = g.getTrackFormat(idx)
+                            sid = fmt.id?.toIntOrNull()
+                                ?: mpvTracks.firstOrNull {
+                                    it.type == C.TRACK_TYPE_TEXT &&
+                                        !fmt.label.isNullOrBlank() &&
+                                        it.label == fmt.label
+                                }?.mpvId
+                                ?: mpvTracks.filter { it.type == C.TRACK_TYPE_TEXT }
+                                    .getOrNull(idx)?.mpvId
                             break@outer
                         }
                     }
@@ -75,10 +83,9 @@ object MpvSelectionBridge {
                     sid = mpvTracks.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isDefault }?.mpvId
                 }
             }
-            val bitmapSub = sid != null && MpvEngine.isBitmapSubCodec(
-                mpvTracks.firstOrNull { it.mpvId == sid }?.codec,
-            )
-            mpv.selectSub(sid, bitmap = bitmapSub)
+            val pickedTrack = mpvTracks.firstOrNull { it.mpvId == sid }
+            val bitmapSub = sid != null && MpvEngine.isBitmapSubCodec(pickedTrack?.codec)
+            mpv.selectSub(sid, bitmap = bitmapSub, external = pickedTrack?.external == true)
             // Quality caps (user default quality / compatibility downshift):
             // mpv has no adaptive ladder to clamp, but HLS variant choice
             // honours hls-bitrate — map the bitrate cap onto it.
