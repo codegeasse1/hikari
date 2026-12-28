@@ -166,6 +166,7 @@ fun StatsScreen(
     // Hoisted: the LazyListScope below is not a @Composable context, so the
     // premium header gate reads this instead of calling isPremiumUi() inline.
     val premSectionHead = isPremiumUi()
+    val expressiveStats = com.hikari.app.ui.theme.isExpressiveUi()
 
     LazyColumn(
         // Stats position held across visits (see ScrollKeeper).
@@ -220,7 +221,7 @@ fun StatsScreen(
             }
         }
 
-        if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        if (expressiveStats) {
             item(key = "expressive-stats-hero") {
                 var rangeIdx by remember { mutableStateOf(0) }
                 val dayCount = when (rangeIdx) { 0 -> 7; 1 -> 14; else -> 30 }

@@ -164,6 +164,7 @@ fun MusicEqualizerSettingsPage(
     val textSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val onSurface = MaterialTheme.colorScheme.onSurface
     var showAutoEqModal by remember { mutableStateOf(false) }
+    val isExpressive = com.hikari.app.ui.theme.isExpressiveUi()
 
     BackHandler { onBack() }
 
@@ -182,7 +183,7 @@ fun MusicEqualizerSettingsPage(
             contentPadding = PaddingValues(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (com.hikari.app.ui.theme.isExpressiveUi()) {
+            if (isExpressive) {
                 item {
                     EqCard {
                         Column(Modifier.fillMaxWidth().padding(14.dp)) {

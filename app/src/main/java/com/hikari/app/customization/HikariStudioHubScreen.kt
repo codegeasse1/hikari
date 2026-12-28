@@ -4337,7 +4337,7 @@ private fun StudioChip(label: String, selected: Boolean, modifier: Modifier = Mo
         selected -> accent
         else -> MaterialTheme.colorScheme.onSurface
     }
-    val shape = RoundedCornerShape(if (isExpr) 50 else 12.dp)
+    val shape = if (isExpr) RoundedCornerShape(50) else RoundedCornerShape(12.dp)
     Box(
         modifier.clip(shape).background(chipBg)
             .then(
