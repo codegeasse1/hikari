@@ -132,8 +132,9 @@ fun SearchFilterSheet(
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
     )
-    val prem = isPremiumUi() && !TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
+    val isExprSheet = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprSheet) && !TvMode.current()
+    val pal = if (prem && !isExprSheet) rememberPremiumPalette() else null
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -466,6 +467,29 @@ fun SearchFilterSheet(
 
 @Composable
 private fun FilterSectionTitle(text: String) {
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()) {
+        val cs = MaterialTheme.colorScheme
+        Row(
+            Modifier.padding(top = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(cs.primary)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = cs.onSurface,
+            )
+        }
+        return
+    }
     val prem = isPremiumUi() && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
@@ -501,6 +525,24 @@ private fun FilterSectionTitle(text: String) {
 
 @Composable
 private fun SheetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()) {
+        val cs = MaterialTheme.colorScheme
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !TvMode.current()) {
         val pal = rememberPremiumPalette()
         val shape = RoundedCornerShape(50)
@@ -616,14 +658,19 @@ private fun YearFromToRow(
 
 @Composable
 private fun YearBox(label: String, onClick: () -> Unit) {
+    val isExprYear = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
     val prem = isPremiumUi() && !TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
-    val shape = RoundedCornerShape(if (prem) 14.dp else 12.dp)
+    val shape = RoundedCornerShape(if (isExprYear) 18.dp else if (prem) 14.dp else 12.dp)
     Surface(
         onClick = onClick,
         shape = shape,
-        color = if (prem) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = BorderStroke(
+        color = when {
+            isExprYear -> MaterialTheme.colorScheme.surfaceContainerHigh
+            prem -> Color.Transparent
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+        },
+        border = if (isExprYear) null else BorderStroke(
             1.dp,
             if (prem && pal != null) pal.rimTop else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
         ),

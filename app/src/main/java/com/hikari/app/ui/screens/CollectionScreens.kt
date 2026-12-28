@@ -1,5 +1,6 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.components.LocalHideHelp
 import com.hikari.app.ui.components.heroPoster
 import com.hikari.app.tv.TvUi
@@ -321,7 +322,7 @@ fun CollectionsScreen(nav: NavHostController, onBack: () -> Unit) {
                 // ScrollKeeper).
                 state = com.hikari.app.ui.components.keptListState("collections"),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalTaskbarInset.current + 36.dp),
             ) {
                 item {
                     Surface(
@@ -510,7 +511,7 @@ fun CollectionsScreen(nav: NavHostController, onBack: () -> Unit) {
                 app.store.removeCollection(toDelete.id)
             }
         }
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(onDismiss = { confirmDelete = null }, title = tr("Delete collection?")) {
                 Text(deleteMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
@@ -714,7 +715,7 @@ private fun CollectionEditorPage(
             // Collection editor position held per collection (see ScrollKeeper).
             state = com.hikari.app.ui.components.keptListState("colEdit:${collection.id}"),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalTaskbarInset.current + 36.dp),
         ) {
             item {
                 OutlinedTextField(
@@ -1079,7 +1080,7 @@ private fun FolderEditorPage(
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalTaskbarInset.current + 36.dp),
         ) {
             item {
                 OutlinedTextField(
@@ -3661,7 +3662,7 @@ private fun NameCoverDialog(
     var value by remember { mutableStateOf(initialValue) }
     var shape by remember { mutableStateOf(initialShape) }
 
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(onDismiss = onDismiss, title = title) {
             Column(
                 Modifier
@@ -4112,7 +4113,7 @@ private fun FolderRowList(
     LazyColumn(
         state = rowListState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = LocalTaskbarInset.current + 36.dp),
     ) {
         items(loaded.distinctBy { it.key }, key = { it.key }) { row ->
             // The source this row came from — needed for "Show all".
@@ -4221,7 +4222,7 @@ private fun PageHeader(
 ) {
     // Premium folder/catalog pages get the same sculpted masthead as the rest
     // of the app. A custom hero or logo keeps the editorial treatment below.
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current() &&
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current() &&
         heroBackdrop.isNullOrBlank() && titleLogo.isNullOrBlank()
     ) {
         PremiumSubPageHeader(

@@ -97,7 +97,7 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
             end = if (msDlTpl == com.hikari.app.customization.MyStuffUiTemplate.COMPACT_LEDGER) 10.dp else 16.dp,
             top = 12.dp,
             // Clear of the floating taskbar (0 when there is no bar).
-            bottom = LocalTaskbarInset.current + 16.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         )
     ) {
         // Inside the merged My Stuff tab the strip names the section, so the
@@ -131,7 +131,7 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
         } else {
             if (active.isNotEmpty()) {
                 item {
-                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                         PremiumSectionHeader(tr("In progress"), modifier = Modifier.padding(bottom = 4.dp))
                     } else {
                         Text(
@@ -160,7 +160,7 @@ fun DownloadsScreen(nav: NavHostController, embedded: Boolean = false) {
             }
             if (done.isNotEmpty()) {
                 item {
-                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                         PremiumSectionHeader(
                             tr("Completed"),
                             modifier = Modifier.padding(
@@ -206,7 +206,7 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
     val context = LocalContext.current
     // Television rows read white/muted on the black page (desktop language).
     val tvDl = com.hikari.app.tv.TvMode.current()
-    val premDl = !tvDl && isPremiumUi()
+    val premDl = !tvDl && (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi())
     val dlCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val dlTpl = if (dlCfg.studioHubEnabled && !tvDl) dlCfg.myStuffUiTemplate
         else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC

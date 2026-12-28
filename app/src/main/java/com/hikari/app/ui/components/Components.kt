@@ -250,6 +250,40 @@ private fun ShelfHeader(
     onShowAll: (() -> Unit)?,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val csShelf = MaterialTheme.colorScheme
+        PremiumSectionHeader(
+            title = tr(title),
+            caption = providerName.takeIf { it.isNotBlank() },
+            modifier = Modifier.padding(start = 12.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
+            trailing = if (onShowAll != null && showViewAll) {
+                {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(csShelf.primaryContainer)
+                            .clickable(onClick = onShowAll)
+                            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            tr("Show All"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = csShelf.onPrimaryContainer,
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = csShelf.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            } else null,
+        )
+        return
+    }
     if (isPremiumUi()) {
         val pal = rememberPremiumPalette()
         PremiumSectionHeader(
@@ -1342,9 +1376,12 @@ fun EmptyState(
     detail: String? = null,
 ) {
     val tv = TvMode.current()
-    val premium = isPremiumUi() && !tv
+    val isExprEmpty = !tv && com.hikari.app.ui.theme.isExpressiveUi()
+    val premium = (isPremiumUi() || isExprEmpty) && !tv
     if (premium) {
         val pal = rememberPremiumPalette()
+        val csEmpty = MaterialTheme.colorScheme
+        val badgeShape = if (isExprEmpty) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(16.dp)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1354,15 +1391,19 @@ fun EmptyState(
             Box(
                 Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(pal.accentStart.copy(alpha = 0.10f))
-                    .border(0.8.dp, pal.accentStart.copy(alpha = 0.24f), RoundedCornerShape(16.dp)),
+                    .clip(badgeShape)
+                    .then(
+                        if (isExprEmpty) Modifier.background(csEmpty.primaryContainer)
+                        else Modifier
+                            .background(pal.accentStart.copy(alpha = 0.10f))
+                            .border(0.8.dp, pal.accentStart.copy(alpha = 0.24f), badgeShape),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.Movie,
                     contentDescription = null,
-                    tint = pal.accentStart,
+                    tint = if (isExprEmpty) csEmpty.onPrimaryContainer else pal.accentStart,
                     modifier = Modifier.size(26.dp),
                 )
             }
@@ -1804,7 +1845,22 @@ private fun HeroImmersive(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    if (isPremiumUi()) {
+                    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { onClick(item) }
+                                .padding(horizontal = 30.dp, vertical = 11.dp),
+                        ) {
+                            Text(
+                                tr("View Details"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    } else if (isPremiumUi()) {
                         val palHero = rememberPremiumPalette()
                         Box(
                             Modifier
@@ -2000,13 +2056,38 @@ private fun HeroImmersive2(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
+                    val isExprHero2 = com.hikari.app.ui.theme.isExpressiveUi()
                     val premHero2 = isPremiumUi()
                     val palHero2 = if (premHero2) rememberPremiumPalette() else null
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (premHero2 && palHero2 != null) {
+                        if (isExprHero2) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable { (onPlay ?: onClick)(item) }
+                                    .padding(horizontal = 26.dp, vertical = 11.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        tr("Play"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                }
+                            }
+                        } else if (premHero2 && palHero2 != null) {
                             Box(
                                 Modifier
                                     .clip(RoundedCornerShape(50))
@@ -2834,7 +2915,7 @@ fun ContinueWatchingRow(
         return
     }
     Column(Modifier.padding(top = 16.dp)) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             PremiumSectionHeader(
                 title = tr("Continue Watching"),
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 2.dp),
@@ -2879,7 +2960,7 @@ private fun ContinueWatchingCard(
     val style = rememberPosterStyle()
     // Compact premium strip: a tight 16:9 card with only the progress rule —
     // no remove button, no "time left" pill, no episode chrome.
-    val compact = isPremiumUi() && !TvMode.current()
+    val compact = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()
     val fraction = if (h.durationMs > 0L) {
         (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f

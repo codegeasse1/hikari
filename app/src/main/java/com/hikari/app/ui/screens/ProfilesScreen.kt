@@ -490,9 +490,12 @@ fun ProfilesScreen(app: HikariApp, onBack: () -> Unit) {
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
-            containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
-            else AlertDialogDefaults.containerColor,
+            shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else if (com.hikari.app.ui.theme.isExpressiveUi()) 28.dp else 16.dp),
+            containerColor = when {
+                com.hikari.app.tv.TvMode.current() -> com.hikari.app.tv.TvObsidian.SurfaceElevated
+                com.hikari.app.ui.theme.isExpressiveUi() -> MaterialTheme.colorScheme.surfaceContainerLow
+                else -> AlertDialogDefaults.containerColor
+            },
             titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
             else AlertDialogDefaults.titleContentColor,
             textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
@@ -875,9 +878,12 @@ private fun ProfileCreateDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
-        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
-        else AlertDialogDefaults.containerColor,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else if (com.hikari.app.ui.theme.isExpressiveUi()) 28.dp else 16.dp),
+        containerColor = when {
+            com.hikari.app.tv.TvMode.current() -> com.hikari.app.tv.TvObsidian.SurfaceElevated
+            com.hikari.app.ui.theme.isExpressiveUi() -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> AlertDialogDefaults.containerColor
+        },
         titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
         else AlertDialogDefaults.titleContentColor,
         textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
@@ -1012,9 +1018,12 @@ private fun ProfileCropDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
-        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
-        else AlertDialogDefaults.containerColor,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else if (com.hikari.app.ui.theme.isExpressiveUi()) 28.dp else 16.dp),
+        containerColor = when {
+            com.hikari.app.tv.TvMode.current() -> com.hikari.app.tv.TvObsidian.SurfaceElevated
+            com.hikari.app.ui.theme.isExpressiveUi() -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> AlertDialogDefaults.containerColor
+        },
         titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
         else AlertDialogDefaults.titleContentColor,
         textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary
@@ -1195,7 +1204,9 @@ private fun ProfileRow(
         }
         return
     }
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
+        val isExprProf = com.hikari.app.ui.theme.isExpressiveUi()
+        val csProf = MaterialTheme.colorScheme
         val pal = rememberPremiumPalette()
         // Premium: the active profile is a full-width identity card (large
         // portrait, accent ring, "In use" capsule) with named action pills
@@ -1219,14 +1230,14 @@ private fun ProfileRow(
                                 Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
-                                    .background(pal.accentStart)
-                                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                    .background(if (isExprProf) csProf.primary else pal.accentStart)
+                                    .border(2.dp, csProf.surface, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     Icons.Filled.Check,
                                     contentDescription = null,
-                                    tint = pal.onAccent,
+                                    tint = if (isExprProf) csProf.onPrimary else pal.onAccent,
                                     modifier = Modifier.size(12.dp),
                                 )
                             }
@@ -1247,8 +1258,11 @@ private fun ProfileRow(
                                 Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(
-                                        if (active) pal.accentStart.copy(alpha = 0.18f)
-                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        when {
+                                            active && isExprProf -> csProf.primaryContainer
+                                            active -> pal.accentStart.copy(alpha = 0.18f)
+                                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        }
                                     )
                                     .padding(horizontal = 9.dp, vertical = 3.dp),
                             ) {
@@ -1256,8 +1270,11 @@ private fun ProfileRow(
                                     if (active) tr("In use") else tr("Tap to switch"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (active) pal.accentStart
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = when {
+                                        active && isExprProf -> csProf.onPrimaryContainer
+                                        active -> pal.accentStart
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                             if (profile.locked) {
@@ -1265,7 +1282,7 @@ private fun ProfileRow(
                                 Icon(
                                     Icons.Filled.Lock,
                                     contentDescription = tr("Locked"),
-                                    tint = pal.accentStart,
+                                    tint = if (isExprProf) csProf.primary else pal.accentStart,
                                     modifier = Modifier.size(13.dp),
                                 )
                             }
@@ -1475,9 +1492,12 @@ private fun ProfileNameDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else 16.dp),
-        containerColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.SurfaceElevated
-        else AlertDialogDefaults.containerColor,
+        shape = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 22.dp else if (com.hikari.app.ui.theme.isExpressiveUi()) 28.dp else 16.dp),
+        containerColor = when {
+            com.hikari.app.tv.TvMode.current() -> com.hikari.app.tv.TvObsidian.SurfaceElevated
+            com.hikari.app.ui.theme.isExpressiveUi() -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> AlertDialogDefaults.containerColor
+        },
         titleContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextPrimary
         else AlertDialogDefaults.titleContentColor,
         textContentColor = if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvObsidian.TextSecondary

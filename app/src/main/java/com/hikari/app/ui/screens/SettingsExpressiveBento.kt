@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -387,6 +388,7 @@ internal fun SettingsExpressiveBento(
                 modifier = Modifier.weight(1f),
             )
         }
+        Spacer(Modifier.height(18.dp))
     }
 }
 
@@ -401,7 +403,7 @@ private fun ExpressiveBentoTile(
     val pal = rememberExpressivePalette()
     Column(
         modifier = modifier
-            .height(114.dp)
+            .heightIn(min = 138.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(pal.card)
             .clickable(onClick = onClick)
@@ -411,29 +413,31 @@ private fun ExpressiveBentoTile(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(50.dp),
             contentAlignment = Alignment.TopEnd,
         ) {
             ExpressiveBentoArt(
                 kind = art,
-                modifier = Modifier.fillMaxWidth(0.82f).height(48.dp),
+                modifier = Modifier.fillMaxWidth(0.84f).height(50.dp),
             )
         }
-        Column {
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
                 fontSize = 14.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = pal.ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(1.dp))
             Text(
                 subtitle,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
                 color = pal.inkMuted,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

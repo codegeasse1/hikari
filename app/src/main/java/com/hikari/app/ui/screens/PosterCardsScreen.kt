@@ -185,7 +185,7 @@ private fun PosterCardsSegmented(
     selected: String,
     onPick: (String) -> Unit,
 ) {
-    if (com.hikari.app.ui.premium.isPremiumUi() && !TvMode.current()) {
+    if ((com.hikari.app.ui.premium.isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
         val idx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
         com.hikari.app.ui.premium.PremiumSegmentedBar(
             labels = options.map { it.second },

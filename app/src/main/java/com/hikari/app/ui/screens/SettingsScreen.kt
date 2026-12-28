@@ -138,6 +138,7 @@ import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1026,7 +1027,7 @@ fun SettingsScreen(nav: NavHostController) {
     }
     val premSettingsBody = isPremiumUi()
     val studioSettingsCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
-    val useSettingsTemplate = !isTv && openFolder == null &&
+    val useSettingsTemplate = !isTv && openFolder == null && !currentTheme.isExpressive &&
         studioSettingsCfg.settingsUiTemplate != com.hikari.app.customization.SettingsUiTemplate.CLASSIC
     val settingsListBody: LazyListScope.() -> Unit = {
         val folder = openFolder ?: if (isTv) tvTopFolders.firstOrNull() else null
@@ -2526,7 +2527,7 @@ fun SettingsScreen(nav: NavHostController) {
                 end = 16.dp,
                 top = 16.dp,
                 // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 16.dp,
+                bottom = LocalTaskbarInset.current + 36.dp,
             ),
         ) {
             settingsListBody()
@@ -2542,7 +2543,7 @@ fun SettingsScreen(nav: NavHostController) {
     }
 
     if (showClearDataDialog) {
-        if (isPremiumUi() && !isTv) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !isTv) {
             GlassDialog(
                 onDismiss = { showClearDataDialog = false },
                 title = tr("Clear all data?"),
@@ -3201,11 +3202,13 @@ private fun SettingsFolderRow(
         }
         return
     }
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    val isExprFolderCard = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    if ((isPremiumUi() || isExprFolderCard) && !com.hikari.app.tv.TvMode.current()) {
+        val csFolder = MaterialTheme.colorScheme
         val pal = rememberPremiumPalette()
         PremiumBentoCard(
             onClick = onClick,
-            shape = RoundedCornerShape(13.dp),
+            shape = RoundedCornerShape(if (isExprFolderCard) 20.dp else 13.dp),
             highlighted = selected,
             modifier = Modifier
                 .fillMaxWidth()
@@ -3219,11 +3222,14 @@ private fun SettingsFolderRow(
             ) {
                 Box(
                     Modifier
-                        .width(3.dp)
+                        .width(if (isExprFolderCard) 4.dp else 3.dp)
                         .height(40.dp)
                         .background(
-                            if (selected) pal.accentStart
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                            when {
+                                selected && isExprFolderCard -> csFolder.primary
+                                selected -> pal.accentStart
+                                else -> csFolder.outlineVariant.copy(alpha = if (isExprFolderCard) 0.45f else 0.75f)
+                            },
                             RoundedCornerShape(2.dp),
                         )
                 )
@@ -3233,15 +3239,14 @@ private fun SettingsFolderRow(
                         tr(folder.title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) csFolder.primary else csFolder.onSurface,
                     )
                     if (helpShown()) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             tr(folder.subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = csFolder.onSurfaceVariant,
                             maxLines = 4,
                         )
                     }
@@ -3250,16 +3255,24 @@ private fun SettingsFolderRow(
                 Box(
                     Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(pal.pillBg)
-                        .border(0.8.dp, pal.pillBorder, RoundedCornerShape(9.dp)),
+                        .clip(if (isExprFolderCard) CircleShape else RoundedCornerShape(9.dp))
+                        .then(
+                            if (isExprFolderCard) Modifier.background(
+                                if (selected) csFolder.primaryContainer else csFolder.surfaceContainerHigh
+                            ) else Modifier
+                                .background(pal.pillBg)
+                                .border(0.8.dp, pal.pillBorder, RoundedCornerShape(9.dp))
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            selected && isExprFolderCard -> csFolder.onPrimaryContainer
+                            selected -> csFolder.primary
+                            else -> csFolder.onSurfaceVariant
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -8319,6 +8332,8 @@ private fun AppLockCard(app: HikariApp) {
     if (setDialog) {
         AlertDialog(
             onDismissRequest = { setDialog = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = {
                 Text(
                     when {
@@ -8539,6 +8554,8 @@ private fun MyStuffLockCard(app: HikariApp) {
     if (setDialog) {
         AlertDialog(
             onDismissRequest = { setDialog = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = {
                 Text(
                     when {
@@ -10233,6 +10250,8 @@ private fun UserscriptsCard(app: HikariApp) {
     if (adding || editing != null) {
         AlertDialog(
             onDismissRequest = { adding = false; editing = null },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(if (editing != null) I18n.t("Edit userscript") else I18n.t("Add userscript")) },
             text = {
                 Column {
@@ -11024,6 +11043,8 @@ private fun CustomEnhanceEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
         title = { Text(tr(if (existing == null) "New custom preset" else "Edit custom preset")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {

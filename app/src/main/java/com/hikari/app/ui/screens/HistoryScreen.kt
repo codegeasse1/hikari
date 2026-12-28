@@ -94,7 +94,7 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
             end = 16.dp,
             top = 16.dp,
             // Clear of the floating taskbar (0 when there is no bar).
-            bottom = LocalTaskbarInset.current + 16.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         )
     ) {
         item {
@@ -159,7 +159,22 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
             }
         } else {
             item {
-                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .clickable { scope.launch { app.store.clearHistory() } }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
+                            Text(tr("Clear history"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                } else if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
                         PremiumActionPill(
                             label = tr("Clear history"),
@@ -284,7 +299,7 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
 
 @Composable
 private fun HistoryRow(h: HistoryEntry, onClick: () -> Unit, onDelete: () -> Unit) {
-    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val prem = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()
     val inner: @Composable () -> Unit = {
         Row(
             Modifier

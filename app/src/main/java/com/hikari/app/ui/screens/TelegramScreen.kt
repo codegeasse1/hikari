@@ -38,8 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -275,7 +277,7 @@ fun TelegramScreen(nav: NavHostController) {
     }
 
     if (addPicker) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { addPicker = false },
                 title = tr("Add to Telegram"),
@@ -341,7 +343,7 @@ fun TelegramScreen(nav: NavHostController) {
     }
 
     if (addOpen) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { if (!adding) addOpen = false },
                 title = tr("Add a public channel"),
@@ -440,7 +442,7 @@ fun TelegramScreen(nav: NavHostController) {
     }
 
     if (linkOpen) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { if (!linking) linkOpen = false },
                 title = tr("Add a video link"),
@@ -756,6 +758,28 @@ private fun TgSectionPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val cs = MaterialTheme.colorScheme
+        val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+            )
+        }
+        return
+    }
     if (isPremiumUi()) {
         val pal = rememberPremiumPalette()
         val shape = RoundedCornerShape(50)
@@ -1325,20 +1349,21 @@ private fun TelegramAccountCard(app: HikariApp) {
     // Premium: the account block is a sculpted identity card with the same
     // 24dp card language and accent rim as every other page, not a flat
     // surfaceVariant rectangle.
+    val isExprTg = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
     val premTg = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    val tgShape = RoundedCornerShape(if (premTg) 24.dp else 16.dp)
+    val tgShape = RoundedCornerShape(if (isExprTg || premTg) 24.dp else 16.dp)
     val tgPal = if (premTg) rememberPremiumPalette() else null
     Column(
         Modifier
             .fillMaxWidth()
             .clip(tgShape)
             .then(
-                if (tgPal != null) {
-                    Modifier
+                when {
+                    isExprTg -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, tgShape)
+                    tgPal != null -> Modifier
                         .background(tgPal.cardBrush, tgShape)
                         .border(0.8.dp, tgPal.rimBrush, tgShape)
-                } else {
-                    Modifier.background(
+                    else -> Modifier.background(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                         tgShape,
                     )
@@ -1695,6 +1720,57 @@ private fun TelegramChatRow(
     // Archived chats are the same chats, filed in the other list, so the row
     // says which one it came from instead of quietly looking identical.
     val kindLabel = if (archived) baseLabel + " · " + tr("Archived") else baseLabel
+    val isExprTgRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    if (isExprTgRow) {
+        val shape = RoundedCornerShape(22.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(com.hikari.app.ui.theme.ExpressiveScallopShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (archived) Icons.Filled.Folder else Icons.Filled.Send,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    kindLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()

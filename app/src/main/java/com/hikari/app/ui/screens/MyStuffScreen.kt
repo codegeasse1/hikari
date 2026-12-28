@@ -168,7 +168,51 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
         else com.hikari.app.customization.MyStuffUiTemplate.CLASSIC
     Column(Modifier.fillMaxSize()) {
         // Dashboard / Editorial / Glass Hub show a distinct structural header strip above tabs
-        when (msTpl) {
+        val msIsExpr = com.hikari.app.ui.theme.isExpressiveUi()
+        if (msIsExpr && strip.size > 1) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(4.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    strip.forEach { id ->
+                        val active = section == id
+                        val lbl = when (id) {
+                            MyStuff.HISTORY -> tr("History")
+                            MyStuff.DOWNLOADS -> tr("Downloads")
+                            else -> tr("Library")
+                        }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { section = id }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                lbl,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        } else when (msTpl) {
             com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
                 val accent = MaterialTheme.colorScheme.primary
                 Row(
@@ -352,7 +396,7 @@ private fun MyStuffLockGate(onUnlock: () -> Unit) {
     var wrong by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    val premGate = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val premGate = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()
     val unlockAction: () -> Unit = {
         val attempt = password
         scope.launch {
@@ -462,7 +506,7 @@ private fun MyStuffLockGate(onUnlock: () -> Unit) {
 
 @Composable
 private fun MyStuffStrip(sections: List<String>, current: String, onPick: (String) -> Unit) {
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
         val labels = sections.map { section ->
             when (section) {
                 MyStuff.HISTORY -> tr("History")

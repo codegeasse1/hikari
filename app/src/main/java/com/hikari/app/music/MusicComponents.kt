@@ -98,6 +98,7 @@ fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, on
     val mCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
     val mSpec = musicThemeSpec(mCfg)
     val customOn = mCfg.musicUiTemplate != com.hikari.app.customization.MusicUiTemplate.CLASSIC
+    val isExprMusic = com.hikari.app.ui.theme.isExpressiveUi()
     val prem = isPremiumUi()
     val pal = if (prem) rememberPremiumPalette() else null
     val pillShape = if (customOn && mCfg.musicUiTemplate == com.hikari.app.customization.MusicUiTemplate.CASSETTE_RETRO) RoundedCornerShape(4.dp) else RoundedCornerShape(50)
@@ -109,6 +110,8 @@ fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, on
                 if (customOn) {
                     if (selected) Modifier.background(mSpec.accent)
                     else Modifier.background(mSpec.surfaceAlt).border(1.dp, mSpec.border, pillShape)
+                } else if (isExprMusic) {
+                    Modifier.background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
                 } else if (prem && pal != null) {
                     if (selected) Modifier.background(pal.accentBrush)
                     else Modifier.background(pal.pillBg).border(1.dp, pal.pillBorder, RoundedCornerShape(50))
@@ -124,6 +127,8 @@ fun MusicPill(text: String, selected: Boolean, modifier: Modifier = Modifier, on
             text,
             color = if (customOn) {
                 if (selected) mSpec.onAccent else mSpec.textSecondary
+            } else if (isExprMusic) {
+                if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
             } else if (prem && pal != null) {
                 if (selected) pal.onAccent else cs.onSurfaceVariant
             } else {
@@ -147,6 +152,7 @@ fun MusicActionPill(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isExprBtn = com.hikari.app.ui.theme.isExpressiveUi()
     val prem = isPremiumUi()
     val pal = if (prem) rememberPremiumPalette() else null
     val shape = RoundedCornerShape(50)
@@ -155,7 +161,9 @@ fun MusicActionPill(
             .then(if (prem) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
             .then(
-                if (prem && pal != null) {
+                if (isExprBtn) {
+                    Modifier.background(if (filled) cs.primaryContainer else cs.surfaceContainerHigh)
+                } else if (prem && pal != null) {
                     if (filled) Modifier.background(pal.accentBrush)
                     else Modifier.background(pal.pillBg).border(1.dp, pal.pillBorder, shape)
                 } else {
@@ -167,8 +175,11 @@ fun MusicActionPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        val fg = if (prem && pal != null) (if (filled) pal.onAccent else cs.onSurface)
-        else (if (filled) cs.onPrimary else cs.onSurface)
+        val fg = when {
+            isExprBtn -> if (filled) cs.onPrimaryContainer else cs.onSurface
+            prem && pal != null -> if (filled) pal.onAccent else cs.onSurface
+            else -> if (filled) cs.onPrimary else cs.onSurface
+        }
         Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -516,7 +527,7 @@ fun MusicPlaylistPicker(song: MSong, onDismiss: () -> Unit) {
     val playlists by MusicStore.playlists.collectAsState()
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(onDismiss = onDismiss, title = "Add to playlist") {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (creating) {
@@ -608,7 +619,7 @@ fun MusicPlaylistPicker(song: MSong, onDismiss: () -> Unit) {
 @Composable
 fun MusicNameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(onDismiss = onDismiss, title = title) {
             OutlinedTextField(
                 value = name,

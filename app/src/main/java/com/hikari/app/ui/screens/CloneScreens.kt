@@ -93,7 +93,7 @@ fun ClonePickScreen(
                 it.config.id.contains(query, ignoreCase = true)
         }
     }
-    val prem = isPremiumUi()
+    val prem = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
     Column(Modifier.fillMaxSize()) {
         if (prem) {
             PremiumSubPageHeader(
@@ -345,7 +345,7 @@ fun CloneEditScreen(
     val canSave = name.isNotBlank() && !saving && !loading &&
         !newHost.isNullOrBlank() && !oldHost.isNullOrBlank() && newHost != oldHost
 
-    val premEdit = isPremiumUi()
+    val premEdit = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
     Column(Modifier.fillMaxSize()) {
         if (com.hikari.app.tv.TvMode.current()) {
             com.hikari.app.tv.TvObsidianBannerHeader(

@@ -84,6 +84,7 @@ import com.hikari.app.ui.HikariTorii
 import com.hikari.app.ui.NuvioTriangle
 import com.hikari.app.ui.StremioDiamond
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -4817,7 +4818,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 },
             )
         }
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
             GlassDialog(
                 onDismiss = { showRepoDialog = false },
                 title = tr(dialogTitle),
@@ -5199,7 +5200,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
                 successMsg = I18n.t("Added Stremio addon"),
             )
         }
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { showStremio = false },
                 title = tr("Add Stremio addon"),
@@ -5398,6 +5399,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showScraper) {
         AlertDialog(
             onDismissRequest = { showScraper = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Add universal scraper")) },
             text = {
                 Column {
@@ -5447,6 +5450,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showAutoSite) {
         AlertDialog(
             onDismissRequest = { showAutoSite = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr(if (autoSiteEditId == null) "Add Auto Extension URL" else "Edit Auto Extension")) },
             text = {
                 Column {
@@ -5567,6 +5572,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showCs3Url) {
         AlertDialog(
             onDismissRequest = { showCs3Url = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Install .cs3 plugin")) },
             text = {
                 Column {
@@ -5613,6 +5620,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showHikiUrl) {
         AlertDialog(
             onDismissRequest = { showHikiUrl = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Install .hiki extension")) },
             text = {
                 Column {
@@ -5666,6 +5675,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showSkyUrl) {
         AlertDialog(
             onDismissRequest = { showSkyUrl = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Install .sky extension")) },
             text = {
                 Column {
@@ -5719,6 +5730,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showAniyomiUrl) {
         AlertDialog(
             onDismissRequest = { showAniyomiUrl = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Install Aniyomi extension (.apk)")) },
             text = {
                 Column {
@@ -5778,6 +5791,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showSite) {
         AlertDialog(
             onDismissRequest = { showSite = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Add website")) },
             text = {
                 Column {
@@ -5881,7 +5896,7 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
 
 @Composable
 private fun SectionHeader(title: String) {
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
         PremiumSectionHeader(
             title = title,
             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 6.dp),
@@ -5905,7 +5920,7 @@ private fun RepairSectionHeader(
     missingCount: Int,
     onRepairAll: (() -> Unit)?,
 ) {
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
         PremiumSectionHeader(
             title = title,
             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
@@ -6163,7 +6178,8 @@ private fun RepoBrowserView(
     // Captured once in composable scope for the lazy branches below: a
     // LazyListScope (and the search-items helper) cannot call TvMode itself.
     val tvBrowser = com.hikari.app.tv.TvMode.current()
-    val premExtHub = isPremiumUi()
+    val isExprHub = com.hikari.app.ui.theme.isExpressiveUi() && !tvBrowser
+    val premExtHub = isPremiumUi() || isExprHub
     val cs3SettingsIds = rememberCs3SettingsIds(providers)
     // Installed-provider match keys, built once per provider-set change and
     // shared with every row below (see [providerKeySets]).
@@ -6252,7 +6268,7 @@ private fun RepoBrowserView(
             }
         }
         val chosen = updatable.filter { it.second.url in picked }
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { showUpdatePicker = false },
                 title = tr("Extension updates available"),
@@ -6399,11 +6415,13 @@ private fun RepoBrowserView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             // Clear of the floating taskbar (0 when there is no bar).
-            bottom = LocalTaskbarInset.current + 24.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         )
     ) {
         item {
-            if (isPremiumUi() && !tvBrowser) {
+            val isExprExtHead = com.hikari.app.ui.theme.isExpressiveUi() && !tvBrowser
+            if ((isPremiumUi() || isExprExtHead) && !tvBrowser) {
+                val csHead = MaterialTheme.colorScheme
                 val pal = rememberPremiumPalette()
                 val enabledCount = providers.count { it.config.enabled }
                 Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 4.dp)) {
@@ -6422,16 +6440,20 @@ private fun RepoBrowserView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                PremiumExtStatChip("${providers.size} " + tr("installed"), pal.roleFor("ext-installed"))
-                                PremiumExtStatChip("$enabledCount " + tr("active"), pal.roleFor("ext-active"))
-                                PremiumExtStatChip("${repos.size} " + tr("repos"), pal.roleFor("ext-repos"))
+                                PremiumExtStatChip("${providers.size} " + tr("installed"), if (isExprExtHead) csHead.primary else pal.roleFor("ext-installed"))
+                                PremiumExtStatChip("$enabledCount " + tr("active"), if (isExprExtHead) csHead.tertiary else pal.roleFor("ext-active"))
+                                PremiumExtStatChip("${repos.size} " + tr("repos"), if (isExprExtHead) csHead.secondary else pal.roleFor("ext-repos"))
                             }
                         }
                         Row(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(pal.pillBg)
-                                .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                                .then(
+                                    if (isExprExtHead) Modifier.background(csHead.surfaceContainerHigh)
+                                    else Modifier
+                                        .background(pal.pillBg)
+                                        .border(1.dp, pal.accentRim, RoundedCornerShape(50))
+                                )
                                 .clickable { showSourceLang = true }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -6439,7 +6461,7 @@ private fun RepoBrowserView(
                             Icon(
                                 Icons.Filled.Language,
                                 contentDescription = sourceLangTitle,
-                                tint = pal.accentStart,
+                                tint = if (isExprExtHead) csHead.primary else pal.accentStart,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
@@ -6497,16 +6519,35 @@ private fun RepoBrowserView(
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(10.dp))
+                        val isExprUpd = com.hikari.app.ui.theme.isExpressiveUi()
+                        if (isExprUpd) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(com.hikari.app.ui.theme.ExpressiveScallopShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 tr("Extension updates available"),
-                                style = MaterialTheme.typography.titleSmall
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                             )
                             Text(
                                 I18n.t(
@@ -6531,7 +6572,12 @@ private fun RepoBrowserView(
                                 )
                             }
                         }
-                        Button(onClick = onUpdateAll, enabled = !busy) {
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onUpdateAll,
+                            enabled = !busy,
+                            shape = if (isExprUpd) RoundedCornerShape(50) else ButtonDefaults.shape,
+                        ) {
                             Text(tr("Update all"))
                         }
                     }
@@ -6646,13 +6692,13 @@ private fun RepoBrowserView(
                                     I18n.t(if (providers.size == 1) "%s extension installed" else "%s extensions installed").replace("%s", providers.size.toString()) +
                                         " · " + I18n.t("%s enabled").replace("%s", enabledCount.toString()),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = pal.accentStart,
+                                    color = if (isExprHub) MaterialTheme.colorScheme.primary else pal.accentStart,
                                 )
                             }
                             Icon(
                                 Icons.Filled.ChevronRight,
                                 contentDescription = null,
-                                tint = pal.accentStart,
+                                tint = if (isExprHub) MaterialTheme.colorScheme.primary else pal.accentStart,
                             )
                         }
                     }
@@ -7646,7 +7692,7 @@ private fun RepoGroupHeader(title: String, count: Int) {
         )
         return
     }
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
         PremiumSectionHeader(
             title = title,
             count = count,
@@ -7699,6 +7745,28 @@ private fun RepoKindChip(label: String, selected: Boolean, onClick: () -> Unit) 
                 else com.hikari.app.tv.TvObsidian.TextPrimary,
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+        return
+    }
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
             )
         }
         return
@@ -7869,7 +7937,7 @@ private fun RepoPluginsView(
                                     RepoKind.ANYMEX -> "extension"
             RepoKind.CS3 -> "plugin"
         }
-        if (isPremiumUi() && !tvRepoPage) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvRepoPage) {
             PremiumSubPageHeader(
                 title = repo.name,
                 subtitle = repo.description.takeIf { it.isNotBlank() },
@@ -8133,7 +8201,7 @@ private fun RepoPluginsView(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
             )
             if (mixed) {
-                if (isPremiumUi()) {
+                if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                     val allLbl = I18n.t("All (%s)").replace("%s", plugins.size.toString())
                     val mangaLbl = I18n.t("Manga (%s)").replace("%s", mangaCount.toString())
                     val animeLbl = I18n.t("Anime (%s)").replace("%s", animeCount.toString())
@@ -8246,6 +8314,7 @@ private fun RepoPluginsView(
         val testingHere = headerCounts[2]
         val okHere = headerCounts[3]
         val premRepoCmd = isPremiumUi()
+        val isExprRepo = com.hikari.app.ui.theme.isExpressiveUi() && !tvRepoPage
         LazyColumn(
             // Repo browser position held per filter (see ScrollKeeper).
             state = com.hikari.app.ui.components.keptListState("extRepos:$kindFilter"),
@@ -8256,10 +8325,67 @@ private fun RepoPluginsView(
                 start = 16.dp,
                 end = 16.dp,
                 // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 24.dp,
+                bottom = LocalTaskbarInset.current + 36.dp,
             )
         ) {
-            if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() &&
+            if (isExprRepo && plugins.isNotEmpty() && filter.isBlank() &&
+                kindFilter.isBlank() && installFilter.isBlank()
+            ) {
+                item(key = "expr-repo-cmdbar") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val testLbl = when {
+                            testingHere > 0 -> tr("Testing…") + " " + testingHere
+                            okHere > 0 -> tr("Test all") + " (" + okHere + "/" + installedHere + ")"
+                            else -> tr("Test all") + " (" + installedHere + ")"
+                        }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (uninstalled == 0) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerLow
+                                )
+                                .clickable(enabled = testingHere == 0, onClick = onTestAll)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                testLbl,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (uninstalled == 0) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                        if (uninstalled > 0) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable(enabled = !busy, onClick = onInstallAll)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    tr("Install all (%s)").replace("%s", uninstalled.toString()),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (premRepoCmd && !tvRepoPage && plugins.isNotEmpty() && filter.isBlank() &&
                 kindFilter.isBlank() && installFilter.isBlank()
             ) {
                 item(key = "prem-repo-cmdbar") {
@@ -8896,7 +9022,7 @@ private fun ProviderCard(
             }
             // Actions on their own line — update, probe, verify, settings,
             // remove — so they can never steal the names' width again.
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -9183,7 +9309,8 @@ private fun RepoCard(
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val premRepo = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val isExprRepoRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val premRepo = (isPremiumUi() || isExprRepoRow) && !com.hikari.app.tv.TvMode.current()
     // Keep the row and its three trailing actions as one explicit TV focus
     // chain. The row remains the "open repo" target; Right then walks Copy →
     // Refresh → Remove instead of the spatial focus algorithm choosing another
@@ -9225,20 +9352,25 @@ private fun RepoCard(
             // Glass tile in the provider-card language (gradient + hairline); the
             // repo's real icon fills it, the letter fallback wears white.
             val repoGlass = rememberGlassTokens()
-            val repoTile = RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 8.dp else 10.dp)
+            val repoTile = if (isExprRepoRow) {
+                com.hikari.app.ui.theme.ExpressiveScallopShape
+            } else {
+                RoundedCornerShape(if (com.hikari.app.tv.TvMode.current()) 8.dp else 10.dp)
+            }
             Box(
                 Modifier
-                    .size(if (com.hikari.app.tv.TvMode.current()) 52.dp else if (premRepo) 34.dp else 40.dp)
+                    .size(if (com.hikari.app.tv.TvMode.current()) 52.dp else if (isExprRepoRow) 42.dp else if (premRepo) 34.dp else 40.dp)
                     .clip(repoTile)
                     .then(
-                        if (com.hikari.app.tv.TvMode.current()) Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
-                        else Modifier.background(Brush.verticalGradient(listOf(repoGlass.fillTop, repoGlass.fillBottom)))
-                    )
-                    .border(
-                        1.dp,
-                        if (com.hikari.app.tv.TvMode.current()) com.hikari.app.tv.TvDesktop.GlassEdge
-                        else repoGlass.border,
-                        repoTile,
+                        when {
+                            com.hikari.app.tv.TvMode.current() -> Modifier
+                                .background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
+                                .border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, repoTile)
+                            isExprRepoRow -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                            else -> Modifier
+                                .background(Brush.verticalGradient(listOf(repoGlass.fillTop, repoGlass.fillBottom)))
+                                .border(1.dp, repoGlass.border, repoTile)
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -9335,8 +9467,7 @@ private fun RepoCard(
             }
             Spacer(Modifier.height(4.dp))
             // Copy / Refresh / Remove below the name, like the extension rows.
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
-                val pal = rememberPremiumPalette()
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -9711,12 +9842,16 @@ private fun PluginRow(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val isExprPlugin = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
         Box(
             Modifier
-                .size(if (premRow) 36.dp else 40.dp)
-                .clip(tileShape)
-                .background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
-                .border(1.dp, glass.border, tileShape),
+                .size(if (premRow) 36.dp else if (isExprPlugin) 44.dp else 40.dp)
+                .clip(if (isExprPlugin) com.hikari.app.ui.theme.ExpressiveScallopShape else tileShape)
+                .background(
+                    if (isExprPlugin) MaterialTheme.colorScheme.primaryContainer
+                    else Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
+                )
+                .then(if (isExprPlugin) Modifier else Modifier.border(1.dp, glass.border, tileShape)),
             contentAlignment = Alignment.Center
         ) {
             RepoPluginIcon(
@@ -9934,6 +10069,127 @@ private fun PluginRow(
                     text = tr("Dart-only"),
                     color = com.hikari.app.tv.TvObsidian.TextMuted,
                 )
+            }
+        }
+        } else if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (onTest != null) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .focusRequester(testFocus)
+                        .focusProperties {
+                            left = cardFocus
+                            up = cardFocus
+                            if (hasPrimaryBtn) right = b1Focus else if (hasUpdateBtn) right = b2Focus
+                        }
+                        .clickable(enabled = !testing, onClick = onTest)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (testing) tr("Testing…") else tr("Test"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (installed) {
+                if (updateAvailable && onUpdate != null) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .clickable(onClick = onUninstall)
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            tr("Uninstall"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(onClick = onUpdate)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                            Text(tr("Update"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .clickable(onClick = onUninstall)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            tr("Uninstall"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else if (dartOnly) {
+                if (onInstallJs != null) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(onClick = onInstallJs)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                            Text(tr("JS version"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(tr("Dart-only"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClick = onInstall)
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                        Text(tr("Install"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1)
+                    }
+                }
             }
         }
         } else {
@@ -10491,7 +10747,7 @@ private fun SourceFolderView(
     }
 
     Column(Modifier.fillMaxSize()) {
-    if (isPremiumUi() && !tvFolder) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvFolder) {
         val countBadge = when (folder) {
             SourceFolder.STREMIO ->
                 I18n.t(if (stremioProviders.size == 1) "%s addon" else "%s addons")
@@ -10642,7 +10898,7 @@ private fun SourceFolderView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvFolder) 0.dp else LocalTaskbarInset.current + 8.dp,
+                bottom = if (isPremiumUi() && !tvFolder) 0.dp else LocalTaskbarInset.current + 36.dp,
             )
         ) {
             if (folder == SourceFolder.ANYMEX_HOME) {
@@ -11171,7 +11427,7 @@ private fun SourcesOverviewView(
     val soraGroupTitle = tr("Sora")
     val anymexGroupTitle = tr("Anymex")
     Column(Modifier.fillMaxSize()) {
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
             PremiumSubPageHeader(
                 title = tr("All sources"),
                 subtitle = I18n.t("%s extensions").replace("%s", providers.size.toString()) + " · " +
@@ -11251,7 +11507,7 @@ private fun SourcesOverviewView(
                 .weight(1f),
             contentPadding = PaddingValues(
                 // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 24.dp,
+                bottom = LocalTaskbarInset.current + 36.dp,
             )
         ) {
             item {
@@ -11606,7 +11862,7 @@ private fun LazyListScope.repoGroup(
 
 @Composable
 private fun AddRepoButton(label: String, onClick: () -> Unit) {
-    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
         PremiumActionPill(
             label = label,
             icon = Icons.Filled.Add,
@@ -11674,7 +11930,7 @@ private fun AllReposView(
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
             PremiumSubPageHeader(
                 title = tr("All installed repos"),
                 subtitle = I18n.t(if (repos.size == 1) "%s repo added" else "%s repos added").replace("%s", repos.size.toString()),
@@ -11793,7 +12049,7 @@ private fun AllReposView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvAllRepos) 0.dp else LocalTaskbarInset.current + 8.dp,
+                bottom = if (isPremiumUi() && !tvAllRepos) 0.dp else LocalTaskbarInset.current + 36.dp,
             )
         ) {
             if (repos.isEmpty()) {
@@ -11869,7 +12125,7 @@ private fun InstalledExtensionsView(
         )
     }
     Column(Modifier.fillMaxSize()) {
-        if (isPremiumUi() && !tvInstalled) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvInstalled) {
             val missingHere = providers.count { isMissingFile(it) }
             PremiumSubPageHeader(
                 title = tr("Installed extensions"),
@@ -12097,7 +12353,7 @@ private fun InstalledExtensionsView(
                 .weight(1f),
             contentPadding = PaddingValues(
                 // Clear of the floating taskbar (0 when there is no bar).
-                bottom = LocalTaskbarInset.current + 24.dp,
+                bottom = LocalTaskbarInset.current + 36.dp,
             )
         ) {
         if (!tvInstalled) {
@@ -12153,12 +12409,19 @@ private fun InstalledExtensionsView(
 
 @Composable
 private fun PremiumExtStatChip(label: String, color: Color) {
-    val pal = rememberPremiumPalette()
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val chipBgMod = if (isExpr) {
+        Modifier.background(color.copy(alpha = 0.14f))
+    } else {
+        val pal = rememberPremiumPalette()
+        Modifier
+            .background(pal.pillBg)
+            .border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
+    }
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(pal.pillBg)
-            .border(0.8.dp, pal.pillBorder, RoundedCornerShape(50))
+            .then(chipBgMod)
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
@@ -12181,6 +12444,45 @@ private fun PremiumExtQuickTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Column(
+            modifier = modifier
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SettingsThemeTile(icon, brandKey, 36.dp)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
     val pal = rememberPremiumPalette()
     PremiumBentoCard(
         onClick = onClick,
@@ -12234,6 +12536,36 @@ private fun PremiumExtEngineTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsThemeTile(icon, brandKey, 40.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
+    }
     PremiumBentoCard(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),

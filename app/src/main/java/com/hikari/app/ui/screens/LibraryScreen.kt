@@ -230,7 +230,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
             start = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 12.dp else 14.dp,
             end = if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 12.dp else 14.dp,
             top = 14.dp,
-            bottom = LocalTaskbarInset.current + 22.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
         horizontalArrangement = Arrangement.spacedBy(if (msLibTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(
@@ -276,7 +276,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                         PremiumIconPill(
                             icon = Icons.Filled.Category,
                             contentDescription = tr("Library categories"),
@@ -360,7 +360,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
         if (activeTab == "trackers" && trackerSource != "nuvio") {
             item(key = "tracker-library-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
-                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                         PremiumSectionHeader(
                             title = tr("Tracker library"),
                             subtitle = tr("Watchlists and personal lists from your connected tracker"),
@@ -391,7 +391,54 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                         }
                         val accent = MaterialTheme.colorScheme.primary
                         val shelfHeaderBlock: @Composable () -> Unit = {
-                            when (msLibTpl) {
+                            if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(9.dp).clip(CircleShape).background(accent),
+                                    )
+                                    Text(
+                                        shelf.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .clickable(onClick = showAll)
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            "${shelf.items.size}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                            .clickable(onClick = showAll)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            tr("All ›"),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            } else when (msLibTpl) {
                                 com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS -> Column(
                                     Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
                                 ) {
@@ -462,7 +509,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                                     Text(shelf.title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = accent, letterSpacing = 0.8.sp, modifier = Modifier.weight(1f))
                                     Text("${shelf.items.size} · ${tr("All")}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable(onClick = showAll))
                                 }
-                                else -> if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                                else -> if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                                     PremiumSectionHeader(
                                         title = shelf.title,
                                         count = shelf.items.size,
@@ -928,6 +975,40 @@ private fun LibraryChip(label: String, count: Int, selected: Boolean, onClick: (
         }
         return
     }
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(50),
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (count > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        return
+    }
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
@@ -1198,9 +1279,9 @@ private fun LibraryCard(
 private fun TrackerLibraryCard(item: MediaItem, onClick: () -> Unit) {
     val style = rememberPosterStyle()
     val tvLib = com.hikari.app.tv.TvMode.current()
-    val prem = !tvLib && isPremiumUi()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val cardShape = RoundedCornerShape(if (tvLib) 16.dp else if (prem) 16.dp else 12.dp)
+    val prem = !tvLib && (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi())
+    val pal = if (prem && !com.hikari.app.ui.theme.isExpressiveUi()) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (tvLib) 16.dp else if (com.hikari.app.ui.theme.isExpressiveUi()) 20.dp else if (prem) 16.dp else 12.dp)
     Column(
         modifier = Modifier
             .width(if (tvLib) 280.dp else 112.dp)
@@ -1335,7 +1416,53 @@ fun TrackerShelfScreen(nav: NavHostController, source: String, shelfKey: String,
     }
     Column(Modifier.fillMaxSize()) {
         val premShelf = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-        if (premShelf) {
+        if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable { nav.popBackStack() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.ArrowBack,
+                        contentDescription = tr("Back"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (title.isNotBlank()) title else tr("Tracker library"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (items.size == 1) I18n.t("%s title").replace("%s", "1")
+                        else I18n.t("%s titles").replace("%s", items.size.toString()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            GlassSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = searchPlaceholder,
+                height = 46.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        } else if (premShelf) {
             PremiumSubPageHeader(
                 title = if (title.isNotBlank()) title else tr("Tracker library"),
                 onBack = { nav.popBackStack() },

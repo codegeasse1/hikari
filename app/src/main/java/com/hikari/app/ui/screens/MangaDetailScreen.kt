@@ -477,7 +477,7 @@ fun MangaDetailScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // ---- Top bar ----
-        val premManga = isPremiumUi()
+        val premManga = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
         val palManga = if (premManga) rememberPremiumPalette() else null
         Row(
             Modifier
@@ -559,7 +559,7 @@ fun MangaDetailScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 4.dp,
-                bottom = LocalTaskbarInset.current + 24.dp,
+                bottom = LocalTaskbarInset.current + 36.dp,
             ),
         ) {
             item(key = "detail-hero") {
@@ -1563,7 +1563,7 @@ private fun CommentsTab(
                 }
             }
         }
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { if (!posting) showNew = false },
                 title = tr("New thread"),
@@ -1658,7 +1658,7 @@ private fun CommentsTab(
     }
 
     if (showLogin) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { showLogin = false },
                 title = tr("AniList sign-in needed"),
@@ -1717,8 +1717,9 @@ private fun ChapterRow(
 ) {
     var markOpen by remember { mutableStateOf(false) }
     var markHl by remember { mutableStateOf(-1) }
-    val premChapter = isPremiumUi()
-    val palChapter = if (premChapter) rememberPremiumPalette() else null
+    val isExprCh = com.hikari.app.ui.theme.isExpressiveUi()
+    val premChapter = isPremiumUi() || isExprCh
+    val palChapter = if (premChapter && !isExprCh) rememberPremiumPalette() else null
     val chTplCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val chTpl = if (chTplCfg.studioHubEnabled) chTplCfg.mangaUiTemplate
         else com.hikari.app.customization.MangaUiTemplate.CLASSIC
@@ -1762,6 +1763,13 @@ private fun ChapterRow(
                         .padding(vertical = 1.dp)
                         .clip(chShape)
                         .background(if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+                    isExprCh -> Modifier
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow
+                        )
                     premChapter && palChapter != null -> {
                         Modifier
                             .padding(vertical = 3.dp)

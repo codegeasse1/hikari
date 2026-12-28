@@ -1,3 +1,7 @@
+## 0.12.290
+- **Expressive theming across the whole app:** Home, Detail, Catalog, Search, Library, Downloads, History, Manga, Music, Settings, Extensions, Telegram, Profiles, Stats, Calendar, Web Sites, reader chrome and dialogs now adopt Material 3 Expressive shapes, scalloped badges, pill segmented controls and surface colors when Expressive Light or Expressive Dark is selected.
+- **Premium + Expressive coexistence:** expressive styling now applies alongside Premium and standard themes (including TV layouts), with premium palettes reserved for premium-only styling.
+
 ## 0.12.289
 - **Expressive Material 3 themes:** added Expressive Light and Expressive Dark themes with wallpaper-based dynamic color (API 31+), softer-background toggle, Material 3 Expressive shapes/typography, scalloped badges and wavy progress, plus an Expressive Bento home in Settings with quick light/dark toggle and direct shortcuts.
 - **Theme-aware UI across the app:** navigation bars, Studio Hub, Settings, Home, Detail, Catalog, Search, Library, Downloads, Manga, Music player and equalizer adapt cleanly to all six themes including light and Expressive variants; player startup applies the active theme accent immediately.

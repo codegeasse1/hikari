@@ -58,7 +58,7 @@ fun UpdateDialog(
     }
 
     val s = status
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         val startDownload: () -> Unit = {
             scope.launch {
                 downloading = 0f

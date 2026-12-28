@@ -55,7 +55,7 @@ fun TelegramDialog(
         runCatching { closeFocus.requestFocus() }
     }
 
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(onDismiss = { if (dontShow) onDontShowAgain() else onDismiss() }, title = tr("Join the Hikari community")) {
             Text(
                 tr("For any query, support, bug reports, title requests or feature " + "ideas — or just to keep up with new releases — join us: ") +

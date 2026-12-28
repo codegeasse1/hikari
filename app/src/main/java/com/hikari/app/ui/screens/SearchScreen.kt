@@ -650,7 +650,7 @@ fun SearchScreen(
         }
     }
 
-    val premSearch = isPremiumUi() && !TvMode.current()
+    val premSearch = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()
     val studioSearchCfg by com.hikari.app.customization.HikariCustomStore.config.collectAsState()
     val searchUiTpl = if (TvMode.current()) {
         com.hikari.app.customization.SearchUiTemplate.CLASSIC
@@ -1342,7 +1342,24 @@ fun SearchScreen(
                                             )
                                         }
                                     }
-                                    if (isPremiumUi()) {
+                                    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+                                        val csSee = MaterialTheme.colorScheme
+                                        Row(
+                                            Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(csSee.primaryContainer)
+                                                .clickable { expandedProvider = pid }
+                                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                tr("See all") + " (${hits.size})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = csSee.onPrimaryContainer,
+                                            )
+                                        }
+                                    } else if (isPremiumUi()) {
                                         val palSee = rememberPremiumPalette()
                                         Row(
                                             Modifier
@@ -1673,6 +1690,36 @@ private fun FilterSelectPill(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val isExprFilter = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    if (isExprFilter) {
+        val cs = MaterialTheme.colorScheme
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (active) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = if (active) cs.onPrimaryContainer else cs.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    tr("Filters"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                )
+            }
+        }
+        return
+    }
     val prem = isPremiumUi() && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
@@ -1755,6 +1802,24 @@ private fun FilterSelectPill(
 
 @Composable
 private fun SearchMiniFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()) {
+        val cs = MaterialTheme.colorScheme
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 11.dp, vertical = 6.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !TvMode.current()) {
         val pal = rememberPremiumPalette()
         Box(
@@ -1821,13 +1886,18 @@ private fun HistoryChip(
     onPick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val isExprRec = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
     val prem = isPremiumUi() && !TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
     Surface(
         onClick = onPick,
         shape = RoundedCornerShape(50),
-        color = if (prem && pal != null) pal.pillBg else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        border = BorderStroke(
+        color = when {
+            isExprRec -> MaterialTheme.colorScheme.surfaceContainerHigh
+            prem && pal != null -> pal.pillBg
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+        },
+        border = if (isExprRec) null else BorderStroke(
             1.dp,
             if (prem && pal != null) pal.pillBorder else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
         ),
@@ -1877,12 +1947,13 @@ private fun PhoneSearchCell(
     val badge = rememberPosterScore(item, style)
     // Snapshot flight (see HeroFlight): same key shape as PosterCard.
     val flightKey = if (heroNamespace.isBlank()) item.uniqueId else heroNamespace + ":" + item.uniqueId
-    val premCell = isPremiumUi() && !TvMode.current()
-    val palCell = if (premCell) rememberPremiumPalette() else null
-    val cellShape = RoundedCornerShape(if (premCell) 14.dp else 10.dp)
+    val isExprCell = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val premCell = (isPremiumUi() || isExprCell) && !TvMode.current()
+    val palCell = if (premCell && !isExprCell) rememberPremiumPalette() else null
+    val cellShape = RoundedCornerShape(if (isExprCell) 18.dp else if (premCell) 14.dp else 10.dp)
     Column(
         modifier
-            .then(if (premCell) Modifier.premiumPressScale() else Modifier)
+            .then(if (premCell && !isExprCell) Modifier.premiumPressScale() else Modifier)
             .clip(cellShape)
             .clickable { HeroFlight.arm(flightKey, Artwork.model(item)); onOpen() }
     ) {
@@ -2016,14 +2087,18 @@ private fun IdleSearchLanding(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (s in trySearching) {
+                    val isExprTry = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
                     val prem = isPremiumUi() && !TvMode.current()
                     val pal = if (prem) rememberPremiumPalette() else null
                     Surface(
                         onClick = { onTrySearch(s) },
                         shape = RoundedCornerShape(50),
-                        color = if (prem && pal != null) pal.pillBg
-                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                        border = BorderStroke(
+                        color = when {
+                            isExprTry -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            prem && pal != null -> pal.pillBg
+                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+                        },
+                        border = if (isExprTry) null else BorderStroke(
                             1.dp,
                             if (prem && pal != null) pal.pillBorder
                             else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
@@ -2096,7 +2171,7 @@ private fun IdleSearchLanding(
 
 @Composable
 private fun LandingSectionTitle(text: String) {
-    if (isPremiumUi() && !TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
         PremiumSectionHeader(
             title = text,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
@@ -2136,7 +2211,7 @@ private fun BrowseLoadMoreFooter(loading: Boolean, shown: Int, onLoad: () -> Uni
     ) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
-        } else if (isPremiumUi() && !TvMode.current()) {
+        } else if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
             PremiumActionPill(
                 label = I18n.t("Load more (%s so far)").replace("%s", shown.toString()),
                 primary = false,
@@ -2161,12 +2236,13 @@ private fun GenreExploreCard(
     onExplore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val prem = isPremiumUi() && !TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    val isExprGenreTile = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprGenreTile) && !TvMode.current()
+    val pal = if (prem && !isExprGenreTile) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (isExprGenreTile) 22.dp else if (prem) 18.dp else 12.dp)
     Column(
         modifier
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(if (prem && !isExprGenreTile) Modifier.premiumPressScale() else Modifier)
             .clip(tileShape)
             .clickable { onExplore() }
     ) {
@@ -2175,7 +2251,7 @@ private fun GenreExploreCard(
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
                 .clip(tileShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .background(if (isExprGenreTile) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)

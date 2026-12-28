@@ -1,4 +1,5 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.components.QuickAddToLibrarySheet
 import com.hikari.app.ui.components.QuickMenuOverlay
 import com.hikari.app.ui.components.quickMenuGesture
@@ -550,7 +551,7 @@ fun CatalogScreen(
         }
     }
 
-    val premCatalog = isPremiumUi() && !isTvCatalog
+    val premCatalog = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !isTvCatalog
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier
@@ -773,12 +774,18 @@ fun CatalogScreen(
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    horizontal = when {
+                    start = when {
                         mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 12.dp
                         com.hikari.app.tv.TvMode.current() -> 20.dp
                         else -> 16.dp
                     },
-                    vertical = 14.dp
+                    end = when {
+                        mangaCatTpl == com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> 12.dp
+                        com.hikari.app.tv.TvMode.current() -> 20.dp
+                        else -> 16.dp
+                    },
+                    top = 14.dp,
+                    bottom = LocalTaskbarInset.current + 36.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(effHSpace),
                 verticalArrangement = Arrangement.spacedBy(effVSpace),
@@ -1174,7 +1181,7 @@ private fun CatalogSkeletonGrid(
                         .clip(
                             RoundedCornerShape(
                                 if (tvSkel) 8.dp
-                                else if (com.hikari.app.ui.premium.isPremiumUi()) 22.dp
+                                else if (com.hikari.app.ui.premium.isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) 22.dp
                                 else 14.dp
                             )
                         )

@@ -189,33 +189,52 @@ private fun ExtStatusBanners(
     onUpdateAll: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     if (updateCount > 0) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(accent.copy(alpha = 0.14f))
-                .border(1.dp, accent.copy(alpha = 0.36f), shape)
+                .clip(if (isExpr) RoundedCornerShape(24.dp) else shape)
+                .background(if (isExpr) MaterialTheme.colorScheme.primaryContainer else accent.copy(alpha = 0.14f))
+                .then(if (isExpr) Modifier else Modifier.border(1.dp, accent.copy(alpha = 0.36f), shape))
                 .clickable(onClick = onOpenUpdatePicker)
-                .padding(12.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, tint = accent)
+            Box(
+                Modifier
+                    .size(if (isExpr) 40.dp else 24.dp)
+                    .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else CircleShape)
+                    .background(if (isExpr) MaterialTheme.colorScheme.primary else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = null,
+                    tint = if (isExpr) MaterialTheme.colorScheme.onPrimary else accent,
+                    modifier = Modifier.size(if (isExpr) 20.dp else 22.dp),
+                )
+            }
             Column(Modifier.weight(1f)) {
                 Text(
                     "$updateCount ${tr("updates available")}",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     if (autoUpdateOn) tr("Auto-update is on") else tr("Tap to pick updates"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = accent,
+                    color = if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else accent,
                 )
             }
-            Button(onClick = onUpdateAll, enabled = !busy) {
-                Text(tr("Update all"), fontSize = 11.sp)
+            Button(
+                onClick = onUpdateAll,
+                enabled = !busy,
+                shape = RoundedCornerShape(50),
+            ) {
+                Text(tr("Update all"), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -326,28 +345,48 @@ private fun ExtBentoStore(
         }
         if (showStatsHeader) {
             item(key = "bs-hero") {
+                val isExprHero = com.hikari.app.ui.theme.isExpressiveUi()
+                val heroShape = RoundedCornerShape(if (isExprHero) 26.dp else (cardRadiusDp + 6).coerceAtMost(28).dp)
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape((cardRadiusDp + 6).coerceAtMost(28).dp))
-                        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.3f), Color(0xFF10131C))))
-                        .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape((cardRadiusDp + 6).coerceAtMost(28).dp))
+                        .clip(heroShape)
+                        .background(
+                            if (isExprHero) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primaryContainer))
+                            else Brush.horizontalGradient(listOf(accent.copy(alpha = 0.3f), Color(0xFF10131C)))
+                        )
+                        .then(if (isExprHero) Modifier else Modifier.border(1.dp, accent.copy(alpha = 0.42f), heroShape))
                         .clickable(onClick = onOpenSources)
                         .padding(18.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Box(
-                            Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(accent),
+                            Modifier.size(54.dp)
+                                .clip(if (isExprHero) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(16.dp))
+                                .background(accent),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(28.dp))
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(tr("All sources & management"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
-                            Text("$installedCount ${tr("installed")} · $enabledCount ${tr("active")} · $repoCount ${tr("repos")}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                tr("All sources & management"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = if (isExprHero) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                "$installedCount ${tr("installed")} · $enabledCount ${tr("active")} · $repoCount ${tr("repos")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isExprHero) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = accent)
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = if (isExprHero) MaterialTheme.colorScheme.onPrimaryContainer else accent,
+                        )
                     }
                 }
             }
@@ -379,20 +418,25 @@ private fun ExtBentoStore(
                         Column(
                             Modifier
                                 .width(if (compactTiles) 144.dp else 166.dp)
-                                .height(if (compactTiles) 118.dp else 132.dp)
-                                .clip(shape)
-                                .background(Brush.verticalGradient(listOf(eng.accent.copy(alpha = 0.24f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))))
-                                .border(1.dp, eng.accent.copy(alpha = 0.36f), shape)
+                                .heightIn(min = if (compactTiles) 122.dp else 136.dp)
+                                .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(24.dp) else shape)
+                                .background(
+                                    if (com.hikari.app.ui.theme.isExpressiveUi()) Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))
+                                    else Brush.verticalGradient(listOf(eng.accent.copy(alpha = 0.24f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)))
+                                )
+                                .then(if (com.hikari.app.ui.theme.isExpressiveUi()) Modifier else Modifier.border(1.dp, eng.accent.copy(alpha = 0.36f), shape))
                                 .clickable(onClick = eng.onClick)
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(eng.accent.copy(alpha = 0.22f)),
+                                    Modifier.size(40.dp)
+                                        .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(12.dp))
+                                        .background(if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.primaryContainer else eng.accent.copy(alpha = 0.22f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(eng.icon, contentDescription = null, tint = eng.accent, modifier = Modifier.size(20.dp))
+                                    Icon(eng.icon, contentDescription = null, tint = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.onPrimaryContainer else eng.accent, modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.weight(1f))
                                 if (showCountsBadge) {
@@ -591,7 +635,7 @@ private fun ExtSplitConsole(
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 8.dp, bottom = LocalTaskbarInset.current + 24.dp),
+                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 8.dp, bottom = LocalTaskbarInset.current + 36.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val showVideo = picked == 0 || picked == 1
@@ -655,7 +699,8 @@ private fun ExtCompactMatrix(
     webviewSitesSlot: @Composable () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(cardRadiusDp.dp)
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val shape = if (isExpr) RoundedCornerShape(24.dp) else RoundedCornerShape(cardRadiusDp.dp)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -663,19 +708,19 @@ private fun ExtCompactMatrix(
             start = 12.dp,
             end = 12.dp,
             top = 12.dp,
-            bottom = LocalTaskbarInset.current + 24.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "mx-hdr") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("Extensions"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    Text(tr("Extensions"), style = if (isExpr) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, maxLines = 1, modifier = Modifier.weight(1f))
                     if (showStatsHeader) {
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             ExtMiniStat("$installedCount", "INST", accent)
-                            ExtMiniStat("$enabledCount", "ON", Color(0xFF10B981))
-                            ExtMiniStat("$repoCount", "REPO", Color(0xFF38BDF8))
+                            ExtMiniStat("$enabledCount", "ON", if (isExpr) MaterialTheme.colorScheme.secondary else Color(0xFF10B981))
+                            ExtMiniStat("$repoCount", "REPO", if (isExpr) MaterialTheme.colorScheme.tertiary else Color(0xFF38BDF8))
                         }
                     }
                 }
@@ -713,23 +758,43 @@ private fun ExtCompactMatrix(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(shape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                .border(1.dp, eng.accent.copy(alpha = 0.25f), shape)
+                                .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+                                .then(if (isExpr) Modifier else Modifier.border(1.dp, eng.accent.copy(alpha = 0.25f), shape))
                                 .clickable(onClick = eng.onClick)
-                                .padding(horizontal = 10.dp, vertical = if (compactTiles) 8.dp else 11.dp),
+                                .padding(horizontal = 12.dp, vertical = if (isExpr) 13.dp else if (compactTiles) 8.dp else 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Box(
-                                Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(eng.accent.copy(alpha = 0.18f)),
+                                Modifier
+                                    .size(if (isExpr) 40.dp else 30.dp)
+                                    .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(8.dp))
+                                    .background(if (isExpr) MaterialTheme.colorScheme.primaryContainer else eng.accent.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(eng.icon, contentDescription = null, tint = eng.accent, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    eng.icon,
+                                    contentDescription = null,
+                                    tint = if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer else eng.accent,
+                                    modifier = Modifier.size(if (isExpr) 20.dp else 16.dp),
+                                )
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(eng.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 3)
+                                Text(
+                                    eng.title,
+                                    fontSize = if (isExpr) 13.sp else 12.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 if (showCountsBadge) {
-                                    Text(eng.badge, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = eng.accent, maxLines = 1)
+                                    Text(
+                                        eng.badge,
+                                        fontSize = 10.sp,
+                                        color = if (isExpr) MaterialTheme.colorScheme.onSurfaceVariant else eng.accent,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
@@ -869,8 +934,8 @@ private fun ExtDeckCards(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(50) else RoundedCornerShape(14.dp))
+                    .background(if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -879,8 +944,11 @@ private fun ExtDeckCards(
                     Box(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(if (sel) accent else Color.Transparent)
+                            .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(50) else RoundedCornerShape(11.dp))
+                            .background(
+                                if (sel) (if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.primaryContainer else accent)
+                                else Color.Transparent
+                            )
                             .clickable { activeTab = idx }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
@@ -889,7 +957,8 @@ private fun ExtDeckCards(
                             label,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (sel) (if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             textAlign = TextAlign.Center,
                         )
@@ -900,19 +969,25 @@ private fun ExtDeckCards(
         if (safeTab == 0 || safeTab == 1) {
             val shown = engines.filter { it.category == if (safeTab == 0) "video" else "manga" }
             items(shown, key = { "dk-e-${it.id}" }) { eng ->
+                val isExprDk = com.hikari.app.ui.theme.isExpressiveUi()
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(shape)
-                        .background(Brush.horizontalGradient(listOf(eng.accent.copy(alpha = 0.22f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))))
-                        .border(1.dp, eng.accent.copy(alpha = 0.32f), shape)
+                        .clip(if (isExprDk) RoundedCornerShape(24.dp) else shape)
+                        .background(
+                            if (isExprDk) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))
+                            else Brush.horizontalGradient(listOf(eng.accent.copy(alpha = 0.22f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)))
+                        )
+                        .then(if (isExprDk) Modifier else Modifier.border(1.dp, eng.accent.copy(alpha = 0.32f), shape))
                         .clickable(onClick = eng.onClick)
                         .padding(if (compactTiles) 14.dp else 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(
-                        Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(eng.accent.copy(alpha = 0.22f)),
+                        Modifier.size(48.dp)
+                            .clip(if (isExprDk) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(15.dp))
+                            .background(if (isExprDk) MaterialTheme.colorScheme.primaryContainer else eng.accent.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(eng.icon, contentDescription = null, tint = eng.accent, modifier = Modifier.size(25.dp))
@@ -1175,29 +1250,61 @@ private fun ExtConsoleRow(
 
 @Composable
 private fun ExtMiniStat(value: String, label: String, color: Color) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Column(
         Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(color.copy(alpha = 0.15f))
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .clip(RoundedCornerShape(if (isExpr) 14.dp else 8.dp))
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else color.copy(alpha = 0.15f))
+            .padding(horizontal = if (isExpr) 9.dp else 7.dp, vertical = if (isExpr) 5.dp else 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, fontSize = 11.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = color)
-        Text(label, fontSize = 7.sp, fontWeight = FontWeight.Bold, color = color.copy(alpha = 0.8f))
+        Text(
+            value,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = if (isExpr) FontFamily.Default else FontFamily.Monospace,
+            color = if (isExpr) MaterialTheme.colorScheme.primary else color,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            label,
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isExpr) MaterialTheme.colorScheme.onSurfaceVariant else color.copy(alpha = 0.8f),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
 private fun ExtMatrixAction(label: String, modifier: Modifier, color: Color, onClick: () -> Unit) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val isAccent = color == MaterialTheme.colorScheme.primary
     Box(
         modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
+            .clip(if (isExpr) RoundedCornerShape(50) else RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    isExpr && isAccent -> MaterialTheme.colorScheme.primaryContainer
+                    isExpr -> MaterialTheme.colorScheme.surfaceContainerLow
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                }
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = if (isExpr) 10.dp else 8.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            fontSize = if (isExpr) 11.5.sp else 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isExpr && isAccent) MaterialTheme.colorScheme.onPrimaryContainer else if (isExpr) MaterialTheme.colorScheme.onSurface else color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.navigation.LocalTaskbarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -114,7 +115,7 @@ fun AnimeCalendarScreen(nav: NavHostController) {
         if (pager.settledPage != tab) tab = pager.settledPage
     }
     val isTvCal = com.hikari.app.tv.TvMode.current()
-    val premCal = isPremiumUi() && !isTvCal
+    val premCal = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !isTvCal
     Column(
         Modifier
             .fillMaxSize()
@@ -358,7 +359,7 @@ private fun AnimePage(nav: NavHostController) {
             start = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
             top = 12.dp,
             end = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
-            bottom = 120.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -671,7 +672,7 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
             start = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
             top = 12.dp,
             end = if (com.hikari.app.tv.TvMode.current()) 36.dp else 20.dp,
-            bottom = 120.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -710,7 +711,45 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (selectedDate != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                            .clickable { showDatePicker = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.CalendarMonth,
+                            contentDescription = "Pick date",
+                            tint = if (selectedDate != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    if (selectedDate != null) {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .clickable { selectedDateIso = null },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear date", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .clickable { refresh++ },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
+                    }
+                } else if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     PremiumIconPill(
                         icon = Icons.Filled.CalendarMonth,
                         contentDescription = "Pick date",
@@ -752,7 +791,7 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
             }
         }
         item {
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                 GlassSearchField(
                     value = query,
                     onValueChange = { query = it },
@@ -774,7 +813,7 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
             item { Text("Loading release schedule…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else if (shown.isEmpty()) {
             item {
-                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                     PremiumBentoCard(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(24.dp)) {
                             Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
@@ -803,7 +842,7 @@ private fun TmdbCalendarPage(nav: NavHostController, defaultKind: ReleaseCalenda
         } else if (upTpl == UpcomingUiTemplate.CLASSIC) {
             shown.forEach { group ->
                 item(key = "day:" + kindKey + ":" + group.sortKey) {
-                    if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                         PremiumSectionHeader(group.label)
                     } else {
                         Text(group.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1156,21 +1195,22 @@ private fun FullCalendarPickerDialog(
 
 @Composable
 private fun TmdbReleaseRow(entry: ReleaseCalendarRepository.Entry, onOpen: () -> Unit) {
-    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val shape = RoundedCornerShape(18.dp)
+    val isExprCalRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val prem = (isPremiumUi() || isExprCalRow) && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem && !isExprCalRow) rememberPremiumPalette() else null
+    val shape = RoundedCornerShape(if (isExprCalRow) 20.dp else 18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(if (prem && !isExprCalRow) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
             .then(
-                if (prem && pal != null) {
-                    Modifier
+                when {
+                    isExprCalRow -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    prem && pal != null -> Modifier
                         .background(pal.cardBrush)
                         .border(1.dp, pal.rimBrush, shape)
-                } else {
-                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    else -> Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 }
             )
             .clickable(onClick = onOpen)
@@ -1326,8 +1366,9 @@ private fun ReleaseCard(
         }
         return
     }
-    val prem = isPremiumUi() && !isTvRel
-    val pal = if (prem) rememberPremiumPalette() else null
+    val isExprRel = !isTvRel && com.hikari.app.ui.theme.isExpressiveUi()
+    val prem = (isPremiumUi() || isExprRel) && !isTvRel
+    val pal = if (prem && !isExprRel) rememberPremiumPalette() else null
     val cardShape = RoundedCornerShape(if (isTvRel) 18.dp else 22.dp)
     Row(
         modifier = Modifier
@@ -1335,7 +1376,7 @@ private fun ReleaseCard(
             .then(
                 when {
                     isTvRel -> Modifier.tvObsidianFocus(corner = 18.dp, scaleOnFocus = 1.025f)
-                    prem -> Modifier.premiumPressScale()
+                    prem && !isExprRel -> Modifier.premiumPressScale()
                     else -> Modifier
                 }
             )

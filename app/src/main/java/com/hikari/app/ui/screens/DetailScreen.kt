@@ -1,4 +1,5 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.navigation.LocalTaskbarInset
 import androidx.compose.ui.focus.focusRequester
 import com.hikari.app.i18n.I18n
 import com.hikari.app.i18n.tr
@@ -4268,6 +4269,8 @@ fun DetailScreen(
     if (showDlChoice) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { cancelDlLookup(); showDlChoice = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             title = { androidx.compose.material3.Text("Download episodes") },
             text = {
                 Column(Modifier.fillMaxWidth()) {
@@ -4301,6 +4304,8 @@ fun DetailScreen(
     if (showDlSelect) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { cancelDlLookup(); showDlSelect = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             title = { androidx.compose.material3.Text("Select episodes") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp)) {
@@ -4387,10 +4392,16 @@ fun DetailScreen(
                     showDlServer = false
                 }
             },
-            shape = if (tvDl) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge)
-            else androidx.compose.material3.AlertDialogDefaults.shape,
-            containerColor = if (tvDl) com.hikari.app.tv.TvDesktop.SurfaceElevated
-            else androidx.compose.material3.AlertDialogDefaults.containerColor,
+            shape = when {
+                tvDl -> RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge)
+                com.hikari.app.ui.theme.isExpressiveUi() -> RoundedCornerShape(28.dp)
+                else -> androidx.compose.material3.AlertDialogDefaults.shape
+            },
+            containerColor = when {
+                tvDl -> com.hikari.app.tv.TvDesktop.SurfaceElevated
+                com.hikari.app.ui.theme.isExpressiveUi() -> MaterialTheme.colorScheme.surfaceContainerLow
+                else -> androidx.compose.material3.AlertDialogDefaults.containerColor
+            },
             title = {
                 androidx.compose.material3.Text(
                     "Pick audio & server (" + dlTargets.size + " episodes)",
@@ -5759,6 +5770,7 @@ fun DetailScreen(
                 } else com.hikari.app.customization.DetailUiTemplate.CLASSIC
                 LazyColumn(
                     state = detailList,
+                    contentPadding = PaddingValues(bottom = LocalTaskbarInset.current + 36.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
@@ -6135,7 +6147,7 @@ fun DetailScreen(
                             )
                         }
                         if (m?.year != null) {
-                            val premMeta = !isTvLayout && isPremiumUi()
+                            val premMeta = !isTvLayout && (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi())
                             val metaLine = if (premMeta && extras?.details?.year != null) {
                                 m.type.name.lowercase().replaceFirstChar { it.uppercase() }
                             } else {
@@ -6311,6 +6323,77 @@ fun DetailScreen(
                                 onClick = openLibrary,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                             )
+                        } else if (!isTvLayout && com.hikari.app.ui.theme.isExpressiveUi()) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .focusRequester(playFocus)
+                                    .clickable { tryPlay(btnEp) }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        actionLabel,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 13.5.sp * (11f / actionLabel.length.toFloat()).coerceIn(0.6f, 1f)
+                                        ),
+                                    )
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clickable { openDlChoice() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_download),
+                                    contentDescription = tr("Download"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Row(
+                                Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isSaved) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clickable(onClick = openLibrary)
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isSaved) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    if (isSaved) tr("Saved") else tr("Library"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSaved) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
                         } else {
                             Button(
                                 onClick = { tryPlay(btnEp) },
@@ -6381,7 +6464,7 @@ fun DetailScreen(
                 if (!isTvLayout) {
                 item {
                     com.hikari.app.ui.premium.PremiumItem {
-                    if (isPremiumUi()) {
+                    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                         MarkStrip(
                             watched = markWatched,
                             watching = markWatching,
@@ -7166,10 +7249,11 @@ fun DetailScreen(
     }
     }
 
-    if (!isTvLayout && isPremiumUi()) {
+    if (!isTvLayout && (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi())) {
         // Opaque (the old translucent sheet let the page text show through the
         // bar) and animated in/out instead of popping at the scroll threshold.
-        val palTop = rememberPremiumPalette()
+        val isExprTop = com.hikari.app.ui.theme.isExpressiveUi()
+        val palTop = if (isExprTop) null else rememberPremiumPalette()
         androidx.compose.animation.AnimatedVisibility(
             visible = headerProgress > 0.52f,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -7181,7 +7265,13 @@ fun DetailScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(if (palTop.canvas.alpha >= 0.99f) palTop.canvas else Color(0xFF07080D))
+                    .background(
+                        when {
+                            isExprTop -> MaterialTheme.colorScheme.surface
+                            palTop != null && palTop.canvas.alpha >= 0.99f -> palTop.canvas
+                            else -> Color(0xFF07080D)
+                        }
+                    )
             ) {
                 Box(
                     Modifier
@@ -7215,7 +7305,13 @@ fun DetailScreen(
                     Modifier
                         .fillMaxWidth()
                         .height(0.75.dp)
-                        .background(palTop.divider)
+                        .background(
+                            when {
+                                isExprTop -> Color.Transparent
+                                palTop != null -> palTop.divider
+                                else -> Color.Transparent
+                            }
+                        )
                 )
             }
         }
@@ -7346,8 +7442,9 @@ fun DetailScreen(
     // just every item instead of the first screenful. Tapping a poster opens
     // it exactly like tapping it in the row, then the sheet goes away.
     shelfSheet?.let { (sheetTitleKey, sheetItems) ->
-        val premSheet = !isTvLayout && isPremiumUi()
-        val palSheet = if (premSheet) rememberPremiumPalette() else null
+        val isExprSheet = !isTvLayout && com.hikari.app.ui.theme.isExpressiveUi()
+        val premSheet = !isTvLayout && (isPremiumUi() || isExprSheet)
+        val palSheet = if (premSheet && !isExprSheet) rememberPremiumPalette() else null
         ModalBottomSheet(
             onDismissRequest = { shelfSheet = null },
             containerColor = if (premSheet && palSheet != null) palSheet.sheetBottom else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -7396,8 +7493,9 @@ fun DetailScreen(
     }
 
     if (showSheet) {
-        val premSrv = !isTvLayout && isPremiumUi()
-        val palSrv = if (premSrv) rememberPremiumPalette() else null
+        val isExprSrv = !isTvLayout && com.hikari.app.ui.theme.isExpressiveUi()
+        val premSrv = !isTvLayout && (isPremiumUi() || isExprSrv)
+        val palSrv = if (premSrv && !isExprSrv) rememberPremiumPalette() else null
         ModalBottomSheet(
             onDismissRequest = {
                 showSheet = false
@@ -8580,7 +8678,7 @@ private fun Hero(
     }
     when (DetailHeroStyles.normalize(adaptive)) {
         DetailHeroStyles.PLAIN -> Box(Modifier.fillMaxWidth()) {
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                 PremiumIconPill(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = tr("Back"),
@@ -8630,15 +8728,16 @@ private fun Hero(
                         )
                     )
             )
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
+                val isExprBack = com.hikari.app.ui.theme.isExpressiveUi()
                 Box(
                     Modifier
                         .padding(14.dp)
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.48f))
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .premiumPressScale()
+                        .then(if (isExprBack) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape))
+                        .then(if (isExprBack) Modifier else Modifier.premiumPressScale())
                         .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -8694,7 +8793,8 @@ private fun Hero(
                 )
             }
             }
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
+                val isExprBack = com.hikari.app.ui.theme.isExpressiveUi()
                 Box(
                     Modifier
                         .align(Alignment.TopStart)
@@ -8702,8 +8802,8 @@ private fun Hero(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.48f))
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .premiumPressScale()
+                        .then(if (isExprBack) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape))
+                        .then(if (isExprBack) Modifier else Modifier.premiumPressScale())
                         .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -8773,7 +8873,8 @@ private fun Hero(
                 )
             }
             }
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
+                val isExprBack = com.hikari.app.ui.theme.isExpressiveUi()
                 Box(
                     Modifier
                         .align(Alignment.TopStart)
@@ -8782,8 +8883,8 @@ private fun Hero(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.56f))
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .premiumPressScale()
+                        .then(if (isExprBack) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape))
+                        .then(if (isExprBack) Modifier else Modifier.premiumPressScale())
                         .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -8833,15 +8934,16 @@ private fun Hero(
                         )
                     )
             )
-            if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
+                val isExprBack = com.hikari.app.ui.theme.isExpressiveUi()
                 Box(
                     Modifier
                         .padding(14.dp)
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.48f))
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .premiumPressScale()
+                        .then(if (isExprBack) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape))
+                        .then(if (isExprBack) Modifier else Modifier.premiumPressScale())
                         .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -9211,9 +9313,9 @@ private fun DetailUiTemplateHeader(
                     genres.forEach { g ->
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(50) else RoundedCornerShape(8.dp))
+                                .background(if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
                         ) {
                             Text(g, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                         }
@@ -9895,7 +9997,25 @@ private fun ShelfRow(
                 modifier = Modifier.weight(1f)
             )
             if (onShowAll != null && shelf.isNotEmpty()) {
-                if (isPremiumUi()) {
+                val isExprShelf = com.hikari.app.ui.theme.isExpressiveUi()
+                if (isExprShelf) {
+                    val csShelf = MaterialTheme.colorScheme
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(csShelf.primaryContainer)
+                            .clickable(onClick = onShowAll)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            tr("Show all"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = csShelf.onPrimaryContainer,
+                        )
+                    }
+                } else if (isPremiumUi()) {
                     val palShelf = rememberPremiumPalette()
                     Row(
                         Modifier
@@ -10494,14 +10614,15 @@ private fun RatingBadgesGroup(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ratings.chunked(5).forEach { chunk ->
-                    val barShape = RoundedCornerShape(14.dp)
+                    val isExprBar = com.hikari.app.ui.theme.isExpressiveUi()
+                    val barShape = RoundedCornerShape(if (isExprBar) 24.dp else 14.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(barShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), barShape)
-                            .padding(vertical = 8.dp),
+                            .background(if (isExprBar) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
+                            .then(if (isExprBar) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), barShape))
+                            .padding(vertical = if (isExprBar) 12.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         chunk.forEachIndexed { idx, r ->
@@ -10510,7 +10631,7 @@ private fun RatingBadgesGroup(
                                     Modifier
                                         .width(1.dp)
                                         .height(26.dp)
-                                        .background(Color.White.copy(alpha = 0.14f)),
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                 )
                             }
                             val tint = ratingTint(r)
@@ -10712,14 +10833,15 @@ private fun RatingBadgesGroup(
 @Composable
 private fun RatingBadge(r: TitleRating, onClick: () -> Unit) {
     val tint = ratingTint(r)
-    val shape = RoundedCornerShape(12.dp)
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val shape = if (isExpr) RoundedCornerShape(50) else RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .clip(shape)
-            .background(tint.copy(alpha = 0.12f))
-            .border(1.dp, tint.copy(alpha = 0.32f), shape)
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else tint.copy(alpha = 0.12f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, tint.copy(alpha = 0.32f), shape))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = if (isExpr) 6.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -11245,26 +11367,29 @@ private fun EpisodePosterCard(
     // Television wears the desktop card language (8dp corners,
     // elevated-black thumb, hairline edge, white/muted text).
     val tvEp = com.hikari.app.tv.TvMode.current()
-    val premEp = !tvEp && isPremiumUi()
-    val palEp = if (premEp) rememberPremiumPalette() else null
+    val isExprEp = !tvEp && com.hikari.app.ui.theme.isExpressiveUi()
+    val premEp = !tvEp && (isPremiumUi() || isExprEp)
+    val palEp = if (premEp && !isExprEp) rememberPremiumPalette() else null
     val epCard = if (tvEp) RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerCard)
-    else RoundedCornerShape(if (premEp) 14.dp else 10.dp)
+    else RoundedCornerShape(if (isExprEp) 18.dp else if (premEp) 14.dp else 10.dp)
     var markOpen by remember { safeStateOf(false) }
     var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premEp) {
-            val shape = RoundedCornerShape(16.dp)
+            val shape = RoundedCornerShape(if (isExprEp) 20.dp else 16.dp)
             modifier
-                .then(if (premEp) Modifier.premiumPressScale() else Modifier)
+                .then(if (premEp && !isExprEp) Modifier.premiumPressScale() else Modifier)
                 .clip(shape)
-                .background(
-                    if (premEp && palEp != null && !glass) palEp.cardBrush
-                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
-                )
-                .border(
-                    1.dp,
-                    if (premEp && palEp != null && !glass) palEp.rimBrush else SolidColor(tokens.border),
-                    shape,
+                .then(
+                    when {
+                        isExprEp -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        premEp && palEp != null && !glass -> Modifier
+                            .background(palEp.cardBrush)
+                            .border(1.dp, palEp.rimBrush, shape)
+                        else -> Modifier
+                            .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
+                            .border(1.dp, SolidColor(tokens.border), shape)
+                    }
                 )
                 .padding((8f * s).dp)
         } else {
@@ -11479,24 +11604,27 @@ private fun EpisodeBigCard(
     val s = (sizeScale * com.hikari.app.tv.TvUi.textScale()).coerceIn(0.5f, 2.4f)
     val unaired = isEpisodeUnaired(ep.released)
     val tokens = rememberGlassTokens()
-    val premBig = !com.hikari.app.tv.TvMode.current() && isPremiumUi()
-    val palBig = if (premBig) rememberPremiumPalette() else null
+    val isExprBig = !com.hikari.app.tv.TvMode.current() && com.hikari.app.ui.theme.isExpressiveUi()
+    val premBig = !com.hikari.app.tv.TvMode.current() && (isPremiumUi() || isExprBig)
+    val palBig = if (premBig && !isExprBig) rememberPremiumPalette() else null
     var markOpen by remember { safeStateOf(false) }
     var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premBig) {
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(if (isExprBig) 22.dp else 18.dp)
             modifier
-                .then(if (premBig) Modifier.premiumPressScale() else Modifier)
+                .then(if (premBig && !isExprBig) Modifier.premiumPressScale() else Modifier)
                 .clip(shape)
-                .background(
-                    if (premBig && palBig != null && !glass) palBig.cardBrush
-                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
-                )
-                .border(
-                    1.dp,
-                    if (premBig && palBig != null && !glass) palBig.rimBrush else SolidColor(tokens.border),
-                    shape,
+                .then(
+                    when {
+                        isExprBig -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        premBig && palBig != null && !glass -> Modifier
+                            .background(palBig.cardBrush)
+                            .border(1.dp, palBig.rimBrush, shape)
+                        else -> Modifier
+                            .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
+                            .border(1.dp, SolidColor(tokens.border), shape)
+                    }
                 )
                 .padding((9f * s).dp)
         } else {
@@ -11773,26 +11901,29 @@ private fun EpisodeRow(
     // Television rows sit flat on the black page (desktop language) with
     // white/muted text; phones keep the near-page fill.
     val tvRow = com.hikari.app.tv.TvMode.current()
-    val premRow = !tvRow && isPremiumUi()
-    val palRow = if (premRow) rememberPremiumPalette() else null
+    val isExprRow = !tvRow && com.hikari.app.ui.theme.isExpressiveUi()
+    val premRow = !tvRow && (isPremiumUi() || isExprRow)
+    val palRow = if (premRow && !isExprRow) rememberPremiumPalette() else null
     var markOpen by remember { safeStateOf(false) }
     var markHl by remember { safeStateOf(-1) }
     Box(
         (if (glass || premRow) {
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(if (isExprRow) 20.dp else 18.dp)
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .then(if (premRow) Modifier.premiumPressScale() else Modifier)
+                .then(if (premRow && !isExprRow) Modifier.premiumPressScale() else Modifier)
                 .clip(shape)
-                .background(
-                    if (premRow && palRow != null && !glass) palRow.cardBrush
-                    else Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom))
-                )
-                .border(
-                    1.dp,
-                    if (premRow && palRow != null && !glass) palRow.rimBrush else SolidColor(tokens.border),
-                    shape,
+                .then(
+                    when {
+                        isExprRow -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        premRow && palRow != null && !glass -> Modifier
+                            .background(palRow.cardBrush)
+                            .border(1.dp, palRow.rimBrush, shape)
+                        else -> Modifier
+                            .background(Brush.verticalGradient(listOf(tokens.fillTop, tokens.fillBottom)))
+                            .border(1.dp, SolidColor(tokens.border), shape)
+                    }
                 )
         } else {
             Modifier
@@ -12662,6 +12793,42 @@ private fun DetailPillTabs(
     val tabTpl = if (tabCfg.studioHubEnabled) tabCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val accent = MaterialTheme.colorScheme.primary
     val selIdx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(4.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                tabs.forEachIndexed { i, (k, label) ->
+                    val on = i == selIdx
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { onSelect(k) }
+                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     when (tabTpl) {
         com.hikari.app.customization.DetailUiTemplate.CINEMA_THEATER -> {
             Row(
@@ -12768,6 +12935,58 @@ private fun MarkStrip(
     val msCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val msTpl = if (msCfg.studioHubEnabled) msCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val accent = MaterialTheme.colorScheme.primary
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(com.hikari.app.ui.theme.ExpressiveScallopShape)
+                    .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                status,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (active) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    action,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                )
+            }
+        }
+        return
+    }
     if (msTpl == com.hikari.app.customization.DetailUiTemplate.EDITORIAL_DOSSIER) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -12863,6 +13082,63 @@ private fun MarkChip(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (active) scheme.primaryContainer else scheme.surfaceContainerLow)
+                .clickable { onClick() }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (active) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                maxLines = 1,
+            )
+        }
+        return
+    }
+    val isExprChip = !com.hikari.app.tv.TvMode.current() && com.hikari.app.ui.theme.isExpressiveUi()
+    if (isExprChip) {
+        val cs = MaterialTheme.colorScheme
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (active) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable { onClick() }
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (active) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()

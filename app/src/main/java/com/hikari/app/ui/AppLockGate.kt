@@ -346,7 +346,7 @@ private fun AppLockScreen(
     }
 
     Surface(Modifier.fillMaxSize(), color = pageBackground()) {
-        val premLock = isPremiumUi()
+        val premLock = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
         Column(
             Modifier
                 .fillMaxSize()
@@ -506,7 +506,7 @@ private fun AppLockScreen(
     }
 
     if (resetAsk) {
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { resetAsk = false },
                 title = tr("Turn the app lock off?"),

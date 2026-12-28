@@ -415,7 +415,25 @@ fun PremiumBentoCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     val pal = rememberPremiumPalette()
+    if (isExpr) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(
+                    if (highlighted) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape,
+                )
+                .then(
+                    if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+                ),
+            content = content,
+        )
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -596,11 +614,13 @@ fun PremiumSegmentedBar(
     icons: List<ImageVector?> = emptyList(),
 ) {
     if (labels.isEmpty()) return
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     val pal = rememberPremiumPalette()
+    val cs = MaterialTheme.colorScheme
     val safeIndex = selectedIndex.coerceIn(0, labels.lastIndex)
     // Spectrum: each segmented bar gets its own stable role colour instead of
     // every tab in the app being rose. Solid accents keep accentStart.
-    val pillColor = pal.roleFor(labels.joinToString("|"))
+    val pillColor = if (isExpr) cs.primaryContainer else pal.roleFor(labels.joinToString("|"))
     val slideIdx by animateFloatAsState(
         targetValue = safeIndex.toFloat(),
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
@@ -615,8 +635,10 @@ fun PremiumSegmentedBar(
                 .fillMaxWidth()
                 .height(46.dp)
                 .clip(barShape)
-                .background(pal.cardBrush)
-                .border(1.dp, pal.rimBrush, barShape)
+                .then(
+                    if (isExpr) Modifier.background(cs.surfaceContainerLow)
+                    else Modifier.background(pal.cardBrush).border(1.dp, pal.rimBrush, barShape),
+                )
                 .padding(4.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -627,9 +649,10 @@ fun PremiumSegmentedBar(
                 val selected = idx == safeIndex
                 val fg by animateColorAsState(
                     targetValue = if (selected) {
-                        if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
+                        if (isExpr) cs.onPrimaryContainer
+                        else if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
                         else pal.onAccent
-                    } else MaterialTheme.colorScheme.onSurfaceVariant,
+                    } else cs.onSurfaceVariant,
                     animationSpec = tween(200),
                     label = "seg-fg-scroll",
                 )
@@ -645,7 +668,7 @@ fun PremiumSegmentedBar(
                         .clip(pillShape)
                         .background(bg)
                         .then(
-                            if (selected) Modifier.border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
+                            if (selected && !isExpr) Modifier.border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
                             else Modifier,
                         )
                         .clickable(
@@ -678,8 +701,10 @@ fun PremiumSegmentedBar(
             .fillMaxWidth()
             .height(46.dp)
             .clip(barShape)
-            .background(pal.cardBrush)
-            .border(1.dp, pal.rimBrush, barShape)
+            .then(
+                if (isExpr) Modifier.background(cs.surfaceContainerLow)
+                else Modifier.background(pal.cardBrush).border(1.dp, pal.rimBrush, barShape),
+            )
             .padding(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -694,16 +719,20 @@ fun PremiumSegmentedBar(
                     .fillMaxHeight()
                     .clip(pillShape)
                     .background(pillColor)
-                    .border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
+                    .then(
+                        if (!isExpr) Modifier.border(0.8.dp, pillColor.copy(alpha = 0.5f), pillShape)
+                        else Modifier,
+                    )
             )
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { idx, label ->
                     val selected = idx == safeIndex
                     val fg by animateColorAsState(
                         targetValue = if (selected) {
-                            if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
+                            if (isExpr) cs.onPrimaryContainer
+                            else if (pal.isSpectrum) com.hikari.app.ui.theme.inkOn(pillColor)
                             else pal.onAccent
-                        } else MaterialTheme.colorScheme.onSurfaceVariant,
+                        } else cs.onSurfaceVariant,
                         animationSpec = tween(200),
                         label = "seg-fg",
                     )
@@ -750,6 +779,7 @@ fun PremiumActionPill(
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     val pal = rememberPremiumPalette()
     val shape = RoundedCornerShape(50)
     val interaction = remember { MutableInteractionSource() }
@@ -769,13 +799,20 @@ fun PremiumActionPill(
             }
             .clip(shape)
             .then(
-                if (primary) Modifier.background(pal.accentStart)
-                else Modifier.background(pal.pillBg)
+                when {
+                    isExpr && primary -> Modifier.background(MaterialTheme.colorScheme.primary)
+                    isExpr -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                    primary -> Modifier.background(pal.accentStart)
+                    else -> Modifier.background(pal.pillBg)
+                }
             )
-            .border(
-                width = 0.8.dp,
-                color = if (primary) pal.accentEnd.copy(alpha = 0.5f) else pal.pillBorder,
-                shape = shape,
+            .then(
+                if (isExpr) Modifier
+                else Modifier.border(
+                    width = 0.8.dp,
+                    color = if (primary) pal.accentEnd.copy(alpha = 0.5f) else pal.pillBorder,
+                    shape = shape,
+                )
             )
             .clickable(
                 enabled = enabled,
@@ -794,7 +831,12 @@ fun PremiumActionPill(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (primary) pal.onAccent else MaterialTheme.colorScheme.onSurface,
+                    tint = when {
+                        isExpr && primary -> MaterialTheme.colorScheme.onPrimary
+                        isExpr -> MaterialTheme.colorScheme.onPrimaryContainer
+                        primary -> pal.onAccent
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     modifier = Modifier.size(17.dp),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -803,7 +845,12 @@ fun PremiumActionPill(
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (primary) pal.onAccent else MaterialTheme.colorScheme.onSurface,
+                color = when {
+                    isExpr && primary -> MaterialTheme.colorScheme.onPrimary
+                    isExpr -> MaterialTheme.colorScheme.onPrimaryContainer
+                    primary -> pal.onAccent
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -822,6 +869,7 @@ fun PremiumIconPill(
     highlighted: Boolean = false,
     tint: Color? = null,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     val pal = rememberPremiumPalette()
     // Full circle, like the provider pill / dock. The old 40% radius made the
     // top bar read as a row of rounded rectangles beside a pill.
@@ -833,7 +881,12 @@ fun PremiumIconPill(
         animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
         label = "icon-pill-press",
     )
-    val iconColor = tint ?: if (highlighted) pal.accentStart else MaterialTheme.colorScheme.onSurface
+    val iconColor = tint ?: when {
+        isExpr && highlighted -> MaterialTheme.colorScheme.onPrimaryContainer
+        isExpr -> MaterialTheme.colorScheme.onSurface
+        highlighted -> pal.accentStart
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Box(
         modifier = modifier
             .size(size)
@@ -843,13 +896,20 @@ fun PremiumIconPill(
             }
             .clip(shape)
             .background(
-                if (highlighted) pal.accentStart.copy(alpha = 0.16f)
-                else pal.pillBg
+                when {
+                    isExpr && highlighted -> MaterialTheme.colorScheme.primaryContainer
+                    isExpr -> MaterialTheme.colorScheme.surfaceContainerLow
+                    highlighted -> pal.accentStart.copy(alpha = 0.16f)
+                    else -> pal.pillBg
+                }
             )
-            .border(
-                1.dp,
-                if (highlighted) pal.accentRim else pal.pillBorder,
-                shape,
+            .then(
+                if (isExpr) Modifier
+                else Modifier.border(
+                    1.dp,
+                    if (highlighted) pal.accentRim else pal.pillBorder,
+                    shape,
+                )
             )
             .clickable(
                 interactionSource = interaction,
@@ -911,18 +971,26 @@ fun PremiumSubPageHeader(
                     )
                     if (!badge.isNullOrBlank()) {
                         Spacer(Modifier.width(8.dp))
+                        val isExprBadge = com.hikari.app.ui.theme.isExpressiveUi()
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(pal.roleFor(title).copy(alpha = 0.15f))
-                                .border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                .background(
+                                    if (isExprBadge) MaterialTheme.colorScheme.primaryContainer
+                                    else pal.roleFor(title).copy(alpha = 0.15f)
+                                )
+                                .then(
+                                    if (isExprBadge) Modifier
+                                    else Modifier.border(0.8.dp, pal.accentRim, RoundedCornerShape(50))
+                                )
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 badge,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = pal.roleFor(title),
+                                color = if (isExprBadge) MaterialTheme.colorScheme.onPrimaryContainer
+                                else pal.roleFor(title),
                                 maxLines = 1,
                             )
                         }
@@ -957,6 +1025,8 @@ fun PremiumBreathingEmblem(
     modifier: Modifier = Modifier,
     size: Dp = 84.dp,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val cs = MaterialTheme.colorScheme
     val pal = rememberPremiumPalette()
     val pulse = rememberInfiniteTransition(label = "emblem-pulse")
     val halo by pulse.animateFloat(
@@ -976,7 +1046,10 @@ fun PremiumBreathingEmblem(
                 }
                 .background(
                     Brush.radialGradient(
-                        listOf(pal.accentStart.copy(alpha = 0.24f), Color.Transparent)
+                        listOf(
+                            (if (isExpr) cs.primary else pal.accentStart).copy(alpha = if (isExpr) 0.16f else 0.24f),
+                            Color.Transparent,
+                        )
                     ),
                     CircleShape,
                 )
@@ -985,14 +1058,18 @@ fun PremiumBreathingEmblem(
             Modifier
                 .size(size * 0.80f)
                 .clip(tile)
-                .background(pal.elevatedBrush)
-                .border(1.dp, Brush.verticalGradient(listOf(pal.accentRim, pal.rimBottom)), tile),
+                .then(
+                    if (isExpr) Modifier.background(cs.primaryContainer)
+                    else Modifier
+                        .background(pal.elevatedBrush)
+                        .border(1.dp, Brush.verticalGradient(listOf(pal.accentRim, pal.rimBottom)), tile),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = pal.accentStart,
+                tint = if (isExpr) cs.onPrimaryContainer else pal.accentStart,
                 modifier = Modifier.size(size * 0.38f),
             )
         }

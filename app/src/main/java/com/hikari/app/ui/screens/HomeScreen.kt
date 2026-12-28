@@ -1668,7 +1668,7 @@ fun HomeScreen(nav: NavHostController) {
     // Television: the genre strip moves to the END of the feed (the Nuvio-style
     // Home starts straight on the first shelf), so it is one more key here.
     val tvHome = TvMode.current()
-    val premHome = isPremiumUi() && !tvHome
+    val premHome = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvHome
     val discoveryOn by remember { app.store.discoveryRowsFlow() }.collectAsState(initial = false)
     val streamingRowOn by remember { app.store.streamingRowFlow() }.collectAsState(initial = true)
     val exploreGenresOn by remember { app.store.exploreGenresFlow() }.collectAsState(initial = true)
@@ -2792,7 +2792,7 @@ fun HomeScreen(nav: NavHostController) {
                 // The taskbar floats over the feed, so the feed has to end below it
                 // rather than above a reserved strip (see LocalTaskbarInset).
                 contentPadding = PaddingValues(
-                    bottom = LocalTaskbarInset.current + if (premHome) 28.dp else 16.dp,
+                    bottom = LocalTaskbarInset.current + 36.dp,
                 ),
                 content = feedContent,
             )
@@ -3029,7 +3029,7 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             selectedName ?: I18n.t("%s sources").replace("%s", pick.extensionIds.size.toString())
         }
-        if (isPremiumUi() && !TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
             GlassDialog(
                 onDismiss = { genreScope = null },
                 title = pick.name,
@@ -3106,7 +3106,7 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             selectedName ?: I18n.t("%s sources").replace("%s", pick.extensionIds.size.toString())
         }
-        if (isPremiumUi() && !TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
             GlassDialog(
                 onDismiss = { companyScope = null },
                 title = pick.name,
@@ -3246,7 +3246,7 @@ fun HomeScreen(nav: NavHostController) {
         val tgtLabel = com.hikari.app.data.Translator.langLabel(tgtCode)
         val modeLabel = com.hikari.app.data.Translator.currentMode().label
         var showHomeLangPicker by remember(pid) { mutableStateOf(false) }
-        if (isPremiumUi() && !TvMode.current()) {
+        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
             GlassDialog(
                 onDismiss = { showTranslate = false },
                 title = if (isOn) tr("Turn off translation?") else tr("Translate to %s?").replace("%s", tgtLabel),
@@ -3391,7 +3391,7 @@ fun HomeScreen(nav: NavHostController) {
         val scopeKey = if (coll != null) Routes.COLLECTION_PROVIDER_PREFIX + coll.id else selected
         val scopeName = if (coll != null) coll.name else selectedName
         if (scopeKey != null && scopeName != null) {
-            if (isPremiumUi() && !TvMode.current()) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
                 GlassDialog(
                     onDismiss = { showSearchDialog = false },
                     title = tr("Search"),
@@ -3480,7 +3480,24 @@ private fun CollectionFoldersOnHome(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onShowAll) { Text(tr("Show all")) }
+            if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable(onClick = onShowAll)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        tr("Show all"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                TextButton(onClick = onShowAll) { Text(tr("Show all")) }
+            }
         }
         if (collection.folders.isEmpty()) {
             Text(
@@ -3652,6 +3669,8 @@ internal fun ProviderPickerSheet(
     if (showFolderDialog) {
         AlertDialog(
             onDismissRequest = { showFolderDialog = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             title = { Text(tr("Save as folder")) },
             text = {
                 Column {
@@ -3695,6 +3714,8 @@ internal fun ProviderPickerSheet(
     folderToDelete?.let { victim ->
         AlertDialog(
             onDismissRequest = { folderToDelete = null },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             title = { Text(tr("Delete this folder?")) },
             text = {
                 Text(
@@ -3723,16 +3744,18 @@ internal fun ProviderPickerSheet(
     // trackers stay: the same picker, drawn full-width above the grid.
     // (The Manage-feed mixer box is TV-only — TV opens TvManageFeedDialog
     // from its own header. The phone mixes with hold-to-multi + Done.)
-    val premSheet = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val isExprSheet = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val premSheet = (isPremiumUi() || isExprSheet) && !com.hikari.app.tv.TvMode.current()
     val pal = if (premSheet) rememberPremiumPalette() else null
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        val sheetShape = RoundedCornerShape(if (premSheet) 26.dp else 20.dp)
+        val sheetShape = RoundedCornerShape(if (isExprSheet) 28.dp else if (premSheet) 26.dp else 20.dp)
         Surface(
             shape = sheetShape,
-            color = if (premSheet) Color.Transparent else MaterialTheme.colorScheme.surface,
+            color = if (isExprSheet) MaterialTheme.colorScheme.surfaceContainerLow
+                else if (premSheet) Color.Transparent else MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth(0.97f)
@@ -3740,13 +3763,15 @@ internal fun ProviderPickerSheet(
                 .fillMaxHeight(0.92f)
                 .heightIn(min = 240.dp, max = 780.dp)
                 .then(
-                    if (premSheet && pal != null) {
-                        Modifier
+                    when {
+                        isExprSheet -> Modifier.clip(sheetShape)
+                        premSheet && pal != null -> Modifier
                             .premiumSheetEnter()
                             .clip(sheetShape)
                             .background(pal.sheetBrush)
                             .border(1.dp, pal.rimBrush, sheetShape)
-                    } else Modifier
+                        else -> Modifier
+                    }
                 ),
         ) {
             Box(Modifier.fillMaxWidth()) {
@@ -4412,7 +4437,28 @@ private fun FilterChipLine(label: String, selected: Boolean, onClick: () -> Unit
     // Television chips read muted-on-black with a hairline edge (desktop
     // language); phones keep the outline chip, or sculpted pill in Premium UI.
     val tvChip = com.hikari.app.tv.TvMode.current()
-    val prem = !tvChip && isPremiumUi()
+    val isExprChip = !tvChip && com.hikari.app.ui.theme.isExpressiveUi()
+    val prem = !tvChip && (isPremiumUi() || isExprChip)
+    if (isExprChip) {
+        val cs = MaterialTheme.colorScheme
+        Box(
+            modifier = Modifier
+                .padding(vertical = 2.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     if (prem) {
         val pal = rememberPremiumPalette()
         Box(
@@ -4465,6 +4511,29 @@ private fun FilterChipLine(label: String, selected: Boolean, onClick: () -> Unit
 /** An all-caps section heading inside the picker ("Collections", "Providers"). */
 @Composable
 private fun PickerSectionLabel(text: String) {
+    val isExprLbl = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    if (isExprLbl) {
+        val cs = MaterialTheme.colorScheme
+        Row(
+            Modifier.padding(top = 18.dp, bottom = 4.dp, start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 4.dp, height = 14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(cs.primary)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text.uppercase(),
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+                fontWeight = FontWeight.Bold,
+                color = cs.primary,
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
         Row(
@@ -4605,18 +4674,23 @@ private fun PickerRow(
 ) {
     val latestClick by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onLongClick)
-    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val isExprRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val prem = (isPremiumUi() || isExprRow) && !com.hikari.app.tv.TvMode.current()
     val pal = rememberPremiumPalette()
-    val rowShape = RoundedCornerShape(if (prem) 20.dp else 10.dp)
-    Column(Modifier.fillMaxWidth().then(if (prem) Modifier.premiumAppear() else Modifier)) {
+    val rowShape = RoundedCornerShape(if (isExprRow) 20.dp else if (prem) 20.dp else 10.dp)
+    Column(Modifier.fillMaxWidth().then(if (prem && !isExprRow) Modifier.premiumAppear() else Modifier)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .then(if (prem) Modifier.premiumPressScale() else Modifier)
+                .then(if (prem && !isExprRow) Modifier.premiumPressScale() else Modifier)
                 .clip(rowShape)
                 .then(
-                    if (prem) {
-                        Modifier
+                    when {
+                        isExprRow -> Modifier.background(
+                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow
+                        )
+                        prem -> Modifier
                             .background(pal.cardBrush)
                             .background(
                                 if (isSelected) pal.accentStart.copy(alpha = 0.14f) else Color.Transparent
@@ -4626,8 +4700,7 @@ private fun PickerRow(
                                 if (isSelected) pal.accentStart.copy(alpha = 0.75f) else pal.rimBottom,
                                 rowShape,
                             )
-                    } else {
-                        Modifier.background(
+                        else -> Modifier.background(
                             if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                             else Color.Transparent
                         )
@@ -4983,12 +5056,15 @@ private fun HomeHeader(
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val prem = isPremiumUi() && !TvMode.current()
+    val isExprHead = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprHead) && !TvMode.current()
     if (prem) {
         val pal = rememberPremiumPalette()
-        val fg = if (overlay) Color.White else MaterialTheme.colorScheme.onBackground
+        val cs = MaterialTheme.colorScheme
+        val fg = if (overlay) Color.White else cs.onBackground
         val quiet = if (overlay) Color.White.copy(alpha = 0.72f)
-        else MaterialTheme.colorScheme.onSurfaceVariant
+        else cs.onSurfaceVariant
+        val dotColor = if (isExprHead) cs.primary else pal.accentStart
         Column(
             modifier
                 .fillMaxWidth()
@@ -5020,7 +5096,7 @@ private fun HomeHeader(
                         Modifier
                             .padding(start = 3.dp, bottom = 7.dp)
                             .size(6.dp)
-                            .background(pal.accentStart, CircleShape)
+                            .background(dotColor, CircleShape)
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -5039,12 +5115,16 @@ private fun HomeHeader(
                             .size(38.dp)
                             .clip(CircleShape)
                             .then(
-                                if (translateOn) Modifier.background(pal.accentStart)
-                                else Modifier
-                                    .background(pal.pillBg)
-                                    .border(0.8.dp, pal.pillBorder, CircleShape)
+                                when {
+                                    isExprHead && translateOn -> Modifier.background(cs.primaryContainer)
+                                    isExprHead -> Modifier.background(cs.surfaceContainerHigh)
+                                    translateOn -> Modifier.background(pal.accentStart)
+                                    else -> Modifier
+                                        .background(pal.pillBg)
+                                        .border(0.8.dp, pal.pillBorder, CircleShape)
+                                }
                             )
-                            .premiumPressScale()
+                            .then(if (!isExprHead) Modifier.premiumPressScale() else Modifier)
                             .clickable(onClick = onTranslate),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -5052,7 +5132,12 @@ private fun HomeHeader(
                             tr("A\u3042"),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (translateOn) pal.onAccent else fg,
+                            color = when {
+                                isExprHead && translateOn -> cs.onPrimaryContainer
+                                isExprHead -> fg
+                                translateOn -> pal.onAccent
+                                else -> fg
+                            },
                         )
                     }
                     PremiumIconPill(
@@ -5077,29 +5162,34 @@ private fun HomeHeader(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (overlay) SolidColor(Color.Black.copy(alpha = 0.45f)) else pal.cardBrush)
-                        .border(
-                            0.8.dp,
-                            if (overlay) Color.White.copy(alpha = 0.22f) else pal.pillBorder,
-                            RoundedCornerShape(18.dp),
+                        .clip(if (isExprHead) RoundedCornerShape(50) else RoundedCornerShape(18.dp))
+                        .then(
+                            when {
+                                overlay -> Modifier
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), if (isExprHead) RoundedCornerShape(50) else RoundedCornerShape(18.dp))
+                                isExprHead -> Modifier.background(cs.surfaceContainerHigh)
+                                else -> Modifier
+                                    .background(pal.cardBrush)
+                                    .border(0.8.dp, pal.pillBorder, RoundedCornerShape(18.dp))
+                            }
                         )
-                        .premiumPressScale()
+                        .then(if (!isExprHead) Modifier.premiumPressScale() else Modifier)
                         .clickable(onClick = onPickProvider)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         Modifier
                             .size(6.dp)
-                            .background(pal.accentStart, RoundedCornerShape(2.dp))
+                            .background(dotColor, if (isExprHead) CircleShape else RoundedCornerShape(2.dp))
                     )
                     Spacer(Modifier.width(9.dp))
                     Text(
                         providerLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface,
+                        color = if (overlay) Color.White else cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -5108,7 +5198,7 @@ private fun HomeHeader(
                         Icons.Filled.ExpandMore,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = if (overlay) Color.White.copy(alpha = 0.85f) else pal.accentStart,
+                        tint = if (overlay) Color.White.copy(alpha = 0.85f) else dotColor,
                     )
                 }
             }
@@ -5138,17 +5228,20 @@ private fun HomeHeader(
             val studioHomeTitle = studioHeaderCfg.customAppTitle
             val studioBadge = studioHeaderCfg.headerBadgeText
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                val titleOffX = (((titleEl?.xFraction ?: 0.14f) - 0.14f) * 240f).dp
-                val titleOffY = (((titleEl?.yFraction ?: 0.25f) - 0.25f) * 80f).dp
-                val badgeOffX = (((badgeEl?.xFraction ?: 0.45f) - 0.45f) * 240f).dp
-                val badgeOffY = (((badgeEl?.yFraction ?: 0.25f) - 0.25f) * 80f).dp
+                val safeTitleOffset = !com.hikari.app.ui.theme.isExpressiveUi()
+                val titleOffX = if (safeTitleOffset) (((titleEl?.xFraction ?: 0.14f) - 0.14f) * 240f).coerceIn(-12f, 12f).dp else 0.dp
+                val titleOffY = if (safeTitleOffset) (((titleEl?.yFraction ?: 0.25f) - 0.25f) * 80f).coerceIn(-6f, 6f).dp else 0.dp
+                val badgeOffX = if (safeTitleOffset) (((badgeEl?.xFraction ?: 0.45f) - 0.45f) * 240f).coerceIn(-12f, 12f).dp else 0.dp
+                val badgeOffY = if (safeTitleOffset) (((badgeEl?.yFraction ?: 0.25f) - 0.25f) * 80f).coerceIn(-6f, 6f).dp else 0.dp
                 if (titleEl?.visible != false) {
                     Text(
                         studioHomeTitle.ifBlank { tr("Hikari") },
                         style = MaterialTheme.typography.headlineLarge,
-                        fontSize = (MaterialTheme.typography.headlineLarge.fontSize * (titleEl?.scale ?: 1f)),
+                        fontSize = (MaterialTheme.typography.headlineLarge.fontSize * (titleEl?.scale ?: 1f).coerceIn(0.8f, 1.15f)),
                         fontWeight = FontWeight.ExtraBold,
                         color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.offset(x = titleOffX, y = titleOffY),
                     )
                 }
@@ -6157,21 +6250,22 @@ private fun HomeResultCard(
  *  red Show All action on the right. */
 @Composable
 private fun HomeSectionHeader(title: String, onShowAll: (() -> Unit)? = null) {
-    if (isPremiumUi() && !TvMode.current()) {
+    if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()) {
         PremiumSectionHeader(
             title = tr(title),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
             trailing = onShowAll?.let { click ->
                 {
-                    val pal = rememberPremiumPalette()
+                    val isExprHdr = com.hikari.app.ui.theme.isExpressiveUi()
+                    val pal = if (isExprHdr) null else rememberPremiumPalette()
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(pal.pillBg)
-                            .border(1.dp, pal.pillBorder, RoundedCornerShape(50))
-                            .premiumPressScale()
+                            .background(if (isExprHdr) MaterialTheme.colorScheme.surfaceContainerLow else pal!!.pillBg)
+                            .then(if (isExprHdr) Modifier else Modifier.border(1.dp, pal!!.pillBorder, RoundedCornerShape(50)))
+                            .then(if (isExprHdr) Modifier else Modifier.premiumPressScale())
                             .clickable(onClick = click)
-                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
                             tr("Show All") + " ›",
@@ -6398,13 +6492,14 @@ private fun HomeExploreGenresRow(
  *  with the same tiles. */
 @Composable
 private fun HomeExploreMoreTile(art: List<MediaItem>?, onMore: () -> Unit) {
-    val prem = isPremiumUi() && !TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    val isExprGenreMore = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprGenreMore) && !TvMode.current()
+    val pal = if (prem && !isExprGenreMore) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (isExprGenreMore) 22.dp else if (prem) 18.dp else 12.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(if (prem && !isExprGenreMore) Modifier.premiumPressScale() else Modifier)
             .clip(tileShape)
             .clickable { onMore() },
     ) {
@@ -6413,7 +6508,7 @@ private fun HomeExploreMoreTile(art: List<MediaItem>?, onMore: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(16f / 5f)
                 .clip(tileShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .background(if (isExprGenreMore) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)
@@ -6491,7 +6586,7 @@ private fun HomeAllGenresOverlay(
         if (q.isEmpty()) all
         else all.filter { it.name.lowercase().contains(q) }
     }
-    val prem = isPremiumUi() && !TvMode.current()
+    val prem = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !TvMode.current()
     Column(
         Modifier
             .fillMaxSize()
@@ -6540,7 +6635,7 @@ private fun HomeAllGenresOverlay(
             state = rememberLazyGridState(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp
+                start = 16.dp, end = 16.dp, top = 4.dp, bottom = LocalTaskbarInset.current + 36.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -6569,12 +6664,13 @@ private fun HomeExploreGenreTile(
     onExplore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val prem = isPremiumUi() && !TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val tileShape = RoundedCornerShape(if (prem) 18.dp else 12.dp)
+    val isExprGenre = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprGenre) && !TvMode.current()
+    val pal = if (prem && !isExprGenre) rememberPremiumPalette() else null
+    val tileShape = RoundedCornerShape(if (isExprGenre) 22.dp else if (prem) 18.dp else 12.dp)
     Column(
         modifier
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(if (prem && !isExprGenre) Modifier.premiumPressScale() else Modifier)
             .clip(tileShape)
             .clickable { onExplore() },
     ) {
@@ -6583,7 +6679,7 @@ private fun HomeExploreGenreTile(
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
                 .clip(tileShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .background(if (isExprGenre) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, tileShape) else Modifier),
         ) {
             val posters = art.orEmpty().take(3)
@@ -6891,12 +6987,13 @@ private fun HomeDiscoveryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val prem = isPremiumUi() && !TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val cardShape = RoundedCornerShape(if (prem) 16.dp else 12.dp)
+    val isExprCard = com.hikari.app.ui.theme.isExpressiveUi() && !TvMode.current()
+    val prem = (isPremiumUi() || isExprCard) && !TvMode.current()
+    val pal = if (prem && !isExprCard) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (isExprCard) 20.dp else if (prem) 16.dp else 12.dp)
     Column(
         modifier
-            .then(if (prem) Modifier.premiumPressScale() else Modifier)
+            .then(if (prem && !isExprCard) Modifier.premiumPressScale() else Modifier)
             .clip(cardShape)
             .clickable(onClick = onClick),
     ) {
@@ -6905,7 +7002,7 @@ private fun HomeDiscoveryCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(cardShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(if (isExprCard) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant)
                 .then(if (prem && pal != null) Modifier.border(1.dp, pal.rimBrush, cardShape) else Modifier)
         ) {
             AsyncImage(

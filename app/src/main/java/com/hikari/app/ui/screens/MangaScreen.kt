@@ -519,7 +519,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             start = 16.dp,
             end = 16.dp,
             top = 16.dp,
-            bottom = LocalTaskbarInset.current + 16.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -538,9 +538,12 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
                 }
-                val premHead = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+                val isExprHead = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+                val premHead = (isPremiumUi() || isExprHead) && !com.hikari.app.tv.TvMode.current()
                 if (premHead) {
                     val palHead = rememberPremiumPalette()
+                    val csHead = MaterialTheme.colorScheme
+                    val headShape = if (isExprHead) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(14.dp)
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -548,16 +551,20 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     ) {
                         Box(
                             Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palHead.pillBg)
-                                .border(1.dp, palHead.accentRim, RoundedCornerShape(14.dp)),
+                                .size(if (isExprHead) 44.dp else 42.dp)
+                                .clip(headShape)
+                                .then(
+                                    if (isExprHead) Modifier.background(csHead.primaryContainer)
+                                    else Modifier
+                                        .background(palHead.pillBg)
+                                        .border(1.dp, palHead.accentRim, headShape),
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Filled.AutoStories,
                                 contentDescription = null,
-                                tint = palHead.roleFor(if (wantNovel) "Novel" else "Manga"),
+                                tint = if (isExprHead) csHead.onPrimaryContainer else palHead.roleFor(if (wantNovel) "Novel" else "Manga"),
                                 modifier = Modifier.size(21.dp),
                             )
                         }
@@ -627,7 +634,28 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     "downloads" -> 2
                     else -> 0
                 }
-                if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+                    com.hikari.app.ui.theme.ExpressivePillSegmented(
+                        options = listOf(
+                            tr("Manga") + " (" + allMangaEngines.size + ")",
+                            tr("Novel"),
+                            dlLabel,
+                        ),
+                        selectedIndex = selectedTabIdx,
+                        onSelect = { idx ->
+                            val targetTab = when (idx) {
+                                1 -> "novel"
+                                2 -> "downloads"
+                                else -> "manga"
+                            }
+                            if (targetTab != mangaTab) {
+                                mangaTab = targetTab
+                                tabResetTick++
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
                     PremiumSegmentedBar(
                         labels = listOf(
                             tr("Manga") + " (" + allMangaEngines.size + ")",
@@ -1004,7 +1032,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.weight(1f)) {
-                        if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
+                        if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()) {
                             PremiumSectionHeader(
                                 title = tr("Browse"),
                                 count = engines.size,
@@ -1014,15 +1042,17 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
                         }
                     }
                     // Quick-access Offline Downloads pill right beside Browse N
-                    val palQuick = if (isPremiumUi()) rememberPremiumPalette() else null
+                    val isExprQuick = com.hikari.app.ui.theme.isExpressiveUi()
+                    val palQuick = if (isPremiumUi() && !isExprQuick) rememberPremiumPalette() else null
                     Surface(
                         onClick = {
                             mangaTab = "downloads"
                             tabResetTick++
                         },
                         shape = RoundedCornerShape(50),
-                        color = palQuick?.pillBg ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        border = androidx.compose.foundation.BorderStroke(
+                        color = if (isExprQuick) MaterialTheme.colorScheme.primaryContainer
+                        else palQuick?.pillBg ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = if (isExprQuick) null else androidx.compose.foundation.BorderStroke(
                             1.dp,
                             palQuick?.accentRim ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                         ),
@@ -1232,7 +1262,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
         val msg = tr("Remove all %s downloaded chapters of \"%t\" from device storage?")
             .replace("%s", target.chapterCount.toString())
             .replace("%t", target.title)
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { confirmDeleteOffline = null },
                 title = tr("Delete downloaded manga?"),
@@ -1270,7 +1300,7 @@ fun MangaScreen(nav: NavHostController, initialQuery: String = "", initialGenre:
             "The reading position of %s title is forgotten. The titles you " +
                 "follow and their chapter lists are kept."
         ).replace("%s", progress.size.toString())
-        if (isPremiumUi()) {
+        if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
             GlassDialog(
                 onDismiss = { confirmClearReading = false },
                 title = tr("Clear reading history?"),
@@ -1436,14 +1466,18 @@ private fun EngineRow(
     }
     // Read here (a composable position) — `tr` cannot be called from inside a
     // click lambda, and this label is needed by one.
-    val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    val pal = if (prem) rememberPremiumPalette() else null
-    val cardShape = RoundedCornerShape(if (prem) 18.dp else 14.dp)
+    val isExprCard = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val prem = (isPremiumUi() || isExprCard) && !com.hikari.app.tv.TvMode.current()
+    val pal = if (prem && !isExprCard) rememberPremiumPalette() else null
+    val cardShape = RoundedCornerShape(if (isExprCard) 20.dp else if (prem) 18.dp else 14.dp)
     Surface(
         shape = cardShape,
-        color = if (prem) Color.Transparent
-        else if (pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = when {
+            isExprCard -> if (pinned) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+            prem -> Color.Transparent
+            pinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -1713,7 +1747,7 @@ internal fun SiteOpenDialog(
     onBrowser: (SiteAsk) -> Unit,
     onClose: () -> Unit,
 ) {
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(
             onDismiss = onClose,
             title = tr("Open site in…"),
@@ -1748,12 +1782,17 @@ private fun EnginePackRow(
     onToggle: () -> Unit,
     engine: ContentProvider,
 ) {
-    val premPack = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    val palPack = if (premPack) rememberPremiumPalette() else null
-    val packShape = RoundedCornerShape(if (premPack) 18.dp else 14.dp)
+    val isExprPack = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val premPack = (isPremiumUi() || isExprPack) && !com.hikari.app.tv.TvMode.current()
+    val palPack = if (premPack && !isExprPack) rememberPremiumPalette() else null
+    val packShape = RoundedCornerShape(if (isExprPack) 20.dp else if (premPack) 18.dp else 14.dp)
     Surface(
         shape = packShape,
-        color = if (premPack) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = when {
+            isExprPack -> if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+            premPack -> Color.Transparent
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -1850,6 +1889,30 @@ private fun openCatalog(
 
 @Composable
 private fun EngineAction(label: String, primaryAccent: Boolean = true, onClick: () -> Unit) {
+    val isExprAct = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    if (isExprAct) {
+        val cs = MaterialTheme.colorScheme
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (primaryAccent) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (primaryAccent) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(cs.onPrimaryContainer))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (primaryAccent) cs.onPrimaryContainer else cs.onSurface,
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
         Row(
@@ -1918,6 +1981,25 @@ private fun EngineChips(
 
 @Composable
 private fun EngineChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val isExprChip = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    if (isExprChip) {
+        val cs = MaterialTheme.colorScheme
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     if (isPremiumUi() && !com.hikari.app.tv.TvMode.current()) {
         val pal = rememberPremiumPalette()
         val shape = RoundedCornerShape(50)
@@ -2118,12 +2200,13 @@ private fun MangaPosterCard(
     providerId: String? = null,
     onClick: () -> Unit,
 ) {
-    val premCard = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
-    val palCard = if (premCard) rememberPremiumPalette() else null
-    val posterShape = RoundedCornerShape(if (premCard) 16.dp else 12.dp)
+    val isExprPoster = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
+    val premCard = (isPremiumUi() || isExprPoster) && !com.hikari.app.tv.TvMode.current()
+    val palCard = if (premCard && !isExprPoster) rememberPremiumPalette() else null
+    val posterShape = RoundedCornerShape(if (isExprPoster) 20.dp else if (premCard) 16.dp else 12.dp)
     Column(
         Modifier
-            .then(if (premCard) Modifier.premiumPressScale() else Modifier)
+            .then(if (premCard && !isExprPoster) Modifier.premiumPressScale() else Modifier)
             .clip(posterShape)
             .clickable(onClick = onClick)
     ) {
@@ -2132,7 +2215,7 @@ private fun MangaPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(posterShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(if (isExprPoster) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant)
                 .then(if (premCard && palCard != null) Modifier.border(1.dp, palCard.rimBrush, posterShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
@@ -2390,7 +2473,7 @@ private fun ClearReadingHistory(count: Int, onDismiss: () -> Unit, onConfirm: ()
         "The reading position of %s title is forgotten. The titles you " +
             "follow and their chapter lists are kept."
     ).replace("%s", count.toString())
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         GlassDialog(onDismiss = onDismiss, title = tr("Clear reading history?")) {
             Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
@@ -2486,14 +2569,16 @@ private fun DownloadsOverviewHeader(
     val sizeText = remember(totalBytes) {
         android.text.format.Formatter.formatShortFileSize(context, totalBytes)
     }
+    val isExprDlSum = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = androidx.compose.foundation.BorderStroke(
+            shape = RoundedCornerShape(if (isExprDlSum) 24.dp else 18.dp),
+            color = if (isExprDlSum) MaterialTheme.colorScheme.surfaceContainerLow
+                else pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (isExprDlSum) null else androidx.compose.foundation.BorderStroke(
                 1.dp,
                 pal?.rimTop ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             ),
@@ -2577,6 +2662,7 @@ private fun OfflineSeriesCard(
     onDeleteSeries: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isExprDlRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
     val prem = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
     val pal = if (prem) rememberPremiumPalette() else null
     val progress = remember(entry.mangaKey, entry.chapterCount) {
@@ -2592,9 +2678,10 @@ private fun OfflineSeriesCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainer,
-        border = androidx.compose.foundation.BorderStroke(
+        shape = RoundedCornerShape(if (isExprDlRow) 24.dp else 18.dp),
+        color = if (isExprDlRow) MaterialTheme.colorScheme.surfaceContainerLow
+            else pal?.cardTop ?: MaterialTheme.colorScheme.surfaceContainer,
+        border = if (isExprDlRow) null else androidx.compose.foundation.BorderStroke(
             1.dp,
             pal?.rimTop ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         ),

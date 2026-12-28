@@ -320,6 +320,9 @@ fun YomiReaderChrome(
     var showOrientationDialog by remember { mutableStateOf(false) }
     var showChapterList by remember { mutableStateOf(false) }
     var autoScrollExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (!visible) autoScrollExpanded = false
+    }
 
     val activeCrop = when (readerMode) {
         ReaderMode.WEBTOON -> cropBorders

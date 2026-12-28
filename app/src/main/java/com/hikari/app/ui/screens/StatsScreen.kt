@@ -78,7 +78,7 @@ private fun StatCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (isPremiumUi()) {
+    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
         PremiumBentoCard(modifier = modifier, onClick = onClick, content = content)
     } else {
         GlassCard(modifier = modifier, onClick = onClick, content = content)
@@ -165,7 +165,7 @@ fun StatsScreen(
 
     // Hoisted: the LazyListScope below is not a @Composable context, so the
     // premium header gate reads this instead of calling isPremiumUi() inline.
-    val premSectionHead = isPremiumUi()
+    val premSectionHead = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
     val expressiveStats = com.hikari.app.ui.theme.isExpressiveUi()
 
     LazyColumn(
@@ -176,13 +176,13 @@ fun StatsScreen(
             start = 16.dp,
             end = 16.dp,
             top = 16.dp,
-            bottom = LocalTaskbarInset.current + 16.dp,
+            bottom = LocalTaskbarInset.current + 36.dp,
         ),
     ) {
         item {
             val resetTrailing: (@Composable () -> Unit)? = if (snapshot.daysActive > 0) {
                 {
-                    if (isPremiumUi()) {
+                    if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                         PremiumActionPill(
                             label = tr("Reset"),
                             primary = false,
@@ -209,7 +209,7 @@ fun StatsScreen(
                     Text(
                         tr("Stats"),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = if (isPremiumUi()) FontWeight.Black else FontWeight.Bold,
+                        fontWeight = if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) FontWeight.Black else FontWeight.Bold,
                     )
                     Text(
                         tr("What you watched and read, and for how long"),
@@ -485,7 +485,7 @@ fun StatsScreen(
         val favourite = snapshot.favourite
         if (favourite != null) {
             item {
-                if (isPremiumUi()) {
+                if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                     PremiumSectionHeader(
                         title = tr("Favorite Title"),
                         modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
@@ -561,7 +561,7 @@ fun StatsScreen(
 
         // ---- Activity heatmap ----
         item {
-            if (isPremiumUi()) {
+            if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                 PremiumSectionHeader(
                     title = tr("Activity Heatmap"),
                     modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),

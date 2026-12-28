@@ -137,7 +137,7 @@ fun WebSitesScreen(nav: NavHostController) {
         }
     }
 
-    val premWeb = isPremiumUi()
+    val premWeb = isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()
     Column(Modifier.fillMaxSize()) {
         val countSubtitle = if (sites.isEmpty()) tr("No sites yet")
         else I18n.t(if (sites.size == 1) "%s site" else "%s sites")

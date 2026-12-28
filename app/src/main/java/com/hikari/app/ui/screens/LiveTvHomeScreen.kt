@@ -276,10 +276,10 @@ fun LiveTvHomeScreen(nav: NavHostController) {
                 Text(
                     tr("Live TV"),
                     style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = if (isPremiumUi()) FontWeight.Black else FontWeight.ExtraBold,
+                    fontWeight = if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) FontWeight.Black else FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f),
                 )
-                if (isPremiumUi()) {
+                if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                     PremiumIconPill(
                         icon = Icons.Filled.MoreVert,
                         contentDescription = tr("More"),
@@ -333,7 +333,7 @@ fun LiveTvHomeScreen(nav: NavHostController) {
 
         if (searchOpen) {
             item {
-                if (isPremiumUi()) {
+                if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                     GlassSearchField(
                         value = query,
                         onValueChange = { query = it },
@@ -627,7 +627,7 @@ private fun LiveTvActionRow(
             Triple(settingsLabel, Icons.Filled.Settings, onSettings),
         )
         items(actions) { (label, icon, fn) ->
-            if (isPremiumUi()) {
+            if (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) {
                 Column(
                     Modifier
                         .padding(horizontal = 4.dp, vertical = 4.dp),
