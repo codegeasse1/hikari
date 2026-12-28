@@ -9848,7 +9848,7 @@ private fun PluginRow(
                 .size(if (premRow) 36.dp else if (isExprPlugin) 44.dp else 40.dp)
                 .clip(if (isExprPlugin) com.hikari.app.ui.theme.ExpressiveScallopShape else tileShape)
                 .background(
-                    if (isExprPlugin) MaterialTheme.colorScheme.primaryContainer
+                    if (isExprPlugin) androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primaryContainer)
                     else Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
                 )
                 .then(if (isExprPlugin) Modifier else Modifier.border(1.dp, glass.border, tileShape)),
