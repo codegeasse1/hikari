@@ -161,7 +161,7 @@ private fun SettingsSearchResultsList(
             .fillMaxWidth()
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape),
     ) {
         hits.forEachIndexed { i, hit ->
             if (i > 0) {
@@ -260,7 +260,7 @@ private fun SettingsIosGrouped(
                         .fillMaxWidth()
                         .clip(shape)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
                         .clickable(onClick = onOpenProfiles)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -314,7 +314,7 @@ private fun SettingsIosGrouped(
                                 .fillMaxWidth()
                                 .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape),
                         ) {
                             group.items.forEachIndexed { idx, item ->
                                 if (idx > 0) {
@@ -482,7 +482,7 @@ private fun SettingsBentoDash(
                                             .fillMaxHeight()
                                             .clip(shape)
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                            .border(1.dp, if (item.destructive) Color(0xFFEF4444).copy(alpha = 0.3f) else Color.White.copy(alpha = 0.08f), shape)
+                                            .border(1.dp, if (item.destructive) Color(0xFFEF4444).copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
                                             .clickable(onClick = item.onClick)
                                             .padding(if (compactRows) 11.dp else 14.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -682,7 +682,7 @@ private fun SettingsSideRail(
                                 .fillMaxWidth()
                                 .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
                                 .clickable(onClick = item.onClick)
                                 .padding(horizontal = 12.dp, vertical = if (compactRows) 10.dp else 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1019,7 +1019,7 @@ private fun SettingsPillShortcut(
         modifier
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1040,21 +1040,30 @@ private fun SettingsBentoStatTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val tileShape = if (isExpr) RoundedCornerShape(22.dp) else shape
     Row(
         modifier
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .border(1.dp, tint.copy(alpha = 0.28f), shape)
+            .clip(tileShape)
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, tint.copy(alpha = 0.28f), tileShape))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.18f)),
+            Modifier.size(36.dp)
+                .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(10.dp))
+                .background(if (isExpr) MaterialTheme.colorScheme.primaryContainer else tint.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer else tint,
+                modifier = Modifier.size(19.dp),
+            )
         }
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1069,11 +1078,12 @@ private fun SettingsGridChip(
     label: String,
     onClick: () -> Unit,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(50)))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1097,6 +1107,16 @@ fun SettingsSubPageCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val shape = RoundedCornerShape(24.dp)
+        Column(
+            modifier
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            content = content,
+        )
+        return
+    }
     val bgBase = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
     when (template) {
         SettingsUiTemplate.IOS_GROUPED -> {
@@ -1105,7 +1125,7 @@ fun SettingsSubPageCard(
                 modifier
                     .clip(shape)
                     .background(bgBase)
-                    .border(0.8.dp, Color.White.copy(alpha = 0.10f), shape),
+                    .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape),
                 content = content,
             )
         }
@@ -1131,7 +1151,7 @@ fun SettingsSubPageCard(
                     .height(IntrinsicSize.Min)
                     .clip(shape)
                     .background(if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape),
             ) {
                 Box(Modifier.width(3.5.dp).fillMaxHeight().background(accent.copy(alpha = 0.85f)))
                 Column(Modifier.weight(1f), content = content)

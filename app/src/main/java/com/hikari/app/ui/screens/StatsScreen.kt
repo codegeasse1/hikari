@@ -220,6 +220,63 @@ fun StatsScreen(
             }
         }
 
+        if (com.hikari.app.ui.theme.isExpressiveUi()) {
+            item(key = "expressive-stats-hero") {
+                var rangeIdx by remember { mutableStateOf(0) }
+                val dayCount = when (rangeIdx) { 0 -> 7; 1 -> 14; else -> 30 }
+                val recent = remember(snapshot, today, dayCount) {
+                    val cal = WatchStats.parseDay(today) ?: java.util.Calendar.getInstance()
+                    val fmt = java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
+                    val out = ArrayList<Pair<String, Float>>(dayCount)
+                    for (offset in (dayCount - 1) downTo 0) {
+                        val c = (cal.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_MONTH, -offset) }
+                        val key = WatchStats.dayKeyOf(c)
+                        val secs = (snapshot.days[key]?.seconds ?: 0L).toFloat()
+                        val lbl = if (dayCount == 7) fmt.format(c.time).take(3) else (if (offset % 4 == 0 || offset == 0) key.takeLast(2) else "")
+                        out.add(lbl to secs)
+                    }
+                    out
+                }
+                val rangeTotalSec = remember(recent) { recent.sumOf { it.second.toLong() } }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    com.hikari.app.ui.theme.ExpressivePillSegmented(
+                        options = listOf(tr("7 days"), tr("14 days"), tr("30 days")),
+                        selectedIndex = rangeIdx,
+                        onSelect = { rangeIdx = it },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(18.dp),
+                    ) {
+                        Text(
+                            WatchStats.durationLabel(rangeTotalSec),
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            tr("Last %d days").replace("%d", dayCount.toString()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        com.hikari.app.ui.theme.ExpressiveStatBars(
+                            values = recent.map { it.second },
+                            labels = recent.map { it.first },
+                            highlightIndex = (recent.size - 1).coerceAtLeast(0),
+                        )
+                    }
+                }
+            }
+        }
         item {
             Row(
                 Modifier

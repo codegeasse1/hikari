@@ -3640,7 +3640,26 @@ class PlayerActivity : ComponentActivity() {
         // no flash of the default violet. Everything else in the player that is
         // accent-coloured derives from it already; applyAccentPalette covers the
         // pieces that were baked into XML drawables.
-        runCatching { setAccent(AccentStore.player(this)) }
+        runCatching {
+            setAccent(AccentStore.player(this))
+            val tm = com.hikari.app.ui.theme.HikariThemeMode.fromKey(AccentStore.theme(this))
+            if (tm.isExpressive) {
+                com.hikari.app.ui.theme.ExpressivePrefs.ensureLoaded(this)
+                val dyn = com.hikari.app.ui.theme.ExpressivePrefs.dynamicColor.value
+                val startInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    getColor(android.R.color.system_accent1_200)
+                } else 0xFFA7D4BA.toInt()
+                val endInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    getColor(android.R.color.system_accent1_400)
+                } else 0xFF6B9E82.toInt()
+                val midInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    getColor(android.R.color.system_accent1_300)
+                } else 0xFF83B89B.toInt()
+                accentStartColor = startInt
+                accentEndColor = endInt
+                accentMidColor = midInt
+            }
+        }
         applyPlayerSkin()
 
         // The Enhance pill: realtime colour grading of the video itself.

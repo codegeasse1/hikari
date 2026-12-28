@@ -1,3 +1,8 @@
+## 0.12.289
+- **Expressive Material 3 themes:** added Expressive Light and Expressive Dark themes with wallpaper-based dynamic color (API 31+), softer-background toggle, Material 3 Expressive shapes/typography, scalloped badges and wavy progress, plus an Expressive Bento home in Settings with quick light/dark toggle and direct shortcuts.
+- **Theme-aware UI across the app:** navigation bars, Studio Hub, Settings, Home, Detail, Catalog, Search, Library, Downloads, Manga, Music player and equalizer adapt cleanly to all six themes including light and Expressive variants; player startup applies the active theme accent immediately.
+- **Status/navigation bar icons** now follow light themes including Expressive Light, and fullscreen-off/reader insets remain untouched.
+
 ## 0.12.288
 - **Subtitles rendered properly:** MPV now renders text, SRT/VTT/ASS and bitmap (PGS/DVD) subtitles directly via libass with no double-rendering, ExoPlayer's SubtitleView is restored on failover, and subtitle track selection matches by exact ID, label and language with clearer applied/pending feedback.
 - **Chapter order & dedupe fixed:** explicit chapter labels now take priority over numeric upload IDs in chapter URLs across native extensions, universal scraper and the manga detail/reader screens; only true duplicate scan-group or "Vol." entries are collapsed.

@@ -181,7 +181,7 @@ private fun SearchDiscSpotlightHero(
                         .padding(horizontal = 14.dp)
                         .height(250.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF10131A))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
                         .clickable { onOpenItem(hero) },
                 ) {
@@ -345,7 +345,7 @@ private fun SearchDiscSpotlightHero(
                                 .height(64.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(16.dp))
                                 .clickable { onExploreGenre(genre) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -353,7 +353,7 @@ private fun SearchDiscSpotlightHero(
                                 Modifier
                                     .width(108.dp)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF141820)),
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             ) {
                                 if (cover != null) {
                                     AsyncImage(
@@ -409,7 +409,7 @@ private fun SearchDiscSpotlightHero(
                                         .fillMaxWidth()
                                         .aspectRatio(16f / 9f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141820)),
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 ) {
                                     AsyncImage(
                                         model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
@@ -560,7 +560,7 @@ private fun SearchDiscMagazineFeed(
                                 .width(48.dp)
                                 .aspectRatio(2f / 3f)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF141820)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         ) {
                             AsyncImage(
                                 model = Artwork.model(item),
@@ -595,7 +595,7 @@ private fun SearchDiscMagazineFeed(
                                 .fillMaxWidth()
                                 .height(86.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF141820))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .clickable { onExploreGenre(genre) },
                         ) {
                             if (art != null) {
@@ -676,7 +676,7 @@ private fun SearchDiscBentoBoard(
                             .weight(1.35f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0xFF141820))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { onOpenItem(lead) },
                     ) {
                         AsyncImage(
@@ -703,7 +703,7 @@ private fun SearchDiscBentoBoard(
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF141820))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                         .clickable { onOpenItem(item) },
                                 ) {
                                     AsyncImage(
@@ -782,7 +782,7 @@ private fun SearchDiscBentoBoard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(20.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -822,7 +822,7 @@ private fun SearchDiscBentoBoard(
                                         .weight(1f)
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141820))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                         .clickable { onOpenItem(item) },
                                 ) {
                                     AsyncImage(
@@ -937,7 +937,7 @@ private fun SearchDiscMoodMosaic(
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF141820))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { onOpenItem(item) },
                     ) {
                         AsyncImage(
@@ -1097,7 +1097,7 @@ private fun SearchDiscSplitExplore(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
                             .clickable { onOpenItem(item) }
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1108,7 +1108,7 @@ private fun SearchDiscSplitExplore(
                                 .width(58.dp)
                                 .aspectRatio(2f / 3f)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(Color(0xFF141820)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         ) {
                             AsyncImage(
                                 model = Artwork.model(item),

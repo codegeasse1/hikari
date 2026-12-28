@@ -125,33 +125,58 @@ fun MusicMiniPlayer(onOpen: () -> Unit) {
         )
         return
     }
+    val expressiveUi = com.hikari.app.ui.theme.isExpressiveUi()
+    val miniShape = if (expressiveUi) RoundedCornerShape(24.dp) else RoundedCornerShape(18.dp)
+    val miniBg = when {
+        expressiveUi -> cs.surfaceContainerLow
+        liquidOn -> cs.surfaceVariant.copy(alpha = 0.55f)
+        else -> cs.surfaceVariant
+    }
     Column(
         Modifier
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = if (expressiveUi) 12.dp else 8.dp, vertical = 4.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (liquidOn) cs.surfaceVariant.copy(alpha = 0.55f) else cs.surfaceVariant)
+            .clip(miniShape)
+            .background(miniBg)
             .clickable(onClick = onOpen),
     ) {
-        Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            MusicCover(song.thumb, Modifier.size(44.dp), RoundedCornerShape(10.dp), 200)
+        Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = if (expressiveUi) 8.dp else 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            MusicCover(song.thumb, Modifier.size(44.dp), RoundedCornerShape(if (expressiveUi) 14.dp else 10.dp), 200)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.title, color = cs.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song.artist, color = cs.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { MusicPlayer.togglePlay() }) {
-                Icon(
-                    if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (st.playing) "Pause" else "Play",
-                    tint = cs.onSurface,
-                )
+            if (expressiveUi) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(com.hikari.app.ui.theme.ExpressiveScallopShape)
+                        .background(cs.primary)
+                        .clickable { MusicPlayer.togglePlay() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (st.playing) "Pause" else "Play",
+                        tint = cs.onPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                IconButton(onClick = { MusicPlayer.togglePlay() }) {
+                    Icon(
+                        if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (st.playing) "Pause" else "Play",
+                        tint = cs.onSurface,
+                    )
+                }
             }
             IconButton(onClick = { MusicPlayer.next() }) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = cs.onSurface)
             }
         }
-        if (wavyOn) {
+        if (wavyOn || expressiveUi) {
             WavyMiniProgress(frac = frac, color = cs.primary, track = cs.onSurface.copy(alpha = 0.12f))
         } else {
             Box(Modifier.fillMaxWidth().height(2.dp).background(cs.onSurface.copy(alpha = 0.12f))) {
@@ -248,12 +273,12 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                                 MusicCover(s.thumb, Modifier.size(42.dp), RoundedCornerShape(8.dp), 180)
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(s.title, color = if (mSpec.isLight && mode != 0) Color.White else mSpec.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(s.artist, color = (if (mSpec.isLight && mode != 0) Color.White else mSpec.textSecondary).copy(alpha = 0.78f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(s.title, color = mSpec.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(s.artist, color = mSpec.textSecondary.copy(alpha = 0.82f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (!current) {
                                     IconButton(onClick = { MusicPlayer.removeAt(i) }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove", tint = mSpec.textSecondary.copy(alpha = 0.78f), modifier = Modifier.size(17.dp))
                                     }
                                 }
                             }
@@ -269,8 +294,8 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                         if (active >= 0) listState.animateScrollToItem(max(0, active - 2))
                     }
                     when {
-                        lyricsState == 1 -> Text("Loading lyrics…", color = Color.White.copy(alpha = 0.7f))
-                        l == null -> Text("No lyrics found for this song", color = Color.White.copy(alpha = 0.7f))
+                        lyricsState == 1 -> Text("Loading lyrics…", color = mSpec.textSecondary.copy(alpha = 0.82f))
+                        l == null -> Text("No lyrics found for this song", color = mSpec.textSecondary.copy(alpha = 0.82f))
                         synced.isNotEmpty() -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                             itemsIndexed(synced) { i, line ->
                                 LyricsLine(
@@ -278,18 +303,28 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                                     active = i == active,
                                     style = lyricStyle,
                                     accent = mSpec.accent,
+                                    activeColor = mSpec.textPrimary,
+                                    inactiveColor = mSpec.textSecondary.copy(alpha = 0.52f),
                                     onClick = { MusicPlayer.seekTo(line.ms) },
                                 )
                             }
                         }
                         else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                             itemsIndexed(l.plain.lines()) { _, line ->
-                                Text(line, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 4.dp))
+                                Text(line, color = mSpec.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 4.dp))
                             }
                         }
                     }
                 }
-                3 -> StudioEqPanel(accent = mSpec.accent, onOpenStudio = { showStudioEqAlt = true })
+                3 -> StudioEqPanel(
+                    accent = mSpec.accent,
+                    onOpenStudio = { showStudioEqAlt = true },
+                    textColor = mSpec.textPrimary,
+                    mutedColor = mSpec.textSecondary.copy(alpha = 0.78f),
+                    chipBg = mSpec.textPrimary.copy(alpha = 0.12f),
+                    inactiveTrack = mSpec.textPrimary.copy(alpha = 0.24f),
+                    selectedTextColor = com.hikari.app.ui.theme.inkOn(mSpec.accent),
+                )
                 else -> Unit
             }
         }
@@ -361,17 +396,24 @@ fun MusicFullPlayer(onClose: () -> Unit) {
             )
         )
 
+        val expressiveFull = com.hikari.app.ui.theme.isExpressiveUi()
+        val lightExpressiveCanvas = expressiveFull && !dynNpOn && com.hikari.app.ui.theme.LocalThemeMode.current.isLight
+        val ctrlInk = if (lightExpressiveCanvas) cs.onSurface else Color.White
+        val skipBg = if (lightExpressiveCanvas) cs.primaryContainer else if (expressiveFull) accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.18f)
+        val skipInk = if (lightExpressiveCanvas) cs.onPrimaryContainer else Color.White
+        val inactiveTrack = if (lightExpressiveCanvas) cs.surfaceContainerHighest else Color.White.copy(alpha = 0.28f)
+
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = ctrlInk, modifier = Modifier.size(32.dp))
                 }
                 Text(
                     "Now Playing",
-                    color = Color.White,
+                    color = ctrlInk,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
@@ -400,12 +442,12 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                                     MusicCover(s.thumb, Modifier.size(44.dp), RoundedCornerShape(8.dp), 200)
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(s.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(s.artist, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(s.title, color = ctrlInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(s.artist, color = ctrlInk.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (!current) {
                                         IconButton(onClick = { MusicPlayer.removeAt(i) }) {
-                                            Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Filled.Close, contentDescription = "Remove", tint = ctrlInk.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -421,8 +463,8 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                             if (active >= 0) listState.animateScrollToItem(max(0, active - 2))
                         }
                         when {
-                            lyricsState == 1 -> Text("Loading lyrics…", color = Color.White.copy(alpha = 0.7f))
-                            l == null -> Text("No lyrics found for this song", color = Color.White.copy(alpha = 0.7f))
+                            lyricsState == 1 -> Text("Loading lyrics…", color = ctrlInk.copy(alpha = 0.7f))
+                            l == null -> Text("No lyrics found for this song", color = ctrlInk.copy(alpha = 0.7f))
                             synced.isNotEmpty() -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                                 itemsIndexed(synced) { i, line ->
                                     LyricsLine(
@@ -430,19 +472,29 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                                         active = i == active,
                                         style = lyricStyle,
                                         accent = accent,
+                                        activeColor = ctrlInk,
+                                        inactiveColor = ctrlInk.copy(alpha = 0.48f),
                                         onClick = { MusicPlayer.seekTo(line.ms) },
                                     )
                                 }
                             }
                             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                                 itemsIndexed(l.plain.lines()) { _, line ->
-                                    Text(line, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(line, color = ctrlInk, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 4.dp))
                                 }
                             }
                         }
                     }
                     3 -> {
-                        StudioEqPanel(accent = accent, onOpenStudio = { showStudioEq = true })
+                        StudioEqPanel(
+                            accent = accent,
+                            onOpenStudio = { showStudioEq = true },
+                            textColor = ctrlInk,
+                            mutedColor = ctrlInk.copy(alpha = 0.7f),
+                            chipBg = if (lightExpressiveCanvas) cs.surfaceContainerHigh else Color.White.copy(alpha = 0.14f),
+                            inactiveTrack = inactiveTrack,
+                            selectedTextColor = com.hikari.app.ui.theme.inkOn(accent),
+                        )
                     }
                     else -> {
                         MusicCover(
@@ -459,13 +511,13 @@ fun MusicFullPlayer(onClose: () -> Unit) {
             var showQuality by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.title, color = ctrlInk, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, color = ctrlInk.copy(alpha = 0.75f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val actual = st.sourceLabel.ifBlank { MusicApi.lastSource }
                     val qLabel = actual + " • tap for quality"
                     Text(
                         qLabel,
-                        color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
+                        color = ctrlInk.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
                         modifier = Modifier.clickable { showQuality = true }.padding(vertical = 2.dp),
                     )
                 }
@@ -477,7 +529,7 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                         Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f))
+                            .background(skipBg)
                             .clickable {
                                 if (dlState == 1) return@clickable
                                 dlState = 1
@@ -493,30 +545,45 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         when (dlState) {
-                            1 -> CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                            2 -> Icon(Icons.Filled.Check, contentDescription = "Downloaded", tint = Color.White)
-                            else -> Icon(Icons.Filled.Download, contentDescription = "Download", tint = Color.White)
+                            1 -> CircularProgressIndicator(color = skipInk, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                            2 -> Icon(Icons.Filled.Check, contentDescription = "Downloaded", tint = skipInk)
+                            else -> Icon(Icons.Filled.Download, contentDescription = "Download", tint = skipInk)
                         }
                     }
                     Box(
                         Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(if (lightExpressiveCanvas) cs.primary else Color.White)
                             .clickable { MusicStore.toggleLike(song) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                             contentDescription = "Like",
-                            tint = Color.Black,
+                            tint = if (lightExpressiveCanvas) cs.onPrimary else Color.Black,
                         )
                     }
                 }
             }
 
             val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-            if (wavyOn) {
+            if (expressiveFull) {
+                com.hikari.app.ui.theme.ExpressiveWavyProgress(
+                    progress = if (dragging) dragValue else frac,
+                    isPlaying = st.playing,
+                    activeColor = accent,
+                    trackColor = inactiveTrack,
+                    onSeek = { f ->
+                        dragging = true
+                        dragValue = f
+                        MusicPlayer.seekTo((f * dur).toLong())
+                        pos = (f * dur).toLong()
+                        dragging = false
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            } else if (wavyOn) {
                 WavySeekbar(
                     frac = if (dragging) dragValue else frac,
                     accent = accent,
@@ -542,16 +609,16 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                         dragging = false
                     },
                     colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
+                        thumbColor = ctrlInk,
                         activeTrackColor = accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                        inactiveTrackColor = inactiveTrack,
                     ),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt(if (dragging) (dragValue * dur).toLong() else pos), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                Text(if (st.buffering) "Loading…" else fmt(dur), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                Text(fmt(if (dragging) (dragValue * dur).toLong() else pos), color = ctrlInk.copy(alpha = 0.8f), fontSize = 12.sp)
+                Text(if (st.buffering) "Loading…" else fmt(dur), color = ctrlInk.copy(alpha = 0.8f), fontSize = 12.sp)
             }
 
             Row(
@@ -560,32 +627,44 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { MusicPlayer.toggleShuffle() }) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = if (st.shuffle) accent else Color.White.copy(alpha = 0.85f))
+                    Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = if (st.shuffle) accent else ctrlInk.copy(alpha = 0.85f))
                 }
                 Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).clickable { MusicPlayer.previous() },
+                    Modifier
+                        .size(64.dp)
+                        .clip(if (expressiveFull) RoundedCornerShape(22.dp) else CircleShape)
+                        .background(skipBg)
+                        .clickable { MusicPlayer.previous() },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(30.dp)) }
+                ) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = skipInk, modifier = Modifier.size(30.dp)) }
                 Box(
-                    Modifier.size(84.dp).clip(RoundedCornerShape(30.dp)).background(Color.White).clickable { MusicPlayer.togglePlay() },
+                    Modifier
+                        .size(width = if (expressiveFull) 96.dp else 84.dp, height = if (expressiveFull) 76.dp else 84.dp)
+                        .clip(RoundedCornerShape(if (expressiveFull) 38.dp else 30.dp))
+                        .background(if (expressiveFull) accent else Color.White)
+                        .clickable { MusicPlayer.togglePlay() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (st.playing) "Pause" else "Play",
-                        tint = Color.Black,
+                        tint = if (expressiveFull) com.hikari.app.ui.theme.inkOn(accent) else Color.Black,
                         modifier = Modifier.size(40.dp),
                     )
                 }
                 Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).clickable { MusicPlayer.next() },
+                    Modifier
+                        .size(64.dp)
+                        .clip(if (expressiveFull) RoundedCornerShape(22.dp) else CircleShape)
+                        .background(skipBg)
+                        .clickable { MusicPlayer.next() },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(30.dp)) }
+                ) { Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = skipInk, modifier = Modifier.size(30.dp)) }
                 IconButton(onClick = { MusicPlayer.cycleRepeat() }) {
                     Icon(
                         if (st.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                         contentDescription = "Repeat",
-                        tint = if (st.repeat == Player.REPEAT_MODE_OFF) Color.White.copy(alpha = 0.85f) else accent,
+                        tint = if (st.repeat == Player.REPEAT_MODE_OFF) ctrlInk.copy(alpha = 0.85f) else accent,
                     )
                 }
             }
@@ -611,16 +690,16 @@ fun MusicFullPlayer(onClose: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 IconButton(onClick = { mode = 0 }) {
-                    Icon(Icons.Filled.MusicNote, contentDescription = "Artwork", tint = if (mode == 0) accent else Color.White.copy(alpha = 0.85f))
+                    Icon(Icons.Filled.MusicNote, contentDescription = "Artwork", tint = if (mode == 0) accent else ctrlInk.copy(alpha = 0.85f))
                 }
                 IconButton(onClick = { mode = if (mode == 1) 0 else 1 }) {
-                    Icon(Icons.Filled.QueueMusic, contentDescription = "Queue", tint = if (mode == 1) accent else Color.White.copy(alpha = 0.85f))
+                    Icon(Icons.Filled.QueueMusic, contentDescription = "Queue", tint = if (mode == 1) accent else ctrlInk.copy(alpha = 0.85f))
                 }
                 IconButton(onClick = { mode = if (mode == 2) 0 else 2 }) {
-                    Icon(Icons.Filled.Notes, contentDescription = "Lyrics", tint = if (mode == 2) accent else Color.White.copy(alpha = 0.85f))
+                    Icon(Icons.Filled.Notes, contentDescription = "Lyrics", tint = if (mode == 2) accent else ctrlInk.copy(alpha = 0.85f))
                 }
                 IconButton(onClick = { mode = if (mode == 3) 0 else 3 }) {
-                    Icon(Icons.Filled.GraphicEq, contentDescription = "Equalizer", tint = if (mode == 3) accent else Color.White.copy(alpha = 0.85f))
+                    Icon(Icons.Filled.GraphicEq, contentDescription = "Equalizer", tint = if (mode == 3) accent else ctrlInk.copy(alpha = 0.85f))
                 }
             }
         }
@@ -649,7 +728,14 @@ private fun WavyMiniProgress(frac: Float, color: Color, track: Color) {
 }
 
 @Composable
-private fun WavySeekbar(frac: Float, accent: Color, onSeek: (Float) -> Unit, modifier: Modifier = Modifier) {
+private fun WavySeekbar(
+    frac: Float,
+    accent: Color,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    trackColor: Color = Color.White.copy(alpha = 0.25f),
+    thumbColor: Color = Color.White,
+) {
     var phase by remember { mutableStateOf(0f) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -673,7 +759,7 @@ private fun WavySeekbar(frac: Float, accent: Color, onSeek: (Float) -> Unit, mod
         val w = size.width
         val h = size.height
         val mid = h / 2f
-        drawLine(Color.White.copy(alpha = 0.25f), Offset(0f, mid), Offset(w, mid), strokeWidth = 4f)
+        drawLine(trackColor, Offset(0f, mid), Offset(w, mid), strokeWidth = 4f)
         for (layer in 0..2) {
             val alpha = when (layer) {
                 0 -> 0.30f
@@ -693,17 +779,25 @@ private fun WavySeekbar(frac: Float, accent: Color, onSeek: (Float) -> Unit, mod
             }
         }
         val cx = (w * frac).coerceIn(0f, w)
-        drawCircle(Color.White, radius = 9f, center = Offset(cx, mid))
+        drawCircle(thumbColor, radius = 9f, center = Offset(cx, mid))
         drawCircle(accent, radius = 5f, center = Offset(cx, mid))
     }
 }
 
 @Composable
-private fun LyricsLine(text: String, active: Boolean, style: String, accent: Color, onClick: () -> Unit) {
+private fun LyricsLine(
+    text: String,
+    active: Boolean,
+    style: String,
+    accent: Color,
+    activeColor: Color = Color.White,
+    inactiveColor: Color = Color.White.copy(alpha = 0.45f),
+    onClick: () -> Unit,
+) {
     val s = style.lowercase()
     when {
         s.contains("karaoke") -> Text(
-            text, color = if (active) accent else Color.White.copy(alpha = 0.45f),
+            text, color = if (active) accent else inactiveColor,
             fontSize = if (active) 26.sp else 20.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.fillMaxWidth().graphicsLayer {
                 val v = if (active) 1.06f else 1f
@@ -711,7 +805,7 @@ private fun LyricsLine(text: String, active: Boolean, style: String, accent: Col
             }.clickable(onClick = onClick).padding(vertical = 8.dp),
         )
         s.contains("kinetic") || s.contains("slide") -> Text(
-            text, color = if (active) Color.White else Color.White.copy(alpha = 0.45f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = if (active) 24.sp else 20.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth().graphicsLayer {
                 translationX = if (active) 12f else 0f
@@ -719,30 +813,30 @@ private fun LyricsLine(text: String, active: Boolean, style: String, accent: Col
             }.clickable(onClick = onClick).padding(vertical = 8.dp),
         )
         s.contains("cinematic") || s.contains("focus") -> Text(
-            text, color = if (active) Color.White else Color.White.copy(alpha = 0.35f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = if (active) 24.sp else 19.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = if (active) 1f else 0.45f }
+            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = if (active) 1f else 0.55f }
                 .clickable(onClick = onClick).padding(vertical = 10.dp),
         )
         s.contains("lossless") || s.contains("glow") -> Text(
-            text, color = if (active) accent else Color.White.copy(alpha = 0.5f),
+            text, color = if (active) accent else inactiveColor,
             fontSize = if (active) 25.sp else 20.sp, fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.fillMaxWidth()
                 .background(if (active) accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(10.dp))
                 .clickable(onClick = onClick).padding(vertical = 8.dp, horizontal = if (active) 8.dp else 0.dp),
         )
         s.contains("glass") || s.contains("elevation") -> Text(
-            text, color = Color.White,
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = if (active) 22.sp else 19.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.fillMaxWidth()
                 .background(
-                    if (active) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f),
+                    if (active) activeColor.copy(alpha = 0.12f) else activeColor.copy(alpha = 0.04f),
                     RoundedCornerShape(14.dp),
                 )
                 .clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 12.dp),
         )
         s.contains("dynamic") || s.contains("zoom") -> Text(
-            text, color = if (active) Color.White else Color.White.copy(alpha = 0.4f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = if (active) 28.sp else 18.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.fillMaxWidth().graphicsLayer {
                 val v = if (active) 1.04f else 0.98f
@@ -750,17 +844,17 @@ private fun LyricsLine(text: String, active: Boolean, style: String, accent: Col
             }.clickable(onClick = onClick).padding(vertical = 8.dp),
         )
         s.contains("minimal") || s.contains("clean") -> Text(
-            text, color = if (active) Color.White else Color.White.copy(alpha = 0.55f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = 18.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp),
         )
         s.contains("classic") -> Text(
-            text, color = Color.White.copy(alpha = if (active) 1f else 0.7f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = 18.sp, fontWeight = FontWeight.Normal,
             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
         )
         else -> Text(
-            text, color = if (active) Color.White else Color.White.copy(alpha = 0.45f),
+            text, color = if (active) activeColor else inactiveColor,
             fontSize = if (active) 24.sp else 20.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth().graphicsLayer {
                 val v = if (active) 1.03f else 1f

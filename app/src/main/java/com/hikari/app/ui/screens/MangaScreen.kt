@@ -1393,18 +1393,31 @@ private fun EngineRow(
     }
     if (template == com.hikari.app.customization.MangaUiTemplate.GLASS_CARDS) {
         val accent = MaterialTheme.colorScheme.primary
-        val gShape = RoundedCornerShape(22.dp)
+        val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+        val gShape = RoundedCornerShape(if (isExpr) 24.dp else 22.dp)
         Row(
             Modifier.fillMaxWidth()
                 .clip(gShape)
-                .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
-                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), accent.copy(alpha = 0.2f))), gShape)
+                .background(
+                    if (isExpr) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))
+                    else Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)))
+                )
+                .then(
+                    if (isExpr) Modifier
+                    else Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), accent.copy(alpha = 0.2f))), gShape)
+                )
                 .clickable { openCatalog(nav, providerId, name, "popular", popularLabel, catalogRawType) }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.08f)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(46.dp)
+                    .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(15.dp))
+                    .background(if (isExpr) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.08f))
+                    .then(if (isExpr) Modifier else Modifier.border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp))),
+                contentAlignment = Alignment.Center,
+            ) {
                 MangaIcon(engine.config, size = 34.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

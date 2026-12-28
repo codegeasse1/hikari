@@ -967,11 +967,18 @@ private fun TelegramMyChats(
                                 }
                             }
                             com.hikari.app.customization.TelegramUiTemplate.GLASS_VAULT -> {
+                                val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(24.dp))
-                                        .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
-                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                                        .background(
+                                            if (isExpr) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))
+                                            else Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)))
+                                        )
+                                        .then(
+                                            if (isExpr) Modifier
+                                            else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                                        )
                                         .clickable { onOpenChat(chat.id, chat.title) }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2285,15 +2292,25 @@ private fun ChatVideoCollection(
                     }
                 }
                 com.hikari.app.customization.TelegramUiTemplate.GLASS_VAULT -> {
+                    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(if (isExpr) 24.dp else 22.dp))
+                            .background(
+                                if (isExpr) Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))
+                                else Brush.verticalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)))
+                            )
+                            .then(
+                                if (isExpr) Modifier
+                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                            )
                             .clickable { onPlay(video) }
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(15.dp)).border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp))) {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(15.dp))
+                                .then(if (isExpr) Modifier else Modifier.border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(15.dp)))
+                        ) {
                             TdVideoThumb(video, Modifier.fillMaxSize())
                             Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
@@ -2302,7 +2319,7 @@ private fun ChatVideoCollection(
                         Text(video.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(duration(video.duration), sizeLabel(video.size)).joinToString(" · ")
                         if (meta.isNotBlank()) {
-                            Box(Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White.copy(alpha = 0.08f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
                                 Text(meta, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                         }

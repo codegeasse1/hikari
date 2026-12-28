@@ -725,7 +725,7 @@ private fun HomeTplContinueBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(Modifier.size(34.dp, 46.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF141820))) {
+                        Box(Modifier.size(34.dp, 46.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                             if (!h.posterUrl.isNullOrBlank()) {
                                 AsyncImage(model = h.posterUrl, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
@@ -747,7 +747,7 @@ private fun HomeTplContinueBar(
                     }
                 } else {
                     Column(Modifier.width(156.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).clickable { onClick(h) }) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF141820))) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                             if (!h.posterUrl.isNullOrBlank()) {
                                 AsyncImage(model = h.posterUrl, contentDescription = h.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
@@ -778,7 +778,7 @@ private fun HomeWidescreenRail(items: List<MediaItem>, onClick: (MediaItem) -> U
         items(items.distinctBy { it.uniqueId }, key = { "wide-${it.uniqueId}" }) { item ->
             Box(
                 Modifier.width(210.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF141820)).clickable { onClick(item) },
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onClick(item) },
             ) {
                 AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
@@ -803,7 +803,7 @@ private fun HomeFeaturePairCard(item: MediaItem, modifier: Modifier = Modifier, 
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .clickable(onClick = onClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(Color(0xFF141820))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(Modifier.padding(10.dp)) {
@@ -844,7 +844,7 @@ private fun HomeMagazineCard(item: MediaItem, isLead: Boolean, onClick: () -> Un
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .clickable(onClick = onClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(if (isLead) 16f / 9.5f else 16f / 8.5f).background(Color(0xFF141820))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (isLead) 16f / 9.5f else 16f / 8.5f).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             AsyncImage(
                 model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
                 contentDescription = item.title,
@@ -891,7 +891,7 @@ private fun HomeMagazineCard(item: MediaItem, isLead: Boolean, onClick: () -> Un
 private fun HomeCinemaWallTile(item: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF141820)).clickable(onClick = onClick),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick),
     ) {
         AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
@@ -925,7 +925,7 @@ private fun HomeRankedCard(rank: Int, item: MediaItem, onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
             modifier = Modifier.padding(end = 2.dp),
         )
-        Box(Modifier.width(106.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF141820))) {
+        Box(Modifier.width(106.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     }
@@ -939,7 +939,7 @@ private fun HomeCompactDeckRow(items: List<MediaItem>, onClick: (MediaItem) -> U
     ) {
         items(items.distinctBy { it.uniqueId }, key = { "deck-${it.uniqueId}" }) { item ->
             Column(Modifier.width(110.dp).clickable { onClick(item) }) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF141820))) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
                 Text(
@@ -967,7 +967,7 @@ private fun HomeSpotlightSplitCard(item: MediaItem, onClick: () -> Unit, onPlay:
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF141820))) {
+        Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1006,7 +1006,7 @@ private fun HomeMinimalIndexRow(num: Int, item: MediaItem, showDivider: Boolean,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
                 modifier = Modifier.width(24.dp),
             )
-            Box(Modifier.width(72.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+            Box(Modifier.width(72.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 AsyncImage(
                     model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
                     contentDescription = item.title,
@@ -1033,7 +1033,7 @@ private fun HomeBentoPosterTile(
 ) {
     Box(
         modifier.clip(RoundedCornerShape(if (big) 16.dp else 12.dp))
-            .background(Color(0xFF141820))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
@@ -1084,7 +1084,7 @@ private fun HomeReelCard(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
             .aspectRatio(3f / 4f)
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF141820))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
@@ -1141,7 +1141,7 @@ private fun HomeGuideCell(item: MediaItem, slotLabel: String, onClick: () -> Uni
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             AsyncImage(
                 model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
                 contentDescription = item.title,
@@ -1174,8 +1174,8 @@ private fun HomeStackCard(
             .width(176.dp)
             .fillMaxHeight(0.92f)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF141820))
-            .border(1.dp, if (depth == 0) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(1.dp, if (depth == 0) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
@@ -2203,7 +2203,7 @@ fun HomeScreen(nav: NavHostController) {
                                     ) {
                                         items(row.items.distinctBy { it.uniqueId }.take(6), key = { "ticker-${row.key}-${it.uniqueId}" }) { itm ->
                                             Column(Modifier.width(122.dp).clickable { openMedia(itm) }) {
-                                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF141820))) {
+                                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                                                     AsyncImage(model = Artwork.model(itm), contentDescription = itm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                 }
                                                 Text(itm.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

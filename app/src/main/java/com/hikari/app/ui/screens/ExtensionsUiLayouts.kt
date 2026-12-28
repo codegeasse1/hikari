@@ -419,7 +419,7 @@ private fun ExtBentoStore(
                             .fillMaxWidth()
                             .clip(shape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
                             .clickable(onClick = eng.onClick)
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -761,7 +761,7 @@ private fun ExtCompactMatrix(
                         .fillMaxWidth()
                         .clip(shape)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape),
                 ) {
                     tools.forEachIndexed { idx, tool ->
                         if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), thickness = 0.5.dp)
@@ -1084,11 +1084,12 @@ private fun ExtCatalogList(
 @Composable
 private fun ExtQuickPill(icon: ImageVector, label: String, badge: String?, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(50)))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1132,22 +1133,31 @@ private fun ExtConsoleRow(
     shape: RoundedCornerShape,
     onClick: () -> Unit,
 ) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val rowShape = if (isExpr) RoundedCornerShape(22.dp) else shape
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .border(1.dp, accent.copy(alpha = 0.22f), shape)
+            .clip(rowShape)
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, accent.copy(alpha = 0.22f), rowShape))
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = if (compactTiles) 9.dp else 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (compactTiles) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.18f)),
+            Modifier.size(36.dp)
+                .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(10.dp))
+                .background(if (isExpr) MaterialTheme.colorScheme.primaryContainer else accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer else accent,
+                modifier = Modifier.size(18.dp),
+            )
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, lineHeight = 16.sp, maxLines = 3)
@@ -1193,16 +1203,17 @@ private fun ExtMatrixAction(label: String, modifier: Modifier, color: Color, onC
 
 @Composable
 private fun ExtDeckKpi(value: String, label: String, modifier: Modifier, color: Color, onClick: () -> Unit) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (isExpr) 22.dp else 14.dp))
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else color.copy(alpha = 0.14f))
+            .then(if (isExpr) Modifier else Modifier.border(1.dp, color.copy(alpha = 0.32f), RoundedCornerShape(14.dp)))
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = color)
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = if (isExpr) MaterialTheme.colorScheme.primary else color)
         Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -1231,6 +1242,17 @@ fun ExtSubPageCard(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val shape = RoundedCornerShape(24.dp)
+        Column(
+            modifier
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .then(clickMod),
+            content = content,
+        )
+        return
+    }
     when (template) {
         ExtensionsUiTemplate.BENTO_STORE -> {
             val shape = RoundedCornerShape(cardRadiusDp.dp)
@@ -1255,7 +1277,7 @@ fun ExtSubPageCard(
                     .height(IntrinsicSize.Min)
                     .clip(shape)
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
                     .then(clickMod),
             ) {
                 Box(Modifier.width(3.5.dp).fillMaxHeight().background(accent.copy(alpha = 0.85f)))

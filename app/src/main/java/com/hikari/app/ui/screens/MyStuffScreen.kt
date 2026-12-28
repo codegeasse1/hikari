@@ -266,7 +266,7 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
                         .padding(4.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -280,7 +280,7 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
                                     .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
-                                    .border(if (active) 1.dp else 0.dp, if (active) Color.White.copy(alpha = 0.3f) else Color.Transparent, RoundedCornerShape(20.dp))
+                                    .border(if (active) 1.dp else 0.dp, if (active) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f) else Color.Transparent, RoundedCornerShape(20.dp))
                                     .clickable { section = id }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
@@ -324,7 +324,7 @@ private fun MyStuffPage(nav: NavHostController, name: String?) {
             Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
         com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS ->
             Modifier.fillMaxSize().padding(horizontal = 6.dp)
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))

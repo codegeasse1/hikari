@@ -312,10 +312,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             LaunchedEffect(themeMode) {
-                // Dark status-bar icons on the light theme so they stay visible.
+                // Dark status & nav bar icons on light themes (including Expressive Light).
                 androidx.core.view.WindowCompat.getInsetsController(
                     window, window.decorView
-                ).isAppearanceLightStatusBars = themeMode == HikariThemeMode.LIGHT
+                ).apply {
+                    isAppearanceLightStatusBars = themeMode.isLight
+                    isAppearanceLightNavigationBars = themeMode.isLight
+                }
             }
 
             var showUpdateDialog by remember { mutableStateOf(false) }

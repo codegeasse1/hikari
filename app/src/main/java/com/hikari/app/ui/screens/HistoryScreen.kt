@@ -256,7 +256,7 @@ fun HistoryScreen(nav: NavHostController, embedded: Boolean = false) {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(22.dp))
                                 .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
-                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
                                 .clickable { openHist(h) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,

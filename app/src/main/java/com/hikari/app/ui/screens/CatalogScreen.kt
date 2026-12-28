@@ -871,7 +871,7 @@ fun CatalogScreen(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(20.dp))
                                         .clickable(onClick = openManga)
                                         .padding(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),

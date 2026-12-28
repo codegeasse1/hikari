@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChromeReaderMode
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Layers
@@ -147,6 +148,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -250,6 +252,7 @@ import java.io.File
 import com.hikari.app.ui.theme.HikariAccent
 import com.hikari.app.ui.theme.HikariThemeMode
 import com.hikari.app.ui.theme.inkOn
+import com.hikari.app.ui.theme.isExpressiveUi
 import com.hikari.app.ui.premium.PremiumActionPill
 import com.hikari.app.ui.premium.PremiumBentoCard
 import com.hikari.app.ui.premium.PremiumReveal
@@ -545,7 +548,14 @@ private fun SettingsCard(
             }
         }
         com.hikari.app.customization.TvSettingsStyle.DEFAULT -> {
-            if (isPremiumUi()) {
+            if (com.hikari.app.ui.theme.isExpressiveUi() && !isTv) {
+                Column(
+                    modifier = modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    content = content,
+                )
+            } else if (isPremiumUi()) {
                 com.hikari.app.ui.premium.PremiumBentoCard(modifier = modifier) {
                     content()
                 }
@@ -825,6 +835,26 @@ fun SettingsScreen(nav: NavHostController) {
     val themeLinked by themeLinkedFlow.collectAsState(initial = false)
 
     val currentTheme = remember(themeKey) { HikariThemeMode.fromKey(themeKey) }
+    var showExpressiveEq by remember { mutableStateOf(false) }
+    var showExpressiveDebrid by remember { mutableStateOf(false) }
+    var expressiveSearchOpen by remember { mutableStateOf(false) }
+    if (showExpressiveEq) {
+        Dialog(
+            onDismissRequest = { showExpressiveEq = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                com.hikari.app.music.StudioEqualizerHostPage(
+                    onBack = { showExpressiveEq = false },
+                )
+            }
+        }
+    }
+    if (showExpressiveDebrid) {
+        com.hikari.app.ui.components.DebridSettingsDialog(
+            onDismiss = { showExpressiveDebrid = false },
+        )
+    }
     val hideContinueFlow = remember { app.store.hideContinueFlow() }
     val hideContinue by hideContinueFlow.collectAsState(initial = false)
     val languageFlow = remember { app.store.languageFlow() }
@@ -1098,9 +1128,43 @@ fun SettingsScreen(nav: NavHostController) {
                     item { SettingsCard { TmdbLanguageCard(app, appLanguage) } }
                     if (!isTv) {
                         item { SettingsCard { PremiumUiCard() } }
+                        item {
+                            SettingsCard {
+                                val dynCtx = LocalContext.current
+                                com.hikari.app.ui.theme.ExpressivePrefs.ensureLoaded(dynCtx)
+                                val dynOn by com.hikari.app.ui.theme.ExpressivePrefs.dynamicColor.collectAsState()
+                                val softOn by com.hikari.app.ui.theme.ExpressivePrefs.softerBg.collectAsState()
+                                Column(Modifier.padding(16.dp)) {
+                                    Text(
+                                        tr("Expressive Dynamic Color"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        tr("Active with Expressive Light & Expressive Dark themes"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    SettingsToggle(
+                                        label = tr("Wallpaper Dynamic Color"),
+                                        supporting = tr("Matches Android 12+ wallpaper (Sage Pastel fallback)"),
+                                        checked = dynOn,
+                                        onCheckedChange = { com.hikari.app.ui.theme.ExpressivePrefs.setDynamicColor(dynCtx, it) },
+                                    )
+                                    SettingsToggle(
+                                        label = tr("Softer Background"),
+                                        supporting = tr("Uses slightly tinted background cards"),
+                                        checked = softOn,
+                                        onCheckedChange = { com.hikari.app.ui.theme.ExpressivePrefs.setSofterBg(dynCtx, it) },
+                                    )
+                                }
+                            }
+                        }
                     }
                     item {
-                        if (isPremiumUi() && !isTv) {
+                        if ((isPremiumUi() || isExpressiveUi()) && !isTv) {
                             SettingsCard {
                                 PremiumThemeSwatchesCard(
                                     currentTheme = currentTheme,
@@ -1116,7 +1180,7 @@ fun SettingsScreen(nav: NavHostController) {
                                     ListItem(
                                         leadingContent = {
                                             Icon(
-                                                if (currentTheme == HikariThemeMode.LIGHT) Icons.Filled.LightMode
+                                                if (currentTheme.isLight) Icons.Filled.LightMode
                                                 else Icons.Filled.DarkMode,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.primary
@@ -1245,16 +1309,20 @@ fun SettingsScreen(nav: NavHostController) {
                     item {
                         val savedStudio by com.hikari.app.customization.HikariCustomStore.savedConfig.collectAsState()
                         val hubOn = savedStudio.studioHubEnabled
+                        val isExprOrLight = currentTheme.isExpressive || currentTheme.isLight
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xFF050507))
-                                .border(
-                                    1.dp,
-                                    if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(18.dp),
+                                .clip(RoundedCornerShape(if (currentTheme.isExpressive) 24.dp else 18.dp))
+                                .background(if (isExprOrLight) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFF050507))
+                                .then(
+                                    if (currentTheme.isExpressive) Modifier
+                                    else Modifier.border(
+                                        1.dp,
+                                        if (isExprOrLight) MaterialTheme.colorScheme.outlineVariant else if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(18.dp),
+                                    )
                                 )
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1262,19 +1330,32 @@ fun SettingsScreen(nav: NavHostController) {
                             Box(
                                 Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
-                                    .border(
-                                        1.dp,
-                                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                                        RoundedCornerShape(13.dp),
+                                    .clip(if (currentTheme.isExpressive) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(13.dp))
+                                    .background(
+                                        if (isExprOrLight) {
+                                            if (hubOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                                        } else {
+                                            if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11)
+                                        }
+                                    )
+                                    .then(
+                                        if (isExprOrLight) Modifier
+                                        else Modifier.border(
+                                            1.dp,
+                                            if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                            RoundedCornerShape(13.dp),
+                                        )
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     Icons.Filled.Tune,
                                     contentDescription = null,
-                                    tint = if (hubOn) Color.White else Color(0xFF71717A),
+                                    tint = if (isExprOrLight) {
+                                        if (hubOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        if (hubOn) Color.White else Color(0xFF71717A)
+                                    },
                                     modifier = Modifier.size(21.dp),
                                 )
                             }
@@ -1284,7 +1365,11 @@ fun SettingsScreen(nav: NavHostController) {
                                     tr("Enable Studio Hub"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
+                                    color = if (isExprOrLight) {
+                                        if (hubOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        if (hubOn) Color.White else Color(0xFFA1A1AA)
+                                    },
                                 )
                                 Text(
                                     tr(
@@ -1292,7 +1377,7 @@ fun SettingsScreen(nav: NavHostController) {
                                         else "OFF — restored stock Hikari (settings kept)",
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E8E93),
+                                    color = if (isExprOrLight) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93),
                                 )
                             }
                             Switch(
@@ -1304,14 +1389,25 @@ fun SettingsScreen(nav: NavHostController) {
                                     }
                                     runCatching { com.hikari.app.net.DohDns.invalidate() }
                                 },
-                                colors = androidx.compose.material3.SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = Color(0xFF27272A),
-                                    checkedBorderColor = Color.White.copy(alpha = 0.28f),
-                                    uncheckedThumbColor = Color(0xFF71717A),
-                                    uncheckedTrackColor = Color(0xFF111114),
-                                    uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
-                                ),
+                                colors = if (isExprOrLight) {
+                                    androidx.compose.material3.SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                                    )
+                                } else {
+                                    androidx.compose.material3.SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = Color(0xFF27272A),
+                                        checkedBorderColor = Color.White.copy(alpha = 0.28f),
+                                        uncheckedThumbColor = Color(0xFF71717A),
+                                        uncheckedTrackColor = Color(0xFF111114),
+                                        uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
+                                    )
+                                },
                             )
                         }
                     }
@@ -1391,16 +1487,20 @@ fun SettingsScreen(nav: NavHostController) {
                         val tvSetStyle = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.tvSettingsStyle
                         val savedStudio by com.hikari.app.customization.HikariCustomStore.savedConfig.collectAsState()
                         val hubOn = savedStudio.studioHubEnabled
+                        val isExprOrLight = currentTheme.isExpressive || currentTheme.isLight
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = if (isTvCustomize && tvSetStyle == com.hikari.app.customization.TvSettingsStyle.TOP_BAR) 0.dp else 2.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xFF050507))
-                                .border(
-                                    1.dp,
-                                    if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(18.dp),
+                                .clip(RoundedCornerShape(if (currentTheme.isExpressive) 24.dp else 18.dp))
+                                .background(if (isExprOrLight) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFF050507))
+                                .then(
+                                    if (currentTheme.isExpressive) Modifier
+                                    else Modifier.border(
+                                        1.dp,
+                                        if (isExprOrLight) MaterialTheme.colorScheme.outlineVariant else if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(18.dp),
+                                    )
                                 )
                                 .clickable { Routes.safeNavigate(nav, Routes.customStudio("home")) }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -1409,19 +1509,32 @@ fun SettingsScreen(nav: NavHostController) {
                             Box(
                                 Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
-                                    .border(
-                                        1.dp,
-                                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                                        RoundedCornerShape(13.dp),
+                                    .clip(if (currentTheme.isExpressive) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(13.dp))
+                                    .background(
+                                        if (isExprOrLight) {
+                                            if (hubOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                                        } else {
+                                            if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11)
+                                        }
+                                    )
+                                    .then(
+                                        if (isExprOrLight) Modifier
+                                        else Modifier.border(
+                                            1.dp,
+                                            if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                            RoundedCornerShape(13.dp),
+                                        )
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     Icons.Filled.Tune,
                                     contentDescription = null,
-                                    tint = if (hubOn) Color.White else Color(0xFF71717A),
+                                    tint = if (isExprOrLight) {
+                                        if (hubOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        if (hubOn) Color.White else Color(0xFF71717A)
+                                    },
                                     modifier = Modifier.size(21.dp),
                                 )
                             }
@@ -1431,15 +1544,23 @@ fun SettingsScreen(nav: NavHostController) {
                                     tr("Open Studio Hub"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
+                                    color = if (isExprOrLight) {
+                                        if (hubOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        if (hubOn) Color.White else Color(0xFFA1A1AA)
+                                    },
                                 )
                                 Text(
                                     tr(if (hubOn) "Active · All folders, previews & master switch" else "Disabled · Tap to open & enable"),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E8E93),
+                                    color = if (isExprOrLight) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93),
                                 )
                             }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f))
+                            Icon(
+                                Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = if (isExprOrLight) MaterialTheme.colorScheme.onSurfaceVariant else Color.White.copy(alpha = 0.55f),
+                            )
                         }
                     }
                     item {
@@ -1947,40 +2068,114 @@ fun SettingsScreen(nav: NavHostController) {
             }
         } else if (!isTv) {
             item {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        tr("CONTROL ROOM").uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        tr("Settings"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = settingsQuery,
-                        onValueChange = { settingsQuery = it },
-                        placeholder = { Text(tr("Search settings")) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (currentTheme.isExpressive) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                tr("Settings"),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.6).sp,
+                                modifier = Modifier.weight(1f),
                             )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(14.dp))
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clickable {
+                                        expressiveSearchOpen = !expressiveSearchOpen
+                                        if (!expressiveSearchOpen) settingsQuery = ""
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (expressiveSearchOpen || settingsQuery.isNotBlank()) Icons.Filled.Close else Icons.Filled.Search,
+                                    contentDescription = tr("Search settings"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                        if (expressiveSearchOpen || settingsQuery.isNotBlank()) {
+                            GlassSearchField(
+                                value = settingsQuery,
+                                onValueChange = { settingsQuery = it },
+                                placeholder = tr("Search settings"),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            tr("CONTROL ROOM").uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            tr("Settings"),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.5).sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = settingsQuery,
+                            onValueChange = { settingsQuery = it },
+                            placeholder = { Text(tr("Search settings")) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
                 }
             }
-            if (settingsQuery.isBlank()) {
+            if (settingsQuery.isBlank() && currentTheme.isExpressive && !isTv) {
+                item(key = "expressive-bento-home") {
+                    SettingsExpressiveBento(
+                        currentTheme = currentTheme,
+                        onToggleLightDark = {
+                            val next = if (currentTheme == HikariThemeMode.EXPRESSIVE_LIGHT) {
+                                HikariThemeMode.EXPRESSIVE_DARK
+                            } else {
+                                HikariThemeMode.EXPRESSIVE_LIGHT
+                            }
+                            themeKey = next.key
+                            scope.launch { app.store.setTheme(next.key) }
+                        },
+                        onOpenAppearance = { openFolderPage(SettingsFolder.APPEARANCE) },
+                        onOpenLayout = { openFolderPage(SettingsFolder.APP_LAYOUT) },
+                        onOpenPlayback = { openFolderPage(SettingsFolder.PLAYER) },
+                        onOpenEqualizer = { showExpressiveEq = true },
+                        onOpenStudioHub = { openFolderPage(SettingsFolder.STUDIO_HUB) },
+                        onOpenIntegrations = { openFolderPage(SettingsFolder.INTEGRATIONS) },
+                        onOpenDebrid = { showExpressiveDebrid = true },
+                        onOpenExtensions = { nav.navigate(com.hikari.app.ui.navigation.Routes.EXTENSIONS) },
+                        onOpenCatalog = { openFolderPage(SettingsFolder.CATALOG) },
+                        onOpenDownloads = { nav.navigate(com.hikari.app.ui.navigation.Routes.DOWNLOADS) },
+                        onOpenNetwork = { openFolderPage(SettingsFolder.NETWORK) },
+                        onOpenStorage = { openFolderPage(SettingsFolder.CLEAR_DATA) },
+                        onOpenBackup = { openFolderPage(SettingsFolder.BACKUP) },
+                        onOpenCustomize = { openFolderPage(SettingsFolder.CUSTOMIZE) },
+                        onOpenAbout = { openFolderPage(SettingsFolder.ABOUT) },
+                    )
+                }
+            } else if (settingsQuery.isBlank()) {
             SettingsFolder.entries
                 .filter { it.parent == null && (!isTv || !it.phoneOnly) }
                 .forEach { target ->
@@ -2511,57 +2706,68 @@ private fun PremiumSettingsStudioCard(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Row(
+            Column(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                HikariThemeMode.entries.forEach { mode ->
-                    val selected = mode == currentTheme
-                    val swatchBg = when (mode) {
-                        HikariThemeMode.AMOLED -> Color.Black
-                        HikariThemeMode.GLASS -> Color(0xFF1A2244)
-                        HikariThemeMode.DARK -> Color(0xFF121520)
-                        HikariThemeMode.LIGHT -> Color(0xFFF6F5FA)
-                    }
-                    val chipShape = RoundedCornerShape(14.dp)
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(chipShape)
-                            .background(if (selected) pal.accentStart.copy(alpha = 0.16f) else pal.pillBg)
-                            .border(
-                                width = if (selected) 1.4.dp else 0.8.dp,
-                                color = if (selected) pal.accentStart else pal.pillBorder,
-                                shape = chipShape,
-                            )
-                            .clickable { onPickTheme(mode.key) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                HikariThemeMode.entries.chunked(3).forEach { rowModes ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(
-                            Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(swatchBg)
-                                .border(
-                                    1.2.dp,
-                                    if (selected) pal.accentStart else Color.White.copy(alpha = 0.35f),
-                                    CircleShape,
+                        rowModes.forEach { mode ->
+                            val selected = mode == currentTheme
+                            val swatchBg = when (mode) {
+                                HikariThemeMode.AMOLED -> Color.Black
+                                HikariThemeMode.GLASS -> Color(0xFF1A2244)
+                                HikariThemeMode.DARK -> Color(0xFF121520)
+                                HikariThemeMode.LIGHT -> Color(0xFFF6F5FA)
+                                HikariThemeMode.EXPRESSIVE_LIGHT -> Color(0xFFE5EFE7)
+                                HikariThemeMode.EXPRESSIVE_DARK -> Color(0xFF1B2B23)
+                            }
+                            val chipShape = RoundedCornerShape(14.dp)
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(chipShape)
+                                    .background(if (selected) pal.accentStart.copy(alpha = 0.16f) else pal.pillBg)
+                                    .border(
+                                        width = if (selected) 1.4.dp else 0.8.dp,
+                                        color = if (selected) pal.accentStart else pal.pillBorder,
+                                        shape = chipShape,
+                                    )
+                                    .clickable { onPickTheme(mode.key) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchBg)
+                                        .border(
+                                            1.2.dp,
+                                            if (selected) pal.accentStart else Color.White.copy(alpha = 0.35f),
+                                            CircleShape,
+                                        )
                                 )
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            when (mode) {
-                                HikariThemeMode.AMOLED -> "AMOLED"
-                                HikariThemeMode.GLASS -> "Glass"
-                                HikariThemeMode.DARK -> "Dark"
-                                HikariThemeMode.LIGHT -> "Light"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) pal.accentStart else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    when (mode) {
+                                        HikariThemeMode.AMOLED -> "AMOLED"
+                                        HikariThemeMode.GLASS -> "Glass"
+                                        HikariThemeMode.DARK -> "Dark"
+                                        HikariThemeMode.LIGHT -> "Light"
+                                        HikariThemeMode.EXPRESSIVE_LIGHT -> "Expr Light"
+                                        HikariThemeMode.EXPRESSIVE_DARK -> "Expr Dark"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) pal.accentStart else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2639,6 +2845,8 @@ private fun PremiumThemeSwatchesCard(
                             HikariThemeMode.GLASS -> Color(0xFF182042)
                             HikariThemeMode.DARK -> Color(0xFF10131C)
                             HikariThemeMode.LIGHT -> Color(0xFFF6F5FA)
+                            HikariThemeMode.EXPRESSIVE_LIGHT -> Color(0xFFE5EFE7)
+                            HikariThemeMode.EXPRESSIVE_DARK -> Color(0xFF1B2B23)
                         }
                         Row(
                             Modifier
@@ -2659,7 +2867,7 @@ private fun PremiumThemeSwatchesCard(
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(swatchBg)
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
@@ -2733,11 +2941,14 @@ private fun PremiumGroupedFolderRow(
     onClick: () -> Unit,
 ) {
     val isStudioHub = folder == SettingsFolder.STUDIO_HUB
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val isLightMode = com.hikari.app.ui.theme.LocalThemeMode.current.isLight
+    val darkStudioCard = isStudioHub && !isExpr && !isLightMode
     Row(
         Modifier
             .fillMaxWidth()
             .then(
-                if (isStudioHub) Modifier.background(Color(0xFF050507)) else Modifier,
+                if (darkStudioCard) Modifier.background(Color(0xFF050507)) else Modifier,
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -2747,15 +2958,20 @@ private fun PremiumGroupedFolderRow(
             Box(
                 Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Color(0xFF141418))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(13.dp)),
+                    .clip(if (isExpr) com.hikari.app.ui.theme.ExpressiveScallopShape else RoundedCornerShape(13.dp))
+                    .background(
+                        if (darkStudioCard) Color(0xFF141418) else MaterialTheme.colorScheme.primaryContainer
+                    )
+                    .then(
+                        if (darkStudioCard) Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(13.dp))
+                        else Modifier
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.Tune,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = if (darkStudioCard) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -2770,7 +2986,7 @@ private fun PremiumGroupedFolderRow(
                 fontWeight = if (isStudioHub) FontWeight.Bold else FontWeight.SemiBold,
                 color = when {
                     destructive -> MaterialTheme.colorScheme.error
-                    isStudioHub -> Color.White
+                    darkStudioCard -> Color.White
                     else -> MaterialTheme.colorScheme.onSurface
                 },
                 maxLines = 1,
@@ -2781,7 +2997,7 @@ private fun PremiumGroupedFolderRow(
                 Text(
                     tr(folder.subtitle),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isStudioHub) Color(0xFF8E8E93) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (darkStudioCard) Color(0xFF8E8E93) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2817,6 +3033,16 @@ private fun FolderHeader(
                     onClick = onBack,
                 )
             },
+        )
+        return
+    }
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        SettingsPageHeader(
+            title = tr(folder.title),
+            subtitle = tr(folder.subtitle),
+            onBack = onBack,
+            icon = folder.icon,
+            breadcrumb = parentTitle?.let { tr(it) },
         )
         return
     }
@@ -2863,6 +3089,66 @@ private fun SettingsFolderRow(
             onClick = onClick,
             modifier = Modifier.padding(top = top),
         )
+        return
+    }
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val rowShape = RoundedCornerShape(24.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = top)
+                .clip(rowShape)
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = if (studioCfg.settingsCompactRows) 11.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsThemeTile(folder.icon, folder.key, 44.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    tr(folder.title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (studioCfg.settingsShowSubtitles && helpShown()) {
+                    Text(
+                        tr(folder.subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         return
     }
     val tpl = studioCfg.settingsUiTemplate
@@ -8389,7 +8675,7 @@ private fun TrackerServiceCard(
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
             .background(gradient)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(26.dp))
     ) {
         Row(
             Modifier.fillMaxWidth().clickable { expanded = !expanded }

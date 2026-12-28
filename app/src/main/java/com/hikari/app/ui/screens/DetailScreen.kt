@@ -9032,7 +9032,7 @@ private fun CompanyLogoTile(
         modifier
             .clip(RoundedCornerShape(10.dp))
             .background(plate)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -9273,7 +9273,7 @@ private fun DetailUiTemplateHeader(
                         BackPill()
                         Spacer(Modifier.height(14.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.width(116.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1E24)).border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))) {
+                            Box(Modifier.width(116.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(14.dp))) {
                                 if (artPoster != null) {
                                     AsyncImage(model = artPoster, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
@@ -9310,7 +9310,7 @@ private fun DetailUiTemplateHeader(
                 Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 if (artBack != null) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF141820))) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         AsyncImage(model = artBack, contentDescription = title, contentScale = ContentScale.Crop, onError = { onBackdropError() }, modifier = Modifier.fillMaxSize())
                     }
                 }
@@ -9335,7 +9335,7 @@ private fun DetailUiTemplateHeader(
                         .padding(start = 12.dp, end = 12.dp, top = 210.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -9352,7 +9352,7 @@ private fun DetailUiTemplateHeader(
             Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BackPill()
-                    Box(Modifier.size(46.dp, 64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+                    Box(Modifier.size(46.dp, 64.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         if (artPoster != null) AsyncImage(model = artPoster, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Column(Modifier.weight(1f)) {
@@ -9710,7 +9710,7 @@ private fun EpisodeCinemaWideCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(Color(0xFF14171D))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             EpisodeThumbImage(
                 primary = primaryUrl,
@@ -9837,7 +9837,7 @@ private fun ShelfRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("%02d".format(idx + 1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
-                    Box(Modifier.width(68.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(4.dp)).background(Color(0xFF141820))) {
+                    Box(Modifier.width(68.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Column(Modifier.weight(1f)) {
@@ -9978,7 +9978,7 @@ private fun ShelfCell(
                 if (activeTpl == com.hikari.app.customization.DetailUiTemplate.GLASS_SHEET) {
                     Modifier.clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                         .padding(5.dp)
                 } else Modifier
             )
@@ -10169,7 +10169,7 @@ private fun DetailsBlock(
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -10500,7 +10500,7 @@ private fun RatingBadgesGroup(
                             .fillMaxWidth()
                             .clip(barShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), barShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), barShape)
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -12189,7 +12189,7 @@ private fun SeasonsPosterStrip(
                                 .height(84.dp)
                                 .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                                .border(if (selected) 2.dp else 1.dp, if (selected) primary else Color.White.copy(alpha = 0.14f), shape)
+                                .border(if (selected) 2.dp else 1.dp, if (selected) primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), shape)
                                 .clickable { onSelect(s) },
                         ) {
                             if (!poster.isNullOrBlank()) {
@@ -12353,7 +12353,7 @@ private fun SeasonsPosterStrip(
                         .fillMaxWidth()
                         .clip(shape)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), shape)
                         .clickable { expanded = true }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,

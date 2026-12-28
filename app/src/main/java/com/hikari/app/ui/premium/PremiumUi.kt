@@ -151,7 +151,8 @@ fun premiumScheme(
     accent: Color,
     mode: HikariThemeMode = HikariThemeMode.DARK,
 ): ColorScheme {
-    val light = mode == HikariThemeMode.LIGHT || base.onBackground.luminance() < 0.5f
+    if (mode.isExpressive) return base
+    val light = mode.isLight || base.onBackground.luminance() < 0.5f
     return when {
         light -> base.copy(
             background = Color(0xFFF3EFE7),

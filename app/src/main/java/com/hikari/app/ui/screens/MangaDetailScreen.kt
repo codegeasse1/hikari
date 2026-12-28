@@ -618,7 +618,7 @@ fun MangaDetailScreen(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f))
-                                .border(1.dp, if (mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK) accentColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                                .border(1.dp, if (mangaDetailTpl == com.hikari.app.customization.MangaUiTemplate.SHELF_DECK) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
                                 .padding(14.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -890,21 +890,31 @@ fun MangaDetailScreen(
                             Modifier.fillMaxWidth().padding(top = 14.dp)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
-                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
                                 .padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
                                 val sel = tab == idx
+                                val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
                                 Box(
                                     Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                                        .background(if (sel) accent.copy(alpha = 0.26f) else Color.Transparent)
-                                        .border(if (sel) 1.dp else 0.dp, if (sel) Color.White.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(20.dp))
+                                        .background(if (sel) (if (isExpr) MaterialTheme.colorScheme.primaryContainer else accent.copy(alpha = 0.26f)) else Color.Transparent)
+                                        .then(
+                                            if (isExpr || !sel) Modifier
+                                            else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                                        )
                                         .clickable { tab = idx }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(lbl, fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 12.5.sp, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        lbl,
+                                        fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium,
+                                        fontSize = 12.5.sp,
+                                        color = if (sel) (if (isExpr) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -1747,7 +1757,7 @@ private fun ChapterRow(
                         .padding(vertical = 3.dp)
                         .clip(chShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
-                        .border(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.16f), chShape)
+                        .border(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), chShape)
                     chTpl == com.hikari.app.customization.MangaUiTemplate.COMPACT_INDEX -> Modifier
                         .padding(vertical = 1.dp)
                         .clip(chShape)

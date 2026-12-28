@@ -48,19 +48,21 @@ val SETTINGS_TITLE_SIZE: TextUnit = 16.sp
 
 @Composable
 fun SettingsIconBadge(icon: ImageVector, size: Dp = 46.dp) {
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi()
     val accent = MaterialTheme.colorScheme.primary
+    val badgeShape = if (expressive) com.hikari.app.ui.theme.ExpressiveScallopShape else CircleShape
     Box(
         Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(accent.copy(alpha = 0.14f))
-            .border(1.dp, accent.copy(alpha = 0.22f), CircleShape),
+            .clip(badgeShape)
+            .background(if (expressive) MaterialTheme.colorScheme.primaryContainer else accent.copy(alpha = 0.14f))
+            .then(if (expressive) Modifier else Modifier.border(1.dp, accent.copy(alpha = 0.22f), CircleShape)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = null,
-            tint = accent,
+            tint = if (expressive) MaterialTheme.colorScheme.onPrimaryContainer else accent,
             modifier = Modifier.size(size * 0.46f),
         )
     }
@@ -108,6 +110,23 @@ fun SettingsThemeTile(icon: ImageVector, key: String = "", size: Dp = 44.dp) {
                 contentDescription = null,
                 tint = com.hikari.app.tv.TvObsidian.AccentGlow,
                 modifier = Modifier.size(size * 0.50f),
+            )
+        }
+        return
+    }
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Box(
+            Modifier
+                .size(size)
+                .clip(com.hikari.app.ui.theme.ExpressiveScallopShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(size * 0.48f),
             )
         }
         return
@@ -245,6 +264,25 @@ fun brandSpecFor(key: String): BrandSpec {
 
 @Composable
 private fun SettingsBackButton(onBack: () -> Unit) {
+    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onBack)
+                .tvPress(previewPass = true, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = tr("Back to settings"),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        return
+    }
     if (isPremiumUi()) {
         PremiumIconPill(
             icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -300,15 +338,32 @@ fun SettingsPageHeader(
         )
         return
     }
-    val premium = isPremiumUi()
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi()
+    val premium = isPremiumUi() && !expressive
     val pal = if (premium) rememberPremiumPalette() else null
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = if (premium) 12.dp else 6.dp)
+            .padding(bottom = if (premium || expressive) 12.dp else 6.dp)
     ) {
         if (breadcrumb != null) {
-            if (pal != null) {
+            if (expressive) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        breadcrumb.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else if (pal != null) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))

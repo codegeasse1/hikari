@@ -443,10 +443,11 @@ internal fun StudioCustomNavBar(
     modifier: Modifier = Modifier,
 ) {
     val pal = rememberPremiumPalette()
+    val isExpressive = com.hikari.app.ui.theme.isExpressiveUi()
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val activeInk = com.hikari.app.ui.theme.inkOn(accent)
+    val activeInk = if (isExpressive) MaterialTheme.colorScheme.onPrimaryContainer else com.hikari.app.ui.theme.inkOn(accent)
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     var hoverIdx by remember { mutableStateOf<Int?>(null) }
     val activeIndex = hoverIdx ?: selectedIndex
@@ -458,7 +459,11 @@ internal fun StudioCustomNavBar(
     val effAlpha = (dockCfg.navOpacityPercent / 100f).coerceIn(0.35f, 1f).let {
         if (dockCfg.navTranslucent) (it * 0.88f).coerceIn(0.40f, 0.96f) else 0.98f
     }
-    val baseBg = (if (dockCfg.pureBlackSurfaces) Color.Black else pal.dockBg).copy(alpha = effAlpha)
+    val baseBg = when {
+        isExpressive -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)
+        dockCfg.pureBlackSurfaces -> Color.Black.copy(alpha = effAlpha)
+        else -> pal.dockBg.copy(alpha = effAlpha)
+    }
     val itemShape = com.hikari.app.customization.navFrameShapeOf(dockCfg.navIconFrameShape)
     val showFrame = dockCfg.navIconFrameShape != com.hikari.app.customization.NavIconFrameShape.NONE
     val effectivePreset = if (dockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL &&
@@ -528,7 +533,9 @@ internal fun StudioCustomNavBar(
     when (effectivePreset) {
         // 1. Floating Dock — clean equal-width pill with crisp bottom active dash
         com.hikari.app.customization.NavBarStylePreset.HIKARI -> {
-            val pillShape = RoundedCornerShape(28.dp)
+            val pillShape = RoundedCornerShape(if (isExpressive) 30.dp else 28.dp)
+            val expCapsule = MaterialTheme.colorScheme.primaryContainer
+            val expInk = MaterialTheme.colorScheme.onPrimaryContainer
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = compactHPad, vertical = bottomMargin),
@@ -538,20 +545,33 @@ internal fun StudioCustomNavBar(
                     Modifier
                         .fillMaxWidth(scale.coerceAtMost(1f))
                         .height(barHeight)
-                        .shadow(if (pal.isAmoled) 6.dp else 12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
+                        .shadow(if (pal.isAmoled || isExpressive) 4.dp else 12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
                         .clip(pillShape)
                         .background(baseBg)
-                        .border(0.9.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))), pillShape)
+                        .then(
+                            if (isExpressive) Modifier
+                            else Modifier.border(0.9.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))), pillShape)
+                        )
                         .navSlide()
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = if (isExpressive) 5.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     tabs.forEachIndexed { idx, tab ->
                         val selected = idx == activeIndex
-                        val tint by animateColorAsState(if (selected) accent else muted, tween(180), label = "hkTint")
+                        val tint by animateColorAsState(
+                            if (selected) (if (isExpressive) expInk else accent) else muted,
+                            tween(180),
+                            label = "hkTint",
+                        )
+                        val activeBg = when {
+                            selected && isExpressive -> expCapsule
+                            selected && showFrame -> accent.copy(alpha = 0.14f)
+                            else -> Color.Transparent
+                        }
+                        val slotShape = if (isExpressive) RoundedCornerShape(50) else itemShape
                         Column(
-                            Modifier.weight(1f).fillMaxHeight().clip(itemShape)
-                                .background(if (selected && showFrame) accent.copy(alpha = 0.14f) else Color.Transparent)
+                            Modifier.weight(1f).fillMaxHeight().clip(slotShape)
+                                .background(activeBg)
                                 .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
@@ -560,11 +580,13 @@ internal fun StudioCustomNavBar(
                             if (showText) {
                                 Text(tr(tab.label), fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, modifier = Modifier.padding(top = 1.dp))
                             }
-                            Spacer(Modifier.height(if (showText) 2.dp else 3.dp))
-                            Box(
-                                Modifier.width(if (selected) 16.dp else 0.dp).height(2.5.dp)
-                                    .clip(RoundedCornerShape(50)).background(if (selected) accent else Color.Transparent),
-                            )
+                            if (!isExpressive) {
+                                Spacer(Modifier.height(if (showText) 2.dp else 3.dp))
+                                Box(
+                                    Modifier.width(if (selected) 16.dp else 0.dp).height(2.5.dp)
+                                        .clip(RoundedCornerShape(50)).background(if (selected) accent else Color.Transparent),
+                                )
+                            }
                         }
                     }
                 }
@@ -591,7 +613,10 @@ internal fun StudioCustomNavBar(
                         .shadow(14.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
                         .clip(pillShape)
                         .background(Brush.verticalGradient(listOf(baseBg.copy(alpha = (effAlpha + 0.06f).coerceAtMost(0.98f)), baseBg)))
-                        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), accent.copy(alpha = 0.16f))), pillShape)
+                        .then(
+                            if (isExpressive) Modifier
+                            else Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), accent.copy(alpha = 0.16f))), pillShape)
+                        )
                         .navSlide()
                         .padding(5.dp),
                 ) {
@@ -605,13 +630,19 @@ internal fun StudioCustomNavBar(
                             .width(slotW)
                             .fillMaxHeight()
                             .clip(if (showFrame) itemShape else RoundedCornerShape(24.dp))
-                            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.14f))))
-                            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), accent.copy(alpha = 0.25f))), if (showFrame) itemShape else RoundedCornerShape(24.dp)),
+                            .background(
+                                if (isExpressive) Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primaryContainer))
+                                else Brush.verticalGradient(listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.14f)))
+                            )
+                            .then(
+                                if (isExpressive) Modifier
+                                else Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), accent.copy(alpha = 0.25f))), if (showFrame) itemShape else RoundedCornerShape(24.dp))
+                            ),
                     )
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         tabs.forEachIndexed { idx, tab ->
                             val selected = idx == activeIndex
-                            val tint by animateColorAsState(if (selected) Color.White else muted, tween(180), label = "prismTint")
+                            val tint by animateColorAsState(if (selected) (if (isExpressive) activeInk else Color.White) else muted, tween(180), label = "prismTint")
                             Column(
                                 Modifier.weight(1f).fillMaxHeight()
                                     .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
@@ -645,7 +676,10 @@ internal fun StudioCustomNavBar(
                         .shadow(14.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.18f))
                         .clip(pillShape)
                         .background(baseBg)
-                        .border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
+                        .then(
+                            if (isExpressive) Modifier
+                            else Modifier.border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
+                        )
                         .navSlide()
                         .padding(if (isCompact) 4.dp else 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -667,7 +701,7 @@ internal fun StudioCustomNavBar(
                         Box(
                             Modifier.weight(w).fillMaxHeight()
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(if (selected) accent else Color.Transparent)
+                                .background(if (selected) (if (isExpressive) MaterialTheme.colorScheme.primaryContainer else accent) else Color.Transparent)
                                 .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -722,7 +756,7 @@ internal fun StudioCustomNavBar(
                     val density = LocalDensity.current
                     val slotPx = with(density) { slotW.toPx() }
                     val offsetPx = with(density) { ((slotW - notchW) / 2f).toPx() }
-                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
+                    Box(Modifier.fillMaxSize().background(if (isExpressive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.08f)))
                     Box(
                         Modifier
                             .offset { IntOffset((notchPos * slotPx + offsetPx).roundToInt(), 0) }
@@ -784,10 +818,13 @@ internal fun StudioCustomNavBar(
                     val orbCenterOff = with(density) { ((slotW - orbSize) / 2f).toPx() }
                     Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(slimHeight)
-                            .shadow(12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.16f))
+                            .shadow(if (isExpressive) 6.dp else 12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.16f))
                             .clip(pillShape)
                             .background(baseBg)
-                            .border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape),
+                            .then(
+                                if (isExpressive) Modifier
+                                else Modifier.border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape)
+                            ),
                     )
                     val activeTab = tabs.getOrNull(activeIndex)
                     if (activeTab != null) {
@@ -797,8 +834,11 @@ internal fun StudioCustomNavBar(
                                 .size(orbSize)
                                 .shadow(14.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.55f))
                                 .clip(CircleShape)
-                                .background(Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.85f))))
-                                .border(2.5.dp, if (dockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.background, CircleShape),
+                                .background(
+                                    if (isExpressive) Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primaryContainer))
+                                    else Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.85f)))
+                                )
+                                .border(2.5.dp, if (!isExpressive && dockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.background, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(activeTab.icon, tr(activeTab.label), tint = activeInk, modifier = Modifier.size(iconSize))
@@ -878,7 +918,8 @@ internal fun StudioCustomNavBar(
                         drawPath(
                             path,
                             brush = Brush.horizontalGradient(
-                                listOf(Color.White.copy(alpha = 0.08f), accent.copy(alpha = 0.72f), Color.White.copy(alpha = 0.08f)),
+                                if (isExpressive) listOf(Color.Transparent, accent.copy(alpha = 0.55f), Color.Transparent)
+                                else listOf(Color.White.copy(alpha = 0.08f), accent.copy(alpha = 0.72f), Color.White.copy(alpha = 0.08f)),
                                 startX = (cx - spread).coerceAtLeast(0f),
                                 endX = (cx + spread).coerceAtMost(w),
                             ),
@@ -929,10 +970,13 @@ internal fun StudioCustomNavBar(
                 ) {
                     Row(
                         Modifier.weight(1f).fillMaxHeight()
-                            .shadow(12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
+                            .shadow(if (isExpressive) 6.dp else 12.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.14f))
                             .clip(pillShape)
                             .background(baseBg)
-                            .border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape)
+                            .then(
+                                if (isExpressive) Modifier
+                                else Modifier.border(0.9.dp, Color.White.copy(alpha = 0.16f), pillShape)
+                            )
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -942,7 +986,7 @@ internal fun StudioCustomNavBar(
                             Column(
                                 Modifier.weight(1f).fillMaxHeight().padding(vertical = if (isCompact) 4.dp else 6.dp)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(if (selected) accent else Color.Transparent)
+                                    .background(if (selected) (if (isExpressive) MaterialTheme.colorScheme.primaryContainer else accent) else Color.Transparent)
                                     .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
@@ -958,10 +1002,13 @@ internal fun StudioCustomNavBar(
                         val trailSelected = trailingTab.route == activeRoute
                         Box(
                             Modifier.size(barHeight)
-                                .shadow(12.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
+                                .shadow(if (isExpressive) 6.dp else 12.dp, CircleShape, clip = false, spotColor = accent.copy(alpha = 0.22f))
                                 .clip(CircleShape)
-                                .background(if (trailSelected) accent else baseBg)
-                                .border(1.dp, if (trailSelected) accent else Color.White.copy(alpha = 0.22f), CircleShape)
+                                .background(if (trailSelected) (if (isExpressive) MaterialTheme.colorScheme.primaryContainer else accent) else baseBg)
+                                .then(
+                                    if (isExpressive) Modifier
+                                    else Modifier.border(1.dp, if (trailSelected) accent else Color.White.copy(alpha = 0.22f), CircleShape)
+                                )
                                 .clickable(interactionSource = remember(trailingTab.route) { MutableInteractionSource() }, indication = null) { tapTab(trailingTab.route) },
                             contentAlignment = Alignment.Center,
                         ) {

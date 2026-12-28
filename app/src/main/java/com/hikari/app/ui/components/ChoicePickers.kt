@@ -74,7 +74,8 @@ fun ChoiceDialog(
     // Television rows read white/muted (the desktop dialog language); the
     // phone keeps its own row colors.
     val tvChoice = TvMode.current()
-    val premium = isPremiumUi() && !tvChoice
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi() && !tvChoice
+    val premium = isPremiumUi() && !tvChoice && !expressive
     val pal = if (premium) rememberPremiumPalette() else null
     GlassDialog(onDismiss = onDismiss, title = title, initialFocus = firstRow) {
         LazyColumn(
@@ -84,21 +85,27 @@ fun ChoiceDialog(
             items(options.size) { index ->
                 val item = options[index]
                 val isOn = item.key == selectedKey
-                val rowShape = if (premium) androidx.compose.foundation.shape.RoundedCornerShape(18.dp) else GlassShape
+                val rowShape = when {
+                    expressive -> androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+                    premium -> androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+                    else -> GlassShape
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .then(if (premium) Modifier.padding(vertical = 2.dp).premiumStagger(index, 22) else Modifier)
+                        .then(if (premium || expressive) Modifier.padding(vertical = 2.dp) else Modifier)
+                        .then(if (premium) Modifier.premiumStagger(index, 22) else Modifier)
                         .clip(rowShape)
                         .background(
                             when {
+                                isOn && expressive -> MaterialTheme.colorScheme.primaryContainer
                                 isOn && pal != null -> pal.accentStart.copy(alpha = 0.16f)
                                 isOn -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 else -> Color.Transparent
                             }
                         )
                         .then(
-                            if (isOn && pal != null) {
+                            if (isOn && pal != null && !expressive) {
                                 Modifier.border(1.dp, pal.accentRim, rowShape)
                             } else Modifier
                         )
@@ -121,16 +128,22 @@ fun ChoiceDialog(
                         Text(
                             item.label,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = if (isOn) MaterialTheme.colorScheme.primary
-                            else if (tvChoice) com.hikari.app.tv.TvDesktop.TextPrimary
-                            else MaterialTheme.colorScheme.onSurface,
+                            color = when {
+                                isOn && expressive -> MaterialTheme.colorScheme.onPrimaryContainer
+                                isOn -> MaterialTheme.colorScheme.primary
+                                tvChoice -> com.hikari.app.tv.TvDesktop.TextPrimary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
                         )
                         if (!item.supporting.isNullOrBlank()) {
                             Text(
                                 item.supporting,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (tvChoice) com.hikari.app.tv.TvDesktop.TextMuted
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = when {
+                                    isOn && expressive -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                    tvChoice -> com.hikari.app.tv.TvDesktop.TextMuted
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }
@@ -139,7 +152,7 @@ fun ChoiceDialog(
                         Icon(
                             Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (expressive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -344,21 +357,33 @@ fun ChoiceRow(
 ) {
     val glass = rememberGlassTokens()
     val tvChoice = TvMode.current()
-    val premium = isPremiumUi() && !tvChoice
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi() && !tvChoice
+    val premium = isPremiumUi() && !tvChoice && !expressive
     val pal = if (premium) rememberPremiumPalette() else null
-    val shape = if (premium) androidx.compose.foundation.shape.RoundedCornerShape(20.dp) else GlassShape
+    val shape = when {
+        expressive -> androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+        premium -> androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+        else -> GlassShape
+    }
     val hasLeading = leadingIcon != null || !leadingText.isNullOrBlank()
     Row(
         modifier
             .fillMaxWidth()
             .clip(shape)
             .background(
-                pal?.cardBrush ?: Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
+                when {
+                    expressive -> androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.surfaceContainerLow)
+                    pal != null -> pal.cardBrush
+                    else -> Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom))
+                }
             )
-            .border(
-                width = 1.dp,
-                brush = pal?.rimBrush ?: Brush.verticalGradient(listOf(glass.highlight, glass.border)),
-                shape = shape,
+            .then(
+                if (expressive) Modifier
+                else Modifier.border(
+                    width = 1.dp,
+                    brush = pal?.rimBrush ?: Brush.verticalGradient(listOf(glass.highlight, glass.border)),
+                    shape = shape,
+                )
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),

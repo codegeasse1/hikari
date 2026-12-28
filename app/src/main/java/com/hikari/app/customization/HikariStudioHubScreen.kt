@@ -223,7 +223,9 @@ fun HikariStudioHubScreen(
     var activeTab by remember(initialTab) { mutableStateOf(resolveInitialTab(initialTab)) }
 
     val hubOn = cfg.studioHubEnabled
-    val bgColor = if (hubOn && cfg.oledPitchBlack) Color.Black else MaterialTheme.colorScheme.background
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val isLightMode = com.hikari.app.ui.theme.LocalThemeMode.current.isLight
+    val bgColor = if (hubOn && cfg.oledPitchBlack && !isLightMode && !isExpr) Color.Black else MaterialTheme.colorScheme.background
     val accent = MaterialTheme.colorScheme.primary
 
     Column(
@@ -271,17 +273,34 @@ fun HikariStudioHubScreen(
             }
         }
 
-        // Prominent Master ON / OFF Switch Card right at the top (AMOLED premium design)
+        // Prominent Master ON / OFF Switch Card right at the top (adapts cleanly to Light & Expressive)
+        val masterCardBg = if (isExpr || isLightMode) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFF050507)
+        val masterBorder = if (isExpr) Color.Transparent else if (isLightMode) MaterialTheme.colorScheme.outlineVariant else if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)
+        val masterIconBg = if (isExpr || isLightMode) {
+            if (hubOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11)
+        }
+        val masterIconTint = if (isExpr || isLightMode) {
+            if (hubOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            if (hubOn) Color.White else Color(0xFF71717A)
+        }
+        val masterTitleColor = if (isExpr || isLightMode) {
+            if (hubOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            if (hubOn) Color.White else Color(0xFFA1A1AA)
+        }
+        val masterSubColor = if (isExpr || isLightMode) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF050507))
-                .border(
-                    width = 1.dp,
-                    color = if (hubOn) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(18.dp),
+                .clip(RoundedCornerShape(if (isExpr) 24.dp else 18.dp))
+                .background(masterCardBg)
+                .then(
+                    if (isExpr) Modifier
+                    else Modifier.border(width = 1.dp, color = masterBorder, shape = RoundedCornerShape(18.dp))
                 )
                 .clickable {
                     val next = !hubOn
@@ -303,18 +322,21 @@ fun HikariStudioHubScreen(
                 Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (hubOn) Color(0xFF141418) else Color(0xFF0E0E11))
-                    .border(
-                        1.dp,
-                        if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                        RoundedCornerShape(12.dp),
+                    .background(masterIconBg)
+                    .then(
+                        if (isExpr || isLightMode) Modifier
+                        else Modifier.border(
+                            1.dp,
+                            if (hubOn) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(12.dp),
+                        )
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.Tune,
                     contentDescription = null,
-                    tint = if (hubOn) Color.White else Color(0xFF71717A),
+                    tint = masterIconTint,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -324,13 +346,13 @@ fun HikariStudioHubScreen(
                     if (hubOn) "Studio Hub Enabled" else "Studio Hub Disabled",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (hubOn) Color.White else Color(0xFFA1A1AA),
+                    color = masterTitleColor,
                 )
                 Text(
                     if (hubOn) "Tap to temporarily revert to stock Hikari"
                     else "All saved settings are kept — toggle ON to re-apply",
                     fontSize = 11.sp,
-                    color = Color(0xFF8E8E93),
+                    color = masterSubColor,
                     maxLines = 2,
                 )
             }
@@ -344,14 +366,25 @@ fun HikariStudioHubScreen(
                     }
                     runCatching { DohDns.invalidate() }
                 },
-                colors = androidx.compose.material3.SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFF27272A),
-                    checkedBorderColor = Color.White.copy(alpha = 0.28f),
-                    uncheckedThumbColor = Color(0xFF71717A),
-                    uncheckedTrackColor = Color(0xFF111114),
-                    uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
-                ),
+                colors = if (isExpr || isLightMode) {
+                    androidx.compose.material3.SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                    )
+                } else {
+                    androidx.compose.material3.SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF27272A),
+                        checkedBorderColor = Color.White.copy(alpha = 0.28f),
+                        uncheckedThumbColor = Color(0xFF71717A),
+                        uncheckedTrackColor = Color(0xFF111114),
+                        uncheckedBorderColor = Color.White.copy(alpha = 0.12f),
+                    )
+                },
             )
         }
 
@@ -366,15 +399,22 @@ fun HikariStudioHubScreen(
                 Column(
                     Modifier
                         .width(136.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(if (isExpr) 20.dp else 16.dp))
                         .background(
-                            if (selected) accent.copy(alpha = 0.22f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            when {
+                                selected && isExpr -> MaterialTheme.colorScheme.primaryContainer
+                                selected -> accent.copy(alpha = 0.22f)
+                                isExpr -> MaterialTheme.colorScheme.surfaceContainerLow
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
                         )
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) accent else Color.White.copy(alpha = 0.09f),
-                            shape = RoundedCornerShape(16.dp),
+                        .then(
+                            if (isExpr && !selected) Modifier
+                            else Modifier.border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(if (isExpr) 20.dp else 16.dp),
+                            )
                         )
                         .clickable { activeTab = tab }
                         .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -2864,11 +2904,13 @@ private fun PreviewOptionCard(
     onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val cardBorder = if (selected) accent else if (isExpr) Color.Transparent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(if (isExpr) 20.dp else 16.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else if (isExpr) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+            .border(if (selected) 1.5.dp else 1.dp, cardBorder, RoundedCornerShape(if (isExpr) 20.dp else 16.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -3510,6 +3552,15 @@ private fun SettingsUiSection(cfg: HikariCustomConfig) {
                         scope.launch { app?.store?.let { runCatching { it.setTheme(mode.key) } } }
                     }
                 }
+            }
+            com.hikari.app.ui.theme.ExpressivePrefs.ensureLoaded(context)
+            val expDyn by com.hikari.app.ui.theme.ExpressivePrefs.dynamicColor.collectAsState()
+            val expSoft by com.hikari.app.ui.theme.ExpressivePrefs.softerBg.collectAsState()
+            StudioToggleRow("Expressive Dynamic Color", "Match Android 12+ wallpaper (Sage Pastel fallback)", expDyn) { on ->
+                com.hikari.app.ui.theme.ExpressivePrefs.setDynamicColor(context, on)
+            }
+            StudioToggleRow("Expressive Softer Background", "Slightly deeper tinted surface in Expressive themes", expSoft) { on ->
+                com.hikari.app.ui.theme.ExpressivePrefs.setSofterBg(context, on)
             }
             StudioToggleRow("Force in-app UI scale", "Override your phone's system font/display size", uiScaleOn) { on ->
                 scope.launch { app?.store?.let { runCatching { it.setUiScaleEnabled(on) } } }
@@ -4228,9 +4279,16 @@ private fun SubtitlesUiSection(cfg: HikariCustomConfig) {
 
 @Composable
 private fun StudioCard(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp)).padding(16.dp),
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(if (isExpr) 24.dp else 20.dp))
+            .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .then(
+                if (isExpr) Modifier
+                else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            )
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column {
@@ -4267,13 +4325,29 @@ private fun StudioSliderRow(label: String, valueText: String, value: Float, rang
 @Composable
 private fun StudioChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val chipBg = when {
+        selected && isExpr -> MaterialTheme.colorScheme.primaryContainer
+        selected -> accent.copy(alpha = 0.22f)
+        isExpr -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+    }
+    val chipInk = when {
+        selected && isExpr -> MaterialTheme.colorScheme.onPrimaryContainer
+        selected -> accent
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val shape = RoundedCornerShape(if (isExpr) 50 else 12.dp)
     Box(
-        modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        modifier.clip(shape).background(chipBg)
+            .then(
+                if (isExpr) Modifier
+                else Modifier.border(if (selected) 1.5.dp else 1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape)
+            )
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 11.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) accent else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 11.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = chipInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -4286,9 +4360,14 @@ private fun StudioRadioCard(
     onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(if (isExpr) 20.dp else 14.dp))
+            .background(if (selected) (if (isExpr) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else accent.copy(alpha = 0.16f)) else if (isExpr) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+            .then(
+                if (isExpr && !selected) Modifier
+                else Modifier.border(if (selected) 1.5.dp else 1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(if (isExpr) 20.dp else 14.dp))
+            )
             .clickable(onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

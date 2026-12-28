@@ -182,6 +182,24 @@ fun MusicEqualizerSettingsPage(
             contentPadding = PaddingValues(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (com.hikari.app.ui.theme.isExpressiveUi()) {
+                item {
+                    EqCard {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text(
+                                "Frequency Curve",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textSecondary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            com.hikari.app.ui.theme.ExpressiveEqCurve(
+                                bandValues = state.bandsDb.map { (it / 12f).coerceIn(-1f, 1f) },
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 EqCard {
                     Row(
@@ -747,7 +765,15 @@ fun StudioEqualizerHostPage(
  * Panel sits on the player's dark artwork background, so text is white.
  */
 @Composable
-fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
+fun StudioEqPanel(
+    accent: Color,
+    onOpenStudio: () -> Unit,
+    textColor: Color = Color.White,
+    mutedColor: Color = textColor.copy(alpha = 0.7f),
+    chipBg: Color = textColor.copy(alpha = 0.14f),
+    inactiveTrack: Color = textColor.copy(alpha = 0.28f),
+    selectedTextColor: Color = MaterialTheme.colorScheme.onPrimary,
+) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { StudioEqEngine.ensureStarted(ctx) }
     val playerState by StudioEqEngine.state.collectAsState()
@@ -771,13 +797,13 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "10-Band Studio EQ & 8D Spatial",
-                        color = Color.White,
+                        color = textColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "AutoEq headphone curves, Dolby, Dirac & reverb",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = mutedColor,
                         fontSize = 11.sp
                     )
                 }
@@ -795,13 +821,13 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (selected) accent else Color.White.copy(alpha = 0.14f))
+                            .background(if (selected) accent else chipBg)
                             .clickable { StudioEqEngine.selectEqPreset(preset) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = preset.label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.9f),
+                            color = if (selected) selectedTextColor else textColor.copy(alpha = 0.9f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -818,7 +844,7 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
             ) {
                 Text(
                     text = band.freqLabel,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = mutedColor,
                     fontSize = 12.sp,
                     modifier = Modifier.width(48.dp)
                 )
@@ -829,13 +855,13 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
                     colors = SliderDefaults.colors(
                         thumbColor = accent,
                         activeTrackColor = accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        inactiveTrackColor = inactiveTrack
                     ),
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "${if (band.levelDb >= 0f) "+" else ""}${band.levelDb.toInt()} dB",
-                    color = Color.White,
+                    color = textColor,
                     fontSize = 11.sp,
                     modifier = Modifier.width(44.dp)
                 )
@@ -845,7 +871,7 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Bass Boost", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Bass Boost", color = textColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("${(playerState.bassBoostStrength * 100).toInt()}%", color = accent, fontSize = 12.sp)
                 }
                 Slider(
@@ -854,11 +880,11 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
                     colors = SliderDefaults.colors(
                         thumbColor = accent,
                         activeTrackColor = accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        inactiveTrackColor = inactiveTrack
                     )
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Loudness Enhancer", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Loudness Enhancer", color = textColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text("+${playerState.loudnessGainDb.toInt()} dB", color = accent, fontSize = 12.sp)
                 }
                 Slider(
@@ -868,7 +894,7 @@ fun StudioEqPanel(accent: Color, onOpenStudio: () -> Unit) {
                     colors = SliderDefaults.colors(
                         thumbColor = accent,
                         activeTrackColor = accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        inactiveTrackColor = inactiveTrack
                     )
                 )
             }

@@ -33,10 +33,21 @@ fun rememberGlassTokens(): GlassTokens {
     val mode = LocalThemeMode.current
     val customCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val glassBoost = customCfg.liquidGlassUi && customCfg.stageGlassCards
-    val forcePure = customCfg.pureBlackSurfaces && dark
-    val forceOled = customCfg.oledPitchBlack && dark
-    return remember(dark, premium, mode, glassBoost, forceOled, forcePure) {
-        if (forcePure) {
+    val forcePure = customCfg.pureBlackSurfaces && dark && !mode.isExpressive
+    val forceOled = customCfg.oledPitchBlack && dark && !mode.isExpressive
+    val expressiveCard = MaterialTheme.colorScheme.surfaceContainerLow
+    val expressiveBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.25f else 0.18f)
+    return remember(dark, premium, mode, glassBoost, forceOled, forcePure, expressiveCard, expressiveBorder) {
+        if (mode.isExpressive) {
+            GlassTokens(
+                fillTop = expressiveCard,
+                fillBottom = expressiveCard,
+                border = expressiveBorder,
+                dark = dark,
+                highlight = expressiveCard,
+                borderStrong = expressiveBorder.copy(alpha = 0.45f),
+            )
+        } else if (forcePure) {
             GlassTokens(
                 fillTop = Color.Black,
                 fillBottom = Color.Black,

@@ -695,6 +695,8 @@ private fun AppBottomBar(
     val tabsNow by rememberUpdatedState(tabs)
     val selectedNow by rememberUpdatedState(selectedIndex)
     val navigateNow by rememberUpdatedState(onNavigate)
+    val isExpressive = com.hikari.app.ui.theme.isExpressiveUi()
+    val effectiveLensColor = if (isExpressive) MaterialTheme.colorScheme.primaryContainer else primary
     val studioBottomMargin = if (edgeToEdge) 0.dp else customDockCfg.navBottomMarginDp.dp
     val studioScale = customDockCfg.navBarScale.coerceIn(0.8f, 1.2f)
     Box(
@@ -710,13 +712,17 @@ private fun AppBottomBar(
             Surface(
                 shape = if (edgeToEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(radius),
                 color = if (edgeToEdge) {
-                    (if (customDockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = studioAlpha)
+                    (if (customDockCfg.pureBlackSurfaces && !isExpressive) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = studioAlpha)
                 } else {
-                    val baseBg = if (customDockCfg.pureBlackSurfaces) Color.Black else MaterialTheme.colorScheme.surface
-                    baseBg.copy(alpha = studioAlpha)
+                    val baseBg = when {
+                        isExpressive -> MaterialTheme.colorScheme.surfaceContainerLow
+                        customDockCfg.pureBlackSurfaces -> Color.Black
+                        else -> MaterialTheme.colorScheme.surface
+                    }
+                    baseBg.copy(alpha = if (isExpressive) 0.97f else studioAlpha)
                 },
-                border = if (floating) BorderStroke(1.dp, glass.border) else null,
-                shadowElevation = if (floating && !glass.dark) 8.dp else 0.dp,
+                border = if (floating && !isExpressive) BorderStroke(1.dp, glass.border) else null,
+                shadowElevation = if (floating && (isExpressive || !glass.dark)) 8.dp else 0.dp,
                 modifier = Modifier.fillMaxWidth(studioScale.coerceAtMost(1f))
                     .align(Alignment.CenterHorizontally)
             ) {
@@ -776,14 +782,13 @@ private fun AppBottomBar(
                     val lensTravel = abs(lensTarget - lensIdx).coerceAtMost(1.5f)
                     // Accent-tinted lens: the active tab is a soft glowing pill
                     // of the app accent, not a grey smudge.
-                    val lensSheen = primary
+                    val lensSheen = effectiveLensColor
                     // Filled, not just outlined: the selected tab's lens is the
-                    // accent surface itself. The old 0.26/0.12 alpha read as a
-                    // black circle with a coloured rim.
+                    // accent surface itself (or soft primaryContainer pill in Expressive).
                     val lensFillTop = lensSheen.copy(alpha = 0.96f - 0.04f * press)
-                    val lensFillBottom = primary.copy(alpha = 0.88f - 0.04f * press)
-                    val lensEdgeTop = lensSheen.copy(alpha = 0.55f)
-                    val lensEdgeBottom = lensSheen.copy(alpha = 0.10f)
+                    val lensFillBottom = effectiveLensColor.copy(alpha = (if (isExpressive) 0.96f else 0.88f) - 0.04f * press)
+                    val lensEdgeTop = if (isExpressive) Color.Transparent else lensSheen.copy(alpha = 0.55f)
+                    val lensEdgeBottom = if (isExpressive) Color.Transparent else lensSheen.copy(alpha = 0.10f)
                     Box(
                         Modifier
                             .offset {
@@ -855,7 +860,8 @@ private fun AppBottomBar(
                             val selected = near > 0.5f
                             // Ink, not accent, on the filled lens: a yellow
                             // icon on a yellow fill would disappear.
-                            val activeInk = com.hikari.app.ui.theme.inkOn(primary)
+                            val activeInk = if (isExpressive) MaterialTheme.colorScheme.onPrimaryContainer
+                            else com.hikari.app.ui.theme.inkOn(primary)
                             val tabTint = androidx.compose.ui.graphics.lerp(muted, activeInk, near)
                             val iconZoom = 1f + near * (0.06f + 0.22f * press)
                             val textZoom = 1f + near * (0.03f + 0.10f * press)
@@ -1147,6 +1153,9 @@ fun AppRoot(themeKey: String = HikariThemeMode.DEFAULT.key) {
                 HikariThemeMode.AMOLED -> {
                     // Pure AMOLED Black: keep pixels truly off (#000000), never wash
                     // the canvas with a Glass aurora glow.
+                }
+                HikariThemeMode.EXPRESSIVE_LIGHT, HikariThemeMode.EXPRESSIVE_DARK -> {
+                    // Expressive Dynamic: clean serene tonal canvas (no aurora wash).
                 }
                 HikariThemeMode.GLASS -> {
                     Box(

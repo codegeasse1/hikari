@@ -1509,7 +1509,8 @@ fun GlassSearchField(
     // Television search field: flat elevated-black pill with a hairline edge
     // (the reference search bar); phones keep the glass pill.
     val tv = TvMode.current()
-    val premium = isPremiumUi() && !tv
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi() && !tv
+    val premium = isPremiumUi() && !tv && !expressive
     val fieldShape = RoundedCornerShape(50)
     var fieldFocused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
@@ -1523,12 +1524,13 @@ fun GlassSearchField(
         shape = fieldShape,
         color = when {
             tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
+            expressive -> MaterialTheme.colorScheme.surfaceContainerLow
             pal != null -> pal.cardTop
             glass.dark -> glass.fillTop
             else -> MaterialTheme.colorScheme.surface
         },
         shadowElevation = when {
-            tv -> 0.dp
+            tv || expressive -> 0.dp
             pal != null && fieldFocused -> 12.dp
             glass.dark -> 0.dp
             else -> 4.dp
@@ -1539,20 +1541,24 @@ fun GlassSearchField(
                     Modifier.background(pal.cardBrush, fieldShape)
                 } else Modifier
             )
-            .border(
-                width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
-                brush = when {
-                    tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
-                    fieldFocused -> Brush.horizontalGradient(
-                        listOf(
-                            accent.copy(alpha = 0.78f * focusProgress + 0.22f),
-                            (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
+            .then(
+                if (expressive && !fieldFocused) Modifier
+                else Modifier.border(
+                    width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
+                    brush = when {
+                        tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
+                        expressive -> SolidColor(accent.copy(alpha = 0.65f))
+                        fieldFocused -> Brush.horizontalGradient(
+                            listOf(
+                                accent.copy(alpha = 0.78f * focusProgress + 0.22f),
+                                (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
+                            )
                         )
-                    )
-                    pal != null -> pal.rimBrush
-                    else -> SolidColor(glass.border)
-                },
-                shape = fieldShape,
+                        pal != null -> pal.rimBrush
+                        else -> SolidColor(glass.border)
+                    },
+                    shape = fieldShape,
+                )
             )
     ) {
         Row(
@@ -3029,10 +3035,11 @@ fun GlassCard(
 ) {
     val glass = rememberGlassTokens()
     val tv = TvMode.current()
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi() && !tv
     // Premium UI: rounder theme-aware cards that rise into place when they appear.
-    val premium = isPremiumUi() && !tv
+    val premium = isPremiumUi() && !tv && !expressive
     val pal = if (premium) rememberPremiumPalette() else null
-    val shape = if (premium && shape == GlassShape) {
+    val shape = if ((premium || expressive) && shape == GlassShape) {
         RoundedCornerShape(com.hikari.app.ui.premium.PremiumCardRadius)
     } else {
         shape
@@ -3042,11 +3049,12 @@ fun GlassCard(
         modifier
             .fillMaxWidth()
             .premiumAppear()
-            .then(if (glass.dark || tv) Modifier else Modifier.shadow(4.dp, cardShape, clip = false))
+            .then(if (glass.dark || tv || expressive) Modifier else Modifier.shadow(4.dp, cardShape, clip = false))
             .clip(cardShape)
             .then(
                 when {
                     tv -> Modifier.background(com.hikari.app.tv.TvDesktop.SurfaceElevated)
+                    expressive -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, cardShape)
                     pal != null -> Modifier.background(pal.cardBrush, cardShape)
                     else -> Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)), cardShape)
                 }
@@ -3054,6 +3062,7 @@ fun GlassCard(
             .then(
                 when {
                     tv -> Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, cardShape)
+                    expressive -> Modifier
                     pal != null -> Modifier.border(1.dp, pal.rimBrush, cardShape)
                     else -> Modifier.border(
                         1.dp,
@@ -3078,10 +3087,12 @@ fun GlassDialog(
 ) {
     val glass = rememberGlassTokens()
     val tv = TvMode.current()
-    val premium = isPremiumUi() && !tv
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi() && !tv
+    val premium = isPremiumUi() && !tv && !expressive
     val pal = if (premium) rememberPremiumPalette() else null
     val shape = when {
         tv -> RoundedCornerShape(com.hikari.app.tv.TvDesktop.CornerLarge)
+        expressive -> RoundedCornerShape(30.dp)
         premium -> RoundedCornerShape(30.dp)
         else -> GlassShape
     }
@@ -3177,11 +3188,12 @@ fun GlassDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) {}
-                .then(if (glass.dark && !tv) Modifier else Modifier.shadow(6.dp, shape, clip = false))
+                .then(if (glass.dark && !tv || expressive) Modifier else Modifier.shadow(6.dp, shape, clip = false))
                 .clip(shape)
                 .background(
                     when {
                         tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
+                        expressive -> MaterialTheme.colorScheme.surfaceContainerLow
                         pal != null -> Color.Transparent
                         glass.dark -> MaterialTheme.colorScheme.surfaceContainerHigh
                         else -> MaterialTheme.colorScheme.surface
@@ -3189,7 +3201,7 @@ fun GlassDialog(
                 )
                 .then(
                     when {
-                        tv -> Modifier
+                        tv || expressive -> Modifier
                         pal != null -> Modifier.background(pal.sheetBrush)
                         else -> Modifier.background(Brush.verticalGradient(listOf(glass.fillTop, glass.fillBottom)))
                     }
@@ -3197,6 +3209,7 @@ fun GlassDialog(
                 .then(
                     when {
                         tv -> Modifier.border(1.dp, com.hikari.app.tv.TvDesktop.GlassEdge, shape)
+                        expressive -> Modifier
                         pal != null -> Modifier.border(1.dp, pal.rimBrush, shape)
                         else -> Modifier.border(
                             1.dp,

@@ -22,7 +22,15 @@ enum class HikariThemeMode(val key: String, val label: String) {
     DARK("dark", "Hikari Dark"),
     GLASS("glass", "Dark Glass UI"),
     AMOLED("amoled", "AMOLED Black"),
-    LIGHT("light", "Hikari Light");
+    LIGHT("light", "Hikari Light"),
+    EXPRESSIVE_LIGHT("expressive_light", "Expressive Light"),
+    EXPRESSIVE_DARK("expressive_dark", "Expressive Dark");
+
+    val isExpressive: Boolean
+        get() = this == EXPRESSIVE_LIGHT || this == EXPRESSIVE_DARK
+
+    val isLight: Boolean
+        get() = this == LIGHT || this == EXPRESSIVE_LIGHT
 
     companion object {
         const val DEFAULT_KEY = "amoled"
@@ -196,11 +204,17 @@ fun HikariTheme(
             )
         }
     }
+    ExpressivePrefs.ensureLoaded(context)
+    val dynamicEnabled = ExpressivePrefs.dynamicColor.collectAsState().value
+    val softerBg = ExpressivePrefs.softerBg.collectAsState().value
+    val isExpressive = mode.isExpressive
     val scheme = when (mode) {
         HikariThemeMode.DARK -> darkColors(accent)
         HikariThemeMode.LIGHT -> lightColors(accent)
         HikariThemeMode.GLASS -> glassColors(accent)
         HikariThemeMode.AMOLED -> amoledColors(accent)
+        HikariThemeMode.EXPRESSIVE_LIGHT -> expressiveLightColorScheme(context, dynamicEnabled, softerBg)
+        HikariThemeMode.EXPRESSIVE_DARK -> expressiveDarkColorScheme(context, dynamicEnabled, softerBg)
     }
     // While the user has a picture set as the app background (Settings ->
     // Customize -> Custom background) every page must let it show through. The
@@ -213,7 +227,8 @@ fun HikariTheme(
     // which has its own layout.
     com.hikari.app.ui.premium.PremiumUi.ensureLoaded(context)
     val premium = com.hikari.app.ui.premium.PremiumUi.enabled &&
-        !com.hikari.app.tv.TvMode.current()
+        !com.hikari.app.tv.TvMode.current() &&
+        !isExpressive
     val baseScheme = if (premium) {
         val premiumBase = com.hikari.app.ui.premium.premiumScheme(scheme, accent.mid, mode)
         // Spectrum feeds Material's secondary/tertiary too, so components that
@@ -254,7 +269,7 @@ fun HikariTheme(
         )
         com.hikari.app.customization.TonalHarmonyMode.BALANCED -> customTintedScheme
     }
-    val oledScheme = if (customCfg.oledPitchBlack && mode != HikariThemeMode.LIGHT) {
+    val oledScheme = if (customCfg.oledPitchBlack && !mode.isLight && !isExpressive) {
         harmonizedScheme.copy(
             background = Color.Black,
             surface = Color(0xFF07080B),
@@ -265,7 +280,7 @@ fun HikariTheme(
     } else {
         harmonizedScheme
     }
-    val pureScheme = if (customCfg.pureBlackSurfaces && mode != HikariThemeMode.LIGHT) {
+    val pureScheme = if (customCfg.pureBlackSurfaces && !mode.isLight && !isExpressive) {
         oledScheme.copy(
             background = Color.Black,
             surface = Color.Black,
@@ -284,18 +299,27 @@ fun HikariTheme(
     }
     CompositionLocalProvider(
         LocalDensity provides density,
-        LocalContentColor provides baseScheme.onBackground,
-        com.hikari.app.ui.LocalPageScrim provides baseScheme.background,
+        LocalContentColor provides pureScheme.onBackground,
+        com.hikari.app.ui.LocalPageScrim provides pureScheme.background,
         com.hikari.app.ui.premium.LocalPremiumUi provides premium,
+        LocalExpressiveUi provides isExpressive,
         LocalThemeMode provides mode,
         LocalAccent provides accent,
     ) {
         MaterialTheme(
             colorScheme = shownScheme,
             typography = typographyWith(fontFamily).let {
-                if (premium) com.hikari.app.ui.premium.premiumTypography(it) else it
+                when {
+                    isExpressive -> expressiveTypography(it)
+                    premium -> com.hikari.app.ui.premium.premiumTypography(it)
+                    else -> it
+                }
             },
-            shapes = if (premium) com.hikari.app.ui.premium.PremiumShapes else HikariShapes,
+            shapes = when {
+                isExpressive -> ExpressiveShapes
+                premium -> com.hikari.app.ui.premium.PremiumShapes
+                else -> HikariShapes
+            },
         ) {
             // Inside MaterialTheme on purpose: Material 3 installs its own ripple
             // as LocalIndication, and this has to be the one that wins.

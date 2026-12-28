@@ -137,7 +137,7 @@ private fun SearchTplChip(label: String, selected: Boolean, onClick: () -> Unit)
     Box(
         Modifier.clip(RoundedCornerShape(50))
             .background(if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
@@ -199,7 +199,7 @@ private fun SearchTplCollectionRail(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.width(36.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(Color(0xFF141820))) {
+                    Box(Modifier.width(36.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         AsyncImage(
                             model = Artwork.model(hit.item),
                             contentDescription = hit.item.title,
@@ -272,7 +272,7 @@ private fun SearchCommandPalette(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
-                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
                         .clickable { onOpen(item) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -285,7 +285,7 @@ private fun SearchCommandPalette(
                         color = accent,
                         modifier = Modifier.width(26.dp),
                     )
-                    Box(Modifier.width(46.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+                    Box(Modifier.width(46.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -341,7 +341,7 @@ private fun SearchCanvasPosters(
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF141820))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable { onOpen(item) },
                 ) {
                     AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -431,7 +431,7 @@ private fun SearchSplitBrowser(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
-                        Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF141820))) {
+                        Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                             AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -541,10 +541,10 @@ private fun SearchStreamCards(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
-                    .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
                     .clickable { onOpen(item) },
             ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)).background(Color(0xFF141820))) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     AsyncImage(
                         model = Artwork.tvHeroModel(item).first ?: Artwork.model(item),
                         contentDescription = item.title,
@@ -619,7 +619,7 @@ private fun SearchTileRails(
                 Box(
                     Modifier.clip(RoundedCornerShape(12.dp))
                         .background(if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.46f))
-                        .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                        .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
                         .clickable { pickedTab = pid }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
@@ -673,8 +673,8 @@ private fun SearchTileRails(
                                 Box(
                                     Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF141820))
-                                        .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp)),
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(12.dp)),
                                 ) {
                                     AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     item.rating?.takeIf { it > 0.0 }?.let { r ->

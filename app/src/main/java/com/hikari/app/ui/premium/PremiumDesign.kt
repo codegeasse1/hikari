@@ -175,10 +175,68 @@ fun rememberPremiumPalette(): PremiumPalette {
     return remember(mode, accent, cs.primary, cs.background, studioCfg.paletteSource, studioCfg.customAccentHex, studioCfg.tonalHarmony, studioCfg.oledPitchBlack, studioCfg.pureBlackSurfaces) {
         val useCustom = studioCfg.paletteSource == com.hikari.app.customization.PaletteSourceMode.CUSTOM_HEX ||
             studioCfg.tonalHarmony != com.hikari.app.customization.TonalHarmonyMode.BALANCED
-        val start = if (useCustom) cs.primary else if (mode == HikariThemeMode.LIGHT) accent.light else accent.start
-        val end = if (useCustom) lerp(cs.primary, Color.Black, 0.22f) else if (mode == HikariThemeMode.LIGHT) lerp(accent.light, accent.end, 0.35f) else accent.end
-        val onAcc = if (useCustom) inkOn(start) else if (mode == HikariThemeMode.LIGHT) Color.White else inkOn(start)
+        val start = if (useCustom || mode.isExpressive) cs.primary else if (mode.isLight) accent.light else accent.start
+        val end = if (useCustom || mode.isExpressive) lerp(cs.primary, if (mode.isLight) Color.Black else cs.secondary, 0.20f) else if (mode.isLight) lerp(accent.light, accent.end, 0.35f) else accent.end
+        val onAcc = if (useCustom || mode.isExpressive) cs.onPrimary else if (mode.isLight) Color.White else inkOn(start)
         val rawPal = when (mode) {
+            HikariThemeMode.EXPRESSIVE_LIGHT -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = false,
+                isGlass = false,
+                isLight = true,
+                canvas = cs.background,
+                cardTop = cs.surfaceContainerLow,
+                cardBottom = cs.surfaceContainerLow,
+                cardElevatedTop = cs.surfaceContainer,
+                cardElevatedBottom = cs.surfaceContainer,
+                rimTop = Color.Transparent,
+                rimBottom = Color.Transparent,
+                accentRim = cs.primary.copy(alpha = 0.28f),
+                pillBg = cs.surfaceContainer,
+                pillBorder = Color.Transparent,
+                dockBg = cs.surfaceContainer.copy(alpha = 0.96f),
+                dockBorder = Color.Transparent,
+                dockHighlight = Color.Transparent,
+                sheetTop = cs.surfaceContainerLow,
+                sheetBottom = cs.background,
+                divider = cs.outlineVariant.copy(alpha = 0.35f),
+                accentStart = cs.primary,
+                accentEnd = cs.secondary,
+                onAccent = cs.onPrimary,
+                accentSecondary = cs.secondary,
+                accentTertiary = cs.tertiary,
+                accentHighlight = cs.primaryContainer,
+            )
+            HikariThemeMode.EXPRESSIVE_DARK -> PremiumPalette(
+                mode = mode,
+                accent = accent,
+                isAmoled = false,
+                isGlass = false,
+                isLight = false,
+                canvas = cs.background,
+                cardTop = cs.surfaceContainerLow,
+                cardBottom = cs.surfaceContainerLow,
+                cardElevatedTop = cs.surfaceContainer,
+                cardElevatedBottom = cs.surfaceContainer,
+                rimTop = Color.Transparent,
+                rimBottom = Color.Transparent,
+                accentRim = cs.primary.copy(alpha = 0.32f),
+                pillBg = cs.surfaceContainer,
+                pillBorder = Color.Transparent,
+                dockBg = cs.surfaceContainer.copy(alpha = 0.96f),
+                dockBorder = Color.Transparent,
+                dockHighlight = Color.Transparent,
+                sheetTop = cs.surfaceContainerLow,
+                sheetBottom = cs.background,
+                divider = cs.outlineVariant.copy(alpha = 0.35f),
+                accentStart = cs.primary,
+                accentEnd = cs.secondary,
+                onAccent = cs.onPrimary,
+                accentSecondary = cs.secondary,
+                accentTertiary = cs.tertiary,
+                accentHighlight = cs.primaryContainer,
+            )
             HikariThemeMode.AMOLED -> PremiumPalette(
                 mode = mode,
                 accent = accent,
@@ -297,10 +355,10 @@ fun rememberPremiumPalette(): PremiumPalette {
                 accentHighlight = accent.highlight,
             )
         }
-        val withOled = if (studioCfg.oledPitchBlack && mode != HikariThemeMode.LIGHT) {
+        val withOled = if (studioCfg.oledPitchBlack && !mode.isLight && !mode.isExpressive) {
             rawPal.copy(isAmoled = true, canvas = Color.Black)
         } else rawPal
-        if (studioCfg.pureBlackSurfaces && mode != HikariThemeMode.LIGHT) {
+        if (studioCfg.pureBlackSurfaces && !mode.isLight && !mode.isExpressive) {
             withOled.copy(
                 canvas = Color.Black,
                 cardTop = Color.Black,
@@ -420,13 +478,22 @@ fun PremiumSectionHeader(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val pal = rememberPremiumPalette()
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = if (isExpr) 6.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (index != null) {
+        if (isExpr) {
+            Box(
+                Modifier
+                    .size(if (subtitle.isNullOrBlank()) 8.dp else 10.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Spacer(Modifier.width(10.dp))
+        } else if (index != null) {
             Text(
                 text = (index + 1).toString().padStart(2, '0'),
                 style = MaterialTheme.typography.labelSmall,
@@ -455,8 +522,8 @@ fun PremiumSectionHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = if (isExpr) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleMedium,
+                    fontWeight = if (isExpr) FontWeight.ExtraBold else FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -475,12 +542,28 @@ fun PremiumSectionHeader(
                 }
                 if (count != null) {
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = pal.accentStart,
-                    )
+                    if (isExpr) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                count.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    } else {
+                        Text(
+                            count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pal.accentStart,
+                        )
+                    }
                 }
             }
             if (!subtitle.isNullOrBlank()) {

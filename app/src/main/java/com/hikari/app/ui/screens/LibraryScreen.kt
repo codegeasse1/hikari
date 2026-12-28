@@ -449,7 +449,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                                     }
                                 }
                                 com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB -> Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)).border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)).border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(shelf.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -583,7 +583,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                                         Column(
                                             Modifier.width(120.dp).clip(RoundedCornerShape(20.dp))
                                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
                                                 .clickable { openTrackerItem(nav, item) }
                                                 .padding(6.dp),
                                         ) {
@@ -832,7 +832,7 @@ fun LibraryScreen(nav: NavHostController, embedded: Boolean = false) {
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
                                 .clickable(onClick = openSaved)
                                 .padding(6.dp),
                         ) {
