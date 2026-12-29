@@ -1,3 +1,8 @@
+## 0.12.293
+- **PiP & orientation:** clamps Picture-in-Picture aspect ratio into Android's legal bounds while preserving vertical video, keeps PiP params synced to the active video dimensions (rotation-aware across ExoPlayer and MPV), and re-applies auto-rotation correctly after switching servers or picking a stream.
+- **Subtitles:** throttles repeated addon subtitle lookups (30s), deduplicates identical subtitle track attachments, and resets addon subtitle state when the title/episode changes.
+- **Expressive ratings:** balanced full-width rating cards on Expressive themes with no empty trailing slots.
+
 ## 0.12.292
 - **Crash fix:** upgraded R8 to avoid the Kotlin 2.4.21 / R8 8.10.x register-coalescing bug behind the ART VerifyError in DetailScreen, keeping class and resource shrinking enabled.
 - **Provider & UI fixes:** corrected the "Anymex Manga" provider label, extended Expressive styling to TV top bar icons, choice pickers, language tags, extensions and home sheet backgrounds, and refined episode-row reveal direction.

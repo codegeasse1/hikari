@@ -277,6 +277,10 @@ class PlayerActivity : ComponentActivity() {
     /** True while a pass is in flight, so opening the sheet twice cannot ask
      *  every installed addon twice. */
     private var addonSubsRunning = false
+    private var addonSubsLastAttemptMs = 0L
+    private var lastAttachedSubSig = ""
+    private var lastAutoRotatedLandscape: Boolean? = null
+    private var lastSubtitleMediaKey = "" 
 
     /** The subtitle sheet currently on screen, if any. The addons' tracks land
      *  seconds into playback and attaching them rebuilds the whole track list,
@@ -4902,26 +4906,62 @@ class PlayerActivity : ComponentActivity() {
      *  user gets a properly-proportioned mini window instead of letterboxed
      *  bars. No-ops when already in PiP or when the source is audio-only. */
     @Suppress("DEPRECATION")
+    /** Clamps any video aspect ratio into Android's legal PiP bounds
+     *  (approx 0.42..2.38) while keeping vertical videos genuinely vertical. */
+    private fun pipAspectRatio(w: Int, h: Int): Rational {
+        if (w <= 0 || h <= 0) return Rational(16, 9)
+        val raw = w.toFloat() / h.toFloat()
+        return when {
+            raw < 0.42f -> Rational(100, 238)
+            raw > 2.38f -> Rational(238, 100)
+            else -> {
+                val scaled = (raw * 1000f).roundToInt().coerceIn(420, 2380)
+                Rational(scaled, 1000)
+            }
+        }
+    }
+
+    /** Resolves the best known display video dimensions (rotation-aware) across
+     *  both ExoPlayer and MPV for PiP sizing and orientation decisions. */
+    private fun bestVideoDims(w: Int = currentVideoW, h: Int = currentVideoH): Pair<Int, Int> {
+        if (w > 0 && h > 0) return w to h
+        val vs = if (useMpv()) mpvBridge?.videoSize else player?.videoSize
+        if (vs != null && vs.width > 0 && vs.height > 0) return vs.width to vs.height
+        val fmt = runCatching { videoFormatSize(currentTracksObj()) }.getOrNull()
+        if (fmt != null && fmt.first > 0 && fmt.second > 0) return fmt
+        return 16 to 9
+    }
+
+    /** Keeps Android's PiP params (including Android 12+ auto-enter PiP on Home)
+     *  synced to the active video's true vertical/horizontal aspect ratio. */
+    private fun updatePipParams(w: Int = currentVideoW, h: Int = currentVideoH) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val (rw, rh) = bestVideoDims(w, h)
+        runCatching {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(pipAspectRatio(rw, rh))
+            if (Build.VERSION.SDK_INT >= 31) {
+                builder.setAutoEnterEnabled(isPipAllowedNow())
+            }
+            setPictureInPictureParams(builder.build())
+        }
+    }
+
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < 26 || inPip) return
         if (!isPipAllowedNow()) {
             Toast.makeText(this, I18n.t("Picture-in-picture is turned off"), Toast.LENGTH_SHORT).show()
             return
         }
-        // Engine-agnostic: on mpv the `player` slot is empty (the bridge feeds
-        // PlayerView), so read tracks/size through the common helpers.
         if (!mainReady()) return
         val hasVideo = currentTracksObj().groups.any { it.type == C.TRACK_TYPE_VIDEO }
         if (!hasVideo) {
             Toast.makeText(this, I18n.t("No video track to keep in the background"), Toast.LENGTH_SHORT).show()
             return
         }
+        val (rw, rh) = bestVideoDims()
         val builder = PictureInPictureParams.Builder()
-        val vs = if (useMpv()) mpvBridge?.videoSize else player?.videoSize
-        val ratio = if (vs != null && vs.width > 0 && vs.height > 0) {
-            Rational(vs.width, vs.height)
-        } else Rational(16, 9)
-        builder.setAspectRatio(ratio)
+            .setAspectRatio(pipAspectRatio(rw, rh))
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(true)
         try {
             enterPictureInPictureMode(builder.build())
@@ -12557,8 +12597,17 @@ class PlayerActivity : ComponentActivity() {
             if (serverChooserDialog === dialog) serverChooserDialog = null
             // A start chooser that took an orientation lock frees it here —
             // playback keeps following the video afterwards.
-            if (startMode && !playerTvRemote() && !serverPickActed) {
-                runCatching { requestedOrientation = SCREEN_ORIENTATION_UNSPECIFIED }
+            if (startMode && !playerTvRemote()) {
+                if (!serverPickActed) {
+                    runCatching { requestedOrientation = SCREEN_ORIENTATION_UNSPECIFIED }
+                } else {
+                    autoRotated = false
+                    userRotated = false
+                    lastAutoRotatedLandscape = null
+                    if (currentVideoW > 0 && currentVideoH > 0) {
+                        onKnownVideoSize(currentVideoW, currentVideoH)
+                    }
+                }
             }
             // Closed without a pick (the back button, the ✕, a tap outside):
             // abandon the play entirely — do NOT fall back to auto-playing
@@ -13493,8 +13542,17 @@ class PlayerActivity : ComponentActivity() {
             sourcesWatchers.remove(watcher)
             page.stop()
             if (serverChooserDialog === dialog) serverChooserDialog = null
-            if (startMode && !playerTvRemote() && !serverPickActed) {
-                runCatching { requestedOrientation = SCREEN_ORIENTATION_UNSPECIFIED }
+            if (startMode && !playerTvRemote()) {
+                if (!serverPickActed) {
+                    runCatching { requestedOrientation = SCREEN_ORIENTATION_UNSPECIFIED }
+                } else {
+                    autoRotated = false
+                    userRotated = false
+                    lastAutoRotatedLandscape = null
+                    if (currentVideoW > 0 && currentVideoH > 0) {
+                        onKnownVideoSize(currentVideoW, currentVideoH)
+                    }
+                }
             }
             // Closed without a pick (back button / arrow): abandon the play, exactly
             // like the classic page — never fall back to auto-playing.
@@ -13867,7 +13925,12 @@ class PlayerActivity : ComponentActivity() {
         // "installed OpenSubtitles but its subtitles aren't in the list" report
         // comes from. Whichever of the two gets there first, the other is a
         // no-op.
-        if (!addonSubsFetched && !addonSubsRunning) startAddonSubtitleFetch()
+        if (!waitedForTracks && !addonSubsFetched && !addonSubsRunning) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (addonSubsLastAttemptMs == 0L || nowMs - addonSubsLastAttemptMs >= 30_000L) {
+                startAddonSubtitleFetch()
+            }
+        }
 
         val rows = mutableListOf<TrackRow>()
         var overrideSelected = false
@@ -16992,6 +17055,17 @@ class PlayerActivity : ComponentActivity() {
         autoRotated = false
         userRotated = false
         userPickedSubs = false
+        lastAttachedSubSig = ""
+        addonSubsLastAttemptMs = 0L
+        lastAutoRotatedLandscape = null
+        val curEpKey = currentEpisode()?.let { "${it.id}|${it.season}|${it.number}" }.orEmpty()
+        val mediaKey = "${intent?.getStringExtra("mediaId").orEmpty()}|$curEpKey"
+        if (lastSubtitleMediaKey.isNotEmpty() && mediaKey != lastSubtitleMediaKey) {
+            addonSubsFetched = false
+            addonSubsRunning = false
+            addonSubs = emptyList()
+        }
+        lastSubtitleMediaKey = mediaKey
         // A new server is a new list of renditions: the default quality applies to it again.
         userPickedQuality = false
         currentIndex = index
@@ -20499,8 +20573,12 @@ class PlayerActivity : ComponentActivity() {
         if (force) {
             addonSubsFetched = false
             addonSubsRunning = false
+            addonSubsLastAttemptMs = 0L
         }
         if (addonSubsFetched || addonSubsRunning) return
+        val nowAttempt = android.os.SystemClock.elapsedRealtime()
+        if (!force && addonSubsLastAttemptMs > 0L && nowAttempt - addonSubsLastAttemptMs < 30_000L) return
+        addonSubsLastAttemptMs = nowAttempt
         addonSubsRunning = true
         val episode = currentEpisode()
         lifecycleScope.launch {
@@ -20566,7 +20644,7 @@ class PlayerActivity : ComponentActivity() {
             // A pass that failed to even reach an addon stays unlached, so the
             // subtitle menu and newly listed sources — which both re-trigger
             // this fetch — get another chance instead of a permanent empty.
-            if (definitive) addonSubsFetched = true
+            if (definitive || tracks.isNotEmpty()) addonSubsFetched = true
             if (isFinishing || isDestroyed) return@launch
             if (tracks.isEmpty()) {
                 autoTranslateSubtitleIfWanted()
@@ -22164,6 +22242,9 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val configs = runCatching { buildSubtitleConfigs(src) }.getOrDefault(emptyList())
             if (currentIndex != playedIndex) return@launch
+            val subSig = "${src.url}|" + (configs + userSubConfigs()).joinToString(";") { "${it.uri}|${it.label}|${it.language}" }
+            if (selectLabel == null && subSig == lastAttachedSubSig) return@launch
+            lastAttachedSubSig = subSig
             if (useMpv()) {
                 // No re-prepare on mpv: drop the old user-added tracks,
                 // side-load the fresh ones, and select the remembered one.
@@ -22530,9 +22611,12 @@ class PlayerActivity : ComponentActivity() {
             if (sw > 0 && sh > 0) runCatching { mpv?.updateSurfaceSize(sw, sh) }
             syncMpvResizeMode()
         }
-        if (autoRotated || userRotated) return
-        autoRotated = true
+        updatePipParams(width, height)
+        if (userRotated) return
         val landscape = width > height
+        if (autoRotated && lastAutoRotatedLandscape == landscape) return
+        autoRotated = true
+        lastAutoRotatedLandscape = landscape
         requestedOrientation = if (landscape) {
             SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
@@ -23377,7 +23461,13 @@ class PlayerActivity : ComponentActivity() {
         // portrait videos play portrait — once, per source. After that the
         // rotate button is entirely in the user's hands.
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            onKnownVideoSize(videoSize.width, videoSize.height)
+            val fmtSz = runCatching { videoFormatSize(currentTracksObj()) }.getOrNull()
+            val swap = fmtSz != null && fmtSz.first > 0 && fmtSz.second > 0 &&
+                videoSize.width > 0 && videoSize.height > 0 &&
+                ((videoSize.width > videoSize.height) != (fmtSz.first > fmtSz.second))
+            val rw = if (swap) videoSize.height else videoSize.width
+            val rh = if (swap) videoSize.width else videoSize.height
+            onKnownVideoSize(rw, rh)
             upscaleGlView?.updateVideoGeometry(
                 videoSize.width,
                 videoSize.height,

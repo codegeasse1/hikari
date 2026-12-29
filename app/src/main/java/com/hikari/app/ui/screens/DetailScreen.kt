@@ -10569,6 +10569,67 @@ private fun RatingBadgesGroup(
     onRatingClick: (TitleRating) -> Unit,
 ) {
     if (ratings.isEmpty()) return
+    if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
+        val cs = MaterialTheme.colorScheme
+        val rowCap = when {
+            ratings.size <= 4 -> ratings.size.coerceAtLeast(1)
+            ratings.size <= 6 -> 3
+            else -> 4
+        }
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ratings.chunked(rowCap).forEach { chunk ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    chunk.forEach { r ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(cs.surfaceContainerLow)
+                                .clickable { onRatingClick(r) }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(cs.primaryContainer)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    ratingShortLabel(r.source),
+                                    color = cs.onPrimaryContainer,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            Text(
+                                r.value,
+                                color = cs.onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    // Full-width balanced cards: no empty trailing spacer slots.
+                }
+            }
+        }
+        return
+    }
     when (preset) {
         com.hikari.app.customization.RatingUiPreset.CLASSIC_PILLS -> {
             FlowRow(

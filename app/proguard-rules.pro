@@ -40,7 +40,6 @@
 # Never rename anything (see above).
 -dontobfuscate
 
-
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,MethodParameters,Exceptions
 
 # Keep line numbers: Hikari's own crash logger writes stack traces to a file
