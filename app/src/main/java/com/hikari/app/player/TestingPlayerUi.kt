@@ -435,7 +435,8 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             var didPinch = false
-                            while (true) {
+                            var anyPressed = true
+                            while (anyPressed) {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
                                 if (pressedCount >= 2 && !liveLocked) {
@@ -448,7 +449,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                                 } else if (didPinch) {
                                     event.changes.forEach { it.consume() }
                                 }
-                                if (event.changes.none { it.pressed }) break
+                                anyPressed = event.changes.any { it.pressed }
                             }
                         }
                     }
