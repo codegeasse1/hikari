@@ -563,7 +563,9 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
     // Premium UI always plays the scroll reveal (with a bigger, springier
     // travel) — it is part of the look, not an optional extra.
     val premium = com.hikari.app.ui.premium.isPremiumUi()
-    if (!ScrollReveal.enabled && !premium) return@composed this
+    val expressive = com.hikari.app.ui.theme.isExpressiveUi()
+    val lush = premium || expressive
+    if (!ScrollReveal.enabled && !lush) return@composed this
     val animatorOff = remember {
         runCatching {
             android.provider.Settings.Global.getFloat(
@@ -575,7 +577,7 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
     if (animatorOff) return@composed this
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-    val shiftPx = remember(density, premium) { with(density) { (if (premium) 34 else 20).dp.toPx() } }
+    val shiftPx = remember(density, lush) { with(density) { (if (lush) 36 else 20).dp.toPx() } }
     val viewPx = remember(density, axis, configuration.screenWidthDp, configuration.screenHeightDp) {
         val dp = if (axis == RevealAxis.Horizontal) {
             configuration.screenWidthDp
@@ -595,7 +597,7 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
             val stiffness = 430f - state.col.coerceIn(0, 4) * 45f
             shown.animateTo(
                 goal,
-                androidx.compose.animation.core.spring<Float>(dampingRatio = if (premium) 0.78f else 1f, stiffness = stiffness),
+                androidx.compose.animation.core.spring<Float>(dampingRatio = if (lush) 0.76f else 1f, stiffness = stiffness),
             )
         }
     }
@@ -631,8 +633,8 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
             }
             state.dir = if ((start + end) / 2f < viewPx / 2f) -1f else 1f
             // Scroll floor fix: cards never turn invisible near viewport edges.
-            val goal = if (premium) {
-                if (state.seen) 1f else visible.coerceIn(0.82f, 1f)
+            val goal = if (lush) {
+                if (state.seen) 1f else visible.coerceIn(0.80f, 1f)
             } else {
                 (visible / 0.9f).coerceIn(0f, 1f)
             }
@@ -647,12 +649,12 @@ fun Modifier.scrollReveal(axis: RevealAxis): Modifier = composed {
         }
         .graphicsLayer {
             val p = shown.value.coerceIn(0f, 1f)
-            if (premium) {
-                alpha = 0.82f + 0.18f * p
-                val s = 0.95f + 0.05f * p
+            if (lush) {
+                alpha = 0.78f + 0.22f * p
+                val s = 0.94f + 0.06f * p
                 scaleX = s
                 scaleY = s
-                val d = (1f - p) * (shiftPx * 0.40f) * state.dir
+                val d = (1f - p) * (shiftPx * 0.48f) * state.dir
                 if (axis == RevealAxis.Horizontal) {
                     translationX = d
                     translationY = 0f

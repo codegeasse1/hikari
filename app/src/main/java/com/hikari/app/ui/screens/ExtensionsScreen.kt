@@ -1,5 +1,8 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import com.hikari.app.data.Profiles
 import com.hikari.app.tv.tvObsidianFocus
 import com.hikari.app.ui.components.LocalHideHelp
@@ -5282,6 +5285,8 @@ fun ExtensionsScreen(nav: NavHostController? = null) {
     if (showIptv) {
         AlertDialog(
             onDismissRequest = { showIptv = false },
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else AlertDialogDefaults.containerColor,
             title = { Text(tr("Add IPTV playlist")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -8816,7 +8821,7 @@ private fun showSettingsFailureDialog(context: Context, name: String, detail: St
         ?: return
     runCatching {
         val report = "${name}: $detail"
-        android.app.AlertDialog.Builder(activity)
+        val d = android.app.AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(I18n.t("Couldn't open %s settings").replace("%s", name))
             .setMessage(report)
             .setPositiveButton(I18n.t("Copy report")) { _, _ ->
@@ -8830,7 +8835,18 @@ private fun showSettingsFailureDialog(context: Context, name: String, detail: St
                 }
             }
             .setNegativeButton(I18n.t("Close"), null)
-            .show()
+            .create()
+        d.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 26f * activity.resources.displayMetrics.density
+            setColor(0xFF14161E.toInt())
+            setStroke((1f * activity.resources.displayMetrics.density).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+        })
+        d.show()
+        d.findViewById<android.widget.TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
+        d.findViewById<android.widget.TextView>(android.R.id.message)?.setTextColor(0xFFD0D5E2.toInt())
+        d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFFEAEFF8.toInt())
+        d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
     }
 }
 
@@ -9323,6 +9339,10 @@ private fun RepoCard(
         onClick = if (com.hikari.app.tv.TvMode.current()) null else onClick,
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (com.hikari.app.tv.TvMode.current()) Modifier
+                else Modifier.scrollReveal(RevealAxis.Vertical)
+            )
             .padding(
                 horizontal = if (com.hikari.app.tv.TvMode.current()) 20.dp else 16.dp,
                 vertical = if (com.hikari.app.tv.TvMode.current()) 8.dp else if (premRepo) 3.dp else 6.dp
@@ -9826,6 +9846,7 @@ private fun PluginRow(
     ExtThemedCard(
         Modifier
             .fillMaxWidth()
+            .then(if (com.hikari.app.tv.TvMode.current()) Modifier else Modifier.scrollReveal(RevealAxis.Vertical))
             .padding(vertical = if (premRow) 3.dp else 6.dp)
     ) {
         Column(
@@ -10898,7 +10919,7 @@ private fun SourceFolderView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvFolder) 0.dp else LocalTaskbarInset.current + 36.dp,
+                bottom = if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvFolder) 8.dp else LocalTaskbarInset.current + 36.dp,
             )
         ) {
             if (folder == SourceFolder.ANYMEX_HOME) {
@@ -11876,8 +11897,8 @@ private fun AddRepoButton(label: String, onClick: () -> Unit) {
                     // The dock's page inset includes its transparent outer
                     // padding. Let the button sit in that spare strip, just
                     // above the visible capsule, instead of floating high.
-                    top = 4.dp,
-                    bottom = (LocalTaskbarInset.current - 40.dp).coerceAtLeast(4.dp),
+                    top = 6.dp,
+                    bottom = LocalTaskbarInset.current + 14.dp,
                 ),
             contentPadding = PaddingValues(vertical = 12.dp),
         )
@@ -12049,7 +12070,7 @@ private fun AllReposView(
                 // Premium: the pinned Add-repo bar already clears the floating
                 // taskbar, so padding here would leave a dead gap. The normal
                 // UI keeps its original inset.
-                bottom = if (isPremiumUi() && !tvAllRepos) 0.dp else LocalTaskbarInset.current + 36.dp,
+                bottom = if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvAllRepos) 8.dp else LocalTaskbarInset.current + 36.dp,
             )
         ) {
             if (repos.isEmpty()) {

@@ -2484,6 +2484,7 @@ class PlayerActivity : ComponentActivity() {
             onUpload = { externalSubLauncher?.launch(arrayOf("*/*")) },
             onGenerate = { generateSubtitleFromVoice() },
             onStop = { stopDubAudio() },
+            accent = accentMidColor,
             onStart = { lang, mode, duck, multi ->
                 val plan = dubPlan()
                 if (plan != null && !plan.imageBased) {
@@ -2737,7 +2738,7 @@ class PlayerActivity : ComponentActivity() {
             showDubToast(I18n.t("The video is not ready yet. Start it first, then try again."))
             return
         }
-        com.hikari.app.dub.SubtitleGenUi.show(this) { size, lang ->
+        com.hikari.app.dub.SubtitleGenUi.show(this, accentMidColor) { size, lang ->
             startSubtitleGen(url, src, size, lang)
         }
     }
@@ -3026,6 +3027,7 @@ class PlayerActivity : ComponentActivity() {
     private var lastSeekTargetMs = 0L
     private var inPlaceSeekRecoveries = 0
     private var glassDialogOpenCount = 0
+    private var testingSheetOpen = false
 
     private fun requestTestingUiRefresh() {
         testingRefreshCallback?.let { cb ->
@@ -5237,8 +5239,10 @@ class PlayerActivity : ComponentActivity() {
                     sizedTop(id, drawables[3]),
                 )
                 v.compoundDrawablePadding = 0
-                val side = (7f * density).roundToInt()
+                val isMin = PlayerSkins.normalize(skin) == PlayerSkins.MINIMAL
+                val side = ((if (isMin) 8f else 7f) * density).roundToInt()
                 v.setPadding(side, v.paddingTop, side, v.paddingBottom)
+                if (isMin) v.gravity = Gravity.CENTER
             } else {
                 v.text = original
                 v.setCompoundDrawablesRelative(
@@ -6415,7 +6419,18 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (treatment == PlayerSkins.PlayTreatment.PLAIN) {
-            return RippleDrawable(ripple, disc, null)
+            val halo = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x2EFFFFFF)
+            }
+            val crispWhite = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xF5FFFFFF.toInt())
+            }
+            val layers = LayerDrawable(arrayOf(halo, crispWhite))
+            val inset = (4f * d).roundToInt()
+            layers.setLayerInset(1, inset, inset, inset, inset)
+            return RippleDrawable(ColorStateList.valueOf(0x33000000), layers, null)
         }
 
         if (treatment == PlayerSkins.PlayTreatment.GLOW) {
@@ -6489,6 +6504,70 @@ class PlayerActivity : ComponentActivity() {
         }
         topBar?.let { it.setPadding(it.paddingLeft, it.paddingTop, it.paddingRight, dp(spec.topBarPadBottom)) }
 
+        val isMinimalSkin = PlayerSkins.normalize(skin) == PlayerSkins.MINIMAL
+        fun minimalDockBg(): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+            setColor(0x660D1017.toInt())
+            setStroke((1f * d).roundToInt().coerceAtLeast(1), 0x1FFFFFFF)
+        }
+        fun minimalCircleBg(): RippleDrawable {
+            val base = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x52121620.toInt())
+                setStroke((1f * d).roundToInt().coerceAtLeast(1), 0x24FFFFFF)
+            }
+            return RippleDrawable(ColorStateList.valueOf(0x3DFFFFFF), base, base)
+        }
+
+        val topActionsDock = findViewById<View>(R.id.player_top_actions)
+        val bottomPillsDock = findViewById<View>(R.id.player_pills)
+        val rightActionsDock = findViewById<View>(R.id.player_right_actions)
+        for (dock in listOfNotNull(topActionsDock, bottomPillsDock, rightActionsDock)) {
+            if (isMinimalSkin) {
+                dock.background = minimalDockBg()
+                dock.setPadding(dp(5), dp(4), dp(5), dp(4))
+            } else {
+                dock.background = null
+                dock.setPadding(0, 0, 0, 0)
+            }
+        }
+        if (isMinimalSkin) {
+            findViewById<View>(R.id.back_btn)?.background = minimalCircleBg()
+            findViewById<View>(R.id.resize_btn)?.let { rb ->
+                rb.background = minimalCircleBg()
+                rb.layoutParams = rb.layoutParams?.apply {
+                    width = dp(32)
+                    height = dp(32)
+                }
+            }
+            for (nm in listOf("exo_prev", "exo_next")) {
+                exoView(nm)?.let { v ->
+                    v.background = minimalCircleBg()
+                    v.layoutParams = v.layoutParams?.apply {
+                        width = dp(36)
+                        height = dp(36)
+                    }
+                }
+            }
+            for (nm in listOf("exo_rew_with_amount", "exo_ffwd_with_amount")) {
+                (exoView(nm)?.parent as? View)?.let { p ->
+                    p.background = minimalCircleBg()
+                    p.layoutParams = (p.layoutParams as? ViewGroup.MarginLayoutParams)?.apply {
+                        width = dp(42)
+                        height = dp(42)
+                        marginStart = dp(10)
+                        marginEnd = dp(10)
+                    } ?: p.layoutParams
+                }
+            }
+            (exoView("exo_play_pause")?.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.marginStart = dp(4)
+                lp.marginEnd = dp(4)
+                exoView("exo_play_pause")?.layoutParams = lp
+            }
+        }
+
         // The pill row AND the top bar: both wear the same pill treatment, so a
         // skin restyles the whole overlay in one pass (a pill moved up keeps
         // its look instead of becoming a round button).
@@ -6506,11 +6585,31 @@ class PlayerActivity : ComponentActivity() {
                     )
                 }
                 RippleDrawable(ColorStateList.valueOf(0x3838BDF8), base, base)
+            } else if (isMinimalSkin) {
+                val base = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 999f
+                    setColor(0x00000000)
+                }
+                val mask = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 999f
+                    setColor(0xFFFFFFFF.toInt())
+                }
+                RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), base, mask)
             } else {
                 ContextCompat.getDrawable(this, spec.pillBackground)
             }
             v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, spec.pillTextDp)
             v.setPadding(dp(spec.pillPadH), dp(spec.pillPadV), dp(spec.pillPadH), dp(spec.pillPadV))
+            if (isMinimalSkin) {
+                v.gravity = Gravity.CENTER
+                v.minHeight = dp(32)
+                v.minWidth = dp(32)
+            } else {
+                v.minHeight = 0
+                v.minWidth = 0
+            }
             (v.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
                 lp.marginStart = dp(spec.pillMargin)
                 lp.marginEnd = dp(spec.pillMargin)
@@ -6538,8 +6637,9 @@ class PlayerActivity : ComponentActivity() {
                 // White deck needs a dark icon; every other treatment keeps
                 // media3's own (light) play/pause glyphs.
                 v.imageTintList =
-                    if (spec.playTreatment == PlayerSkins.PlayTreatment.WHITE)
-                        ColorStateList.valueOf(0xFF000000.toInt())
+                    if (spec.playTreatment == PlayerSkins.PlayTreatment.WHITE ||
+                        spec.playTreatment == PlayerSkins.PlayTreatment.PLAIN)
+                        ColorStateList.valueOf(0xFF0C0F16.toInt())
                     else null
             }
         }
@@ -6591,10 +6691,18 @@ class PlayerActivity : ComponentActivity() {
         val accentRadius = PlayerSkins.spec(skin).accentPillRadius
         for (id in accentPillIds) {
             val v = findViewById<TextView>(id) ?: continue
-            v.background = if (PlayerSkins.normalize(skin) == PlayerSkins.TV) {
-                tvAccentPillRipple(accentRadius)
-            } else {
-                accentPillRipple(accentRadius)
+            v.background = when (PlayerSkins.normalize(skin)) {
+                PlayerSkins.TV -> tvAccentPillRipple(accentRadius)
+                PlayerSkins.MINIMAL -> {
+                    val base = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 999f
+                        setColor(withAlpha(accentMidColor, 0.24f))
+                        setStroke((1.1f * d).roundToInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
+                    }
+                    RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), base, base)
+                }
+                else -> accentPillRipple(accentRadius)
             }
         }
 
@@ -9196,13 +9304,13 @@ class PlayerActivity : ComponentActivity() {
         val rowShape = if (testingRow) {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 13f * density
+                cornerRadius = 16f * density
                 if (option.selected) {
-                    setColor(withAlpha(accentMidColor, 0.16f))
+                    setColor(withAlpha(accentMidColor, 0.20f))
                     setStroke((1.2f * density).roundToInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
                 } else {
-                    setColor(0xFF1D1E28.toInt())
-                    setStroke((0.9f * density).roundToInt().coerceAtLeast(1), 0x16FFFFFF)
+                    setColor(0xFF1A1C26.toInt())
+                    setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x14FFFFFF)
                 }
             }
         } else if (tvServerCard) {
@@ -10053,12 +10161,16 @@ class PlayerActivity : ComponentActivity() {
         val wasTopBarVisible = topBarView?.visibility == View.VISIBLE
         topBarView?.visibility = View.GONE
         glassDialogOpenCount++
+        playerView?.controllerShowTimeoutMs = 0
         testingOverlay?.visibility = View.GONE
         dialog.window?.decorView?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
                 v.removeOnAttachStateChangeListener(this)
                 glassDialogOpenCount = (glassDialogOpenCount - 1).coerceAtLeast(0)
+                if (glassDialogOpenCount == 0 && !testingSheetOpen) {
+                    playerView?.controllerShowTimeoutMs = if (isTestingSkin() && !inPip) 5000 else 3000
+                }
                 if (wasControllerVisible) runCatching { playerView?.showController() }
                 if (wasTopBarVisible) topBarView?.visibility = View.VISIBLE
                 syncTestingOverlay()
@@ -10480,15 +10592,16 @@ class PlayerActivity : ComponentActivity() {
                 isFocusable = true
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 12f * density
+                    cornerRadius = 18f * density
                     if (selected) {
                         setColor(withAlpha(accentMidColor, 0.22f))
                         setStroke(
-                            (1.5f * density).roundToInt().coerceAtLeast(1),
+                            (1.4f * density).roundToInt().coerceAtLeast(1),
                             withAlpha(accentMidColor, 0.9f)
                         )
                     } else {
-                        setColor(0x14FFFFFF.toInt())
+                        setColor(0xFF1A1C26.toInt())
+                        setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x14FFFFFF)
                     }
                 }
                 val pad = (8 * density).toInt()
@@ -10497,7 +10610,7 @@ class PlayerActivity : ComponentActivity() {
             val frame = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 8f * density
+                    cornerRadius = 12f * density
                     setColor(0xFF10141B.toInt())
                 }
             }
@@ -13220,12 +13333,10 @@ class PlayerActivity : ComponentActivity() {
                     labels.add(I18n.t("Open in browser"))
                     acts.add { onExternal(i) }
                 }
-                android.app.AlertDialog.Builder(this@PlayerActivity)
-                    .setItems(labels.toTypedArray()) { d, which ->
-                        d.dismiss()
-                        acts.getOrNull(which)?.invoke()
-                    }
-                    .show()
+                val opts = labels.map { GlassOption(label = it, iconRes = R.drawable.ic_play, marker = RowMarker.ICON) }
+                showGlassMenu(src.name.ifBlank { I18n.t("Source") }, opts) { which ->
+                    acts.getOrNull(which)?.invoke()
+                }
             }
         }
 
@@ -14174,8 +14285,9 @@ class PlayerActivity : ComponentActivity() {
                 )
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = if (isTestingSkin()) 12f * density else 999f
-                    setColor(if (isTestingSkin()) 0xFF232328.toInt() else 0x14FFFFFF.toInt())
+                    cornerRadius = if (isTestingSkin()) 18f * density else 999f
+                    setColor(if (isTestingSkin()) 0xFF1A1C26.toInt() else 0x14FFFFFF.toInt())
+                    if (isTestingSkin()) setStroke((1f * density).toInt().coerceAtLeast(1), 0x14FFFFFF)
                 }
                 addView(rowLabel(label), LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -14431,13 +14543,13 @@ class PlayerActivity : ComponentActivity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
-                setColor(0xFF1D1E28.toInt())
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x2CFFFFFF)
+                cornerRadius = 18f * density
+                setColor(0xFF171922.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
             }
             setPadding(
-                (14 * density).toInt(), (10 * density).toInt(),
-                (14 * density).toInt(), (10 * density).toInt()
+                (16 * density).toInt(), (11 * density).toInt(),
+                (16 * density).toInt(), (11 * density).toInt()
             )
         }
 
@@ -14453,11 +14565,11 @@ class PlayerActivity : ComponentActivity() {
             includeFontPadding = false
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12f * density
+                cornerRadius = 999f
                 setColor(accentMidColor)
             }
             setPadding(
-                (16 * density).toInt(), (10 * density).toInt(),
+                (18 * density).toInt(), (11 * density).toInt(),
                 (16 * density).toInt(), (10 * density).toInt()
             )
             isClickable = true
@@ -14837,10 +14949,10 @@ class PlayerActivity : ComponentActivity() {
             for ((code, chip) in langChips) {
                 val on = code == langFilter
                 (chip.background as? GradientDrawable)?.apply {
-                    setColor(if (on) withAlpha(accentMidColor, 0.85f) else 0x1AFFFFFF)
+                    setColor(if (on) withAlpha(accentMidColor, 0.24f) else 0xFF1B1D26.toInt())
                     setStroke(
                         (1 * density).toInt().coerceAtLeast(1),
-                        if (on) withAlpha(accentMidColor, 0.95f) else 0x33FFFFFF,
+                        if (on) withAlpha(accentMidColor, 0.85f) else 0x1AFFFFFF,
                     )
                 }
                 chip.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xCCFFFFFF.toInt())
@@ -15070,32 +15182,26 @@ class PlayerActivity : ComponentActivity() {
         }
 
         fun paintPill(v: TextView, active: Boolean) {
+            val ac = accentMidColor
             v.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
-                val testing = isTestingSkin()
-                if (testing && active) {
-                    setColor(0xFF5A3D1E.toInt())
-                    setStroke((1 * density).toInt().coerceAtLeast(1), 0xFFE8A33D.toInt())
-                } else if (testing) {
-                    setColor(0xFF232328.toInt())
-                    setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
-                } else if (active) {
-                    setColor(withAlpha(accentMidColor, 0.26f))
-                    setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.90f))
+                if (active) {
+                    setColor(withAlpha(ac, 0.24f))
+                    setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(ac, 0.85f))
                 } else {
-                    setColor(0x1AFFFFFF.toInt())
-                    setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
+                    setColor(0xFF1B1D26.toInt())
+                    setStroke((1 * density).toInt().coerceAtLeast(1), 0x1AFFFFFF)
                 }
             }
-            v.setTextColor(0xFFFFFFFF.toInt())
+            v.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFD0D5E2.toInt())
         }
 
         fun idleBackground(): GradientDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f
-            setColor(0x1AFFFFFF.toInt())
-            setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
+            setColor(0xFF1B1D26.toInt())
+            setStroke((1 * density).toInt().coerceAtLeast(1), 0x1AFFFFFF)
         }
 
         fun pill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
@@ -15208,9 +15314,9 @@ class PlayerActivity : ComponentActivity() {
             )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 14f * density
-                setColor(0xFF1D1E28.toInt())
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x16FFFFFF)
+                cornerRadius = 20f * density
+                setColor(0xFF1A1C26.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0x14FFFFFF)
             }
             addView(rowLabel(title), LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -19073,13 +19179,26 @@ class PlayerActivity : ComponentActivity() {
             if (!isFinishing && !isDestroyed) showError(deadMessage, false)
         }
         val question = I18n.t("Search for this channel in your other playlists?")
-        liveAskDialog = android.app.AlertDialog.Builder(this)
+        liveAskDialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(src.name)
             .setMessage(deadMessage + "\n\n" + question)
             .setPositiveButton(I18n.t("Search")) { _, _ -> answerYes() }
             .setNegativeButton(I18n.t("Close")) { _, _ -> answerNo() }
             .setOnCancelListener { answerNo() }
-            .create()
+            .create().also { d ->
+                val dd = resources.displayMetrics.density
+                d.window?.setBackgroundDrawable(GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 26f * dd
+                    setColor(0xF712141B.toInt())
+                    setStroke((1f * dd).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                })
+                d.window?.setDimAmount(0.58f)
+                d.setOnShowListener {
+                    d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accentMidColor)
+                    d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+                }
+            }
         liveAskDialog?.show()
     }
 
@@ -19296,11 +19415,16 @@ class PlayerActivity : ComponentActivity() {
     private fun syncTestingOverlay() {
         val testing = isTestingSkin() && !inPip
         setClassicChromeVisible(!testing)
-        // Testing panel hides after 5s of no touch (classic stays 3s);
-        // every touch re-arms it via dispatchTouchEvent + pokeTesting.
-        playerView?.controllerShowTimeoutMs = if (testing) 5000 else 3000
+        // Pause auto-hide completely whenever any option sheet or dialog is open
+        // so Subtitles / Audio / Sources never hide and pop back up on their own.
+        val holdOpen = testingSheetOpen || glassDialogOpenCount > 0
+        playerView?.controllerShowTimeoutMs = when {
+            holdOpen -> 0
+            testing -> 5000
+            else -> 3000
+        }
         testingOverlay?.visibility =
-            if (testing && controllerVisible && !controlsLocked && glassDialogOpenCount == 0) View.VISIBLE else View.GONE
+            if (testing && (controllerVisible || testingSheetOpen) && !controlsLocked && glassDialogOpenCount == 0) View.VISIBLE else View.GONE
     }
 
     private fun setupTestingOverlay() {
@@ -19332,7 +19456,7 @@ class PlayerActivity : ComponentActivity() {
      *  controller restarts its hide countdown (5s on Testing, 3s classic). */
     private fun pokeTesting() {
         if (isTestingSkin() && !inPip) {
-            playerView?.controllerShowTimeoutMs = 5000
+            playerView?.controllerShowTimeoutMs = if (testingSheetOpen || glassDialogOpenCount > 0) 0 else 5000
             playerView?.showController()
         }
     }
@@ -20258,6 +20382,18 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             pokeTesting()
+        },
+        onSheetOpenChanged = { open ->
+            testingSheetOpen = open
+            if (open) {
+                runCatching {
+                    playerView?.controllerShowTimeoutMs = 0
+                    playerView?.showController()
+                }
+            } else {
+                pokeTesting()
+            }
+            syncTestingOverlay()
         },
     ).also { testingActionsCached = it }
 
@@ -21747,7 +21883,7 @@ class PlayerActivity : ComponentActivity() {
             ).show()
             return
         }
-        com.hikari.app.subtitles.SubtitleTranslateUi.pick(this, cands.map { it.title }, cands.map { it.lang }) { code, index ->
+        com.hikari.app.subtitles.SubtitleTranslateUi.pick(this, cands.map { it.title }, cands.map { it.lang }, accentMidColor) { code, index ->
             startSubtitleTranslate(code, if (index > 0) cands.getOrNull(index - 1) else null, cands, false)
         }
     }
@@ -21777,6 +21913,7 @@ class PlayerActivity : ComponentActivity() {
             com.hikari.app.subtitles.SubtitleTranslateUi.progress(
                 this,
                 I18n.t("Translating subtitle to %s").replace("%s", I18n.t(langName)),
+                accentMidColor,
             ) { subtitleTranslateJob?.cancel() }
         }
         val previewView = if (silent) null else showTranslationPreviewOverlay()
@@ -25979,35 +26116,190 @@ class PlayerActivity : ComponentActivity() {
 
     private fun showResumeDialog(positionMs: Long) {
         if (isFinishing || isDestroyed) return
+        val liveDur = if (useMpv()) (mpvBridge?.duration ?: 0L) else (player?.duration ?: 0L)
+        val totalDur = liveDur.takeIf { it > 0L } ?: 0L
         val clock = fmtResumeClock(positionMs)
-        showGlassMenu(
-            I18n.t("Continue from where you left off?"),
-            listOf(
-                GlassOption(
-                    I18n.t("Resume"),
-                    I18n.t("Pick up at %s").replace("%s", clock),
-                    iconRes = R.drawable.hikari_play,
-                    chevron = true,
-                    marker = RowMarker.ICON,
-                ),
-                GlassOption(
-                    I18n.t("Start over"),
-                    I18n.t("Play this video from the beginning"),
-                    iconRes = R.drawable.ic_back,
-                    chevron = true,
-                    marker = RowMarker.ICON,
-                ),
-            ),
-            hint = I18n.t("You can seek to %s any time.").replace("%s", clock),
-            iconRes = R.drawable.ic_skip,
-        ) { which ->
-            if (which == 0) applyResume(positionMs)
+        val pct = if (totalDur > 0L) ((positionMs.toFloat() / totalDur.toFloat()) * 100f).toInt().coerceIn(1, 99) else 0
+        val leftStr = if (totalDur > positionMs) {
+            I18n.t("%s left").replace("%s", fmtResumeClock(totalDur - positionMs))
+        } else ""
+        val accent = runCatching { AccentStore.player(this).mid }.getOrDefault(android.graphics.Color.parseColor("#8FBFA3"))
+        val onAccent = if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > 0.5) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
+
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        dialog.setCanceledOnTouchOutside(true)
+
+        val cardBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(28).toFloat()
+            setColor(android.graphics.Color.parseColor("#F514161D"))
+            setStroke(dp(1), android.graphics.Color.argb(28, 255, 255, 255))
         }
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            background = cardBg
+            setPadding(dp(24), dp(22), dp(24), dp(20))
+        }
+
+        // Icon badge + Title header
+        val topRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val badgeBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(14).toFloat()
+            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 42))
+        }
+        val iconView = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.hikari_play)
+            setColorFilter(accent)
+            background = badgeBg
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            layoutParams = android.widget.LinearLayout.LayoutParams(dp(44), dp(44))
+        }
+        val titleCol = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(14)
+            }
+        }
+        val titleTv = android.widget.TextView(this).apply {
+            text = I18n.t("Continue watching?")
+            setTextColor(android.graphics.Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val subTv = android.widget.TextView(this).apply {
+            text = if (leftStr.isNotEmpty()) "$clock  ·  $leftStr" else I18n.t("Pick up at %s").replace("%s", clock)
+            setTextColor(android.graphics.Color.parseColor("#FFB4BAC9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(2), 0, 0)
+        }
+        titleCol.addView(titleTv)
+        titleCol.addView(subTv)
+        topRow.addView(iconView)
+        topRow.addView(titleCol)
+        root.addView(topRow)
+
+        // Sleek visual progress track when duration is known
+        if (pct > 0) {
+            val trackBg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(99).toFloat()
+                setColor(android.graphics.Color.argb(38, 255, 255, 255))
+            }
+            val fillBg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(99).toFloat()
+                setColor(accent)
+            }
+            val track = android.widget.FrameLayout(this).apply {
+                background = trackBg
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(6)
+                ).apply { topMargin = dp(18) }
+            }
+            val fill = View(this).apply { background = fillBg }
+            track.addView(fill, android.widget.FrameLayout.LayoutParams(0, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+            track.post {
+                val w = (track.width * (pct / 100f)).toInt().coerceAtLeast(dp(6))
+                fill.layoutParams = android.widget.FrameLayout.LayoutParams(w, android.widget.FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            root.addView(track)
+            val metaRow = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6) }
+            }
+            val pctTv = android.widget.TextView(this).apply {
+                text = "$pct% watched"
+                setTextColor(accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val durTv = android.widget.TextView(this).apply {
+                text = fmtResumeClock(totalDur)
+                setTextColor(android.graphics.Color.parseColor("#FF8F96A8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            }
+            metaRow.addView(pctTv)
+            metaRow.addView(durTv)
+            root.addView(metaRow)
+        }
+
+        // Action pills: Start over (tonal) + Resume (accent primary)
+        val btnRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(20) }
+        }
+        val startOverBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(99).toFloat()
+            setColor(android.graphics.Color.argb(26, 255, 255, 255))
+        }
+        val startOverBtn = android.widget.TextView(this).apply {
+            text = I18n.t("Start over")
+            gravity = android.view.Gravity.CENTER
+            setTextColor(android.graphics.Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = startOverBg
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val resumeBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(99).toFloat()
+            setColor(accent)
+        }
+        val resumeBtn = android.widget.TextView(this).apply {
+            text = I18n.t("Resume") + "  " + clock
+            gravity = android.view.Gravity.CENTER
+            setTextColor(onAccent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = resumeBg
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
+            setOnClickListener {
+                dialog.dismiss()
+                applyResume(positionMs)
+            }
+        }
+        btnRow.addView(startOverBtn)
+        btnRow.addView(resumeBtn)
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        glassDialogOpenCount++
+        playerView?.controllerShowTimeoutMs = 0
+        dialog.setOnDismissListener {
+            glassDialogOpenCount = (glassDialogOpenCount - 1).coerceAtLeast(0)
+            if (glassDialogOpenCount == 0 && !testingSheetOpen) {
+                playerView?.controllerShowTimeoutMs = if (isTestingSkin() && !inPip) 5000 else 3000
+            }
+            syncTestingOverlay()
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            minOf((resources.displayMetrics.widthPixels * 0.88f).toInt(), dp(390)),
+            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+        )
     }
 
     private fun applyResume(positionMs: Long) {
-        val p = player ?: return
-        val dur = p.duration
+        val dur = if (useMpv()) (mpvBridge?.duration ?: 0L) else (player?.duration ?: 0L)
         val target = if (dur > 0L) {
             positionMs.coerceAtMost(dur - 1000L).coerceAtLeast(0L)
         } else positionMs.coerceAtLeast(0L)
@@ -26086,7 +26378,7 @@ class PlayerActivity : ComponentActivity() {
         // While HIDDEN nothing is re-armed here: the tap-to-show gesture owns
         // the show (pre-showing on DOWN turns its own single-tap tail into an
         // instant hide — the reported blink).
-        if (isTestingSkin() && !inPip && !controlsLocked && controllerVisible &&
+        if (isTestingSkin() && !inPip && !controlsLocked && controllerVisible && !testingSheetOpen && glassDialogOpenCount == 0 &&
             (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
                 ev.actionMasked == android.view.MotionEvent.ACTION_MOVE)
         ) {

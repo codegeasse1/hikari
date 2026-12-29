@@ -27,13 +27,17 @@ import com.hikari.app.tv.TvMode
  */
 @Composable
 fun Modifier.hikariWobble(): Modifier {
-    // TV + Premium UI: skip the root rubber-band translation/clip wrapper so
-    // scroll inertia stays 120Hz buttery with zero edge distortion or snap lag.
-    if (TvMode.current() || com.hikari.app.ui.premium.isPremiumUi()) return this
+    // TV stays fixed for D-pad focus predictability; phones get buttery
+    // vertical + horizontal rubber-band scroll animation across every theme.
+    if (TvMode.current()) return this
 
-    val maxTravel = 36f
-    val factor = 0.30f
-    val settleSpec = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val maxTravel = if (isExpr) 48f else 36f
+    val factor = if (isExpr) 0.34f else 0.30f
+    val settleSpec = spring<Float>(
+        dampingRatio = if (isExpr) Spring.DampingRatioLowBouncy else Spring.DampingRatioMediumBouncy,
+        stiffness = if (isExpr) Spring.StiffnessMediumLow else Spring.StiffnessLow,
+    )
     var rawY by remember { mutableFloatStateOf(0f) }
     var rawX by remember { mutableFloatStateOf(0f) }
     val settleY = remember { Animatable(0f) }
@@ -70,9 +74,9 @@ fun Modifier.hikariWobble(): Modifier {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WithoutPlatformOverscroll(content: @Composable () -> Unit) {
-    // Premium UI keeps the system's native edge stretch/glow (its own rubber
-    // band is switched off above), so every list still answers at the ends.
-    if (com.hikari.app.ui.premium.isPremiumUi() && !TvMode.current()) {
+    // TV keeps native focus chrome; phones run our unified hikariWobble rubber-band
+    // so there is only ONE crisp overscroll physics system everywhere.
+    if (TvMode.current()) {
         content()
         return
     }

@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
@@ -745,6 +747,8 @@ fun NovelReaderScreen(
 
     if (showTranslate) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showTranslate = false },
             confirmButton = {},
             title = { Text("Translate") },
@@ -810,6 +814,8 @@ fun NovelReaderScreen(
 
     if (showOrigPicker) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showOrigPicker = false },
             confirmButton = {},
             title = { Text("Original language") },
@@ -819,7 +825,7 @@ fun NovelReaderScreen(
                         val o = MangaOrigLang.entries[i]
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                                 .clickable {
                                     saveNovel(novelEffective.copy(orig = o))
                                     showOrigPicker = false
@@ -843,6 +849,8 @@ fun NovelReaderScreen(
 
     if (showTargetPicker) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showTargetPicker = false },
             confirmButton = {},
             title = { Text("Translate to") },
@@ -876,6 +884,8 @@ fun NovelReaderScreen(
 
     if (showEnginePicker) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showEnginePicker = false },
             confirmButton = {},
             title = { Text("Engine") },
@@ -916,6 +926,8 @@ fun NovelReaderScreen(
 
     if (showChapters) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showChapters = false },
             confirmButton = {},
             text = {

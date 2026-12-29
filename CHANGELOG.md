@@ -1,3 +1,7 @@
+## 0.12.291
+- **Scroll reveal & Expressive polish:** unified scroll-linked reveal animations across home, catalog, search, library, downloads, manga, Live TV, logs and filter sheets; Expressive light/dark color harmonization for dynamic wallpaper palettes; unified rubber-band overscroll on phones with TV left on native focus chrome.
+- **Player & dialog accents:** active theme accent now carries into subtitle generation, dubbing, neural download, subtitle translation, resume and player sheet dialogs; refreshed player skin chrome including the MINIMAL pill controls and rotation icon; MPV timeline/seek bar reporting fixed via a proper Media3 Timeline bridge; native theme-aware resume dialog.
+
 ## 0.12.290
 - **Expressive theming across the whole app:** Home, Detail, Catalog, Search, Library, Downloads, History, Manga, Music, Settings, Extensions, Telegram, Profiles, Stats, Calendar, Web Sites, reader chrome and dialogs now adopt Material 3 Expressive shapes, scalloped badges, pill segmented controls and surface colors when Expressive Light or Expressive Dark is selected.
 - **Premium + Expressive coexistence:** expressive styling now applies alongside Premium and standard themes (including TV layouts), with premium palettes reserved for premium-only styling.

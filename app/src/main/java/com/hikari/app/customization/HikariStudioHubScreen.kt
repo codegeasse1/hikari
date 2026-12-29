@@ -7381,6 +7381,8 @@ private fun ExtensionTranslatorSection() {
 
     if (showDefaultTargetPicker) {
         androidx.compose.material3.AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showDefaultTargetPicker = false },
             title = { Text("Default target language") },
             text = {
@@ -7414,6 +7416,8 @@ private fun ExtensionTranslatorSection() {
             extQuery.isBlank() || it.config.name.contains(extQuery, ignoreCase = true)
         }
         androidx.compose.material3.AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showAddExtPicker = false },
             title = { Text("Pick extension (non-manga)") },
             text = {
@@ -7459,6 +7463,8 @@ private fun ExtensionTranslatorSection() {
     editSrcPid?.let { pid ->
         val cur = com.hikari.app.data.Translator.ruleFor(pid)
         androidx.compose.material3.AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { editSrcPid = null },
             title = { Text("Translate from") },
             text = {
@@ -7494,6 +7500,8 @@ private fun ExtensionTranslatorSection() {
         val options = listOf("" to "Follow default (${com.hikari.app.data.Translator.langLabel(defaultTarget)})") +
             com.hikari.app.data.Translator.LANGUAGES
         androidx.compose.material3.AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { editTgtPid = null },
             title = { Text("Translate to") },
             text = {

@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -406,7 +408,7 @@ private fun SearchDiscSpotlightHero(
                             ) {
                                 Box(
                                     Modifier
-                                        .fillMaxWidth()
+                                        .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                                         .aspectRatio(16f / 9f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh),

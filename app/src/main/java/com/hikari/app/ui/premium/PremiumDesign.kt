@@ -800,8 +800,8 @@ fun PremiumActionPill(
             .clip(shape)
             .then(
                 when {
-                    isExpr && primary -> Modifier.background(MaterialTheme.colorScheme.primary)
-                    isExpr -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                    isExpr && primary -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                    isExpr -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     primary -> Modifier.background(pal.accentStart)
                     else -> Modifier.background(pal.pillBg)
                 }
@@ -832,8 +832,8 @@ fun PremiumActionPill(
                     icon,
                     contentDescription = null,
                     tint = when {
-                        isExpr && primary -> MaterialTheme.colorScheme.onPrimary
-                        isExpr -> MaterialTheme.colorScheme.onPrimaryContainer
+                        isExpr && primary -> MaterialTheme.colorScheme.onPrimaryContainer
+                        isExpr -> MaterialTheme.colorScheme.onSurface
                         primary -> pal.onAccent
                         else -> MaterialTheme.colorScheme.onSurface
                     },
@@ -846,8 +846,8 @@ fun PremiumActionPill(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = when {
-                    isExpr && primary -> MaterialTheme.colorScheme.onPrimary
-                    isExpr -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isExpr && primary -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isExpr -> MaterialTheme.colorScheme.onSurface
                     primary -> pal.onAccent
                     else -> MaterialTheme.colorScheme.onSurface
                 },

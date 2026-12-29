@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.content.Intent
 import android.widget.Toast
@@ -183,7 +185,7 @@ fun WebSitesScreen(nav: NavHostController) {
                 placeholder = tr("Search websites…"),
                 height = 46.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         } else {

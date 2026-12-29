@@ -971,6 +971,8 @@ fun TvMusicLocal(route: MRoute.Local, startPad: Dp, onBack: () -> Unit, onPlayed
     }
     if (confirmDelete && playlistId != null) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete playlist?") },
             confirmButton = {

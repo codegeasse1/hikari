@@ -90,15 +90,15 @@ object PlayerSkins {
             topBarBackground = 0,
             bottomBarBackground = 0,
             pillBackground = com.hikari.app.R.drawable.pill_flat_ripple,
-            pillTextDp = 10f,
-            pillPadH = 6,
-            pillPadV = 3,
-            pillMargin = 1,
-            accentPillRadius = 8f,
+            pillTextDp = 11f,
+            pillPadH = 10,
+            pillPadV = 6,
+            pillMargin = 3,
+            accentPillRadius = 999f,
             playTreatment = PlayTreatment.PLAIN,
-            playSizeDp = 44,
+            playSizeDp = 62,
             deckMarginDp = 0,
-            topBarPadBottom = 4,
+            topBarPadBottom = 8,
         )
 
         CINEMA -> SkinSpec(

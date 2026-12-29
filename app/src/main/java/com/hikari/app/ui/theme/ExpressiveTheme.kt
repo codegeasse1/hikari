@@ -188,6 +188,7 @@ fun expressiveLightColorScheme(
         val cMid = lerp(sys.surfaceContainer, sys.primary, 0.06f)
         val cHigh = lerp(sys.surfaceContainerHigh, sys.primary, 0.08f)
         val cHighest = lerp(sys.surfaceContainerHighest, sys.primary, 0.10f)
+        val pContainer = lerp(sys.primaryContainer, sys.primary, 0.18f)
         return sys.copy(
             background = bgBase,
             surface = bgBase,
@@ -197,7 +198,9 @@ fun expressiveLightColorScheme(
             surfaceContainerHigh = cHigh,
             surfaceContainerHighest = cHighest,
             surfaceVariant = cMid,
-            primaryContainer = lerp(sys.primaryContainer, sys.primary, 0.08f),
+            primaryContainer = pContainer,
+            onPrimaryContainer = lerp(sys.onSurface, sys.primary, 0.35f),
+            secondaryContainer = lerp(cHigh, pContainer, 0.38f),
             outlineVariant = lerp(sys.outlineVariant, sys.background, 0.25f),
         )
     }
@@ -245,17 +248,32 @@ fun expressiveDarkColorScheme(
         runCatching { dynamicDarkColorScheme(context) }.getOrNull()
     } else null
     if (sys != null) {
+        // Harmonize primary/containers from one tonal family so buttons never
+        // clash bright blue against warm neutral/brown cards.
+        val unifiedPrimary = lerp(sys.primary, sys.primaryContainer, 0.40f)
         val bgBase = if (softerBg) lerp(sys.surfaceContainerLow, sys.background, 0.3f)
         else sys.background
+        val cLow = lerp(sys.surfaceContainerLow, unifiedPrimary, 0.045f)
+        val cMid = lerp(sys.surfaceContainer, unifiedPrimary, 0.065f)
+        val cHigh = lerp(sys.surfaceContainerHigh, unifiedPrimary, 0.085f)
+        val cHighest = lerp(sys.surfaceContainerHighest, unifiedPrimary, 0.11f)
+        val pContainer = lerp(cHigh, unifiedPrimary, 0.28f)
         return sys.copy(
+            primary = unifiedPrimary,
+            onPrimary = if (unifiedPrimary.luminance() > 0.42f) Color(0xFF14161A) else Color.White,
+            primaryContainer = pContainer,
+            onPrimaryContainer = lerp(Color.White, unifiedPrimary, 0.18f),
+            secondaryContainer = lerp(cHigh, unifiedPrimary, 0.16f),
+            onSecondaryContainer = lerp(Color.White, unifiedPrimary, 0.12f),
+            tertiary = lerp(sys.tertiary, unifiedPrimary, 0.35f),
             background = bgBase,
             surface = bgBase,
             surfaceContainerLowest = lerp(bgBase, Color.Black, 0.28f),
-            surfaceContainerLow = lerp(sys.surfaceContainerLow, sys.primary, 0.03f),
-            surfaceContainer = lerp(sys.surfaceContainer, sys.primary, 0.045f),
-            surfaceContainerHigh = lerp(sys.surfaceContainerHigh, sys.primary, 0.06f),
-            surfaceContainerHighest = lerp(sys.surfaceContainerHighest, sys.primary, 0.08f),
-            surfaceVariant = lerp(sys.surfaceContainer, sys.primary, 0.05f),
+            surfaceContainerLow = cLow,
+            surfaceContainer = cMid,
+            surfaceContainerHigh = cHigh,
+            surfaceContainerHighest = cHighest,
+            surfaceVariant = cMid,
         )
     }
     val bg = if (softerBg) SageDarkBgSoft else SageDarkBg

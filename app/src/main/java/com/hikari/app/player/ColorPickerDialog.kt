@@ -56,9 +56,9 @@ class ColorPickerDialog(
             setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(22f).toFloat()
-                setColor(0xF713141C.toInt())
-                setStroke(dp(1.1f).coerceAtLeast(1), 0x26FFFFFF)
+                cornerRadius = dp(26f).toFloat()
+                setColor(0xF712141B.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), 0x1FFFFFFF)
             }
             elevation = dp(16f).toFloat()
         }
@@ -312,16 +312,18 @@ class ColorPickerDialog(
             textSize = 12f
             includeFontPadding = false
             gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+            val lum = androidx.core.graphics.ColorUtils.calculateLuminance(accent)
+            setTextColor(if (filled && lum > 0.52) 0xFF0B0E14.toInt() else 0xFFEAEFF8.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
                 if (filled) {
-                    setColors(intArrayOf(withAlpha(accent, 0.95f), withAlpha(accent, 0.72f)))
+                    setColor(accent)
                 } else {
-                    setColor(0x1AFFFFFF.toInt())
-                    setStroke(dp(1f).coerceAtLeast(1), 0x33FFFFFF)
+                    setColor(0xFF1B1D26.toInt())
+                    setStroke(dp(1f).coerceAtLeast(1), 0x1AFFFFFF)
                 }
             }
             setOnClickListener { onClick() }

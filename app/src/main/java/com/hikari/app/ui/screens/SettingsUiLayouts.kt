@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -567,7 +569,7 @@ private fun SettingsSideRail(
                 val sel = idx == safeIdx
                 Column(
                     Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (sel) accent.copy(alpha = 0.2f) else Color.Transparent)
                         .border(if (sel) 1.dp else 0.dp, if (sel) accent.copy(alpha = 0.45f) else Color.Transparent, RoundedCornerShape(14.dp))

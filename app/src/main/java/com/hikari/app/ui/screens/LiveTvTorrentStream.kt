@@ -117,6 +117,8 @@ fun TorrentStreamAddDialog(
     }
 
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = { if (!adding) onDismiss() },
         title = { Text(if (addTorrent) tr("Add torrent") else tr("Add network stream")) },
         text = {

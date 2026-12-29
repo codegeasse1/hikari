@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import com.hikari.app.ui.components.LocalHideHelp
 import com.hikari.app.i18n.tr
@@ -324,7 +326,7 @@ fun PairScreen(app: HikariApp, onBack: () -> Unit) {
                         if (qr != null) {
                             Box(
                                 Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color.White)
                                     .padding(10.dp),
@@ -568,6 +570,8 @@ fun PairScreen(app: HikariApp, onBack: () -> Unit) {
     // gets the dialog; sending is harmless (it only ever hands out a copy).
     confirming?.let { target ->
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { confirming = null },
             title = { Text(tr("Replace this device's setup?")) },
             text = {

@@ -212,6 +212,8 @@ fun SchemaSettingsDialog(
     }
 
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(title) },
         text = {
@@ -526,6 +528,8 @@ fun ExtensionPrefDialog(
         return names.joinToString(", ").ifBlank { d.optString("summary") }
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -598,6 +602,8 @@ fun ExtensionPrefDialog(
         val entries = lp.optJSONArray("entries") ?: JSONArray()
         val values = lp.optJSONArray("entryValues") ?: JSONArray()
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { listPick = null },
             title = { Text(lp.optString("title")) },
             text = {
@@ -627,6 +633,8 @@ fun ExtensionPrefDialog(
         val entries = mp.optJSONArray("entries") ?: JSONArray()
         val values = mp.optJSONArray("entryValues") ?: JSONArray()
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { multiPick = null },
             title = { Text(mp.optString("title")) },
             text = {
@@ -661,6 +669,8 @@ fun ExtensionPrefDialog(
     }
     textPick?.let { tp ->
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { textPick = null },
             title = { Text(tp.optString("title")) },
             text = {
@@ -752,6 +762,8 @@ fun SkyStreamSettingsDialog(
         }
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(I18n.t("%s settings").replace("%s", provider.config.name)) },
         text = {
@@ -878,6 +890,8 @@ fun ProviderInfoDialog(
             tr("This extension declares no settings of its own.")
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(provider.config.name.ifBlank { kind }) },
         text = {
@@ -923,6 +937,8 @@ fun StremioAddonInfoDialog(provider: ContentProvider, onDismiss: () -> Unit) {
     val summary = com.hikari.app.providers.StremioAddon.resourceSummary[id]
     val streamOnly = com.hikari.app.providers.StremioAddon.streamOnlyAddons[id] == true
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(provider.config.name.ifBlank { tr("Stremio addon") }) },
         text = {
@@ -982,6 +998,8 @@ fun IptvInfoDialog(
     val count = com.hikari.app.providers.IptvProvider.channelCounts[id]
     val local = !provider.config.url.startsWith("http")
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(provider.config.name.ifBlank { tr("IPTV playlist") }) },
         text = {

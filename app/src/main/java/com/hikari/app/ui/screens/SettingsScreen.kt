@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.tv.TvUi
 import com.hikari.app.tv.TvMode
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -3212,6 +3214,7 @@ private fun SettingsFolderRow(
             highlighted = selected,
             modifier = Modifier
                 .fillMaxWidth()
+                .scrollReveal(RevealAxis.Vertical)
                 .padding(top = top),
         ) {
             Row(

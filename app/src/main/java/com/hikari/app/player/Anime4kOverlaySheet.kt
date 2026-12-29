@@ -76,7 +76,7 @@ object Anime4kOverlaySheet {
             visibility = if (Anime4kState.compareEnabled && Anime4kState.isActive()) View.VISIBLE else View.GONE
         }
         val dividerLine = View(activity).apply {
-            setBackgroundColor(Color.parseColor("#38BDF8"))
+            setBackgroundColor(accent)
             layoutParams = FrameLayout.LayoutParams(dp(activity, 2), ViewGroup.LayoutParams.MATCH_PARENT)
         }
         val handle = TextView(activity).apply {
@@ -87,7 +87,7 @@ object Anime4kOverlaySheet {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#CC0D1117"))
-                setStroke(dp(activity, 2), Color.parseColor("#38BDF8"))
+                setStroke(dp(activity, 2), accent)
             }
             layoutParams = FrameLayout.LayoutParams(dp(activity, 36), dp(activity, 36))
         }
@@ -98,19 +98,19 @@ object Anime4kOverlaySheet {
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
-                cornerRadius = dp(activity, 12).toFloat()
-                setColor(Color.parseColor("#AA000000"))
+                cornerRadius = dp(activity, 18).toFloat()
+                setColor(0xCC12141B.toInt())
             }
         }
         val rightLbl = TextView(activity).apply {
             text = Anime4kState.mode.label
             textSize = 11f
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(accent)
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
-                cornerRadius = dp(activity, 12).toFloat()
-                setColor(Color.parseColor("#AA000000"))
+                cornerRadius = dp(activity, 18).toFloat()
+                setColor(0xCC12141B.toInt())
             }
         }
 
@@ -174,9 +174,9 @@ object Anime4kOverlaySheet {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 8), dp(activity, 4))
             background = GradientDrawable().apply {
-                cornerRadius = dp(activity, 24).toFloat()
-                setColor(Color.parseColor("#CC0E1118"))
-                setStroke(dp(activity, 1), Color.parseColor("#44FFFFFF"))
+                cornerRadius = dp(activity, 26).toFloat()
+                setColor(0xF712141B.toInt())
+                setStroke(dp(activity, 1), 0x1FFFFFFF)
             }
         }
         val compareLabel = TextView(activity).apply {

@@ -1,4 +1,7 @@
 package com.hikari.app.ui.screens
+
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.tv.TvMode
 import com.hikari.app.tv.TvSelectProviderDialog
 import com.hikari.app.tv.TvDesktop
@@ -1395,7 +1398,7 @@ fun SearchScreen(
                                         PhoneSearchCell(
                                             item = item,
                                             onOpen = { openSearchItem(item) },
-                                            modifier = Modifier.width(searchCellWidth),
+                                            modifier = Modifier.width(searchCellWidth).scrollReveal(RevealAxis.Horizontal),
                                             heroNamespace = "searchRow:$pid",
                                         )
                                     }
@@ -1953,6 +1956,7 @@ private fun PhoneSearchCell(
     val cellShape = RoundedCornerShape(if (isExprCell) 18.dp else if (premCell) 14.dp else 10.dp)
     Column(
         modifier
+            .then(if (TvMode.current()) Modifier else Modifier.scrollReveal(RevealAxis.Vertical))
             .then(if (premCell && !isExprCell) Modifier.premiumPressScale() else Modifier)
             .clip(cellShape)
             .clickable { HeroFlight.arm(flightKey, Artwork.model(item)); onOpen() }
@@ -2131,7 +2135,7 @@ private fun IdleSearchLanding(
                         PhoneSearchCell(
                             item = item,
                             onOpen = { onOpenItem(item) },
-                            modifier = Modifier.width(cellWidth),
+                            modifier = Modifier.width(cellWidth).scrollReveal(RevealAxis.Horizontal),
                             heroNamespace = "trending",
                         )
                     }

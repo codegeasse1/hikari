@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import com.hikari.app.ui.components.LocalHideHelp
 
@@ -1726,6 +1728,7 @@ private fun TelegramChatRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .scrollReveal(RevealAxis.Vertical)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .clickable(onClick = onOpen)

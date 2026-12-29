@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -269,7 +271,7 @@ private fun SearchCommandPalette(
             itemsIndexed(visible, key = { _, it -> "cmd-${it.uniqueId}" }) { idx, item ->
                 val provider = namesById[item.providerId] ?: item.providerId
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                    Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(horizontal = 14.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(14.dp))

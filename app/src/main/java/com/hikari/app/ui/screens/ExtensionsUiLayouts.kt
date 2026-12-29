@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -312,7 +314,7 @@ private fun ExtBentoStore(
     ) {
         item(key = "bs-hdr") {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("EXTENSION STORE", fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp, color = accent)
                         Text(tr("Extensions"), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
@@ -420,6 +422,7 @@ private fun ExtBentoStore(
                             Modifier
                                 .width(if (compactTiles) 144.dp else 166.dp)
                                 .heightIn(min = if (compactTiles) 122.dp else 136.dp)
+                                .scrollReveal(RevealAxis.Horizontal)
                                 .clip(if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(24.dp) else shape)
                                 .background(
                                     if (com.hikari.app.ui.theme.isExpressiveUi()) Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.surfaceContainerLow))

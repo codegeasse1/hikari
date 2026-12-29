@@ -72,6 +72,7 @@ object SubtitleTranslateUi {
         activity: Activity,
         sourceNames: List<String>,
         sourceLangs: List<String>,
+        accent: Int = 0xFFE6C39A.toInt(),
         onStart: (String, Int) -> Unit,
     ) {
         val d = activity.resources.displayMetrics.density
@@ -79,11 +80,42 @@ object SubtitleTranslateUi {
 
         fun label(text: String) = TextView(activity).apply {
             this.text = text
-            textSize = 12f
-            setPadding(0, pad(12), 0, pad(2))
+            textSize = 11.5f
+            setTextColor(0xFF9EA5B8.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(pad(2), pad(12), 0, pad(4))
+        }
+        fun darkAdapter(items: List<String>) = object : ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, items) {
+            override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.setTextColor(0xFFEAEFF8.toInt())
+                v.textSize = 13f
+                return v
+            }
+            override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                val v = super.getDropDownView(position, convertView, parent) as TextView
+                v.setTextColor(0xFFEAEFF8.toInt())
+                v.setBackgroundColor(0xFF171922.toInt())
+                v.textSize = 13f
+                v.setPadding(pad(14), pad(12), pad(14), pad(12))
+                return v
+            }
         }
         fun spinner(items: List<String>, selected: Int) = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, items)
+            adapter = darkAdapter(items)
+            setPopupBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 16f * d
+                setColor(0xFF171922.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            })
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 16f * d
+                setColor(0xFF1A1C26.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            }
+            setPadding(pad(10), pad(8), pad(10), pad(8))
             setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
         }
         fun langLabel(raw: String): String {
@@ -102,8 +134,9 @@ object SubtitleTranslateUi {
         }
         root.addView(
             TextView(activity).apply {
-                textSize = 13f
-                setPadding(0, pad(8), 0, pad(8))
+                textSize = 12.5f
+                setTextColor(0xFFD0D5E2.toInt())
+                setPadding(0, pad(6), 0, pad(8))
                 text = I18n.t("Pick the subtitle's source language and the language to translate it into. Any language can be translated to any other, with the same timing, and the translated subtitle appears on screen as it is built.")
             }
         )
@@ -137,7 +170,7 @@ object SubtitleTranslateUi {
             val items = ArrayList<String>()
             items.add(I18n.t("Auto (best one)"))
             for (idx in currentSourceIndices) items.add(sourceNames[idx])
-            sp.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, items)
+            sp.adapter = darkAdapter(items)
             sp.setSelection(0)
         }
 
@@ -170,13 +203,15 @@ object SubtitleTranslateUi {
 
         val autoBox = CheckBox(activity).apply {
             text = I18n.t("Translate by itself whenever a subtitle is found")
-            textSize = 13f
+            textSize = 12.5f
+            setTextColor(0xFFE6EAF3.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(accent)
             isChecked = SubtitleTranslatePrefs.auto(activity)
             setPadding(0, pad(10), 0, pad(4))
         }
         root.addView(autoBox)
 
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val trDlg = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(I18n.t("Translate subtitle"))
             .setView(root)
             .setNegativeButton(I18n.t("Close"), null)
@@ -188,21 +223,35 @@ object SubtitleTranslateUi {
                 SubtitleTranslatePrefs.save(activity, code, autoBox.isChecked)
                 onStart(code, index.coerceAtLeast(0))
             }
-            .show()
+            .create()
+        trDlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 26f * d
+            setColor(0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+        })
+        trDlg.window?.setDimAmount(0.58f)
+        trDlg.show()
+        trDlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
+        trDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+        trDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
     }
 
     /** Opens the progress box. [onCancel] runs when the person taps Cancel. */
-    fun progress(activity: Activity, title: String, onCancel: () -> Unit): TrProgress {
+    fun progress(activity: Activity, title: String, accent: Int = 0xFFE6C39A.toInt(), onCancel: () -> Unit): TrProgress {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
         val status = TextView(activity).apply {
             textSize = 13f
+            setTextColor(0xFFE6EAF3.toInt())
             text = I18n.t("Translating") + "…"
         }
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = false
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
             setPadding(0, pad(12), 0, 0)
         }
         val box = LinearLayout(activity).apply {
@@ -218,7 +267,17 @@ object SubtitleTranslateUi {
             .setNegativeButton(I18n.t("Cancel")) { _, _ -> onCancel() }
             .setNeutralButton(I18n.t("Hide"), null)
             .create()
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 26f * d
+            setColor(0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+        })
+        dlg.window?.setDimAmount(0.58f)
         dlg.show()
+        dlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFD0D5E2.toInt())
         // Keep the screen awake while the lines are being translated.
         dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         return TrProgress(activity, dlg, bar, status)

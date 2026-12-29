@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -216,7 +218,7 @@ fun MyStuffScreen(nav: NavHostController, initial: String = MyStuff.LIBRARY) {
             com.hikari.app.customization.MyStuffUiTemplate.DASHBOARD_CARDS -> {
                 val accent = MaterialTheme.colorScheme.primary
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(

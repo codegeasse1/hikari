@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -162,7 +164,7 @@ fun LiveTvOnDemandScreen(nav: NavHostController) {
             }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 VodPill(tr("Movies"), !series) { series = false; category = null; tick++ }
                 VodPill(tr("Series"), series) { series = true; category = null; tick++ }
                 Spacer(Modifier.weight(1f))
@@ -220,7 +222,7 @@ fun LiveTvOnDemandScreen(nav: NavHostController) {
             )
         }
         items(shown.chunked(3), key = { row -> row.firstOrNull()?.uid ?: row.hashCode().toString() }) { row ->
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Row(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 row.forEach { item ->
                     VodTile(item, Modifier.weight(1f), onOpen = { opened = item })
                 }

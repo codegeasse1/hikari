@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
@@ -187,7 +189,7 @@ private fun dayKeyOf(ms: Long): Long {
 private fun CalRow(entry: CalEntry, use24h: Boolean, onDeleteReminder: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,

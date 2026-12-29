@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import com.hikari.app.ui.components.LocalHideHelp
 import com.hikari.app.i18n.tr
@@ -107,7 +109,7 @@ fun LogsPage(app: HikariApp, onBack: () -> Unit) {
         }
 
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
                         tr("All logs"),
@@ -171,7 +173,7 @@ fun LogsPage(app: HikariApp, onBack: () -> Unit) {
         for (heap in heapFiles) {
             item(key = "heap:" + heap.name) {
                 val heapMb = heap.length() / (1024 * 1024)
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -266,7 +268,7 @@ fun LogsPage(app: HikariApp, onBack: () -> Unit) {
         for (entry in files) {
             item(key = entry.key) {
                 val exists = entry.file.exists() && entry.file.length() > 0L
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -363,6 +365,8 @@ fun LogsPage(app: HikariApp, onBack: () -> Unit) {
         val heapCount = heapFiles.size
         val heapTotalMb = heapFiles.sumOf { it.length() } / (1024 * 1024)
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showClearHeapDialog = false },
             title = { Text(tr("Clear heap dumps?")) },
             text = { Text(tr("Delete $heapCount heap snapshot(s) ($heapTotalMb MB) from this device to free space.")) },
@@ -382,6 +386,8 @@ fun LogsPage(app: HikariApp, onBack: () -> Unit) {
 
     if (showClearDialog) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { showClearDialog = false },
             title = { Text(tr("Clear all logs?")) },
             text = { Text(tr("The two app logs and the crash log will be deleted from this device.")) },
@@ -447,7 +453,7 @@ private fun HeapSnapshotCard(onChanged: () -> Unit) {
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 
-    GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
         Column(Modifier.padding(14.dp)) {
             Text(
                 tr("Heap snapshot"),
@@ -577,7 +583,7 @@ private fun LiveLogTailCard() {
         val hits = if (q.isBlank()) all else all.filter { it.lowercase().contains(q) }
         hits.takeLast(200)
     }
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

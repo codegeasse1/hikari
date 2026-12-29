@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -362,7 +364,7 @@ private fun MatchSheet(event: SportsEvent, onDismiss: () -> Unit) {
                         items(list, key = { it.channelKey }) { m ->
                             val channel = LiveTvEngine.channelOf(m.channelKey)
                             Row(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {

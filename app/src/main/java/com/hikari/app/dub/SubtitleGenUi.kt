@@ -65,17 +65,47 @@ object SubtitleGenUi {
         "vi" to "Vietnamese",
     )
 
-    fun show(activity: Activity, onStart: (WhisperSize, String) -> Unit) {
+    fun show(activity: Activity, accent: Int = 0xFFE6C39A.toInt(), onStart: (WhisperSize, String) -> Unit) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
         fun label(text: String) = TextView(activity).apply {
             this.text = text
-            textSize = 12f
-            setPadding(0, pad(12), 0, pad(2))
+            textSize = 11.5f
+            setTextColor(0xFF9EA5B8.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(pad(2), pad(12), 0, pad(4))
         }
         fun spinner(items: List<String>, selected: Int) = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, items)
+            adapter = object : ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, items) {
+                override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    val v = super.getView(position, convertView, parent) as TextView
+                    v.setTextColor(0xFFEAEFF8.toInt())
+                    v.textSize = 13f
+                    return v
+                }
+                override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    val v = super.getDropDownView(position, convertView, parent) as TextView
+                    v.setTextColor(0xFFEAEFF8.toInt())
+                    v.setBackgroundColor(0xFF171922.toInt())
+                    v.textSize = 13f
+                    v.setPadding(pad(14), pad(12), pad(14), pad(12))
+                    return v
+                }
+            }
+            setPopupBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 16f * d
+                setColor(0xFF171922.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            })
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 16f * d
+                setColor(0xFF1A1C26.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            }
+            setPadding(pad(10), pad(8), pad(10), pad(8))
             setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
         }
 
@@ -85,8 +115,9 @@ object SubtitleGenUi {
         }
         root.addView(
             TextView(activity).apply {
-                textSize = 13f
-                setPadding(0, pad(8), 0, pad(8))
+                textSize = 12.5f
+                setTextColor(0xFFD0D5E2.toInt())
+                setPadding(0, pad(6), 0, pad(8))
                 text = I18n.t("The app listens to the sound of this video and writes the subtitle for you. It then appears in the subtitle list, and Dub audio can use it. A whole episode takes several minutes; the video keeps playing.")
             }
         )
@@ -107,7 +138,7 @@ object SubtitleGenUi {
         )
         root.addView(langSpinner)
 
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val genDlg = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(I18n.t("Make subtitle from voice"))
             .setView(root)
             .setNegativeButton(I18n.t("Close"), null)
@@ -118,24 +149,38 @@ object SubtitleGenUi {
                 if (SubtitleGenModels.isReady(activity, size)) {
                     onStart(size, lang)
                 } else {
-                    download(activity, size) { ok -> if (ok) onStart(size, lang) }
+                    download(activity, size, accent) { ok -> if (ok) onStart(size, lang) }
                 }
             }
-            .show()
+            .create()
+        genDlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 26f * d
+            setColor(0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+        })
+        genDlg.window?.setDimAmount(0.58f)
+        genDlg.show()
+        genDlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
+        genDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+        genDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
     }
 
     /** First use: downloads the speech models once and shows the progress. [onDone] gets true when they are ready. */
-    private fun download(activity: Activity, size: WhisperSize, onDone: (Boolean) -> Unit) {
+    private fun download(activity: Activity, size: WhisperSize, accent: Int = 0xFFE6C39A.toInt(), onDone: (Boolean) -> Unit) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
         val status = TextView(activity).apply {
-            textSize = 13f
+            textSize = 12.5f
+            setTextColor(0xFFD0D5E2.toInt())
             text = I18n.t("Downloading the speech model once. Keep this screen open and stay on Wi-Fi.")
         }
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = false
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
             setPadding(0, pad(12), 0, 0)
         }
         val box = LinearLayout(activity).apply {
@@ -153,7 +198,16 @@ object SubtitleGenUi {
             .setCancelable(false)
             .setNegativeButton(I18n.t("Cancel")) { _, _ -> job?.cancel() }
             .create()
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 26f * d
+            setColor(0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+        })
+        dlg.window?.setDimAmount(0.58f)
         dlg.show()
+        dlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
         // keep the screen on while the model downloads / unpacks, otherwise the phone sleeps and the work stops
         dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 

@@ -1,5 +1,8 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -977,6 +980,8 @@ private fun FullCalendarPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         title = {
             Row(
                 Modifier.fillMaxWidth(),
@@ -1202,6 +1207,7 @@ private fun TmdbReleaseRow(entry: ReleaseCalendarRepository.Entry, onOpen: () ->
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (com.hikari.app.tv.TvMode.current()) Modifier else Modifier.scrollReveal(RevealAxis.Vertical))
             .then(if (prem && !isExprCalRow) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
             .then(

@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -80,7 +82,7 @@ fun PosterCardsPage(app: HikariApp, onBack: () -> Unit) {
                 subtitle = tr("Choose how posters look and how big they are"),
                 onBack = onBack,
             )
-            GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     PosterCardsPreview(landscape = landscape)
                 }
@@ -100,7 +102,7 @@ fun PosterCardsPage(app: HikariApp, onBack: () -> Unit) {
             item(key = "shape") {
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     PosterCardsSectionLabel(tr("Shape"))
-                    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                         Column(Modifier.padding(12.dp)) {
                             PosterCardsSegmented(
                                 options = listOf(
@@ -126,7 +128,7 @@ fun PosterCardsPage(app: HikariApp, onBack: () -> Unit) {
             item(key = "size") {
                 Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
                     PosterCardsSectionLabel(tr("Size"))
-                    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                         Column(Modifier.padding(12.dp)) {
                             Text(
                                 tr("Portrait card size"),

@@ -613,6 +613,8 @@ private fun BrokenLockScreen(onTurnOff: () -> Unit) {
     }
     if (ask) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { ask = false },
             title = { Text(tr("Turn the app lock off?")) },
             text = {
@@ -948,6 +950,8 @@ private fun ProfileGateCard(
 
     if (pickOther) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { if (switchingTo == null) pickOther = false },
             title = { Text(tr("Switch profile")) },
             text = {

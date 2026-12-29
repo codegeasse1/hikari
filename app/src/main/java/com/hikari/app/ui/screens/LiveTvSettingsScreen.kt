@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -190,7 +192,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
 
         // ---- update now ----
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -216,7 +218,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
             LiveTvSectionTitle(tr("Playlists"))
         }
         items(sources, key = { "src:" + it.id }) { src ->
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -353,7 +355,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- guides ----
         item { LiveTvSectionTitle(tr("Guides")) }
         items(epgs, key = { "epg:" + it.id }) { src ->
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(src.name.ifBlank { tr("Guide") }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -398,7 +400,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
             }
         }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 4.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvIntRow(tr("Days ahead"), tr("How far into the future the guide keeps."), settings.daysAhead, 1..14) {
                         save(settings.copy(daysAhead = it))
@@ -425,7 +427,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- playback ----
         item { LiveTvSectionTitle(tr("Playback")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvChoiceRow(
                         tr("Stream format"),
@@ -461,7 +463,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- channel display ----
         item { LiveTvSectionTitle(tr("Channel display")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvSwitchRow(tr("Show logos"), "", settings.showLogos) { save(settings.copy(showLogos = it)) }
                     LiveTvSwitchRow(tr("Show names"), "", settings.showNames) { save(settings.copy(showNames = it)) }
@@ -493,7 +495,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- on demand ----
         item { LiveTvSectionTitle(tr("On Demand")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvSwitchRow(tr("On Demand in streams"), tr("Movies and episodes appear beside live servers where relevant."), settings.onDemandInStreams) {
                         save(settings.copy(onDemandInStreams = it))
@@ -513,7 +515,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- recordings ----
         item { LiveTvSectionTitle(tr("Recordings")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvIntRow(tr("Start early (minutes)"), tr("Padding before each scheduled recording."), settings.recordPreMinutes, 0..60) {
                         save(settings.copy(recordPreMinutes = it))
@@ -536,7 +538,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- parental ----
         item { LiveTvSectionTitle(tr("Parental")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     LiveTvSwitchRow(tr("Lock adult groups"), tr("Groups with adult names lock automatically once a PIN is set."), lockAdult) {
                         lockAdult = it
@@ -594,7 +596,7 @@ fun LiveTvSettingsScreen(nav: NavHostController) {
         // ---- backup ----
         item { LiveTvSectionTitle(tr("Backup")) }
         item {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,

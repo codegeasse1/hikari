@@ -1,5 +1,8 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -2099,7 +2102,7 @@ private fun ContinueCard(
     val goTitle = onTitleClick ?: onCoverClick
     Column(
         Modifier
-            .width(116.dp)
+            .width(116.dp).scrollReveal(RevealAxis.Horizontal)
     ) {
         Box(
             Modifier
@@ -2206,6 +2209,7 @@ private fun MangaPosterCard(
     val posterShape = RoundedCornerShape(if (isExprPoster) 20.dp else if (premCard) 16.dp else 12.dp)
     Column(
         Modifier
+            .then(if (com.hikari.app.tv.TvMode.current()) Modifier else Modifier.scrollReveal(RevealAxis.Vertical))
             .then(if (premCard && !isExprPoster) Modifier.premiumPressScale() else Modifier)
             .clip(posterShape)
             .clickable(onClick = onClick)

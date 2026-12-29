@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -116,7 +118,7 @@ fun LiveTvRecordingsScreen(nav: NavHostController) {
                 )
             }
             items(recordings, key = { it.id }) { rec ->
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Row(
                         Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -167,7 +169,7 @@ fun LiveTvRecordingsScreen(nav: NavHostController) {
                 )
             }
             items(schedules, key = { it.id }) { s ->
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Row(
                         Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -218,7 +220,7 @@ fun LiveTvRecordingsScreen(nav: NavHostController) {
             )
         }
         items(rules, key = { it.id }) { rule ->
-            GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,

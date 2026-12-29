@@ -3,8 +3,10 @@ package com.hikari.app.player
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
@@ -55,6 +57,47 @@ class MpvPlayerBridge(
     private var buffering = true
     private var lastState = Player.STATE_IDLE
     private var lastPlaying = false
+    private var lastDurMs = 0L
+
+    private class MpvTimeline(
+        private val durMs: Long,
+        private val seekable: Boolean,
+    ) : Timeline() {
+        override fun getWindowCount(): Int = if (durMs > 0L) 1 else 0
+        override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window =
+            window.set(
+                Window.SINGLE_WINDOW_UID,
+                MediaItem.EMPTY,
+                null,
+                C.TIME_UNSET,
+                C.TIME_UNSET,
+                C.TIME_UNSET,
+                seekable,
+                !seekable,
+                null,
+                0L,
+                durMs * 1000L,
+                0,
+                0,
+                0L,
+            )
+
+        override fun getPeriodCount(): Int = if (durMs > 0L) 1 else 0
+        override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period =
+            period.set(0, 0, 0, durMs * 1000L, 0L)
+
+        override fun getIndexOfPeriod(uid: Any): Int = if (durMs > 0L && uid == 0) 0 else C.INDEX_UNSET
+        override fun getUidOfPeriod(periodIndex: Int): Any = 0
+    }
+
+    override fun getCurrentTimeline(): Timeline {
+        val d = runCatching { engine()?.state?.durMs ?: 0L }.getOrDefault(0L)
+        if (d > 0L) {
+            val seekable = runCatching { engine()?.state?.seekable != false }.getOrDefault(true)
+            return MpvTimeline(d, seekable)
+        }
+        return super.getCurrentTimeline()
+    }
     private var cueGroup: CueGroup = CueGroup(emptyList(), 0L)
     private var videoSize: VideoSize = VideoSize.UNKNOWN
     @Volatile
@@ -201,6 +244,8 @@ class MpvPlayerBridge(
             .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             .add(Player.COMMAND_SEEK_BACK)
             .add(Player.COMMAND_SEEK_FORWARD)
+            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+            .add(Player.COMMAND_GET_TIMELINE)
             .add(Player.COMMAND_GET_TRACKS)
             .add(Player.COMMAND_GET_TEXT)
             .add(Player.COMMAND_SET_SPEED_AND_PITCH)
@@ -235,6 +280,11 @@ class MpvPlayerBridge(
             lastPlaying = playing
             each { it.onIsPlayingChanged(playing) }
         }
+        val d = runCatching { engine()?.state?.durMs ?: 0L }.getOrDefault(0L)
+        if (d > 0L && d != lastDurMs) {
+            lastDurMs = d
+            each { it.onTimelineChanged(getCurrentTimeline(), Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) }
+        }
     }
 
     // ---- events, called from the activity's MpvEngine.Listener -----------
@@ -248,8 +298,9 @@ class MpvPlayerBridge(
         ready = true
         ended = false
         buffering = false
+        lastDurMs = runCatching { engine()?.state?.durMs ?: 0L }.getOrDefault(0L)
         dispatchState()
-        each { it.onTimelineChanged(super.getCurrentTimeline(), Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) }
+        each { it.onTimelineChanged(getCurrentTimeline(), Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) }
         each { it.onTracksChanged(host.mpvTracks()) }
     }
 

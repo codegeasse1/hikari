@@ -138,13 +138,13 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 flatTopGapPx = 16f * density
             }
             PlayerSkins.TESTING -> {
-                // Hikari Player sheet: deep obsidian surface with crisp hairline
-                // edge matching the flagship overlay drawer and dialogs.
+                // Hikari Player sheet: deep matte obsidian surface with crisp hairline
+                // edge matching Expressive dialogs across the entire app.
                 flat = true
-                flatCornerPx = 22f * density
-                flatFill = 0xF713141C.toInt()
-                flatBorder = 0x26FFFFFF
-                flatBorderPx = 1.1f * density
+                flatCornerPx = 26f * density
+                flatFill = 0xF712141B.toInt()
+                flatBorder = 0x1FFFFFFF
+                flatBorderPx = 1f * density
                 flatSideGapPx = 14f * density
                 flatTopGapPx = 10f * density
             }

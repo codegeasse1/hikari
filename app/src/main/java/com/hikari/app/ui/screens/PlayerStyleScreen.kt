@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -244,7 +246,7 @@ fun PlayerStylePage(app: HikariApp, onBack: () -> Unit) {
             }
 
             item(key = "presets") {
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(
                             tr("Quick looks"),
@@ -272,7 +274,7 @@ fun PlayerStylePage(app: HikariApp, onBack: () -> Unit) {
             }
 
             item(key = "gap") {
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         StyleSlider(
                             label = tr("Gap between buttons"),
@@ -326,7 +328,7 @@ private fun PreviewCard(
     onPick: (String) -> Unit,
     mockHeight: Dp,
 ) {
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
         Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -357,7 +359,7 @@ private fun ElementCard(
     onSlot: (PlayerControlSlot) -> Unit,
 ) {
     val kind = info.kind
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
         Column {
             Row(
                 Modifier

@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -1212,7 +1214,7 @@ private fun ProfileRow(
         // portrait, accent ring, "In use" capsule) with named action pills
         // underneath, instead of a settings row with three tiny icon buttons.
         PremiumBentoCard(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical),
             highlighted = active,
             onClick = if (!active) ({ if (!busy) onOpen() }) else null,
         ) {

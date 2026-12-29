@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -94,7 +96,7 @@ fun ScraperReaderScreen(nav: NavHostController, key: String, title: String) {
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
             itemsIndexed(images, key = { index, url -> "$index|$url" }) { _, url ->
                 var loading by remember(url) { mutableStateOf(true) }
-                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical)) {
                     AsyncImage(
                         model = url,
                         contentDescription = null,

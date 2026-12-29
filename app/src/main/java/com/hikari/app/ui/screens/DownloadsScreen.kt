@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.i18n.tr
 
 import android.content.Context
@@ -244,7 +246,7 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
     if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.GLASS_HUB) {
         val accent = MaterialTheme.colorScheme.primary
         Box(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(22.dp))
+            Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(vertical = 4.dp).clip(RoundedCornerShape(22.dp))
                 .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(22.dp))
                 .padding(10.dp),
@@ -266,7 +268,7 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
     ) {
         val accent = MaterialTheme.colorScheme.primary
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 18.dp))
+            Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(vertical = 4.dp).clip(RoundedCornerShape(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 18.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(if (dlTpl == com.hikari.app.customization.MyStuffUiTemplate.WALL_POSTERS) 10.dp else 18.dp))
                 .padding(10.dp),
@@ -443,6 +445,7 @@ private fun DownloadRow(t: DownloadTask, onDelete: () -> Unit) {
         PremiumBentoCard(
             modifier = Modifier
                 .fillMaxWidth()
+                .scrollReveal(RevealAxis.Vertical)
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(18.dp),
         ) {

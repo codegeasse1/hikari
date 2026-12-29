@@ -1,5 +1,8 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -781,8 +784,24 @@ fun MangaDetailScreen(
                 }
             }
 
-            val description = meta?.overview?.takeIf { it.isNotBlank() }
-            if (description != null) {
+            val description = remember(meta?.overview) {
+                meta?.overview?.takeIf { it.isNotBlank() }?.let { raw ->
+                    val withBreaks = raw
+                        .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                        .replace(Regex("(?i)</p\\s*>"), "\n\n")
+                        .replace(Regex("(?i)<p[^>]*>"), "")
+                        .replace(Regex("<[^>]+>"), "")
+                    runCatching {
+                        android.text.Html.fromHtml(
+                            withBreaks.replace("\n", "<br/>"),
+                            android.text.Html.FROM_HTML_MODE_LEGACY,
+                        ).toString()
+                    }.getOrDefault(withBreaks)
+                        .replace(Regex("\n{3,}"), "\n\n")
+                        .trim()
+                }
+            }
+            if (!description.isNullOrBlank()) {
                 item(key = "detail-desc") {
                     Column(Modifier.padding(top = 14.dp)) {
                         Text(
@@ -793,7 +812,10 @@ fun MangaDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         TextButton(onClick = { expanded = !expanded }) {
-                            Text(if (expanded) tr("Show less") else tr("Show more"))
+                            Text(
+                                if (expanded) tr("Show less") else tr("Show more"),
+                                color = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                            )
                         }
                     }
                 }
@@ -870,17 +892,33 @@ fun MangaDetailScreen(
                         }
                     }
                     com.hikari.app.customization.MangaUiTemplate.COVER_GRID -> {
+                        val isExprCov = com.hikari.app.ui.theme.isExpressiveUi()
                         Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(0 to tr("Chapters"), 1 to tr("Comments")).forEach { (idx, lbl) ->
                                 val sel = tab == idx
                                 Box(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                        .background(if (sel) accent else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    Modifier.weight(1f).clip(if (isExprCov) RoundedCornerShape(50) else RoundedCornerShape(12.dp))
+                                        .background(
+                                            when {
+                                                sel && isExprCov -> MaterialTheme.colorScheme.primaryContainer
+                                                sel -> accent
+                                                else -> if (isExprCov) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            }
+                                        )
                                         .clickable { tab = idx }
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(lbl, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        lbl,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        color = when {
+                                            sel && isExprCov -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            sel -> MaterialTheme.colorScheme.onPrimary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -997,8 +1035,26 @@ fun MangaDetailScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (chapters.size > 1) {
-                        TextButton(onClick = { newestFirst = !newestFirst }) {
-                            Text(if (newestFirst) tr("Newest first") else tr("Oldest first"))
+                        val isExprSort = com.hikari.app.ui.theme.isExpressiveUi()
+                        if (isExprSort) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { newestFirst = !newestFirst }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (newestFirst) tr("Newest first") else tr("Oldest first"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        } else {
+                            TextButton(onClick = { newestFirst = !newestFirst }) {
+                                Text(if (newestFirst) tr("Newest first") else tr("Oldest first"))
+                            }
                         }
                     }
                 }
@@ -1764,8 +1820,9 @@ private fun ChapterRow(
                         .clip(chShape)
                         .background(if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
                     isExprCh -> Modifier
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .scrollReveal(RevealAxis.Vertical)
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (isCurrent) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerLow

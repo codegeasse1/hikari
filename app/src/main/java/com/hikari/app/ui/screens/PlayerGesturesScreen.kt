@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -86,7 +88,7 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
         }
 
         item(key = "gestures") {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
                         tr("Gestures"),
@@ -131,7 +133,7 @@ fun PlayerGesturesPage(app: HikariApp, onBack: () -> Unit) {
         }
 
         item(key = "video") {
-            GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         tr("Video & Engine"),

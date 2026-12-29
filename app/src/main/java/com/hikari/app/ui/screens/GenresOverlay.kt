@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -135,7 +137,7 @@ fun GenresOverlay(
     ) {
         Row(
             Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                 .padding(start = 4.dp, end = 16.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

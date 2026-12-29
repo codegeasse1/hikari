@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -120,7 +122,7 @@ fun LiveTvChannelRow(
         val cardShape = RoundedCornerShape(18.dp)
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                 .clip(cardShape)
                 .background(com.hikari.app.tv.TvObsidian.SurfaceCard)
                 .border(1.dp, com.hikari.app.tv.TvObsidian.GlassEdgeStrong, cardShape)
@@ -324,6 +326,8 @@ fun LiveTvPinGate(
     // The caller shows this gate only when locked; tapping it asks the PIN.
     if (askPin) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { askPin = false; pin = "" },
             title = { Text(tr("Locked: %s").replace("%s", groupName)) },
             text = {
@@ -384,6 +388,8 @@ fun LiveTvLockedTap(
     var pin by remember { mutableStateOf("") }
     if (askPin) {
         AlertDialog(
+            shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+            containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
             onDismissRequest = { askPin = false; pin = "" },
             title = { Text(tr("Locked: %s").replace("%s", groupName)) },
             text = {

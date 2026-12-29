@@ -572,6 +572,8 @@ fun MusicPlaylistPicker(song: MSong, onDismiss: () -> Unit) {
         return
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text("Add to playlist") },
         text = {
@@ -638,6 +640,8 @@ fun MusicNameDialog(title: String, initial: String, confirm: String, onDismiss: 
         return
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

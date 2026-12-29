@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -165,7 +167,7 @@ internal fun TvSearchSuggestionList(
                 color = TvObsidian.SurfaceCard,
                 border = BorderStroke(1.dp, TvObsidian.GlassEdgeStrong),
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth().scrollReveal(RevealAxis.Vertical)
                     .tvObsidianFocus(corner = 16.dp, scaleOnFocus = 1.02f)
                     .tvPress { onPick(s.title) },
             ) {

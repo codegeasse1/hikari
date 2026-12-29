@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -466,9 +467,14 @@ internal fun StudioCustomNavBar(
     }
     val itemShape = com.hikari.app.customization.navFrameShapeOf(dockCfg.navIconFrameShape)
     val showFrame = dockCfg.navIconFrameShape != com.hikari.app.customization.NavIconFrameShape.NONE
-    val effectivePreset = if (dockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL &&
-        preset == com.hikari.app.customization.NavBarStylePreset.HIKARI
-    ) com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK else preset
+    val effectivePreset = when {
+        dockCfg.dockChromeStyle == com.hikari.app.customization.DockChromeStyle.CLASSIC_RAIL &&
+            preset == com.hikari.app.customization.NavBarStylePreset.HIKARI ->
+            com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK
+        isExpressive && preset == com.hikari.app.customization.NavBarStylePreset.HIKARI ->
+            com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE
+        else -> preset
+    }
     val bottomMargin = if (effectivePreset == com.hikari.app.customization.NavBarStylePreset.EDGE_DOCK) 0.dp
         else dockCfg.navBottomMarginDp.coerceIn(0, 36).dp
     // Only Expand Capsule keeps its wide labeled capsule open when expanded;
@@ -663,35 +669,46 @@ internal fun StudioCustomNavBar(
         // 3. Expand Capsule — active tab expands to show FULL label when Show Text is ON,
         // and stays a compact icon-only pill when Show Text is OFF.
         com.hikari.app.customization.NavBarStylePreset.DYNAMIC_CAPSULE -> {
-            val pillShape = RoundedCornerShape(28.dp)
+            val pillShape = RoundedCornerShape(32.dp)
+            val isLightExpr = isExpressive && MaterialTheme.colorScheme.background.luminance() > 0.5f
+            val capsuleBg = if (isExpressive) {
+                if (isLightExpr) MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.98f)
+                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)
+            } else baseBg
+            val showActiveLabel = showText || (isExpressive && !isCompact)
             Box(
                 modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = if (isCompact) 24.dp else 8.dp, vertical = bottomMargin),
+                    .padding(horizontal = if (isCompact) 24.dp else 12.dp, vertical = bottomMargin),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
                     Modifier
                         .fillMaxWidth(scale.coerceAtMost(1f))
-                        .height(barHeight)
-                        .shadow(14.dp, pillShape, clip = false, spotColor = accent.copy(alpha = 0.18f))
+                        .height(if (isExpressive) 62.dp else barHeight)
+                        .shadow(
+                            elevation = if (isExpressive) (if (isLightExpr) 10.dp else 8.dp) else 14.dp,
+                            shape = pillShape,
+                            clip = false,
+                            spotColor = if (isExpressive) Color.Black.copy(alpha = 0.22f) else accent.copy(alpha = 0.18f),
+                        )
                         .clip(pillShape)
-                        .background(baseBg)
+                        .background(capsuleBg)
                         .then(
                             if (isExpressive) Modifier
                             else Modifier.border(0.9.dp, Color.White.copy(alpha = 0.14f), pillShape)
                         )
                         .navSlide()
-                        .padding(if (isCompact) 4.dp else 5.dp),
+                        .padding(horizontal = if (isCompact) 4.dp else 6.dp, vertical = if (isCompact) 4.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     tabs.forEachIndexed { idx, tab ->
                         val selected = idx == activeIndex
                         val fullLabel = tr(tab.label)
                         val capsuleWeight = when {
                             !selected || isCompact -> 1f
-                            !showText -> 1.55f
-                            else -> (1.9f + fullLabel.length * 0.25f).coerceIn(2.6f, 4.3f)
+                            !showActiveLabel -> 1.55f
+                            else -> (2.0f + fullLabel.length * 0.26f).coerceIn(2.8f, 4.4f)
                         }
                         val w by animateFloatAsState(
                             targetValue = capsuleWeight,
@@ -700,7 +717,7 @@ internal fun StudioCustomNavBar(
                         )
                         Box(
                             Modifier.weight(w).fillMaxHeight()
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(50))
                                 .background(if (selected) (if (isExpressive) MaterialTheme.colorScheme.primaryContainer else accent) else Color.Transparent)
                                 .clickable(interactionSource = remember(tab.route) { MutableInteractionSource() }, indication = null) { tapTab(tab.route) },
                             contentAlignment = Alignment.Center,
@@ -708,7 +725,7 @@ internal fun StudioCustomNavBar(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = if (selected && showText) 6.dp else 2.dp),
+                                modifier = Modifier.padding(horizontal = if (selected && showActiveLabel) 8.dp else 2.dp),
                             ) {
                                 Icon(
                                     tab.icon,
@@ -717,19 +734,19 @@ internal fun StudioCustomNavBar(
                                     modifier = Modifier.size(if (tabs.size >= 8) (iconSize - 2.dp).coerceAtLeast(16.dp) else iconSize),
                                 )
                                 AnimatedVisibility(
-                                    visible = selected && showText,
+                                    visible = selected && showActiveLabel,
                                     enter = fadeIn(tween(180)) + expandHorizontally(),
                                     exit = fadeOut(tween(80)) + shrinkHorizontally(),
                                 ) {
                                     Text(
                                         fullLabel,
                                         color = activeInk,
-                                        fontSize = if (tabs.size >= 8) 9.5.sp else 10.5.sp,
+                                        fontSize = if (tabs.size >= 8) 10.sp else 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Visible,
-                                        modifier = Modifier.padding(start = 4.dp),
+                                        modifier = Modifier.padding(start = 5.dp),
                                     )
                                 }
                             }

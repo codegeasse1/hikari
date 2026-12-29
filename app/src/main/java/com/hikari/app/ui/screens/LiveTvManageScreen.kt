@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -181,7 +183,7 @@ fun LiveTvManageScreen(nav: NavHostController) {
         if (tab == 0) {
             items(groups, key = { "g:" + it.id }) { g ->
                 val hidden = g.id in hiddenGroups
-                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable { groupRename = g }
@@ -518,7 +520,7 @@ private fun ManageChannelRow(
     onEpg: () -> Unit,
     onFav: () -> Unit,
 ) {
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 8.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

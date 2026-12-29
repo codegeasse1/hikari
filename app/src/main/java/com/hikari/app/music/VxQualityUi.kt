@@ -38,6 +38,8 @@ fun VxQualityDialogFull(onClose: () -> Unit, onMore: () -> Unit) {
     var dlQ by remember { mutableStateOf(VxQuality.downloadQuality(ctx)) }
 
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onClose,
         title = { Text("Audio quality") },
         text = {

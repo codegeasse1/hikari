@@ -91,6 +91,8 @@ fun DebridSettingsDialog(
     var statusError by remember { mutableStateOf(false) }
 
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(tr("Debrid Services"), fontWeight = FontWeight.Bold) },
         text = {
@@ -277,6 +279,8 @@ fun MediaServersDialog(
     }
 
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -775,6 +779,8 @@ fun SeanimeSettingsDialog(
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(loaded) }
     }
     AlertDialog(
+        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.foundation.shape.RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = onDismiss,
         title = { Text(provider.config.name.ifBlank { tr("Seanime settings") }, fontWeight = FontWeight.Bold) },
         text = {

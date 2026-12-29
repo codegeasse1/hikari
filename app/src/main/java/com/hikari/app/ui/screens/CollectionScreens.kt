@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import com.hikari.app.ui.components.LocalHideHelp
@@ -327,10 +329,11 @@ fun CollectionsScreen(nav: NavHostController, onBack: () -> Unit) {
                 item {
                     Surface(
                         onClick = { askNewCollection = true },
-                        shape = GlassShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(22.dp) else GlassShape,
+                        color = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .scrollReveal(RevealAxis.Vertical)
                             .padding(top = 6.dp),
                     ) {
                         Row(
@@ -363,10 +366,11 @@ fun CollectionsScreen(nav: NavHostController, onBack: () -> Unit) {
                 item {
                     Surface(
                         onClick = { importOpen = true },
-                        shape = GlassShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(22.dp) else GlassShape,
+                        color = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .scrollReveal(RevealAxis.Vertical)
                             .padding(top = 10.dp),
                     ) {
                         Row(

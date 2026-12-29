@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 import com.hikari.app.ui.navigation.LocalTaskbarInset
 import androidx.compose.ui.focus.focusRequester
 import com.hikari.app.i18n.I18n
@@ -5404,7 +5406,7 @@ fun DetailScreen(
                                             tmdbFirst = true,
                                             onClick = { tryPlay(ep) },
                                             onDownload = { tryDownload(ep) },
-                                            modifier = Modifier.width((150f * tvEpisodeScale).dp),
+                                            modifier = Modifier.width((150f * tvEpisodeScale).dp).scrollReveal(RevealAxis.Horizontal),
                                             sizeScale = tvEpisodeScale,
                                             glass = episodeGlass,
                                             hideSpoilers = antiSpoiler && !isEpSeen(ep),
@@ -6329,7 +6331,7 @@ fun DetailScreen(
                                     .weight(1f)
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
                                     .focusRequester(playFocus)
                                     .clickable { tryPlay(btnEp) }
                                     .padding(horizontal = 14.dp),
@@ -6340,14 +6342,14 @@ fun DetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         actionLabel,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.ExtraBold,
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontSize = 13.5.sp * (11f / actionLabel.length.toFloat()).coerceIn(0.6f, 1f)
@@ -11382,7 +11384,7 @@ private fun EpisodePosterCard(
                 .clip(shape)
                 .then(
                     when {
-                        isExprEp -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        isExprEp -> Modifier.scrollReveal(RevealAxis.Vertical).background(MaterialTheme.colorScheme.surfaceContainerLow)
                         premEp && palEp != null && !glass -> Modifier
                             .background(palEp.cardBrush)
                             .border(1.dp, palEp.rimBrush, shape)
@@ -11617,7 +11619,7 @@ private fun EpisodeBigCard(
                 .clip(shape)
                 .then(
                     when {
-                        isExprBig -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        isExprBig -> Modifier.scrollReveal(RevealAxis.Vertical).background(MaterialTheme.colorScheme.surfaceContainerLow)
                         premBig && palBig != null && !glass -> Modifier
                             .background(palBig.cardBrush)
                             .border(1.dp, palBig.rimBrush, shape)
@@ -11916,7 +11918,7 @@ private fun EpisodeRow(
                 .clip(shape)
                 .then(
                     when {
-                        isExprRow -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        isExprRow -> Modifier.scrollReveal(RevealAxis.Vertical).background(MaterialTheme.colorScheme.surfaceContainerLow)
                         premRow && palRow != null && !glass -> Modifier
                             .background(palRow.cardBrush)
                             .border(1.dp, palRow.rimBrush, shape)
@@ -12794,36 +12796,38 @@ private fun DetailPillTabs(
     val accent = MaterialTheme.colorScheme.primary
     val selIdx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     if (com.hikari.app.ui.theme.isExpressiveUi()) {
-        Box(
+        // Horizontally scrollable natural-width pills so "Production" and every
+        // other tab ALWAYS render their full label with zero "..." truncation.
+        Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(4.dp),
+                .padding(top = 4.dp, bottom = 10.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                tabs.forEachIndexed { i, (k, label) ->
-                    val on = i == selIdx
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .clickable { onSelect(k) }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+            tabs.forEachIndexed { i, (k, label) ->
+                val on = i == selIdx
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (on) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow
                         )
-                    }
+                        .clickable { onSelect(k) }
+                        .padding(vertical = 10.dp, horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }

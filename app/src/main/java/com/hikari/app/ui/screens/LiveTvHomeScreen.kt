@@ -1,4 +1,6 @@
 package com.hikari.app.ui.screens
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -392,7 +394,7 @@ fun LiveTvHomeScreen(nav: NavHostController) {
 
         if (groups.isEmpty()) {
             item {
-                GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 12.dp)) {
                     Column(Modifier.padding(18.dp)) {
                         Text(
                             tr("No channels yet"),
@@ -420,7 +422,7 @@ fun LiveTvHomeScreen(nav: NavHostController) {
 
         items(groups, key = { it.id }) { group ->
             val isOpen = group.id in expanded
-            GlassCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            GlassCard(Modifier.fillMaxWidth().scrollReveal(RevealAxis.Vertical).padding(top = 10.dp)) {
                 Column {
                     Row(
                         Modifier.fillMaxWidth()

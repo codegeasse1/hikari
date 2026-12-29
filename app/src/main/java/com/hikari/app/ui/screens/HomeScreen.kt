@@ -1,5 +1,8 @@
 package com.hikari.app.ui.screens
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import com.hikari.app.ui.components.LocalHideHelp
 import com.hikari.app.ui.components.heroPoster
 import com.hikari.app.i18n.tr
@@ -777,7 +780,7 @@ private fun HomeWidescreenRail(items: List<MediaItem>, onClick: (MediaItem) -> U
     ) {
         items(items.distinctBy { it.uniqueId }, key = { "wide-${it.uniqueId}" }) { item ->
             Box(
-                Modifier.width(210.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))
+                Modifier.width(210.dp).aspectRatio(16f / 9f).scrollReveal(RevealAxis.Horizontal).clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onClick(item) },
             ) {
                 AsyncImage(model = Artwork.tvHeroModel(item).first ?: Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -938,7 +941,7 @@ private fun HomeCompactDeckRow(items: List<MediaItem>, onClick: (MediaItem) -> U
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(items.distinctBy { it.uniqueId }, key = { "deck-${it.uniqueId}" }) { item ->
-            Column(Modifier.width(110.dp).clickable { onClick(item) }) {
+            Column(Modifier.width(110.dp).scrollReveal(RevealAxis.Horizontal).clickable { onClick(item) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     AsyncImage(model = Artwork.model(item), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
@@ -2204,7 +2207,7 @@ fun HomeScreen(nav: NavHostController) {
                                         items(row.items.distinctBy { it.uniqueId }.take(6), key = { "ticker-${row.key}-${it.uniqueId}" }) { itm ->
                                             Column(Modifier.width(122.dp).clickable { openMedia(itm) }) {
                                                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                                                    AsyncImage(model = Artwork.model(itm), contentDescription = itm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    AsyncImage(model = Artwork.model(itm), contentDescription = itm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scrollReveal(RevealAxis.Horizontal))
                                                 }
                                                 Text(itm.title, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                                             }
@@ -3068,6 +3071,8 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             AlertDialog(
                 onDismissRequest = { genreScope = null },
+                shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+                containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
                 title = { Text(pick.name) },
                 text = {
                     Text(
@@ -3152,6 +3157,8 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             AlertDialog(
                 onDismissRequest = { companyScope = null },
+                shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+                containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
                 title = { Text(pick.name) },
                 text = {
                     Text(
@@ -3303,6 +3310,8 @@ fun HomeScreen(nav: NavHostController) {
         } else {
             AlertDialog(
                 onDismissRequest = { showTranslate = false },
+                shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+                containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
                 title = { Text(if (isOn) tr("Turn off translation?") else tr("Translate to %s?").replace("%s", tgtLabel)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3347,6 +3356,8 @@ fun HomeScreen(nav: NavHostController) {
         if (showHomeLangPicker) {
             AlertDialog(
                 onDismissRequest = { showHomeLangPicker = false },
+                shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+                containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
                 title = { Text(tr("Translate %s to").replace("%s", pname)) },
                 text = {
                     LazyColumn(Modifier.height(320.dp)) {
@@ -3428,6 +3439,8 @@ fun HomeScreen(nav: NavHostController) {
             } else {
                 AlertDialog(
                     onDismissRequest = { showSearchDialog = false },
+                    shape = if (com.hikari.app.ui.theme.isExpressiveUi()) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
+                    containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
                     title = { Text(tr("Search")) },
                     text = {
                         Text(
@@ -4677,8 +4690,16 @@ private fun PickerRow(
     val isExprRow = com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()
     val prem = (isPremiumUi() || isExprRow) && !com.hikari.app.tv.TvMode.current()
     val pal = rememberPremiumPalette()
-    val rowShape = RoundedCornerShape(if (isExprRow) 20.dp else if (prem) 20.dp else 10.dp)
-    Column(Modifier.fillMaxWidth().then(if (prem && !isExprRow) Modifier.premiumAppear() else Modifier)) {
+    val rowShape = RoundedCornerShape(if (isExprRow) 22.dp else if (prem) 20.dp else 10.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (com.hikari.app.tv.TvMode.current()) Modifier
+                else Modifier.scrollReveal(RevealAxis.Vertical)
+            )
+            .then(if (prem && !isExprRow) Modifier.premiumAppear() else Modifier)
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -4726,7 +4747,10 @@ private fun PickerRow(
                             holdOrTap({ latestHold?.invoke() }, { latestClick() })
                         }
                 )
-                .padding(horizontal = if (prem) 14.dp else 10.dp, vertical = if (prem) 14.dp else 13.dp),
+                .padding(
+                    horizontal = if (isExprRow) 16.dp else if (prem) 14.dp else 10.dp,
+                    vertical = if (isExprRow) 15.dp else if (prem) 14.dp else 13.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (flagCode != null) {
@@ -4734,7 +4758,23 @@ private fun PickerRow(
                 Spacer(Modifier.width(10.dp))
             }
             if (leadingIcon != null) {
-                if (prem) {
+                if (isExprRow) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            leadingIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                } else if (prem) {
                     val tile = RoundedCornerShape(14.dp)
                     Box(
                         Modifier

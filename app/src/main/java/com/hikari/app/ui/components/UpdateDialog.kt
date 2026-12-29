@@ -144,6 +144,7 @@ fun UpdateDialog(
         return
     }
     AlertDialog(
+        containerColor = if (com.hikari.app.ui.theme.isExpressiveUi()) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow else androidx.compose.material3.AlertDialogDefaults.containerColor,
         onDismissRequest = { if (downloading == null && !checking) onDismiss() },
         // Shared dialog chrome: use the theme's rounded window shape so the
         // update sheet matches every other dialog in Premium UI.

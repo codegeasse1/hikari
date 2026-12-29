@@ -247,14 +247,15 @@ class TActions(
     val nextEpisode: () -> Unit = {},
     val selectEpisode: (Int) -> Unit = {},
     val loadEpisodes: () -> Unit = {},
+    val onSheetOpenChanged: (Boolean) -> Unit = {},
 )
 
-private val TSheetBg = Color(0xFA12131A)
-private val TRowBg = Color(0xFF1D1E28)
-private val TRowBorder = Color(0x14FFFFFF)
+private val TSheetBg = Color(0xF5101219)
+private val TRowBg = Color(0xFF191B24)
+private val TRowBorder = Color(0x12FFFFFF)
 private val TMuted = Color(0xFF9EA5B8)
-private val TPillBg = Color(0xE013141C)
-private val TCardBorder = Color(0x26FFFFFF)
+private val TPillBg = Color(0xD811131B)
+private val TCardBorder = Color(0x1FFFFFFF)
 private val TShadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 2f), blurRadius = 6f)
 
 private const val RAIL_PREFS = "hikari_rail"
@@ -309,6 +310,14 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     val s = remember(tick) { get() }
     var tab by remember { mutableStateOf<TTab?>(null) }
     var subAppearance by remember { mutableStateOf(false) }
+    // Keep PlayerActivity's controller timeout paused while ANY option sheet is
+    // open so Subtitles/Audio/Sources never auto-hide and pop back up.
+    LaunchedEffect(tab) {
+        act.onSheetOpenChanged(tab != null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { act.onSheetOpenChanged(false) }
+    }
 
     // Live interactive scrub state inside Compose (both timeline drag and
     // horizontal screen-drag while controls are visible).
@@ -520,9 +529,9 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                 if (s.badge != null) {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ac.copy(alpha = 0.16f))
-                            .border(1.dp, ac.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ac.copy(alpha = 0.18f))
+                            .border(0.8.dp, ac.copy(alpha = 0.58f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Text(s.badge, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
@@ -827,7 +836,9 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
         if (tab != null) {
             val t = tab!!
             val cfg = LocalConfiguration.current
-            val isPortrait = cfg.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            // Use actual viewport aspect ratio rather than raw orientation flag so
+            // landscape playback NEVER flashes the portrait bottom sheet.
+            val isPortrait = cfg.screenHeightDp > cfg.screenWidthDp && cfg.screenWidthDp < 600
             val tabTitle = when (t) {
                 TTab.EPISODES -> "Episodes" + if (s.episodes.isNotEmpty()) " (${s.episodes.size})" else ""
                 TTab.SOURCES -> "Sources"
@@ -842,33 +853,34 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
+                        .padding(start = 14.dp, end = 10.dp, top = 4.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         tabTitle,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        fontSize = 15.5.sp,
+                        letterSpacing = (-0.2).sp,
                         modifier = Modifier.weight(1f),
                     )
                     Box(
                         Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0x16FFFFFF))
-                            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+                            .background(Color(0x18FFFFFF))
+                            .border(0.8.dp, Color(0x1EFFFFFF), CircleShape)
                             .clickable(onClick = close),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(14.dp))
                     }
                 }
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color(0x14FFFFFF))
+                        .height(0.8.dp)
+                        .background(Color(0x12FFFFFF))
                 )
             }
 
@@ -916,15 +928,15 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                                 indication = null,
                             ) { close() },
                     )
-                    val shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
+                    val shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
                     Column(
                         Modifier
-                            .fillMaxWidth(0.62f)
+                            .fillMaxWidth(0.56f)
                             .fillMaxSize()
                             .clip(shape)
                             .background(TSheetBg)
-                            .border(1.dp, TCardBorder, shape)
-                            .padding(top = 12.dp),
+                            .border(0.8.dp, TCardBorder, shape)
+                            .padding(top = 10.dp),
                     ) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             TRail(t, onPick = { tab = it; subAppearance = false })
@@ -1337,7 +1349,7 @@ private fun TEpisodeList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                             "E${ep.number}",
                             color = ac,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp,
+                            fontSize = 13.5.sp,
                         )
                     }
                 }
@@ -1378,49 +1390,49 @@ private fun TRow(opt: TOption, onClick: (Int) -> Unit, chevron: Boolean = false)
             .background(if (sel) tSelBg() else TRowBg)
             .border(1.dp, if (sel) ac.copy(alpha = 0.85f) else TRowBorder, shape)
             .clickable { onClick(opt.key) }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!chevron) {
             Box(
                 Modifier
-                    .size(20.dp)
+                    .size(17.dp)
                     .clip(CircleShape)
-                    .border(2.dp, if (sel) ac else TMuted, CircleShape),
+                    .border(1.6.dp, if (sel) ac else TMuted.copy(alpha = 0.7f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (sel) {
                     Box(
                         Modifier
-                            .size(10.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(ac),
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(opt.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(opt.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (opt.sub != null) {
                 Spacer(Modifier.height(1.dp))
-                Text(opt.sub, color = TMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(opt.sub, color = TMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (opt.badge != null) {
             Box(
                 Modifier
-                    .padding(start = 8.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(ac.copy(alpha = 0.14f))
-                    .border(1.dp, ac.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .border(0.7.dp, ac.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                Text(opt.badge, color = ac, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(opt.badge, color = ac, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
         if (chevron) {
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TMuted, modifier = Modifier.size(18.dp).padding(start = 4.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TMuted, modifier = Modifier.size(15.dp).padding(start = 3.dp))
         }
     }
 }
@@ -1432,35 +1444,35 @@ private fun TSourceList(s: TState, act: TActions) {
         item { TSection("IN YOUR ORDER") }
         items(s.servers.size, key = { s.servers[it].index }) { i ->
             val v = s.servers[i]
-            val shape = RoundedCornerShape(13.dp)
+            val shape = RoundedCornerShape(12.dp)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 3.5.dp)
+                    .padding(horizontal = 10.dp, vertical = 2.5.dp)
                     .clip(shape)
                     .background(if (v.selected) tSelBg() else TRowBg)
-                    .border(1.dp, if (v.selected) ac.copy(alpha = 0.85f) else TRowBorder, shape)
+                    .border(0.8.dp, if (v.selected) ac.copy(alpha = 0.80f) else TRowBorder, shape)
                     .clickable { act.selectServer(v.index) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${i + 1}", color = ac, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(24.dp))
+                Text("${i + 1}", color = ac, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, modifier = Modifier.width(20.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(v.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(v.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (v.detail != null) {
                         Spacer(Modifier.height(1.dp))
-                        Text(v.detail, color = TMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(v.detail, color = TMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (v.quality != null) {
                     Box(
                         Modifier
-                            .padding(start = 8.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .padding(start = 6.dp)
+                            .clip(RoundedCornerShape(6.dp))
                             .background(Color(0x16FFFFFF))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
-                        Text(v.quality, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(v.quality, color = Color.White.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1549,13 +1561,13 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubSearch)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Search, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Load from internet", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Load from internet", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                             Text("Search every subtitle site and addon", color = TMuted, fontSize = 12.sp)
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
@@ -1571,13 +1583,13 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubTranslate)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Translate, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                             Text("Any language to any language, live on screen", color = TMuted, fontSize = 12.sp)
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
@@ -1593,10 +1605,10 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable { onAppearance(true) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Subtitle sync & position", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Subtitle sync & position", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -1615,12 +1627,12 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubAdd)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, tint = TMuted, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Add external subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("Add external subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                     }
                 }
                 item {
@@ -1662,11 +1674,11 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubStyle)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Caption style", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Caption style", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                             Text(s.captionSummary, color = TMuted, fontSize = 12.sp, maxLines = 1)
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
@@ -1679,7 +1691,7 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Text size", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Text size", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                         TCircleBtn(Icons.Filled.Remove, act.subSizeMinus)
                         Text("${s.subStyle.sizePct}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp))
                         TCircleBtn(Icons.Filled.Add, act.subSizePlus)
@@ -1714,10 +1726,10 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(if (s.subStyle.bold) tSelBg() else TRowBg)
                             .border(1.dp, if (s.subStyle.bold) ac.copy(alpha = 0.85f) else TRowBorder, shape)
                             .clickable(onClick = act.subBold)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Bold", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Bold", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                         if (s.subStyle.bold) Icon(Icons.Filled.Check, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -1731,10 +1743,10 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(if (s.subItalic) tSelBg() else TRowBg)
                             .border(1.dp, if (s.subItalic) ac.copy(alpha = 0.85f) else TRowBorder, shape)
                             .clickable(onClick = act.subItalicToggle)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Italic", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Italic", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                         if (s.subItalic) Icon(Icons.Filled.Check, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -1778,13 +1790,13 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .background(TRowBg)
                             .border(1.dp, TRowBorder, shape)
                             .clickable(onClick = act.openSubTranslate)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Translate, contentDescription = null, tint = ac, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Translate subtitle", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                             Text("Pick source & target language · live translated captions", color = TMuted, fontSize = 12.sp)
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ac, modifier = Modifier.size(18.dp))
@@ -1809,7 +1821,7 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             )
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("Sync", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                            Text("Sync", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
                             Text(syncValue, color = ac, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, maxLines = 2)
                         }
                         TCircleBtn(Icons.Filled.Remove, act.subSyncMinus)
@@ -1826,7 +1838,7 @@ private fun TSubList(s: TState, act: TActions, appearance: Boolean, onAppearance
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Position", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("Position", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                         TCircleBtn(Icons.Filled.Remove, act.subPosMinus)
                         Text("${s.subPosPct}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp))
                         TCircleBtn(Icons.Filled.Add, act.subPosPlus)
@@ -1917,7 +1929,7 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 22.dp)) {
         item { TSection("PICTURE") }
         item {
-            Text("Aspect ratio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+            Text("Aspect ratio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1951,7 +1963,7 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Zoom", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Zoom", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     Text("Crop the black bars, or shrink the picture", color = TMuted, fontSize = 12.sp)
                 }
                 TCircleBtn(Icons.Filled.Remove, act.zoomMinus)
@@ -1975,13 +1987,13 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                             onCloseSheet()
                             act.selectEnhance(-3)
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ac, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Anime4K Upscale", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Anime4K Upscale", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         Text(
                             "Shader: $a4kLabel · Restore, Deblur, Ghibli & Compare",
                             color = TMuted,
@@ -2018,13 +2030,13 @@ private fun TMoreList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                             onCloseSheet()
                             act.selectEnhance(-2)
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.Tune, contentDescription = null, tint = ac, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("FX Studio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("FX Studio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         Text(
                             "Active: $activeLabel · Visual looks, compare & sliders",
                             color = TMuted,
