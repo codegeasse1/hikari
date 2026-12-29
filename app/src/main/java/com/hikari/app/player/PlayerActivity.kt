@@ -13333,7 +13333,7 @@ class PlayerActivity : ComponentActivity() {
                     labels.add(I18n.t("Open in browser"))
                     acts.add { onExternal(i) }
                 }
-                val opts = labels.map { GlassOption(label = it, iconRes = R.drawable.ic_play, marker = RowMarker.ICON) }
+                val opts = labels.map { GlassOption(label = it, iconRes = R.drawable.hikari_play, marker = RowMarker.ICON) }
                 showGlassMenu(src.name.ifBlank { I18n.t("Source") }, opts) { which ->
                     acts.getOrNull(which)?.invoke()
                 }
@@ -26123,7 +26123,7 @@ class PlayerActivity : ComponentActivity() {
         val leftStr = if (totalDur > positionMs) {
             I18n.t("%s left").replace("%s", fmtResumeClock(totalDur - positionMs))
         } else ""
-        val accent = runCatching { AccentStore.player(this).mid }.getOrDefault(android.graphics.Color.parseColor("#8FBFA3"))
+        val accent = accentMidColor
         val onAccent = if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > 0.5) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
 

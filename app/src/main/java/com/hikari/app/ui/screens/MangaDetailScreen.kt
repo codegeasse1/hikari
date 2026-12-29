@@ -550,6 +550,23 @@ fun MangaDetailScreen(
         val studioMangaDetailCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
         val mangaDetailTpl = if (studioMangaDetailCfg.studioHubEnabled) studioMangaDetailCfg.mangaUiTemplate
             else com.hikari.app.customization.MangaUiTemplate.CLASSIC
+        val description = remember(meta?.overview) {
+            meta?.overview?.takeIf { it.isNotBlank() }?.let { raw ->
+                val withBreaks = raw
+                    .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                    .replace(Regex("(?i)</p\\s*>"), "\n\n")
+                    .replace(Regex("(?i)<p[^>]*>"), "")
+                    .replace(Regex("<[^>]+>"), "")
+                runCatching {
+                    android.text.Html.fromHtml(
+                        withBreaks.replace("\n", "<br/>"),
+                        android.text.Html.FROM_HTML_MODE_LEGACY,
+                    ).toString()
+                }.getOrDefault(withBreaks)
+                    .replace(Regex("\n{3,}"), "\n\n")
+                    .trim()
+            }
+        }
         LazyColumn(
             // Chapter list position held per title (see ScrollKeeper): Back
             // from a chapter lands where the list was.
@@ -784,23 +801,6 @@ fun MangaDetailScreen(
                 }
             }
 
-            val description = remember(meta?.overview) {
-                meta?.overview?.takeIf { it.isNotBlank() }?.let { raw ->
-                    val withBreaks = raw
-                        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-                        .replace(Regex("(?i)</p\\s*>"), "\n\n")
-                        .replace(Regex("(?i)<p[^>]*>"), "")
-                        .replace(Regex("<[^>]+>"), "")
-                    runCatching {
-                        android.text.Html.fromHtml(
-                            withBreaks.replace("\n", "<br/>"),
-                            android.text.Html.FROM_HTML_MODE_LEGACY,
-                        ).toString()
-                    }.getOrDefault(withBreaks)
-                        .replace(Regex("\n{3,}"), "\n\n")
-                        .trim()
-                }
-            }
             if (!description.isNullOrBlank()) {
                 item(key = "detail-desc") {
                     Column(Modifier.padding(top = 14.dp)) {
