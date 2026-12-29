@@ -121,6 +121,7 @@ fun YomiWebtoonReader(
             v.onNearEndChanged = { near -> onNearEndChanged(near) }
             v.onNearStartChanged = { near -> onNearStartChanged(near) }
             v.onMenuTap = { onMenuTap() }
+            v.autoScrollActive = autoScroll
             v.onUserScroll = { onUserScroll() }
             v.onScrollingChanged = { onScrollingChanged(it) }
             v.onTrailerRetry = { onTrailerRetry() }
@@ -134,6 +135,7 @@ fun YomiWebtoonReader(
             v.cacheDir = cacheDir
             v.gaps = gaps
             v.config = config
+            v.autoScrollActive = autoScroll
             v.onHideMenu = onHideMenu
             v.colorFilter = colorFilter
             v.decodeWidth = decodeWidth
@@ -165,19 +167,18 @@ fun YomiWebtoonReader(
         },
     )
 
-    // Yomi-style auto-scroll: drives the native recycler directly; any user touch stops it (the
-    // viewer reports drags and taps through onUserScroll). With smoothAutoScroll the strip glides
-    // via the recycler's smooth-scroll animation, otherwise it scrolls frame-by-frame.
+    // Yomi-style auto-scroll: drives the native recycler directly and stays active
+    // across HUD-toggle taps until the user presses Pause or disables Auto-scroll.
+    // Shorter 350ms linear glides ensure scrolling resumes almost instantly after taps.
     LaunchedEffect(viewerRef.value, autoScroll, autoScrollSpeedDp, config.smoothAutoScroll) {
         val v = viewerRef.value ?: return@LaunchedEffect
         if (!autoScroll) return@LaunchedEffect
         val pxPerMs = with(density) { autoScrollSpeedDp.dp.toPx() } / 1000f
         while (isActive) {
             if (config.smoothAutoScroll) {
-                // One screen-height glide per ~1.1s keeps the pace near the chosen speed.
-                val step = (pxPerMs * 1100f).toInt().coerceAtLeast(1)
-                v.smoothScrollBy(step, 1100L)
-                delay(1100)
+                val step = (pxPerMs * 350f).toInt().coerceAtLeast(1)
+                v.smoothScrollBy(step, 350L)
+                delay(350)
             } else {
                 v.scrollBy((pxPerMs * 16f).toInt().coerceAtLeast(1))
                 delay(16)

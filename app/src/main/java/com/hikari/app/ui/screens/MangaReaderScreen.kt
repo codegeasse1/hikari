@@ -725,6 +725,9 @@ fun MangaReaderScreen(
     }
 
     var showHud by remember { mutableStateOf(true) }
+    var cruisePaused by remember { mutableStateOf(false) }
+    val studioReaderCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
+    val effectiveAutoScroll = settings.autoScroll || (studioReaderCfg.readerAutoCruise && !cruisePaused)
     val verifyLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -1241,8 +1244,8 @@ fun MangaReaderScreen(
                 decodeWidth = displayDecodeWidth,
                 rgb565 = useRgb565,
                 sharpen = sharpenPages,
-                autoScroll = settings.autoScroll || com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerAutoCruise,
-                autoScrollSpeedDp = (settings.autoScrollSpeedDp * com.hikari.app.customization.HikariCustomStore.config.collectAsState().value.readerCruiseSpeed).coerceIn(10f, 320f),
+                autoScroll = effectiveAutoScroll,
+                autoScrollSpeedDp = (settings.autoScrollSpeedDp * studioReaderCfg.readerCruiseSpeed).coerceIn(10f, 320f),
                 initialPageIndex = webtoonInitialPos,
                 trailer = when {
                     loadingNext -> WebtoonTrailer.Loading
@@ -1255,7 +1258,7 @@ fun MangaReaderScreen(
                 onNearEndChanged = { near -> nearEnd = near },
                 onNearStartChanged = { near -> nearStart = near },
                 onMenuTap = { showHud = !showHud },
-                onUserScroll = { if (settings.autoScroll) save(settings.copy(autoScroll = false)) },
+                onUserScroll = { /* Auto-scroll stays active until user taps Pause or toggles it off */ },
                 onScrollingChanged = { userScrolling = it },
                 onTrailerRetry = {
                     nextError = null
@@ -1434,9 +1437,19 @@ fun MangaReaderScreen(
             },
             onBack = { nav.popBackStack() },
             isWebtoon = isWebtoon,
-            autoScroll = settings.autoScroll,
+            autoScroll = effectiveAutoScroll,
             autoScrollSpeedDp = settings.autoScrollSpeedDp,
-            onToggleAutoScroll = { save(settings.copy(autoScroll = !settings.autoScroll)) },
+            onToggleAutoScroll = {
+                val nextOn = !effectiveAutoScroll
+                if (nextOn) {
+                    cruisePaused = false
+                    save(settings.copy(autoScroll = true))
+                    showHud = false
+                } else {
+                    cruisePaused = true
+                    if (settings.autoScroll) save(settings.copy(autoScroll = false))
+                }
+            },
             onAutoScrollSpeedChange = { save(settings.copy(autoScrollSpeedDp = it)) },
             prevEnabled = prevChapter != null,
             onPrevChapter = { prevChapter?.let { openChapter(it) } },

@@ -3553,7 +3553,7 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
     }
 
     fun playerPinchZoomFlow(): Flow<Boolean> =
-        store.data.map { it[K.PLAYER_PINCH_ZOOM] ?: false }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        store.data.map { it[K.PLAYER_PINCH_ZOOM] ?: true }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun playerPinchZoom(): Boolean = playerPinchZoomFlow().first()
 

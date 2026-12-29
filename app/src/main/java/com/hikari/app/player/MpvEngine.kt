@@ -1276,6 +1276,17 @@ class MpvEngine(private val appCtx: Context) {
         }
     }
 
+    /** Sets picture zoom factor (1.0 = unzoomed, 2.0 = 2×, 4.0 = 4×) via MPV's
+     *  logarithmic `video-zoom` property (`log2(scale)`). */
+    fun setVideoZoom(zoom: Float) {
+        if (!created || destroyed) return
+        val z = zoom.toDouble().coerceIn(1.0, 4.0)
+        val log2Zoom = if (z <= 1.001) 0.0 else kotlin.math.ln(z) / kotlin.math.ln(2.0)
+        mpvCalls.execute {
+            runCatching { mpv?.setPropertyDouble("video-zoom", log2Zoom) }
+        }
+    }
+
     fun setHlsMaxBitrate(bps: Long?) {
         if (!created || destroyed) return
         mpvCalls.execute {

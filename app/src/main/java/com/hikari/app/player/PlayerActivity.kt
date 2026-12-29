@@ -551,6 +551,7 @@ class PlayerActivity : ComponentActivity() {
                 val (w, h) = currentMpvSurfaceSize()
                 runCatching { mpv?.attachSurface(s, w, h) }
                 syncMpvResizeMode()
+                if (videoZoom > 1.001f) runCatching { mpv?.setVideoZoom(videoZoom) }
                 pendingMpvLoad?.let { (url, params) ->
                     pendingMpvLoad = null
                     if (engineMode == "mpv") {
@@ -572,6 +573,7 @@ class PlayerActivity : ComponentActivity() {
                 runCatching { mpv?.attachSurface(s, width, height) }
                 runCatching { mpv?.updateSurfaceSize(width, height) }
                 syncMpvResizeMode()
+                if (videoZoom > 1.001f) runCatching { mpv?.setVideoZoom(videoZoom) }
                 pendingMpvLoad?.let { (url, params) ->
                     pendingMpvLoad = null
                     if (engineMode == "mpv") {
@@ -2939,7 +2941,7 @@ class PlayerActivity : ComponentActivity() {
      * its center — the surface only, never the controls — and resets on every
      * server change (see [playSource]).
      */
-    private var pinchZoomEnabled = false
+    private var pinchZoomEnabled = true
     private var videoZoom = 1f
     /** True from the second finger's first scale step until the pinch ends.
      *  While set, the surface belongs to the zoom alone: taps, timeline
@@ -2949,6 +2951,7 @@ class PlayerActivity : ComponentActivity() {
     private val pinchDetector: ScaleGestureDetector by lazy {
         ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                if (!pinchZoomEnabled || controlsLocked) return false
                 pinchActive = true
                 // The pinch owns the surface now: drop anything a single
                 // finger may have started (hold-to-fast, an in-progress scrub
@@ -2976,8 +2979,11 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 if (!pinchZoomEnabled || controlsLocked) return false
-                videoZoom = (videoZoom * detector.scaleFactor).coerceIn(1f, 4f)
+                val f = detector.scaleFactor
+                if (!f.isFinite() || f <= 0f || kotlin.math.abs(f - 1f) < 0.002f) return false
+                videoZoom = (videoZoom * f).coerceIn(1f, 4f)
                 applyVideoZoom()
+                pokeTesting()
                 // A pinch is not a tap: the lift must not toggle the controls.
                 suppressNextTap = true
                 return true
@@ -2986,11 +2992,22 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun applyVideoZoom() {
-        val frame = exoView("exo_content_frame") ?: return
-        frame.pivotX = frame.width / 2f
-        frame.pivotY = frame.height / 2f
-        frame.scaleX = videoZoom
-        frame.scaleY = videoZoom
+        val z = videoZoom.coerceIn(1f, 4f)
+        videoZoom = z
+        if (useMpv()) {
+            runCatching { mpv?.setVideoZoom(z) }
+        } else {
+            runCatching {
+                playerView?.clipChildren = true
+                playerView?.clipToPadding = true
+            }
+            exoView("exo_content_frame")?.let { frame ->
+                frame.pivotX = frame.width / 2f
+                frame.pivotY = frame.height / 2f
+                frame.scaleX = z
+                frame.scaleY = z
+            }
+        }
         // Captions are screen-anchored (see anchorSubtitlesToScreen), so the
         // zoomed frame no longer carries them along; re-assert after every
         // change in case the view hierarchy was rebuilt.
@@ -3001,6 +3018,7 @@ class PlayerActivity : ComponentActivity() {
         videoZoom = 1f
         runCatching {
             exoView("exo_content_frame")?.let { it.scaleX = 1f; it.scaleY = 1f }
+            mpv?.setVideoZoom(1f)
         }
     }
 
@@ -3772,7 +3790,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             pinchZoomEnabled = runCatching {
                 (applicationContext as HikariApp).store.playerPinchZoom()
-            }.getOrDefault(false)
+            }.getOrDefault(true)
         }
         // Video decoder choice (Settings → Player → Player controls, and the
         // gear menu below). Best (auto) until the answer lands.
@@ -6651,7 +6669,7 @@ class PlayerActivity : ComponentActivity() {
                         com.hikari.app.tv.TvObsidian.ARGB_EDGE,
                     )
                 }
-                RippleDrawable(ColorStateList.valueOf(0x3838BDF8), base, base)
+                RippleDrawable(ColorStateList.valueOf(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.22f) else 0x3838BDF8), base, base)
             } else if (isMinimalSkin) {
                 val base = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
@@ -20631,6 +20649,13 @@ class PlayerActivity : ComponentActivity() {
             applyVideoZoom()
             pokeTesting()
         },
+        onPinchZoom = { factor ->
+            if (pinchZoomEnabled && !controlsLocked && factor.isFinite() && factor > 0f && kotlin.math.abs(factor - 1f) >= 0.002f) {
+                videoZoom = (videoZoom * factor).coerceIn(1f, 4f)
+                applyVideoZoom()
+                pokeTesting()
+            }
+        },
         selectEnhance = { key ->
             when (key) {
                 -3 -> openAnime4kSheet()
@@ -26690,6 +26715,11 @@ class PlayerActivity : ComponentActivity() {
                         .build()
                 )
             }
+        }
+        lifecycleScope.launch {
+            pinchZoomEnabled = runCatching {
+                (applicationContext as HikariApp).store.playerPinchZoom()
+            }.getOrDefault(pinchZoomEnabled)
         }
         hideSystemUi()
         // The remote's targets are set up once the whole window exists (see

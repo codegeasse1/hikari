@@ -143,6 +143,10 @@ class WebtoonViewer(context: Context) {
     /** Called when the user presses "Retry" in the failed-next-chapter trailer. */
     var onTrailerRetry: (() -> Unit)? = null
 
+    /** True while Yomi auto-scroll is active: taps anywhere toggle the HUD bars
+     *  without stopping auto-scroll, and micro-drags during taps won't kill it. */
+    var autoScrollActive: Boolean = false
+
     /** Called on any user touch (drag or tap) — used to stop auto-scroll. */
     var onUserScroll: (() -> Unit)? = null
 
@@ -198,7 +202,7 @@ class WebtoonViewer(context: Context) {
                     val next = newState != RecyclerView.SCROLL_STATE_IDLE
                     if (next != scrolling) onScrollingChanged?.invoke(next)
                     scrolling = next
-                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING && !autoScrollActive) {
                         onUserScroll?.invoke()
                     }
                 }
@@ -363,6 +367,10 @@ class WebtoonViewer(context: Context) {
      *  Menu taps toggle the reader HUD without stopping auto-scroll; only navigation
      *  taps or manual list drags (SCROLL_STATE_DRAGGING) cancel auto-scroll. */
     private fun handleTap(event: MotionEvent) {
+        if (autoScrollActive) {
+            onMenuTap?.invoke()
+            return
+        }
         val width = recycler.width.coerceAtLeast(1)
         val height = recycler.originalHeight.coerceAtLeast(1)
         val pos = PointF(event.x / width, event.y / height)

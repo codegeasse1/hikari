@@ -1,3 +1,7 @@
+## 0.12.295
+- **Pinch-to-zoom enabled by default:** two-finger pinch zoom now works in the testing player UI, ExoPlayer and MPV (via MPV's video-zoom property), persists through surface recreation and engine switches, and can be toggled in settings.
+- **Reader auto-scroll:** Auto-scroll / Studio reader cruise stays running across HUD-toggle taps, uses shorter 350ms glides, and pauses only when you press Pause or switch it off.
+- **Expressive reader chrome:** Yomi reader bars, sheets and accents now follow the active Expressive Material 3 palette.
 ## 0.12.294
 - **Expressive runtime theming:** a process-wide live palette mirror keeps View-based player dialogs, testing UI, enhance/Anime4K/color-picker overlays, server streams pages and the player itself synced with the active Expressive wallpaper theme, including cold starts directly into the player; existing installs migrate once to Expressive Dark.
 - **Offline episode playback:** downloaded episodes play directly from local storage with season/episode parsing, local episode lists and prev/next switching, plus proper offline history extras.

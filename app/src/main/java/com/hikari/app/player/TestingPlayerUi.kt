@@ -9,6 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -247,6 +250,7 @@ class TActions(
     val nextEpisode: () -> Unit = {},
     val selectEpisode: (Int) -> Unit = {},
     val loadEpisodes: () -> Unit = {},
+    val onPinchZoom: (Float) -> Unit = {},
     val onSheetOpenChanged: (Boolean) -> Unit = {},
 )
 
@@ -427,6 +431,27 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                 Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { rootWpx = it.size.width }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var didPinch = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 && !liveLocked) {
+                                    didPinch = true
+                                    val zoom = event.calculateZoom()
+                                    if (zoom.isFinite() && zoom > 0f && kotlin.math.abs(zoom - 1f) >= 0.004f) {
+                                        act.onPinchZoom(zoom)
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (didPinch) {
+                                    event.changes.forEach { it.consume() }
+                                }
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { act.toggleControls() },

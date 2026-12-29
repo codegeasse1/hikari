@@ -296,7 +296,30 @@ fun YomiReaderChrome(
     onApplyColorPreset: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    val yomiPal = if (isPremiumUi()) {
+    val yomiPal = if (com.hikari.app.ui.theme.isExpressiveUi()) {
+        val cs = MaterialTheme.colorScheme
+        val isDark = com.hikari.app.ui.theme.ExpressiveRuntimePalette.isDark
+        val bar = if (isDark) cs.surfaceContainerLow.copy(alpha = 0.94f) else Color(0xEB151412)
+        val sheet = if (isDark) cs.surfaceContainer.copy(alpha = 0.94f) else Color(0xE61C1A18)
+        val card = if (isDark) cs.surfaceContainerHigh.copy(alpha = 0.72f) else Color(0x24FFFFFF)
+        val rim = if (isDark) cs.outlineVariant.copy(alpha = 0.45f) else Color(0x28FFFFFF)
+        val ac = if (isDark) cs.primary else Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary())
+        val onAc = if (isDark) cs.onPrimary else Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary())
+        val onDk = if (isDark) cs.onSurface else Color(0xFFF4F1EE)
+        val mut = if (isDark) cs.onSurfaceVariant else Color(0xFFB8B2AC)
+        remember(bar, sheet, card, rim, ac, onAc, onDk, mut) {
+            YomiPalette(
+                chromeBar = bar,
+                sheet = sheet,
+                card = card,
+                rim = rim,
+                accent = ac,
+                onAccent = onAc,
+                onDark = onDk,
+                muted = mut,
+            )
+        }
+    } else if (isPremiumUi()) {
         val p = rememberPremiumPalette()
         remember(p.accentStart, p.isAmoled, p.accentRim) {
             YomiPalette(
