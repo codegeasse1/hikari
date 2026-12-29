@@ -1,3 +1,7 @@
+## 0.12.294
+- **Expressive runtime theming:** a process-wide live palette mirror keeps View-based player dialogs, testing UI, enhance/Anime4K/color-picker overlays, server streams pages and the player itself synced with the active Expressive wallpaper theme, including cold starts directly into the player; existing installs migrate once to Expressive Dark.
+- **Offline episode playback:** downloaded episodes play directly from local storage with season/episode parsing, local episode lists and prev/next switching, plus proper offline history extras.
+- **Artwork & UI refinements:** verified widescreen backdrops take priority over portrait posters (with background upgrades), refined Expressive rating cards/details, TV home scrolling hero, and non-Expressive template safeguards.
 ## 0.12.293
 - **PiP & orientation:** clamps Picture-in-Picture aspect ratio into Android's legal bounds while preserving vertical video, keeps PiP params synced to the active video dimensions (rotation-aware across ExoPlayer and MPV), and re-applies auto-rotation correctly after switching servers or picking a stream.
 - **Subtitles:** throttles repeated addon subtitle lookups (30s), deduplicates identical subtitle track attachments, and resets addon subtitle state when the title/episode changes.

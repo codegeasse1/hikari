@@ -84,7 +84,7 @@ object DubDialog {
         onStop: () -> Unit,
         onStart: (lang: String, mode: VoiceMode, duck: Float, multi: Boolean) -> Unit,
         onGenerate: (() -> Unit)? = null,
-        accent: Int = 0xFFE6C39A.toInt(),
+        accent: Int = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else 0xFFE6C39A.toInt(),
     ) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
@@ -92,7 +92,7 @@ object DubDialog {
         fun label(text: String) = TextView(activity).apply {
             this.text = text
             textSize = 11.5f
-            setTextColor(0xFF9EA5B8.toInt())
+            setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(pad(2), pad(12), 0, pad(4))
         }
@@ -113,7 +113,7 @@ object DubDialog {
                 override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
                     val v = super.getDropDownView(position, convertView, parent) as TextView
                     v.setTextColor(0xFFEAEFF8.toInt())
-                    v.setBackgroundColor(0xFF171922.toInt())
+                    v.setBackgroundColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF171922.toInt())
                     v.textSize = 13f
                     v.setPadding(pad(14), pad(12), pad(14), pad(12))
                     return v
@@ -122,14 +122,14 @@ object DubDialog {
             setPopupBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 16f * d
-                setColor(0xFF171922.toInt())
-                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF171922.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
             })
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 16f * d
-                setColor(0xFF1A1C26.toInt())
-                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1A1C26.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
             }
             setPadding(pad(10), pad(8), pad(10), pad(8))
             setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
@@ -326,14 +326,14 @@ object DubDialog {
         builtDlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 26f * d
-            setColor(0xF712141B.toInt())
-            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
         })
         builtDlg.window?.setDimAmount(0.58f)
         builtDlg.show()
         builtDlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
         builtDlg.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(accent)
-        builtDlg.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+        builtDlg.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
         builtDlg.getButton(DialogInterface.BUTTON_NEUTRAL)?.setTextColor(0xFFD0D5E2.toInt())
     }
 }
@@ -346,7 +346,7 @@ object DubDialog {
  */
 internal object NeuralDownload {
 
-    fun show(activity: Activity, lang: String, accent: Int = 0xFFE6C39A.toInt(), onDone: (Boolean) -> Unit) {
+    fun show(activity: Activity, lang: String, accent: Int = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else 0xFFE6C39A.toInt(), onDone: (Boolean) -> Unit) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
         val base = lang.substringBefore('-').lowercase()
@@ -400,13 +400,13 @@ internal object NeuralDownload {
         dlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 26f * d
-            setColor(0xF712141B.toInt())
-            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
         })
         dlg.window?.setDimAmount(0.58f)
         dlg.show()
         dlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
-        dlg.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+        dlg.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
         // keep the screen on while the voice pack downloads / unpacks, otherwise the phone
         // sleeps and the work stops
         dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -443,15 +443,15 @@ internal object NeuralDownload {
                 box2.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                     cornerRadius = 26f * d
-                    setColor(0xF712141B.toInt())
-                    setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+                    setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
                 })
                 box2.window?.setDimAmount(0.58f)
                 box2.show()
                 box2.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
                 box2.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD0D5E2.toInt())
                 box2.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(accent)
-                box2.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+                box2.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
                 box2.getButton(DialogInterface.BUTTON_NEUTRAL)?.setTextColor(0xFFD0D5E2.toInt())
                 box2.getButton(DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener {
                     runCatching {

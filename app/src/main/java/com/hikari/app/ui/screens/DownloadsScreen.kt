@@ -500,6 +500,41 @@ private fun fmtBytes(b: Long): String {
 private fun fmtSpeed(bps: Long): String =
     if (bps <= 0L) "" else fmtBytes(bps) + "/s"
 
+private fun parseDownloadSeasonEp(label: String): Pair<Int, Int> {
+    val s = label.trim()
+    if (s.isBlank()) return 0 to 0
+    Regex("(?i)\\bS(\\d{1,3})\\s*E(\\d{1,4})\\b").find(s)?.let { m ->
+        return (m.groupValues[1].toIntOrNull() ?: 1) to (m.groupValues[2].toIntOrNull() ?: 0)
+    }
+    Regex("(?i)\\bseason\\s*(\\d{1,3})\\D{0,10}?(?:episode|ep)\\.?\\s*(\\d{1,4})\\b").find(s)?.let { m ->
+        return (m.groupValues[1].toIntOrNull() ?: 1) to (m.groupValues[2].toIntOrNull() ?: 0)
+    }
+    Regex("(?i)(?:episode|ep\\.?|\\bE)\\s*(\\d{1,4})\\b").find(s)?.let { m ->
+        return 1 to (m.groupValues[1].toIntOrNull() ?: 0)
+    }
+    Regex("^(\\d{1,4})\\b").find(s)?.let { m ->
+        return 1 to (m.groupValues[1].toIntOrNull() ?: 0)
+    }
+    return 0 to 0
+}
+
+private fun putDownloadHistoryExtras(intent: Intent, t: DownloadTask) {
+    val (season, epNum) = parseDownloadSeasonEp(t.episodeLabel)
+    val looksSeries = epNum > 0 || t.episodeId.isNotBlank() || t.episodeLabel.isNotBlank()
+    intent.putExtra("isOfflineDownload", true)
+    intent.putExtra("histTitle", t.title)
+    if (t.providerId.isNotBlank()) intent.putExtra("histProviderId", t.providerId)
+    if (t.mediaId.isNotBlank()) intent.putExtra("histMediaId", t.mediaId)
+    intent.putExtra("histType", if (looksSeries) MediaType.SERIES.name else MediaType.UNKNOWN.name)
+    intent.putExtra("histPoster", PosterLoader.tokenize(t.poster).orEmpty())
+    intent.putExtra("histEpisodeId", t.episodeId)
+    intent.putExtra("histEpisodeName", t.episodeLabel)
+    if (epNum > 0) {
+        intent.putExtra("histEpisodeSeason", season.coerceAtLeast(1))
+        intent.putExtra("histEpisodeNumber", epNum)
+    }
+}
+
 private fun playOffline(context: Context, t: DownloadTask) {
     val path = t.localPath ?: return
     val file = java.io.File(path)
@@ -518,15 +553,7 @@ private fun playOffline(context: Context, t: DownloadTask) {
         putExtra("title", t.title)
         putExtra("sources", payload)
         putExtra("showLoadingBanner", false)
-        if (t.providerId.isNotBlank() && t.mediaId.isNotBlank()) {
-            putExtra("histTitle", t.title)
-            putExtra("histProviderId", t.providerId)
-            putExtra("histMediaId", t.mediaId)
-            putExtra("histType", MediaType.UNKNOWN.name)
-            putExtra("histPoster", PosterLoader.tokenize(t.poster).orEmpty())
-            putExtra("histEpisodeId", t.episodeId)
-            putExtra("histEpisodeName", t.episodeLabel)
-        }
+        putDownloadHistoryExtras(this, t)
     }
     runCatching { context.startActivity(intent) }
 }
@@ -554,6 +581,7 @@ private fun playSaved(context: Context, t: DownloadTask) {
         putExtra("title", t.title)
         putExtra("sources", payload)
         putExtra("showLoadingBanner", false)
+        putDownloadHistoryExtras(this, t)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching { context.startActivity(intent) }

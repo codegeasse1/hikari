@@ -1109,17 +1109,8 @@ fun SettingsSubPageCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    if (com.hikari.app.ui.theme.isExpressiveUi()) {
-        val shape = RoundedCornerShape(24.dp)
-        Column(
-            modifier
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
-            content = content,
-        )
-        return
-    }
-    val bgBase = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
+    val bgBase = if (pureBlack) Color.Black else if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
     when (template) {
         SettingsUiTemplate.IOS_GROUPED -> {
             val shape = RoundedCornerShape(cornerRadiusDp.dp)
@@ -1183,7 +1174,9 @@ fun SettingsSubPageCard(
                 content = content,
             )
         }
-        SettingsUiTemplate.CLASSIC -> Column(modifier, content = content)
+        SettingsUiTemplate.CLASSIC -> if (isExpr) {
+            Column(modifier.clip(RoundedCornerShape(24.dp)).background(bgBase), content = content)
+        } else Column(modifier, content = content)
     }
 }
 

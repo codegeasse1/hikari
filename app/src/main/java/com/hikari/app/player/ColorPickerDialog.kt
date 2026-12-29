@@ -57,8 +57,8 @@ class ColorPickerDialog(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(26f).toFloat()
-                setColor(0xF712141B.toInt())
-                setStroke(dp(1f).coerceAtLeast(1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF)
             }
             elevation = dp(16f).toFloat()
         }
@@ -99,7 +99,7 @@ class ColorPickerDialog(
         val readout = TextView(host).apply {
             textSize = 10.5f
             includeFontPadding = false
-            setTextColor(0xFF9AA5B5.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             gravity = Gravity.CENTER
             setPadding(0, dp(6f), 0, 0)
         }
@@ -313,7 +313,7 @@ class ColorPickerDialog(
             includeFontPadding = false
             gravity = Gravity.CENTER
             val lum = androidx.core.graphics.ColorUtils.calculateLuminance(accent)
-            setTextColor(if (filled && lum > 0.52) 0xFF0B0E14.toInt() else 0xFFEAEFF8.toInt())
+            setTextColor(if (filled && lum > 0.52) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else 0xFF0B0E14.toInt()) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurface() else 0xFFEAEFF8.toInt()))
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             background = GradientDrawable().apply {
@@ -322,8 +322,8 @@ class ColorPickerDialog(
                 if (filled) {
                     setColor(accent)
                 } else {
-                    setColor(0xFF1B1D26.toInt())
-                    setStroke(dp(1f).coerceAtLeast(1), 0x1AFFFFFF)
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1B1D26.toInt())
+                    setStroke(dp(1f).coerceAtLeast(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1AFFFFFF)
                 }
             }
             setOnClickListener { onClick() }
@@ -677,7 +677,7 @@ private class CaptionPreview(context: android.content.Context) : View(context) {
         // read against something video-like rather than against the panel.
         backdrop.shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
-            0xFF2A2F3C.toInt(), 0xFF11141B.toInt(), Shader.TileMode.CLAMP
+            if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHighest() else 0xFF2A2F3C.toInt(), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow() else 0xFF11141B.toInt(), Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdrop)
         backdrop.shader = null

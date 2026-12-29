@@ -106,27 +106,32 @@ internal object EnhanceStudioSheet {
         }
 
         val accentSpec = AccentStore.player(activity)
-        val accentStart = argbOf(accentSpec.start)
-        val accentEnd = argbOf(accentSpec.end)
-        val accentMid = argbOf(accentSpec.mid)
+        val studioHex = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerCustomAccentHex }.getOrNull()
+        val studioArgb = if (!studioHex.isNullOrBlank() && studioHex != "#00B4DB") {
+            argbOf(com.hikari.app.customization.HikariCustomStore.parseHexColor(studioHex, accentSpec.mid))
+        } else null
+        val exprAccent = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else null
+        val accentStart = studioArgb ?: exprAccent ?: argbOf(accentSpec.start)
+        val accentEnd = studioArgb ?: exprAccent ?: argbOf(accentSpec.end)
+        val accentMid = studioArgb ?: exprAccent ?: argbOf(accentSpec.mid)
         val onAccent = if (ColorUtils.calculateLuminance(accentMid) > 0.5) {
-            0xFF0A0D14.toInt()
+            (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else 0xFF0A0D14.toInt())
         } else {
             0xFFFFFFFF.toInt()
         }
 
         val normSkin = PlayerSkins.normalize(skin)
         val cardBg = when (normSkin) {
-            PlayerSkins.CINEMA -> 0xEE0D0F15.toInt()
-            PlayerSkins.MINIMAL -> 0xE612151C.toInt()
-            PlayerSkins.NEON -> 0xE8121422.toInt()
-            PlayerSkins.TV -> 0xF0131722.toInt()
-            PlayerSkins.TESTING -> 0xF712141B.toInt()
-            else -> 0xE8141822.toInt()
+            PlayerSkins.CINEMA -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else 0xEE0D0F15.toInt()
+            PlayerSkins.MINIMAL -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else 0xE612151C.toInt()
+            PlayerSkins.NEON -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else 0xE8121422.toInt()
+            PlayerSkins.TV -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.96f) else 0xF0131722.toInt()
+            PlayerSkins.TESTING -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt()
+            else -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else 0xE8141822.toInt()
         }
         val cardBorder = when (normSkin) {
             PlayerSkins.NEON -> ColorUtils.setAlphaComponent(accentMid, 0xBF)
-            PlayerSkins.TESTING -> 0x1FFFFFFF
+            PlayerSkins.TESTING -> if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF
             else -> 0x2FFFFFFF
         }
 
@@ -186,7 +191,7 @@ internal object EnhanceStudioSheet {
             dpSize(10f)
             includeFontPadding = false
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF94A3B8.toInt()))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -210,7 +215,7 @@ internal object EnhanceStudioSheet {
             }
             statusBadge.text = label
             statusBadge.setTextColor(
-                if (committedKey == EnhancePreset.NATURAL.key) 0xFF94A3B8.toInt() else accentStart
+                if (committedKey == EnhancePreset.NATURAL.key) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF94A3B8.toInt()) else accentStart
             )
         }
 
@@ -382,7 +387,7 @@ internal object EnhanceStudioSheet {
         val lookHint = TextView(activity).apply {
             dpSize(10.5f)
             includeFontPadding = false
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF94A3B8.toInt()))
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -458,7 +463,7 @@ internal object EnhanceStudioSheet {
                 val thumbBox = FrameLayout(activity).apply {
                     background = GradientDrawable().apply {
                         cornerRadius = dp(11f).toFloat()
-                        setColor(0xFF0A0D13.toInt())
+                        setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg() else 0xFF0A0D13.toInt())
                         setStroke(
                             if (selected) dp(2f) else dp(1f),
                             if (selected) accentStart else 0x2EFFFFFF,
@@ -630,7 +635,7 @@ internal object EnhanceStudioSheet {
             dpSize(11f)
             includeFontPadding = false
             gravity = Gravity.CENTER
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF94A3B8.toInt()))
             visibility = View.GONE
             setPadding(dp(6f), dp(2f), dp(4f), dp(2f))
             isClickable = true

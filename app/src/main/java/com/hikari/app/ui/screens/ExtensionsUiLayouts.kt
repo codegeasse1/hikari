@@ -1352,18 +1352,8 @@ fun ExtSubPageCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val isExpr = com.hikari.app.ui.theme.isExpressiveUi()
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
-    if (com.hikari.app.ui.theme.isExpressiveUi()) {
-        val shape = RoundedCornerShape(24.dp)
-        Column(
-            modifier
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .then(clickMod),
-            content = content,
-        )
-        return
-    }
     when (template) {
         ExtensionsUiTemplate.BENTO_STORE -> {
             val shape = RoundedCornerShape(cardRadiusDp.dp)
@@ -1396,11 +1386,11 @@ fun ExtSubPageCard(
             }
         }
         ExtensionsUiTemplate.COMPACT_MATRIX -> {
-            val shape = RoundedCornerShape(6.dp)
+            val shape = RoundedCornerShape(if (isExpr) 10.dp else 6.dp)
             Column(
                 modifier
                     .clip(shape)
-                    .background(Color(0xFF0B0E14).copy(alpha = 0.85f))
+                    .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFF0B0E14).copy(alpha = 0.85f))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f), shape)
                     .then(clickMod)
                     .padding(vertical = if (compact) 0.dp else 1.dp),
@@ -1441,11 +1431,11 @@ fun ExtSubPageCard(
             }
         }
         ExtensionsUiTemplate.CLASSIC -> {
-            val shape = RoundedCornerShape(cardRadiusDp.dp)
+            val shape = RoundedCornerShape(if (isExpr) 24.dp else cardRadiusDp.dp)
             Column(
                 modifier
                     .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+                    .background(if (isExpr) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                     .then(clickMod),
                 content = content,
             )

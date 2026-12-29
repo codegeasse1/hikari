@@ -250,12 +250,38 @@ class TActions(
     val onSheetOpenChanged: (Boolean) -> Unit = {},
 )
 
-private val TSheetBg = Color(0xF5101219)
-private val TRowBg = Color(0xFF191B24)
-private val TRowBorder = Color(0x12FFFFFF)
-private val TMuted = Color(0xFF9EA5B8)
-private val TPillBg = Color(0xD811131B)
-private val TCardBorder = Color(0x1FFFFFFF)
+private val TSheetBg: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.96f))
+    else Color(0xF5101219)
+private val TRowBg: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid())
+    else Color(0xFF191B24)
+private val TRowBorder: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline())
+    else Color(0x12FFFFFF)
+private val TMuted: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant())
+    else Color(0xFF9EA5B8)
+private val TPillBg: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.88f))
+    else Color(0xD811131B)
+private val TCardBorder: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline())
+    else Color(0x1FFFFFFF)
+private val TCircleBg: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.72f))
+    else Color(0xA6101118)
+private val TCircleDimBg: Color
+    get() = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active)
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.36f))
+    else Color(0x4D101118)
 private val TShadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 2f), blurRadius = 6f)
 
 private const val RAIL_PREFS = "hikari_rail"
@@ -277,13 +303,22 @@ private fun saveRail(ctx: Context, right: Boolean, frac: Float) {
 }
 
 @Composable
-private fun tAccent(): Color = AccentStore.player(LocalContext.current).mid
+private fun tAccent(): Color {
+    val fallback = AccentStore.player(LocalContext.current).mid
+    val studioHex = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerCustomAccentHex }.getOrNull()
+    if (!studioHex.isNullOrBlank() && studioHex != "#00B4DB") {
+        return com.hikari.app.customization.HikariCustomStore.parseHexColor(studioHex, fallback)
+    }
+    return if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) {
+        Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary())
+    } else fallback
+}
 
 @Composable
 private fun tOnAccent(): Color = inkOn(tAccent())
 
 @Composable
-private fun tSelBg(): Color = tAccent().copy(alpha = 0.16f)
+private fun tSelBg(): Color = tAccent().copy(alpha = 0.22f)
 
 private fun endsAtFor(posMs: Long, durMs: Long): String {
     if (durMs <= 0L) return "--:--"
@@ -592,7 +627,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                         Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(if (s.hasPrevEpisode) 0xA6101118 else 0x4D101118))
+                            .background(if (s.hasPrevEpisode) TCircleBg else TCircleDimBg)
                             .border(1.dp, Color(if (s.hasPrevEpisode) 0x28FFFFFF else 0x12FFFFFF), CircleShape)
                             .clickable(enabled = s.hasPrevEpisode, onClick = act.prevEpisode),
                         contentAlignment = Alignment.Center,
@@ -609,7 +644,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                     Modifier
                         .size(50.dp)
                         .clip(CircleShape)
-                        .background(Color(0xA6101118))
+                        .background(TCircleBg)
                         .border(1.dp, Color(0x28FFFFFF), CircleShape)
                         .clickable(onClick = act.back10),
                     contentAlignment = Alignment.Center,
@@ -646,7 +681,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                     Modifier
                         .size(50.dp)
                         .clip(CircleShape)
-                        .background(Color(0xA6101118))
+                        .background(TCircleBg)
                         .border(1.dp, Color(0x28FFFFFF), CircleShape)
                         .clickable(onClick = act.fwd10),
                     contentAlignment = Alignment.Center,
@@ -658,7 +693,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                         Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(if (s.hasNextEpisode) 0xA6101118 else 0x4D101118))
+                            .background(if (s.hasNextEpisode) TCircleBg else TCircleDimBg)
                             .border(1.dp, Color(if (s.hasNextEpisode) 0x28FFFFFF else 0x12FFFFFF), CircleShape)
                             .clickable(enabled = s.hasNextEpisode, onClick = act.nextEpisode),
                         contentAlignment = Alignment.Center,
@@ -775,7 +810,7 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
                             scaleX = z; scaleY = z
                         }
                         .clip(RoundedCornerShape(22.dp))
-                        .background(if (railDragging) Color(0xF2181924) else TPillBg)
+                        .background(if (railDragging) TSheetBg else TPillBg)
                         .border(1.dp, if (railDragging) ac.copy(alpha = 0.7f) else TCardBorder, RoundedCornerShape(22.dp))
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
@@ -965,7 +1000,7 @@ private fun TSeekPill(
     Row(
         modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xEB12131C))
+            .background(TSheetBg)
             .border(1.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(24.dp))
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1043,7 +1078,7 @@ private fun HSeekBar(
                     }
                     .onGloballyPositioned { tooltipWidthPx = it.size.width }
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xF214151E))
+                    .background(TSheetBg)
                     .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
@@ -1334,7 +1369,7 @@ private fun TEpisodeList(s: TState, act: TActions, onCloseSheet: () -> Unit) {
                     Modifier
                         .size(width = 112.dp, height = 64.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0A0C12)),
+                        .background(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg()) else Color(0xFF0A0C12)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!ep.image.isNullOrBlank()) {
@@ -1867,7 +1902,7 @@ private fun TCircleBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, on
         Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(Color(0xFF282A36))
+            .background(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) Color(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHighest()) else Color(0xFF282A36))
             .border(1.dp, Color(0x1EFFFFFF), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

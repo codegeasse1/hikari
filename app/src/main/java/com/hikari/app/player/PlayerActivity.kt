@@ -3647,24 +3647,9 @@ class PlayerActivity : ComponentActivity() {
         // accent-coloured derives from it already; applyAccentPalette covers the
         // pieces that were baked into XML drawables.
         runCatching {
-            setAccent(AccentStore.player(this))
             val tm = com.hikari.app.ui.theme.HikariThemeMode.fromKey(AccentStore.theme(this))
-            if (tm.isExpressive) {
-                com.hikari.app.ui.theme.ExpressivePrefs.ensureLoaded(this)
-                val dyn = com.hikari.app.ui.theme.ExpressivePrefs.dynamicColor.value
-                val startInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    getColor(android.R.color.system_accent1_200)
-                } else 0xFFA7D4BA.toInt()
-                val endInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    getColor(android.R.color.system_accent1_400)
-                } else 0xFF6B9E82.toInt()
-                val midInt = if (dyn && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    getColor(android.R.color.system_accent1_300)
-                } else 0xFF83B89B.toInt()
-                accentStartColor = startInt
-                accentEndColor = endInt
-                accentMidColor = midInt
-            }
+            com.hikari.app.ui.theme.ExpressiveRuntimePalette.syncFromContext(this, tm)
+            setAccent(AccentStore.player(this))
         }
         applyPlayerSkin()
 
@@ -4206,15 +4191,56 @@ class PlayerActivity : ComponentActivity() {
         autoplayBtn?.visibility = if (seriesKnown) View.VISIBLE else View.GONE
         // KizaKu-style instant episode switch: warm the episode list once in the background
         // so Prev/Next buttons light up and the Episodes drawer opens with zero wait.
-        if (seriesKnown && playerEpisodes.isEmpty()) {
+        val offlineLaunch = intent.getBooleanExtra("isOfflineDownload", false)
+        if (offlineLaunch || (seriesKnown && playerEpisodes.isEmpty())) {
             val preloadItem = favouriteItem
-            if (preloadItem != null) {
-                lifecycleScope.launch {
-                    val eps = runCatching { contentRepo.episodesFor(preloadItem) }.getOrNull().orEmpty()
-                    if (eps.isNotEmpty() && playerEpisodes.isEmpty()) {
-                        playerEpisodes = eps
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { runCatching { DownloadsRepository.ensureLoaded(this@PlayerActivity) } }
+                val localTasks = localDownloadsForCurrentTitle()
+                val localEps = localTasks.map { episodeForDownload(it) }
+                if (offlineLaunch && localEps.isNotEmpty()) {
+                    if (liveEpisode == null) {
+                        val curId = intent.getStringExtra("histEpisodeId").orEmpty()
+                        val curLabel = intent.getStringExtra("histEpisodeName").orEmpty()
+                        liveEpisode = localEps.firstOrNull {
+                            (curId.isNotBlank() && it.id == curId) ||
+                                (curLabel.isNotBlank() && it.name.equals(curLabel, ignoreCase = true))
+                        } ?: localEps.firstOrNull()
+                    }
+                    if (playerEpisodes.isEmpty()) {
+                        playerEpisodes = localEps
+                        if (localEps.size > 1) {
+                            episodesBtn?.visibility = View.VISIBLE
+                            prevEpBtn?.visibility = View.VISIBLE
+                            nextEpBtn?.visibility = View.VISIBLE
+                            autoplayBtn?.visibility = View.VISIBLE
+                        }
                         requestTestingUiRefresh()
                     }
+                    return@launch
+                }
+                if (preloadItem != null) {
+                    val eps = runCatching { contentRepo.episodesFor(preloadItem) }.getOrNull().orEmpty()
+                    val picked = if (eps.isNotEmpty()) eps else localEps
+                    if (picked.isNotEmpty() && playerEpisodes.isEmpty()) {
+                        playerEpisodes = picked
+                        if (picked.size > 1) {
+                            episodesBtn?.visibility = View.VISIBLE
+                            prevEpBtn?.visibility = View.VISIBLE
+                            nextEpBtn?.visibility = View.VISIBLE
+                            autoplayBtn?.visibility = View.VISIBLE
+                        }
+                        requestTestingUiRefresh()
+                    }
+                } else if (localEps.isNotEmpty() && playerEpisodes.isEmpty()) {
+                    playerEpisodes = localEps
+                    if (localEps.size > 1) {
+                        episodesBtn?.visibility = View.VISIBLE
+                        prevEpBtn?.visibility = View.VISIBLE
+                        nextEpBtn?.visibility = View.VISIBLE
+                        autoplayBtn?.visibility = View.VISIBLE
+                    }
+                    requestTestingUiRefresh()
                 }
             }
         }
@@ -6312,9 +6338,10 @@ class PlayerActivity : ComponentActivity() {
         val studioAccentArgb = if (!studioPlayerHex.isNullOrBlank() && studioPlayerHex != "#00B4DB") {
             com.hikari.app.customization.HikariCustomStore.parseHexColor(studioPlayerHex, next.mid).toArgb()
         } else null
-        accentStartColor = studioAccentArgb ?: next.start.toArgb()
-        accentEndColor = studioAccentArgb ?: next.end.toArgb()
-        accentMidColor = studioAccentArgb ?: next.mid.toArgb()
+        val exprAccentArgb = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else null
+        accentStartColor = studioAccentArgb ?: exprAccentArgb ?: next.start.toArgb()
+        accentEndColor = studioAccentArgb ?: exprAccentArgb ?: next.end.toArgb()
+        accentMidColor = studioAccentArgb ?: exprAccentArgb ?: next.mid.toArgb()
     }
 
     /** The pill controls whose fill is the accent gradient (recoloured at
@@ -6425,13 +6452,13 @@ class PlayerActivity : ComponentActivity() {
             val cyanRing = GradientDrawable(
                 GradientDrawable.Orientation.BL_TR,
                 intArrayOf(
-                    com.hikari.app.tv.TvObsidian.ARGB_ACCENT,
-                    com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW,
+                    if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentStartColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT,
+                    if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentEndColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW,
                 )
             ).apply { shape = GradientDrawable.OVAL }
             val obsDisc = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xD90B0F17.toInt())
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.88f) else 0xD90B0F17.toInt())
             }
             val layers = LayerDrawable(arrayOf(outerGlow, cyanRing, obsDisc))
             val rIn = (4f * d).roundToInt()
@@ -6679,7 +6706,7 @@ class PlayerActivity : ComponentActivity() {
                 v.imageTintList =
                     if (spec.playTreatment == PlayerSkins.PlayTreatment.WHITE ||
                         spec.playTreatment == PlayerSkins.PlayTreatment.PLAIN)
-                        ColorStateList.valueOf(0xFF0C0F16.toInt())
+                        ColorStateList.valueOf(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg() else 0xFF0C0F16.toInt())
                     else null
             }
         }
@@ -6694,8 +6721,8 @@ class PlayerActivity : ComponentActivity() {
         if (bottomAnchored) GradientDrawable.Orientation.BOTTOM_TOP
         else GradientDrawable.Orientation.TOP_BOTTOM,
         intArrayOf(
-            if (bottomAnchored) 0xE607090D.toInt() else 0xC807090D.toInt(),
-            if (bottomAnchored) 0x8007090D.toInt() else 0x4007090D.toInt(),
+            if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg(), if (bottomAnchored) 0.90f else 0.78f) else (if (bottomAnchored) 0xE607090D.toInt() else 0xC807090D.toInt()),
+            if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg(), if (bottomAnchored) 0.50f else 0.25f) else (if (bottomAnchored) 0x8007090D.toInt() else 0x4007090D.toInt()),
             0x00000000,
         ),
     )
@@ -6715,13 +6742,13 @@ class PlayerActivity : ComponentActivity() {
         val base = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusDp * d
-            setColor(0xD9111824.toInt())
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh(), 0.88f) else 0xD9111824.toInt())
             setStroke(
                 (1.1f * d).roundToInt().coerceAtLeast(1),
-                com.hikari.app.tv.TvObsidian.ARGB_ACCENT.let { (it and 0x00FFFFFF) or 0x66000000 },
+                (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT).let { (it and 0x00FFFFFF) or 0x66000000 },
             )
         }
-        return RippleDrawable(ColorStateList.valueOf(0x3838BDF8), base, base)
+        return RippleDrawable(ColorStateList.valueOf(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.22f) else 0x3838BDF8), base, base)
     }
 
     private fun applyAccentPalette() {
@@ -8638,7 +8665,7 @@ class PlayerActivity : ComponentActivity() {
             dpText(sizeDp)
             includeFontPadding = false
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xFF7DD3FC.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else 0xFF7DD3FC.toInt())
             gravity = Gravity.CENTER
             setPadding(
                 (7 * density).toInt(), (2.5f * density).toInt(),
@@ -8647,8 +8674,8 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
-                setColor(0x2238BDF8)
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x4538BDF8)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.16f) else 0x2238BDF8)
+                setStroke((1 * density).toInt().coerceAtLeast(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.42f) else 0x4538BDF8)
             }
         }
     }
@@ -8658,7 +8685,7 @@ class PlayerActivity : ComponentActivity() {
         val density = resources.displayMetrics.density
         return ImageView(this).apply {
             setImageResource(R.drawable.ic_check)
-            imageTintList = ColorStateList.valueOf(com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW)
+            imageTintList = ColorStateList.valueOf(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT_GLOW)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
                 (12 * density).toInt(), (12 * density).toInt()
@@ -8767,8 +8794,8 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 7f * density
-                setColor(0x2238BDF8)
-                setStroke((1 * density).toInt().coerceAtLeast(1), 0x4538BDF8)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.16f) else 0x2238BDF8)
+                setStroke((1 * density).toInt().coerceAtLeast(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.42f) else 0x4538BDF8)
             }
         }
     }
@@ -8781,7 +8808,7 @@ class PlayerActivity : ComponentActivity() {
             dpText(9f)
             includeFontPadding = false
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(com.hikari.app.tv.TvObsidian.ARGB_ON_ACCENT)
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else com.hikari.app.tv.TvObsidian.ARGB_ON_ACCENT)
             gravity = Gravity.CENTER
             setPadding(
                 (9 * density).toInt(), (3 * density).toInt(),
@@ -8790,7 +8817,7 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
-                setColor(com.hikari.app.tv.TvObsidian.ARGB_ACCENT)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT)
             }
         }
     }
@@ -8819,15 +8846,15 @@ class PlayerActivity : ComponentActivity() {
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(
                 // Obsidian Glass card surface: crisp charcoal slate, luminous cyan selection.
-                if (option.selected) 0x3338BDF8 else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG,
-                if (option.selected) 0x1F7DD3FC else 0xC80E121A.toInt()
+                if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.22f) else 0x3338BDF8) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG),
+                if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.14f) else 0x1F7DD3FC) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.86f) else 0xC80E121A.toInt())
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 16f * density
             setStroke(
                 ((if (option.selected) 1.8f else 1.0f) * density).roundToInt().coerceAtLeast(1),
-                if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else com.hikari.app.tv.TvObsidian.ARGB_EDGE
+                if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else com.hikari.app.tv.TvObsidian.ARGB_EDGE)
             )
         }
         val card = LinearLayout(this).apply {
@@ -9349,7 +9376,7 @@ class PlayerActivity : ComponentActivity() {
                     setColor(withAlpha(accentMidColor, 0.20f))
                     setStroke((1.2f * density).roundToInt().coerceAtLeast(1), withAlpha(accentMidColor, 0.85f))
                 } else {
-                    setColor(0xFF1A1C26.toInt())
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF1A1C26.toInt())
                     setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x14FFFFFF)
                 }
             }
@@ -9358,25 +9385,25 @@ class PlayerActivity : ComponentActivity() {
             GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
-                    if (option.selected) 0x3338BDF8 else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG,
-                    if (option.selected) 0x1F7DD3FC else 0xC80E121A.toInt()
+                    if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.22f) else 0x3338BDF8) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else com.hikari.app.tv.TvObsidian.ARGB_CARD_BG),
+                    if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.14f) else 0x1F7DD3FC) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.86f) else 0xC80E121A.toInt())
                 )
             ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 16f * density
                 setStroke(
                     ((if (option.selected) 1.8f else 1.0f) * density).roundToInt().coerceAtLeast(1),
-                    if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else com.hikari.app.tv.TvObsidian.ARGB_EDGE_STRONG
+                    if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else com.hikari.app.tv.TvObsidian.ARGB_EDGE_STRONG)
                 )
             }
         } else if (tvMenu) {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 14f * density
-                setColor(if (option.selected) 0x2E38BDF8 else 0x80131823.toInt())
+                setColor(if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) withAlpha(accentMidColor, 0.20f) else 0x2E38BDF8) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid(), 0.72f) else 0x80131823.toInt()))
                 setStroke(
                     (1f * density).roundToInt().coerceAtLeast(1),
-                    if (option.selected) com.hikari.app.tv.TvObsidian.ARGB_ACCENT else 0x18FFFFFF,
+                    if (option.selected) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accentMidColor else com.hikari.app.tv.TvObsidian.ARGB_ACCENT) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x18FFFFFF),
                 )
             }
         } else if (option.selected) {
@@ -9764,7 +9791,7 @@ class PlayerActivity : ComponentActivity() {
                     includeFontPadding = false
                     maxLines = if (fillFractionY > 0.9f) 2 else 4
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(0xFF9EA5B8.toInt())
+                    setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt())
                 }
             }
         val headerRow = LinearLayout(this).apply {
@@ -10449,7 +10476,7 @@ class PlayerActivity : ComponentActivity() {
                 dpText(10.5f)
                 includeFontPadding = false
                 setLineSpacing(3f * density, 1f)
-                setTextColor(0xFF9AA5B5.toInt())
+                setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
@@ -10538,7 +10565,7 @@ class PlayerActivity : ComponentActivity() {
             text = message
             dpText(11f)
             includeFontPadding = false
-            setTextColor(0xFF9AA5B5.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             gravity = Gravity.CENTER
             setLineSpacing(3f * density, 1f)
         }, LinearLayout.LayoutParams(
@@ -10576,18 +10603,36 @@ class PlayerActivity : ComponentActivity() {
      *  stack on demand) and switches playback to the one the user picks, without
      *  leaving the player. */
     private fun showEpisodesDialog() {
-        val item = favouriteItem ?: return
+        val item = favouriteItem
+        val isOfflineNow = intent.getBooleanExtra("isOfflineDownload", false) ||
+            sources.getOrNull(currentIndex)?.local == true
+        if (item == null && !isOfflineNow) return
         val repo = contentRepo
         Toast.makeText(this, I18n.t("Loading episodes…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
-            val eps = runCatching { repo.episodesFor(item) }.getOrNull().orEmpty()
+            withContext(Dispatchers.IO) { runCatching { DownloadsRepository.ensureLoaded(this@PlayerActivity) } }
+            val localEps = localDownloadsForCurrentTitle().map { episodeForDownload(it) }
+            val eps = if (isOfflineNow && localEps.isNotEmpty()) {
+                localEps
+            } else if (item != null) {
+                runCatching { repo.episodesFor(item) }.getOrNull().orEmpty().ifEmpty { localEps }
+            } else {
+                localEps
+            }
             if (eps.isEmpty()) {
                 Toast.makeText(this@PlayerActivity, I18n.t("No episode list available"), Toast.LENGTH_SHORT).show()
                 return@launch
             }
             // Remembered for Previous/Next/autoplay, so those never refetch.
             playerEpisodes = eps
-            showEpisodeThumbPanel(item, eps)
+            val shownItem = item ?: AppMediaItem(
+                providerId = "offline",
+                id = intent.getStringExtra("histMediaId").orEmpty(),
+                title = intent.getStringExtra("title").orEmpty(),
+                type = MediaType.SERIES,
+                posterUrl = intent.getStringExtra("histPoster")?.takeIf { it.isNotBlank() },
+            )
+            showEpisodeThumbPanel(shownItem, eps)
         }
     }
 
@@ -10640,7 +10685,7 @@ class PlayerActivity : ComponentActivity() {
                             withAlpha(accentMidColor, 0.9f)
                         )
                     } else {
-                        setColor(0xFF1A1C26.toInt())
+                        setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF1A1C26.toInt())
                         setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x14FFFFFF)
                     }
                 }
@@ -10651,7 +10696,7 @@ class PlayerActivity : ComponentActivity() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 12f * density
-                    setColor(0xFF10141B.toInt())
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg() else 0xFF10141B.toInt())
                 }
             }
             row.addView(frame, LinearLayout.LayoutParams(thumbW, thumbH))
@@ -10673,7 +10718,7 @@ class PlayerActivity : ComponentActivity() {
                 dpText(13f)
                 includeFontPadding = false
                 gravity = Gravity.CENTER
-                setTextColor(0xFF9AA5B5.toInt())
+                setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             // Reorder: tile first, still on top. The ImageView was added before
             // the tile above, so bring it front — otherwise the tile hides the art.
@@ -10778,7 +10823,7 @@ class PlayerActivity : ComponentActivity() {
                     includeFontPadding = false
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(0xFF9AA5B5.toInt())
+                    setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
                 })
             }
             if (selected) {
@@ -10807,7 +10852,7 @@ class PlayerActivity : ComponentActivity() {
                     dpText(12f)
                     includeFontPadding = false
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(0xFF9AA5B5.toInt())
+                    setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
                 }, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -10993,7 +11038,21 @@ class PlayerActivity : ComponentActivity() {
      *  "ask before playing" choice. Shows a cancellable progress dialog while
      *  the providers search (a quiet toast for autoplay). */
     private fun switchToEpisode(ep: Episode, fromAutoplay: Boolean = false) {
-        val item = favouriteItem ?: return
+        val playingLocal = intent.getBooleanExtra("isOfflineDownload", false) ||
+            sources.getOrNull(currentIndex)?.local == true
+        val localMatch = findDownloadedTaskFor(ep)
+        if (playingLocal && localMatch != null) {
+            if (playLocalEpisode(ep, localMatch)) return
+        }
+        val item = favouriteItem ?: run {
+            if (localMatch != null) {
+                playLocalEpisode(ep, localMatch)
+            } else {
+                autoplayRunning = false
+                Toast.makeText(this, I18n.t("This episode is not downloaded"), Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val repo = contentRepo
         val gen = ++episodeSwitchGen
         val switchOldEp = liveEpisode
@@ -11108,6 +11167,10 @@ class PlayerActivity : ComponentActivity() {
                 return@launch
             }
             if (streams.isEmpty()) {
+                val fallbackLocal = findDownloadedTaskFor(ep)
+                if (fallbackLocal != null && playLocalEpisode(ep, fallbackLocal)) {
+                    return@launch
+                }
                 if (switchArmed && gen == episodeSwitchGen && sources.isEmpty()) {
                     chooserEmptyNote = I18n.t("No servers found for this episode")
                     notifySourcesChanged()
@@ -11391,14 +11454,180 @@ class PlayerActivity : ComponentActivity() {
      *  list without leaving the player. Rows, not numbers: a provider that
      *  lists every episode twice steps twin-to-twin, exactly like tapping the
      *  rows themselves in the Episodes dialog. */
+    private fun parseDownloadSeasonEp(label: String): Pair<Int, Int> {
+        val s = label.trim()
+        if (s.isBlank()) return 0 to 0
+        Regex("(?i)\\bS(\\d{1,3})\\s*E(\\d{1,4})\\b").find(s)?.let { m ->
+            return (m.groupValues[1].toIntOrNull() ?: 1) to (m.groupValues[2].toIntOrNull() ?: 0)
+        }
+        Regex("(?i)\\bseason\\s*(\\d{1,3})\\D{0,10}?(?:episode|ep)\\.?\\s*(\\d{1,4})\\b").find(s)?.let { m ->
+            return (m.groupValues[1].toIntOrNull() ?: 1) to (m.groupValues[2].toIntOrNull() ?: 0)
+        }
+        Regex("(?i)(?:episode|ep\\.?|\\bE)\\s*(\\d{1,4})\\b").find(s)?.let { m ->
+            return 1 to (m.groupValues[1].toIntOrNull() ?: 0)
+        }
+        Regex("^(\\d{1,4})\\b").find(s)?.let { m ->
+            return 1 to (m.groupValues[1].toIntOrNull() ?: 0)
+        }
+        return 0 to 0
+    }
+
+    private fun downloadTaskPlayableUri(t: DownloadTask): Pair<String, Boolean>? {
+        val lp = t.localPath?.takeIf { it.isNotBlank() }
+        if (lp != null) {
+            val f = java.io.File(lp)
+            if (f.exists()) {
+                return Uri.fromFile(f).toString() to lp.endsWith(".m3u8", ignoreCase = true)
+            }
+        }
+        val su = t.savedUri?.takeIf { it.isNotBlank() }
+        if (su != null) {
+            val uriStr = if (su.startsWith("content:") || su.startsWith("file:")) su
+            else Uri.fromFile(java.io.File(su)).toString()
+            return uriStr to su.endsWith(".m3u8", ignoreCase = true)
+        }
+        return null
+    }
+
+    private fun localDownloadsForCurrentTitle(): List<DownloadTask> {
+        val provId = intent.getStringExtra("histProviderId").orEmpty().ifBlank { favouriteItem?.providerId.orEmpty() }
+        val medId = intent.getStringExtra("histMediaId").orEmpty().ifBlank { favouriteItem?.id.orEmpty() }
+        val curTitle = intent.getStringExtra("histTitle").orEmpty()
+            .ifBlank { intent.getStringExtra("title").orEmpty() }
+            .ifBlank { favouriteItem?.title.orEmpty() }
+            .trim()
+            .lowercase()
+        return DownloadsRepository.snapshot()
+            .asSequence()
+            .filter { it.status == DownloadStatus.DONE && downloadTaskPlayableUri(it) != null }
+            .filter { t ->
+                val idMatch = provId.isNotBlank() && medId.isNotBlank() &&
+                    t.providerId == provId && t.mediaId == medId
+                val titleMatch = curTitle.isNotBlank() &&
+                    t.title.trim().lowercase() == curTitle
+                idMatch || titleMatch
+            }
+            .distinctBy { t ->
+                val (s, n) = parseDownloadSeasonEp(t.episodeLabel)
+                when {
+                    t.episodeId.isNotBlank() -> "id:${t.episodeId}"
+                    n > 0 -> "sn:$s:$n"
+                    else -> "lbl:${t.episodeLabel.trim().lowercase()}"
+                }
+            }
+            .sortedWith(
+                compareBy<DownloadTask>(
+                    { val (s, n) = parseDownloadSeasonEp(it.episodeLabel); if (n > 0) s.coerceAtLeast(1) else Int.MAX_VALUE },
+                    { val (_, n) = parseDownloadSeasonEp(it.episodeLabel); if (n > 0) n else Int.MAX_VALUE },
+                    { it.createdAt },
+                )
+            )
+            .toList()
+    }
+
+    private fun episodeForDownload(t: DownloadTask): Episode {
+        val (s, n) = parseDownloadSeasonEp(t.episodeLabel)
+        return Episode(
+            number = n.coerceAtLeast(0),
+            id = t.episodeId,
+            season = if (s > 0) s else 1,
+            name = t.episodeLabel.ifBlank { null },
+        )
+    }
+
+    private fun findDownloadedTaskFor(ep: Episode): DownloadTask? {
+        val all = localDownloadsForCurrentTitle()
+        if (all.isEmpty()) return null
+        if (ep.id.isNotBlank()) {
+            all.firstOrNull { it.episodeId == ep.id }?.let { return it }
+        }
+        if (ep.number > 0) {
+            all.firstOrNull {
+                val (s, n) = parseDownloadSeasonEp(it.episodeLabel)
+                n == ep.number && (s <= 0 || s == ep.season || ep.season <= 0)
+            }?.let { return it }
+            all.firstOrNull { parseDownloadSeasonEp(it.episodeLabel).second == ep.number }?.let { return it }
+        }
+        if (!ep.name.isNullOrBlank()) {
+            all.firstOrNull { it.episodeLabel.equals(ep.name, ignoreCase = true) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun playLocalEpisode(ep: Episode, task: DownloadTask): Boolean {
+        val (uriStr, isHls) = downloadTaskPlayableUri(task) ?: return false
+        val (parsedS, parsedN) = parseDownloadSeasonEp(task.episodeLabel)
+        val epSeason = if (ep.season > 0) ep.season else parsedS.coerceAtLeast(1)
+        val epNum = if (ep.number > 0) ep.number else parsedN
+        val src = PlayerSource(
+            name = task.sourceName.ifBlank { "Download" },
+            url = uriStr,
+            headers = emptyMap(),
+            subtitles = emptyList(),
+            isM3u8 = isHls,
+            local = true,
+            provider = "Offline",
+            providerId = task.providerId,
+            providerName = "Offline",
+            mediaId = task.mediaId,
+            season = epSeason,
+            episode = epNum,
+            episodeId = task.episodeId,
+        )
+        ++episodeSwitchGen
+        episodeSwitchSearching = false
+        liveStreamsJob?.cancel()
+        liveStreamsJob = null
+        liveStatusJob?.cancel()
+        liveStatusJob = null
+        StreamsLive.abandon(liveSessionId)
+        liveSessionId = null
+        startChoicePending = false
+        serverPickActed = false
+        episodeSwitchRestore = null
+        runCatching { serverChooserDialog?.dismiss() }
+        liveEpisode = ep
+        intent.putExtra("histEpisodeSeason", epSeason)
+        intent.putExtra("histEpisodeNumber", epNum)
+        intent.putExtra("histEpisodeId", ep.id.ifBlank { task.episodeId })
+        intent.putExtra("histEpisodeName", ep.name ?: task.episodeLabel)
+        applyLiveEpisode(ep)
+        startPositionMs = 0L
+        seekPending = false
+        resumeHintMs = 0L
+        resumeHintDurMs = 0L
+        refreshAttempts = 0
+        noSubsRetry = false
+        resetHeaderWalk()
+        triedUrls.clear()
+        sources = listOf(src)
+        currentIndex = 0
+        chooserEmptyNote = null
+        autoplayRunning = false
+        notifySourcesChanged()
+        requestTestingUiRefresh()
+        playSource(0)
+        return true
+    }
+
     private fun stepEpisode(delta: Int) {
-        val item = favouriteItem ?: return
-        if (item.type == MediaType.MOVIE) return
+        val isOfflineNow = intent.getBooleanExtra("isOfflineDownload", false) ||
+            sources.getOrNull(currentIndex)?.local == true
+        val item = favouriteItem
+        if (item != null && item.type == MediaType.MOVIE && !isOfflineNow) return
         val cached = playerEpisodes
-        if (cached.isEmpty()) {
+        if (cached.isEmpty() || (isOfflineNow && cached.size <= 1)) {
             Toast.makeText(this, I18n.t("Loading episodes…"), Toast.LENGTH_SHORT).show()
             lifecycleScope.launch {
-                val eps = runCatching { contentRepo.episodesFor(item) }.getOrNull().orEmpty()
+                withContext(Dispatchers.IO) { runCatching { DownloadsRepository.ensureLoaded(this@PlayerActivity) } }
+                val localEps = localDownloadsForCurrentTitle().map { episodeForDownload(it) }
+                val eps = if (isOfflineNow && localEps.isNotEmpty()) {
+                    localEps
+                } else if (item != null) {
+                    runCatching { contentRepo.episodesFor(item) }.getOrNull().orEmpty().ifEmpty { localEps }
+                } else {
+                    localEps
+                }
                 if (eps.isEmpty()) {
                     Toast.makeText(
                         this@PlayerActivity, I18n.t("No episode list available"), Toast.LENGTH_SHORT
@@ -11440,9 +11669,16 @@ class PlayerActivity : ComponentActivity() {
         if (live.id.isNotBlank()) {
             eps.indexOfFirst { it.id == live.id }.takeIf { it >= 0 }?.let { return it }
         }
-        eps.indexOfFirst { it.season == live.season && it.number == live.number }
-            .takeIf { it >= 0 }?.let { return it }
-        return eps.indexOfFirst { it.number == live.number }
+        if (live.number > 0) {
+            eps.indexOfFirst { it.season == live.season && it.number == live.number }
+                .takeIf { it >= 0 }?.let { return it }
+            eps.indexOfFirst { it.number == live.number }.takeIf { it >= 0 }?.let { return it }
+        }
+        val ln = live.name?.trim().orEmpty()
+        if (ln.isNotBlank()) {
+            eps.indexOfFirst { it.name?.trim().equals(ln, ignoreCase = true) }.takeIf { it >= 0 }?.let { return it }
+        }
+        return -1
     }
 
     /** The Autoplay pill: advance to the next episode by itself when one ends. */
@@ -11479,13 +11715,20 @@ class PlayerActivity : ComponentActivity() {
     private fun onPlaybackEnded() {
         if (isFinishing || isDestroyed) return
         if (!autoplayNextOn || autoplayRunning) return
-        val item = favouriteItem ?: return
-        if (item.type == MediaType.MOVIE) return
+        val isOfflineNow = intent.getBooleanExtra("isOfflineDownload", false) ||
+            sources.getOrNull(currentIndex)?.local == true
+        val item = favouriteItem
+        if (item == null && !isOfflineNow) return
+        if (item != null && item.type == MediaType.MOVIE && !isOfflineNow) return
         if (runCatching { isLiveSource(sources.getOrNull(currentIndex)) }.getOrDefault(false)) return
         val cached = playerEpisodes
         if (cached.isEmpty()) {
             lifecycleScope.launch {
-                val eps = runCatching { contentRepo.episodesFor(item) }.getOrNull().orEmpty()
+                withContext(Dispatchers.IO) { runCatching { DownloadsRepository.ensureLoaded(this@PlayerActivity) } }
+                val localEps = localDownloadsForCurrentTitle().map { episodeForDownload(it) }
+                val eps = if (isOfflineNow && localEps.isNotEmpty()) localEps
+                else if (item != null) runCatching { contentRepo.episodesFor(item) }.getOrNull().orEmpty().ifEmpty { localEps }
+                else localEps
                 if (eps.isEmpty()) return@launch
                 playerEpisodes = eps
                 advanceFrom(eps)
@@ -14303,7 +14546,7 @@ class PlayerActivity : ComponentActivity() {
         fun valueLabel(text: String): TextView = TextView(this).apply {
             this.text = text
             dpText(11f)
-            setTextColor(0xFF9AA5B5.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             gravity = Gravity.CENTER
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -14349,7 +14592,7 @@ class PlayerActivity : ComponentActivity() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = if (isTestingSkin()) 18f * density else 999f
-                    setColor(if (isTestingSkin()) 0xFF1A1C26.toInt() else 0x14FFFFFF.toInt())
+                    setColor(if (isTestingSkin()) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF1A1C26.toInt()) else 0x14FFFFFF.toInt())
                     if (isTestingSkin()) setStroke((1f * density).toInt().coerceAtLeast(1), 0x14FFFFFF)
                 }
                 addView(rowLabel(label), LinearLayout.LayoutParams(
@@ -14582,7 +14825,7 @@ class PlayerActivity : ComponentActivity() {
 
         val status = TextView(this).apply {
             dpText(10f)
-            setTextColor(0xFF9AA5B5.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             includeFontPadding = false
             visibility = View.GONE
         }
@@ -14607,7 +14850,7 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 18f * density
-                setColor(0xFF171922.toInt())
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF171922.toInt())
                 setStroke((1 * density).toInt().coerceAtLeast(1), 0x22FFFFFF)
             }
             setPadding(
@@ -14621,7 +14864,7 @@ class PlayerActivity : ComponentActivity() {
             dpText(11.5f)
             typeface = Typeface.DEFAULT_BOLD
             val onAc = if (androidx.core.graphics.ColorUtils.calculateLuminance(accentMidColor) > 0.5) {
-                0xFF0A0D14.toInt()
+                if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else 0xFF0A0D14.toInt()
             } else 0xFFFFFFFF.toInt()
             setTextColor(onAc)
             gravity = Gravity.CENTER
@@ -15012,7 +15255,7 @@ class PlayerActivity : ComponentActivity() {
             for ((code, chip) in langChips) {
                 val on = code == langFilter
                 (chip.background as? GradientDrawable)?.apply {
-                    setColor(if (on) withAlpha(accentMidColor, 0.24f) else 0xFF1B1D26.toInt())
+                    setColor(if (on) withAlpha(accentMidColor, 0.24f) else if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1B1D26.toInt())
                     setStroke(
                         (1 * density).toInt().coerceAtLeast(1),
                         if (on) withAlpha(accentMidColor, 0.85f) else 0x1AFFFFFF,
@@ -15064,7 +15307,7 @@ class PlayerActivity : ComponentActivity() {
             addView(TextView(ctx).apply {
                 text = I18n.t("Subtitle language")
                 dpText(10f)
-                setTextColor(0xFF9AA5B5.toInt())
+                setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
                 includeFontPadding = false
             })
             addView(
@@ -15253,7 +15496,7 @@ class PlayerActivity : ComponentActivity() {
                     setColor(withAlpha(ac, 0.24f))
                     setStroke((1 * density).toInt().coerceAtLeast(1), withAlpha(ac, 0.85f))
                 } else {
-                    setColor(0xFF1B1D26.toInt())
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1B1D26.toInt())
                     setStroke((1 * density).toInt().coerceAtLeast(1), 0x1AFFFFFF)
                 }
             }
@@ -15263,7 +15506,7 @@ class PlayerActivity : ComponentActivity() {
         fun idleBackground(): GradientDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f
-            setColor(0xFF1B1D26.toInt())
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1B1D26.toInt())
             setStroke((1 * density).toInt().coerceAtLeast(1), 0x1AFFFFFF)
         }
 
@@ -15337,7 +15580,7 @@ class PlayerActivity : ComponentActivity() {
         fun valueLabel(text: String): TextView = TextView(this).apply {
             this.text = text
             dpText(10.5f)
-            setTextColor(0xFF9AA5B5.toInt())
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9AA5B5.toInt())
             gravity = Gravity.CENTER_VERTICAL
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -15378,7 +15621,7 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 20f * density
-                setColor(0xFF1A1C26.toInt())
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF1A1C26.toInt())
                 setStroke((1 * density).toInt().coerceAtLeast(1), 0x14FFFFFF)
             }
             addView(rowLabel(title), LinearLayout.LayoutParams(
@@ -19264,13 +19507,13 @@ class PlayerActivity : ComponentActivity() {
                 d.window?.setBackgroundDrawable(GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 26f * dd
-                    setColor(0xF712141B.toInt())
-                    setStroke((1f * dd).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+                    setStroke((1f * dd).toInt().coerceAtLeast(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF)
                 })
                 d.window?.setDimAmount(0.58f)
                 d.setOnShowListener {
                     d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accentMidColor)
-                    d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+                    d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt())
                 }
             }
         liveAskDialog?.show()
@@ -26225,8 +26468,8 @@ class PlayerActivity : ComponentActivity() {
         val cardBg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = dp(28).toFloat()
-            setColor(android.graphics.Color.parseColor("#F514161D"))
-            setStroke(dp(1), android.graphics.Color.argb(28, 255, 255, 255))
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else android.graphics.Color.parseColor("#F514161D"))
+            setStroke(dp(1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else android.graphics.Color.argb(28, 255, 255, 255))
         }
         val root = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -26265,7 +26508,7 @@ class PlayerActivity : ComponentActivity() {
         }
         val subTv = android.widget.TextView(this).apply {
             text = if (leftStr.isNotEmpty()) "$clock  ·  $leftStr" else I18n.t("Pick up at %s").replace("%s", clock)
-            setTextColor(android.graphics.Color.parseColor("#FFB4BAC9"))
+            setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else android.graphics.Color.parseColor("#FFB4BAC9"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, dp(2), 0, 0)
         }
@@ -26315,7 +26558,7 @@ class PlayerActivity : ComponentActivity() {
             }
             val durTv = android.widget.TextView(this).apply {
                 text = fmtResumeClock(totalDur)
-                setTextColor(android.graphics.Color.parseColor("#FF8F96A8"))
+                setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else android.graphics.Color.parseColor("#FF8F96A8"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             }
             metaRow.addView(pctTv)

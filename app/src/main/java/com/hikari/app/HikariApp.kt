@@ -274,6 +274,11 @@ class HikariApp : Application() {
                 )
             }
         }
+        runCatching {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(STARTUP_STORE_READ_MS) { store.migrateToExpressiveDarkOnce() }
+            }
+        }
         Logs.log("App", "store restored in ${System.currentTimeMillis() - startupAt}ms")
         // Butter: if the store was wedged and the fast synchronous read above
         // fell back to defaults, apply the real language when it arrives

@@ -101,15 +101,29 @@ object Artwork {
     }
 
     fun backdropModel(item: MediaItem): Any? {
-        if (item.backdropUrl.isNullOrBlank() &&
-            !com.hikari.app.data.ContentRepository.playbackYieldingNow()
-        ) {
+        val posterUrl = item.posterUrl?.takeIf { it.isNotBlank() }
+        // 1. Prefer verified real widescreen backdrop from TMDB/TVDB/Cinemeta/AniList
+        //    (subscribes to revision.value so cells repaint the instant it arrives).
+        backdrop(item)?.takeIf { it.isNotBlank() && it != posterUrl }?.let {
+            return artModel(item, it)
+        }
+        // 2. Use the provider's own backdrop ONLY when distinct from the vertical poster.
+        //    If it isn't from a known widescreen host, still warm TMDB/TVDB/Cinemeta in
+        //    the background so fake/resized portrait URLs get upgraded to real backdrops.
+        val rawBack = item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }
+        val isTrustedBackdrop = rawBack != null && (
+            rawBack.contains("image.tmdb.org") ||
+            rawBack.contains("thetvdb.com") ||
+            rawBack.contains("metahub.space") ||
+            rawBack.contains("fanart.tv")
+        )
+        if (!isTrustedBackdrop && !com.hikari.app.data.ContentRepository.playbackYieldingNow()) {
             prefetch(item)
         }
-        item.backdropUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
-        backdrop(item)?.let { return artModel(item, it) }
-        item.posterUrl?.takeIf { it.isNotBlank() }?.let { return artModel(item, it) }
-        return artModel(item, poster(item))
+        if (rawBack != null) return artModel(item, rawBack)
+        // 3. No distinct widescreen art yet: fall back to poster only while in flight
+        //    or when no landscape image genuinely exists.
+        return artModel(item, posterUrl ?: item.backdropUrl?.takeIf { it.isNotBlank() } ?: poster(item))
     }
 
     fun heroModel(item: MediaItem, skipExtensionBackdrop: Boolean = false): Pair<Any?, Boolean> {
@@ -123,6 +137,16 @@ object Artwork {
         // a lookup can bank the poster under both keys), fall through to the
         // poster path so heroes never hard-crop text art (the "DYSSEY" band).
         val posterUrl = poster(item) ?: item.posterUrl?.takeIf { it.isNotBlank() }
+        val rawBack = item.backdropUrl?.takeIf { it.isNotBlank() && it != posterUrl }
+        val isTrustedBackdrop = rawBack != null && (
+            rawBack.contains("image.tmdb.org") ||
+            rawBack.contains("thetvdb.com") ||
+            rawBack.contains("metahub.space") ||
+            rawBack.contains("fanart.tv")
+        )
+        if (!isTrustedBackdrop && !com.hikari.app.data.ContentRepository.playbackYieldingNow()) {
+            prefetch(item)
+        }
         backdrop(item)?.takeIf { it != posterUrl }?.let {
             return artModel(item, it, hero = true, allowCellPlaceholder = false) to true
         }
@@ -171,8 +195,17 @@ object Artwork {
         runCatching {
             items
                 .asSequence()
-                .filter { it.posterUrl.isNullOrBlank() && !shouldSkipLookup(it) }
-                .take(10)
+                .filter {
+                    val b = it.backdropUrl
+                    val trustedBack = !b.isNullOrBlank() && b != it.posterUrl && (
+                        b.contains("image.tmdb.org") ||
+                        b.contains("thetvdb.com") ||
+                        b.contains("metahub.space") ||
+                        b.contains("fanart.tv")
+                    )
+                    (it.posterUrl.isNullOrBlank() || !trustedBack) && !shouldSkipLookup(it)
+                }
+                .take(24)
                 .forEach { prefetch(it) }
         }
     }
@@ -251,9 +284,12 @@ object Artwork {
     }
 
     private val SEASON_BIT = Regex(
-        "(?i)[\\(\\[]?\\b(?:season|series|part|cour|book|volume)\\s*\\d{1,3}\\b[\\)\\]]?" +
+        "(?i)[\\(\\[]?\\b(?:season|series|part|cour|book|volume)\\s*\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?\\b[\\)\\]]?" +
+            "|\\bS\\d{1,2}(?:\\s*[-–—]\\s*S?\\d{1,2}|E\\d{1,3})?\\b" +
+            "|\\b(?:hindi|tamil|telugu|dubbed|dual\\s*audio|multi\\s*audio|camrip|web-?dl|hdrip|bluray|1080p|720p|480p|4k)\\b" +
             "|\\b\\d{1,3}\\s*(?:st|nd|rd|th)\\s+season\\b" +
-            "|[\\(\\[]\\s*20\\d{2}\\s*[\\)\\]]"
+            "|[\\(\\[]\\s*20\\d{2}\\s*[\\)\\]]" +
+            "|[•|].*$"
     )
     private val SPACES = Regex("\\s+")
 

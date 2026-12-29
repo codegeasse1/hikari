@@ -65,14 +65,14 @@ object SubtitleGenUi {
         "vi" to "Vietnamese",
     )
 
-    fun show(activity: Activity, accent: Int = 0xFFE6C39A.toInt(), onStart: (WhisperSize, String) -> Unit) {
+    fun show(activity: Activity, accent: Int = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else 0xFFE6C39A.toInt(), onStart: (WhisperSize, String) -> Unit) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
         fun label(text: String) = TextView(activity).apply {
             this.text = text
             textSize = 11.5f
-            setTextColor(0xFF9EA5B8.toInt())
+            setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(pad(2), pad(12), 0, pad(4))
         }
@@ -87,7 +87,7 @@ object SubtitleGenUi {
                 override fun getDropDownView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
                     val v = super.getDropDownView(position, convertView, parent) as TextView
                     v.setTextColor(0xFFEAEFF8.toInt())
-                    v.setBackgroundColor(0xFF171922.toInt())
+                    v.setBackgroundColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF171922.toInt())
                     v.textSize = 13f
                     v.setPadding(pad(14), pad(12), pad(14), pad(12))
                     return v
@@ -96,14 +96,14 @@ object SubtitleGenUi {
             setPopupBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 16f * d
-                setColor(0xFF171922.toInt())
-                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else 0xFF171922.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
             })
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 16f * d
-                setColor(0xFF1A1C26.toInt())
-                setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else 0xFF1A1C26.toInt())
+                setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
             }
             setPadding(pad(10), pad(8), pad(10), pad(8))
             setSelection(selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
@@ -156,18 +156,18 @@ object SubtitleGenUi {
         genDlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 26f * d
-            setColor(0xF712141B.toInt())
-            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
         })
         genDlg.window?.setDimAmount(0.58f)
         genDlg.show()
         genDlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
         genDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
-        genDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+        genDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
     }
 
     /** First use: downloads the speech models once and shows the progress. [onDone] gets true when they are ready. */
-    private fun download(activity: Activity, size: WhisperSize, accent: Int = 0xFFE6C39A.toInt(), onDone: (Boolean) -> Unit) {
+    private fun download(activity: Activity, size: WhisperSize, accent: Int = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary() else 0xFFE6C39A.toInt(), onDone: (Boolean) -> Unit) {
         val d = activity.resources.displayMetrics.density
         fun pad(v: Int) = (v * d).toInt()
 
@@ -201,13 +201,13 @@ object SubtitleGenUi {
         dlg.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 26f * d
-            setColor(0xF712141B.toInt())
-            setStroke((1f * d).toInt().coerceAtLeast(1), 0x1FFFFFFF)
+            setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+            setStroke((1f * d).toInt().coerceAtLeast(1), (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF))
         })
         dlg.window?.setDimAmount(0.58f)
         dlg.show()
         dlg.findViewById<TextView>(android.R.id.title)?.setTextColor(0xFFFFFFFF.toInt())
-        dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFF9EA5B8.toInt())
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor((if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else 0xFF9EA5B8.toInt()))
         // keep the screen on while the model downloads / unpacks, otherwise the phone sleeps and the work stops
         dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 

@@ -97,6 +97,7 @@ class AppStore(private val ctx: Context) {
         val SITES = stringPreferencesKey("sites")
         val USERS = stringPreferencesKey("userscripts")
         val THEME = stringPreferencesKey("theme")
+        val MIGRATED_EXPR_DARK_V1 = booleanPreferencesKey("migrated_expressive_dark_v1")
         val APP_ACCENT = stringPreferencesKey("appAccent")
         val PLAYER_ACCENT = stringPreferencesKey("playerAccent")
         val THEME_LINKED = booleanPreferencesKey("themeLinked")
@@ -3442,6 +3443,18 @@ fun searchExceptionOnFlow(): Flow<Boolean> =
 
     suspend fun setTheme(key: String) {
         write("THEME") { it[K.THEME] = key }
+        syncAccents()
+    }
+
+    /** Switches existing installs to Expressive Dark exactly once on update;
+     *  any later user theme change is permanently respected. */
+    suspend fun migrateToExpressiveDarkOnce() {
+        val done = runCatching { store.data.map { it[K.MIGRATED_EXPR_DARK_V1] ?: false }.first() }.getOrDefault(false)
+        if (done) return
+        write("MIGRATE_EXPR_DARK") {
+            it[K.THEME] = HikariThemeMode.EXPRESSIVE_DARK.key
+            it[K.MIGRATED_EXPR_DARK_V1] = true
+        }
         syncAccents()
     }
 

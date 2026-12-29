@@ -105,7 +105,7 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
             PlayerSkins.MINIMAL -> {
                 flat = true
                 flatCornerPx = 10f * density
-                flatFill = 0xEE0A0B10.toInt()
+                flatFill = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else 0xEE0A0B10.toInt()
                 flatBorder = 0x00000000
                 flatBorderPx = 0f
             }
@@ -114,7 +114,7 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 // "equipment", like the plates it sits over.
                 flat = true
                 flatCornerPx = 6f * density
-                flatFill = 0xF20A0C12.toInt()
+                flatFill = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.95f) else 0xF20A0C12.toInt()
                 flatBorder = 0x33FFFFFF
                 flatBorderPx = 1.4f * density
             }
@@ -122,7 +122,7 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 // The late-night card: fully rounded, edged in the accent.
                 flat = true
                 flatCornerPx = 26f * density
-                flatFill = 0xD90A0D16.toInt()
+                flatFill = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.88f) else 0xD90A0D16.toInt()
                 flatBorder = withAlpha(midColor, 0.75f)
                 flatBorderPx = 1.4f * density
             }
@@ -131,7 +131,7 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 // with crisp hairline glass edge so electric cyan focus states pop.
                 flat = true
                 flatCornerPx = 22f * density
-                flatFill = 0xE60B0F17.toInt()
+                flatFill = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.92f) else 0xE60B0F17.toInt()
                 flatBorder = 0x2BFFFFFF
                 flatBorderPx = 1.2f * density
                 flatSideGapPx = 20f * density
@@ -142,8 +142,8 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
                 // edge matching Expressive dialogs across the entire app.
                 flat = true
                 flatCornerPx = 26f * density
-                flatFill = 0xF712141B.toInt()
-                flatBorder = 0x1FFFFFFF
+                flatFill = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt()
+                flatBorder = if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF
                 flatBorderPx = 1f * density
                 flatSideGapPx = 14f * density
                 flatTopGapPx = 10f * density
@@ -260,10 +260,10 @@ class CurvedGlassPanel(context: Context) : LinearLayout(context) {
         fillPaint.shader = if (flat) null else LinearGradient(
             0f, top, 0f, bottom,
             intArrayOf(
-                0x00161D2E,
-                0xF4161D2E.toInt(),
-                0xF00A0C16.toInt(),
-                0x000A0C16,
+                if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid(), 0f) else 0x00161D2E,
+                if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid(), 0.96f) else 0xF4161D2E.toInt(),
+                if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg(), 0.94f) else 0xF00A0C16.toInt(),
+                if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaBg(), 0f) else 0x000A0C16,
             ),
             floatArrayOf(0f, 0.10f, 0.90f, 1f),
             Shader.TileMode.CLAMP,

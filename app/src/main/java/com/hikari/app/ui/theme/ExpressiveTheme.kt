@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +85,96 @@ import kotlin.math.sin
  * Synchronous, zero-flicker preferences for Expressive Dynamic themes.
  * Persists wallpaper dynamic-color and softer-background flags locally.
  */
+/**
+ * Process-wide live mirror of the active Expressive Material 3 palette so
+ * View-based screens (Hikari Player, nested player dialogs, Server pages)
+ * stay 100% synced with the user's dynamic wallpaper theme.
+ */
+object ExpressiveRuntimePalette {
+    @Volatile var active: Boolean = false
+    @Volatile var isDark: Boolean = true
+    @Volatile var bg: Int = 0xFF141210.toInt()
+    @Volatile var surfaceLow: Int = 0xFF1B1815.toInt()
+    @Volatile var surfaceMid: Int = 0xFF211D19.toInt()
+    @Volatile var surfaceHigh: Int = 0xFF2A2520.toInt()
+    @Volatile var surfaceHighest: Int = 0xFF332D27.toInt()
+    @Volatile var primary: Int = 0xFFD9B89C.toInt()
+    @Volatile var onPrimary: Int = 0xFF1A140F.toInt()
+    @Volatile var primaryContainer: Int = 0xFF4A3728.toInt()
+    @Volatile var onPrimaryContainer: Int = 0xFFF5E6D8.toInt()
+    @Volatile var onSurface: Int = 0xFFEDE6DF.toInt()
+    @Volatile var onSurfaceVariant: Int = 0xFFB8AEA4.toInt()
+    @Volatile var outline: Int = 0xFF4A423A.toInt()
+
+    /** Cold-start sync for View-based Activities (e.g. PlayerActivity launched
+     *  from PiP/notification/shortcut before MainActivity composes HikariTheme). */
+    fun syncFromContext(context: Context, mode: HikariThemeMode) {
+        if (!mode.isExpressive) {
+            active = false
+            return
+        }
+        ExpressivePrefs.ensureLoaded(context)
+        val dyn = ExpressivePrefs.dynamicColor.value
+        val softer = ExpressivePrefs.softerBg.value
+        val scheme = if (mode.isLight) expressiveLightColorScheme(context, dyn, softer)
+                     else expressiveDarkColorScheme(context, dyn, softer)
+        sync(true, scheme)
+    }
+
+    fun sync(enabled: Boolean, scheme: ColorScheme) {
+        active = enabled
+        if (!enabled) return
+        isDark = scheme.background.luminance() < 0.5f
+        bg = scheme.background.toArgb()
+        surfaceLow = scheme.surfaceContainerLow.toArgb()
+        surfaceMid = scheme.surfaceContainer.toArgb()
+        surfaceHigh = scheme.surfaceContainerHigh.toArgb()
+        surfaceHighest = scheme.surfaceContainerHighest.toArgb()
+        primary = scheme.primary.toArgb()
+        onPrimary = scheme.onPrimary.toArgb()
+        primaryContainer = scheme.primaryContainer.toArgb()
+        onPrimaryContainer = scheme.onPrimaryContainer.toArgb()
+        onSurface = scheme.onSurface.toArgb()
+        onSurfaceVariant = scheme.onSurfaceVariant.toArgb()
+        outline = scheme.outlineVariant.toArgb()
+    }
+
+    fun withAlpha(color: Int, alpha: Float): Int {
+        val a = (alpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+        return (color and 0x00FFFFFF) or (a shl 24)
+    }
+
+    private fun blendArgb(c1: Int, c2: Int, ratio: Float): Int {
+        val r = ratio.coerceIn(0f, 1f)
+        val inv = 1f - r
+        val a = (((c1 ushr 24) and 0xFF) * inv + ((c2 ushr 24) and 0xFF) * r).toInt().coerceIn(0, 255)
+        val red = (((c1 ushr 16) and 0xFF) * inv + ((c2 ushr 16) and 0xFF) * r).toInt().coerceIn(0, 255)
+        val g = (((c1 ushr 8) and 0xFF) * inv + ((c2 ushr 8) and 0xFF) * r).toInt().coerceIn(0, 255)
+        val b = ((c1 and 0xFF) * inv + (c2 and 0xFF) * r).toInt().coerceIn(0, 255)
+        return (a shl 24) or (red shl 16) or (g shl 8) or b
+    }
+
+    private fun isLightColor(argb: Int): Boolean {
+        val r = ((argb ushr 16) and 0xFF) / 255.0
+        val g = ((argb ushr 8) and 0xFF) / 255.0
+        val b = (argb and 0xFF) / 255.0
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.48
+    }
+
+    fun cinemaBg(): Int = if (isDark) bg else blendArgb(0xFF0E0D0C.toInt(), primary, 0.05f)
+    fun cinemaSurfaceLow(): Int = if (isDark) surfaceLow else blendArgb(0xFF151412.toInt(), primary, 0.07f)
+    fun cinemaSurfaceMid(): Int = if (isDark) surfaceMid else blendArgb(0xFF1C1A18.toInt(), primary, 0.08f)
+    fun cinemaSurfaceHigh(): Int = if (isDark) surfaceHigh else blendArgb(0xFF25221F.toInt(), primary, 0.10f)
+    fun cinemaSurfaceHighest(): Int = if (isDark) surfaceHighest else blendArgb(0xFF2F2B27.toInt(), primary, 0.12f)
+    fun cinemaPrimary(): Int = if (isDark) primary else blendArgb(primary, 0xFFFFFFFF.toInt(), 0.36f)
+    fun cinemaOnPrimary(): Int = if (isLightColor(cinemaPrimary())) 0xFF141210.toInt() else 0xFFFFFFFF.toInt()
+    fun cinemaPrimaryContainer(): Int = if (isDark) primaryContainer else blendArgb(0xFF2E2822.toInt(), primary, 0.38f)
+    fun cinemaOnPrimaryContainer(): Int = if (isDark) onPrimaryContainer else blendArgb(primary, 0xFFFFFFFF.toInt(), 0.86f)
+    fun cinemaOnSurface(): Int = if (isDark) onSurface else 0xFFF4F1EE.toInt()
+    fun cinemaOnSurfaceVariant(): Int = if (isDark) onSurfaceVariant else 0xFFB8B2AC.toInt()
+    fun cinemaOutline(): Int = if (isDark) withAlpha(outline, 0.55f) else 0x24FFFFFF
+}
+
 object ExpressivePrefs {
     private const val PREFS = "hikari_expressive_theme"
     private const val KEY_DYNAMIC = "dynamic_color"

@@ -121,12 +121,41 @@ internal class ServerStreamsPage(
 
     private val customCfg get() = com.hikari.app.customization.HikariCustomStore.config.value
     private val useOledBg: Boolean get() = customCfg.studioHubEnabled && customCfg.oledPitchBlack
-    private val pageBg: Int get() = if (useOledBg) 0xFF000000.toInt() else BG
-    private val accentColor: Int get() = runCatching {
-        if (customCfg.studioHubEnabled) {
-            android.graphics.Color.parseColor(customCfg.playerCustomAccentHex)
-        } else 0xFF38BDF8.toInt()
-    }.getOrDefault(0xFF38BDF8.toInt())
+    private val exprActive: Boolean get() = com.hikari.app.ui.theme.ExpressiveRuntimePalette.active
+    private val expr get() = com.hikari.app.ui.theme.ExpressiveRuntimePalette
+    private val pageBg: Int get() = when {
+        useOledBg -> 0xFF000000.toInt()
+        exprActive -> expr.cinemaBg()
+        else -> BG
+    }
+    private val cCard: Int get() = if (exprActive) expr.cinemaSurfaceLow() else CARD
+    private val cCardEdge: Int get() = if (exprActive) expr.cinemaOutline() else CARD_EDGE
+    private val cCardOn: Int get() = if (exprActive) expr.cinemaPrimaryContainer() else CARD_ON
+    private val cChip: Int get() = if (exprActive) expr.cinemaSurfaceHigh() else CHIP
+    private val cChipOn: Int get() = if (exprActive) expr.cinemaPrimary() else CHIP_ON
+    private val cBar: Int get() = if (exprActive) expr.cinemaSurfaceHighest() else BAR
+    private val cText: Int get() = if (exprActive) expr.cinemaOnSurface() else TEXT
+    private val cTextDim: Int get() = if (exprActive) expr.cinemaOnSurfaceVariant() else TEXT_DIM
+    private val cTvScrim: Int get() = if (exprActive) expr.withAlpha(expr.cinemaBg(), 0.78f) else TV_SCRIM
+    private val cTvPanel: Int get() = if (exprActive) expr.withAlpha(expr.cinemaSurfaceLow(), 0.92f) else TV_PANEL
+    private val cTvPanelEdge: Int get() = if (exprActive) expr.cinemaOutline() else TV_PANEL_EDGE
+    private val cTvCard: Int get() = if (exprActive) expr.withAlpha(expr.cinemaSurfaceMid(), 0.88f) else TV_CARD
+    private val cTvCardOn: Int get() = if (exprActive) expr.withAlpha(expr.cinemaPrimaryContainer(), 0.92f) else TV_CARD_ON
+    private val cTvChip: Int get() = if (exprActive) expr.withAlpha(expr.cinemaSurfaceHigh(), 0.90f) else TV_CHIP
+    private val cTvTextDim: Int get() = if (exprActive) expr.cinemaOnSurfaceVariant() else TV_TEXT_DIM
+    private val cAccentSoft: Int get() = expr.withAlpha(accentColor, 0.22f)
+    private val cAccentLine: Int get() = expr.withAlpha(accentColor, 0.55f)
+    private val cAccentRipple: Int get() = expr.withAlpha(accentColor, 0.26f)
+    private val cOnAccent: Int get() = if (exprActive) expr.cinemaOnPrimary() else TV_ON_ACCENT
+    private val cBadgeTint: Int get() = if (exprActive) expr.cinemaPrimary() else 0xFF7DD3FC.toInt()
+    private val accentColor: Int get() {
+        val hex = customCfg.playerCustomAccentHex
+        if (customCfg.studioHubEnabled && !hex.isNullOrBlank() && hex != "#00B4DB") {
+            return runCatching { android.graphics.Color.parseColor(hex) }
+                .getOrDefault(if (exprActive) expr.cinemaPrimary() else 0xFF38BDF8.toInt())
+        }
+        return if (exprActive) expr.cinemaPrimary() else 0xFF38BDF8.toInt()
+    }
     private val effectiveStyle: String = if (isTv && uiStyle == ServerScreenStyles.CLASSIC) {
         ServerScreenStyles.SPLIT_CONSOLE
     } else ServerScreenStyles.namespace(uiStyle)
@@ -138,17 +167,17 @@ internal class ServerStreamsPage(
         if (landscape || isTv) minOf(150f, dm.heightPixels / density * 0.30f) else 200f
     }
 
-    val root = FrameLayout(activity).apply { setBackgroundColor(BG) }
+    val root = FrameLayout(activity).apply { setBackgroundColor(pageBg) }
 
     private val heroFrame = FrameLayout(activity)
     private val heroImage = ImageView(activity).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        setBackgroundColor(0xFF161616.toInt())
+        setBackgroundColor(cCard)
     }
     private val heroFade = View(activity).apply {
         background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x000C0C0C, BG)
+            intArrayOf(0x00000000, pageBg)
         )
     }
     private val heroText = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -189,13 +218,13 @@ internal class ServerStreamsPage(
                 setShadowLayer(8f, 0f, 2f, 0x99000000.toInt())
                 visibility = if (text.isBlank()) View.GONE else View.VISIBLE
             }
-        heroText.addView(line(episodeLabel, 14f, 0xFFE8E8E8.toInt(), true, 1))
+        heroText.addView(line(episodeLabel, 14f, cText, true, 1))
         heroText.addView(
-            line(mainTitle, 24f, TEXT, true, 2),
+            line(mainTitle, 24f, cText, true, 2),
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3f) }
         )
         heroText.addView(
-            line(subTitle, 14f, 0xFFB4B4B4.toInt(), false, 1),
+            line(subTitle, 14f, cTextDim, false, 1),
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3f) }
         )
         heroFrame.addView(
@@ -228,7 +257,7 @@ internal class ServerStreamsPage(
         if (art != null) runCatching { loadImage(heroImage, art) }
 
         // Refresh button (first thing in the chip row, never rebuilt).
-        refreshBtn.background = if (isTv) tvChipBg(false, false) else pill(CHIP)
+        refreshBtn.background = if (isTv) tvChipBg(false, false) else pill(cChip)
         refreshIcon.setImageResource(R.drawable.ic_refresh)
         refreshIcon.scaleType = ImageView.ScaleType.CENTER
         refreshBtn.addView(
@@ -310,7 +339,7 @@ internal class ServerStreamsPage(
         if (showArtThumb && artModel != null) {
             val thumb = ImageView(activity).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(0xFF1A1E24.toInt()) }
+                background = GradientDrawable().apply { cornerRadius = dp(8f).toFloat(); setColor(cChip) }
                 clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: Outline) {
@@ -325,7 +354,7 @@ internal class ServerStreamsPage(
         titleCol.addView(TextView(activity).apply {
             text = mainTitle.ifBlank { subTitle.ifBlank { "Servers" } }
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeEditorial) 23f else 17f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             maxLines = if (largeEditorial) 2 else 1
             ellipsize = TextUtils.TruncateAt.END
             setTypeface(typeface, Typeface.BOLD)
@@ -336,7 +365,7 @@ internal class ServerStreamsPage(
             titleCol.addView(TextView(activity).apply {
                 text = meta
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(TEXT_DIM)
+                setTextColor(cTextDim)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -353,14 +382,14 @@ internal class ServerStreamsPage(
         root.setBackgroundColor(pageBg)
         val bgImg = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFF0A0D12.toInt())
+            setBackgroundColor(pageBg)
         }
         artModel?.let { runCatching { loadImage(bgImg, it) } }
         root.addView(bgImg, FrameLayout.LayoutParams(-1, -1))
         root.addView(View(activity).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x66000000, 0xCC06080B.toInt(), 0xF506080B.toInt())
+                intArrayOf(0x66000000, expr.withAlpha(pageBg, 0.80f), expr.withAlpha(pageBg, 0.96f))
             )
         }, FrameLayout.LayoutParams(-1, -1))
 
@@ -372,7 +401,7 @@ internal class ServerStreamsPage(
             background = GradientDrawable().apply {
                 val r = dp(26f).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(if (useOledBg) 0xEE050608.toInt() else 0xE611151D.toInt())
+                setColor(if (useOledBg) 0xEE050608.toInt() else expr.withAlpha(cCard, 0.94f))
                 setStroke(dp(1f).coerceAtLeast(1), 0x26FFFFFF)
             }
             setPadding(0, dp(10f), 0, 0)
@@ -449,7 +478,7 @@ internal class ServerStreamsPage(
         val body = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val sideScroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(if (useOledBg) 0xFF040609.toInt() else 0xFF0B0F17.toInt())
+            setBackgroundColor(if (useOledBg) 0xFF040609.toInt() else cCard)
         }
         val sidebar = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -478,13 +507,13 @@ internal class ServerStreamsPage(
 
         val backdrop = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFF10161A.toInt())
+            setBackgroundColor(pageBg)
         }
         val art = artModel
         if (art != null) runCatching { loadImage(backdrop, art) }
         root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         root.addView(
-            View(activity).apply { setBackgroundColor(TV_SCRIM) },
+            View(activity).apply { setBackgroundColor(cTvScrim) },
             FrameLayout.LayoutParams(-1, -1)
         )
 
@@ -508,7 +537,7 @@ internal class ServerStreamsPage(
                 TextView(activity).apply {
                     text = titleText
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-                    setTextColor(TEXT)
+                    setTextColor(cText)
                     includeFontPadding = false
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
@@ -550,8 +579,8 @@ internal class ServerStreamsPage(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(22f).toFloat()
-                setColor(TV_PANEL)
-                setStroke(dp(1f).coerceAtLeast(1), TV_PANEL_EDGE)
+                setColor(cTvPanel)
+                setStroke(dp(1f).coerceAtLeast(1), cTvPanelEdge)
             }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -690,17 +719,17 @@ internal class ServerStreamsPage(
             cornerRadius = 999f
             setColor(
                 when {
-                    focused -> TV_ACCENT
-                    selected -> 0x3338BDF8
-                    else -> TV_CHIP
+                    focused -> accentColor
+                    selected -> cAccentSoft
+                    else -> cTvChip
                 }
             )
             setStroke(
                 dp(if (focused) 2f else 1f).coerceAtLeast(1),
                 when {
-                    focused -> 0xFF7DD3FC.toInt()
-                    selected -> TV_ACCENT
-                    else -> 0x2BFFFFFF
+                    focused -> cBadgeTint
+                    selected -> accentColor
+                    else -> cCardEdge
                 }
             )
         }
@@ -715,13 +744,13 @@ internal class ServerStreamsPage(
             setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
             setTextColor(
                 when {
-                    isTv && selected -> 0xFF7DD3FC.toInt()
-                    selected -> TV_ON_ACCENT
-                    else -> TEXT
+                    isTv && selected -> cBadgeTint
+                    selected -> cOnAccent
+                    else -> cText
                 }
             )
             setPadding(dp(16f), 0, dp(16f), 0)
-            background = if (isTv) tvChipBg(false, selected) else pill(if (selected) CHIP_ON else CHIP)
+            background = if (isTv) tvChipBg(false, selected) else pill(if (selected) cChipOn else cChip)
             isClickable = true
             if (isTv) {
                 tag = label
@@ -730,9 +759,9 @@ internal class ServerStreamsPage(
                     v.background = tvChipBg(has, selected)
                     (v as TextView).setTextColor(
                         when {
-                            has -> TV_ON_ACCENT
-                            selected -> 0xFF7DD3FC.toInt()
-                            else -> TEXT
+                            has -> cOnAccent
+                            selected -> cBadgeTint
+                            else -> cText
                         }
                     )
                 }
@@ -918,9 +947,9 @@ internal class ServerStreamsPage(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14f), dp(10f), dp(12f), dp(10f))
             background = GradientDrawable().apply {
-                setColor(if (isTv) TV_CARD else CARD)
-                cornerRadius = dp(12f).toFloat()
-                setStroke(dp(1f), if (st.sniffing) accentColor else if (isTv) TV_PANEL_EDGE else 0x22FFFFFF)
+                setColor(if (isTv) cTvCard else cCard)
+                cornerRadius = dp(if (exprActive) 18f else 12f).toFloat()
+                setStroke(dp(1f), if (st.sniffing) accentColor else if (isTv) cTvPanelEdge else cCardEdge)
             }
         }
         val textCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -928,7 +957,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = "Web Sniffer"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setTextColor(TEXT)
+                setTextColor(cText)
                 setTypeface(typeface, Typeface.BOLD)
                 includeFontPadding = false
             },
@@ -942,7 +971,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = subText
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setTextColor(if (isTv) TV_TEXT_DIM else TEXT_DIM)
+                setTextColor(if (isTv) cTvTextDim else cTextDim)
                 includeFontPadding = false
                 setPadding(0, dp(2f), 0, 0)
                 maxLines = 2
@@ -953,7 +982,7 @@ internal class ServerStreamsPage(
         val btn = TextView(activity).apply {
             text = if (st.sniffing) "Sniffing\u2026" else "Sniff Web"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(if (st.sniffing) TEXT_DIM else 0xFF0A0A0C.toInt())
+            setTextColor(if (st.sniffing) cTextDim else cOnAccent)
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
             setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
@@ -981,7 +1010,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 this.text = text
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(if (isTv) TV_TEXT_DIM else TEXT_DIM)
+                setTextColor(if (isTv) cTvTextDim else cTextDim)
                 includeFontPadding = false
                 this.gravity = gravity
                 setPadding(dp(14f), 0, dp(14f), 0)
@@ -1003,7 +1032,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = name
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(TEXT)
+                setTextColor(cText)
                 includeFontPadding = false
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
@@ -1016,7 +1045,7 @@ internal class ServerStreamsPage(
                 TextView(activity).apply {
                     text = "Fetching\u2026"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    setTextColor(TEXT_DIM)
+                    setTextColor(cTextDim)
                     includeFontPadding = false
                 },
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12f) }
@@ -1034,21 +1063,21 @@ internal class ServerStreamsPage(
     private fun cardBg(selected: Boolean): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14f).toFloat()
-            setColor(if (selected) CARD_ON else CARD)
+            cornerRadius = dp(if (exprActive) 18f else 14f).toFloat()
+            setColor(if (selected) cCardOn else cCard)
             setStroke(
                 if (selected) dp(1.5f).coerceAtLeast(1) else dp(1f).coerceAtLeast(1),
-                if (selected) 0x99FFFFFF.toInt() else CARD_EDGE
+                if (selected) accentColor else cCardEdge
             )
         }
 
     private fun addTvCard(item: Item) {
         val quality = extractQualityBadge(item)
         val qColor = when (quality) {
-            "4K", "HDR", "2K" -> 0xFF38BDF8.toInt()
+            "4K", "HDR", "2K" -> accentColor
             "1080P" -> 0xFF4ADE80.toInt()
             "CAM" -> 0xFFFBBF24.toInt()
-            else -> 0xFF94A3B8.toInt()
+            else -> cTextDim
         }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1056,7 +1085,7 @@ internal class ServerStreamsPage(
             minimumHeight = dp(78f)
             setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
             val bg = tvCardBg(item.selected)
-            background = RippleDrawable(ColorStateList.valueOf(0x3838BDF8), bg, bg)
+            background = RippleDrawable(ColorStateList.valueOf(cAccentRipple), bg, bg)
             isClickable = true
             tag = item.index
             tvFocusable(this)
@@ -1064,17 +1093,17 @@ internal class ServerStreamsPage(
                 val activeBg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(16f).toFloat()
-                    setColor(if (has) 0xF015283C.toInt() else if (item.selected) TV_CARD_ON else TV_CARD)
+                    setColor(if (has) cCardOn else if (item.selected) cTvCardOn else cTvCard)
                     setStroke(
                         dp(if (has) 2f else if (item.selected) 1.6f else 1f).coerceAtLeast(1),
                         when {
-                            has -> 0xFF7DD3FC.toInt()
-                            item.selected -> TV_ACCENT
-                            else -> 0x24FFFFFF
+                            has -> cBadgeTint
+                            item.selected -> accentColor
+                            else -> cCardEdge
                         }
                     )
                 }
-                v.background = RippleDrawable(ColorStateList.valueOf(0x3838BDF8), activeBg, activeBg)
+                v.background = RippleDrawable(ColorStateList.valueOf(cAccentRipple), activeBg, activeBg)
             }
             setOnClickListener { onPick(item.index) }
             setOnLongClickListener { onLongPick(item.index); true }
@@ -1103,7 +1132,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = item.title
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(TEXT)
+                setTextColor(cText)
                 includeFontPadding = false
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -1116,7 +1145,7 @@ internal class ServerStreamsPage(
                 TextView(activity).apply {
                     text = item.sub
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTextColor(TV_TEXT_DIM)
+                    setTextColor(cTvTextDim)
                     includeFontPadding = false
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
@@ -1155,7 +1184,7 @@ internal class ServerStreamsPage(
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(0x00000000)
-                        setStroke(dp(1.8f).coerceAtLeast(1), 0x6638BDF8)
+                        setStroke(dp(1.8f).coerceAtLeast(1), cAccentLine)
                     }
                 },
                 LinearLayout.LayoutParams(dp(16f), dp(16f))
@@ -1165,7 +1194,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = item.addon
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                setTextColor(0xFF7DD3FC.toInt())
+                setTextColor(cBadgeTint)
                 setTypeface(typeface, Typeface.BOLD)
                 includeFontPadding = false
                 isSingleLine = true
@@ -1175,7 +1204,7 @@ internal class ServerStreamsPage(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(6f).toFloat()
-                    setColor(0x2238BDF8)
+                    setColor(cAccentSoft)
                 }
             },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5f) }
@@ -1188,10 +1217,10 @@ internal class ServerStreamsPage(
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(16f).toFloat()
-            setColor(if (selected) TV_CARD_ON else TV_CARD)
+            setColor(if (selected) cTvCardOn else cTvCard)
             setStroke(
                 dp(if (selected) 1.6f else 1f).coerceAtLeast(1),
-                if (selected) TV_ACCENT else 0x24FFFFFF
+                if (selected) accentColor else cCardEdge
             )
         }
 
@@ -1216,7 +1245,7 @@ internal class ServerStreamsPage(
             TextView(activity).apply {
                 text = item.title
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(TEXT)
+                setTextColor(cText)
                 includeFontPadding = false
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -1229,7 +1258,7 @@ internal class ServerStreamsPage(
                 TextView(activity).apply {
                     text = item.sub
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    setTextColor(TEXT_DIM)
+                    setTextColor(cTextDim)
                     includeFontPadding = false
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
@@ -1306,7 +1335,7 @@ internal class ServerStreamsPage(
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(5f).toFloat()
-            setColor(BAR)
+            setColor(cBar)
         }
 
     private fun pill(color: Int): Drawable {
@@ -1388,7 +1417,7 @@ internal class ServerStreamsPage(
             row.addView(TextView(activity).apply {
                 text = name
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setTextColor(if (sel) 0xFF0A0D12.toInt() else TEXT)
+                setTextColor(if (sel) cOnAccent else cText)
                 setTypeface(typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -1397,7 +1426,7 @@ internal class ServerStreamsPage(
             row.addView(TextView(activity).apply {
                 text = if (busy && count == 0) "Loading…" else "$count stream" + if (count == 1) "" else "s"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                setTextColor(if (sel) 0xCC0A0D12.toInt() else TEXT_DIM)
+                setTextColor(if (sel) expr.withAlpha(cOnAccent, 0.80f) else cTextDim)
                 includeFontPadding = false
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2f) })
             sb.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6f) })
@@ -1411,7 +1440,7 @@ internal class ServerStreamsPage(
             setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(18f).toFloat()
-                setColor(if (item.selected) 0xE610263A.toInt() else 0xD90E121A.toInt())
+                setColor(if (item.selected) expr.withAlpha(cCardOn, 0.94f) else expr.withAlpha(cCard, 0.90f))
                 setStroke(
                     dp(if (item.selected) 1.5f else 1f).coerceAtLeast(1),
                     if (item.selected) accentColor else 0x26FFFFFF,
@@ -1431,7 +1460,7 @@ internal class ServerStreamsPage(
         topRow.addView(TextView(activity).apply {
             text = quality
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(0xFF0A0D12.toInt())
+            setTextColor(cOnAccent)
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
             background = GradientDrawable().apply {
@@ -1442,7 +1471,7 @@ internal class ServerStreamsPage(
         topRow.addView(TextView(activity).apply {
             text = item.addon
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(TEXT_DIM)
+            setTextColor(cTextDim)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(8f), 0, 0, 0)
@@ -1451,7 +1480,7 @@ internal class ServerStreamsPage(
         card.addView(TextView(activity).apply {
             text = item.title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = if (horizontal) 2 else 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1461,7 +1490,7 @@ internal class ServerStreamsPage(
             card.addView(TextView(activity).apply {
                 text = item.sub
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(TEXT_DIM)
+                setTextColor(cTextDim)
                 maxLines = if (horizontal) 3 else 2
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -1483,7 +1512,7 @@ internal class ServerStreamsPage(
             setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(16f).toFloat()
-                setColor(if (item.selected) 0xE610263A.toInt() else 0xFF0E121A.toInt())
+                setColor(if (item.selected) cCardOn else cCard)
                 setStroke(
                     dp(if (item.selected) 2f else 1f).coerceAtLeast(1),
                     if (item.selected) accentColor else 0x1FFFFFFF,
@@ -1499,7 +1528,7 @@ internal class ServerStreamsPage(
         tile.addView(TextView(activity).apply {
             text = quality
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            setTextColor(if (item.selected) accentColor else TEXT)
+            setTextColor(if (item.selected) accentColor else cText)
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
         })
@@ -1514,7 +1543,7 @@ internal class ServerStreamsPage(
         tile.addView(TextView(activity).apply {
             text = item.title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
@@ -1523,7 +1552,7 @@ internal class ServerStreamsPage(
             tile.addView(TextView(activity).apply {
                 text = item.sub
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                setTextColor(TEXT_DIM)
+                setTextColor(cTextDim)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -1556,7 +1585,7 @@ internal class ServerStreamsPage(
         col.addView(TextView(activity).apply {
             text = item.title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1566,7 +1595,7 @@ internal class ServerStreamsPage(
         col.addView(TextView(activity).apply {
             text = meta
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(TEXT_DIM)
+            setTextColor(cTextDim)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
@@ -1598,14 +1627,14 @@ internal class ServerStreamsPage(
         row.addView(TextView(activity).apply {
             text = name
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
         }, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(TextView(activity).apply {
             text = if (fetching) "Fetching…" else "$count"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(if (fetching) 0xFFFFB74D.toInt() else TEXT_DIM)
+            setTextColor(if (fetching) 0xFFFFB74D.toInt() else cTextDim)
             includeFontPadding = false
         })
         list.addView(row, LinearLayout.LayoutParams(-1, -2))
@@ -1624,8 +1653,8 @@ internal class ServerStreamsPage(
         railCol.addView(View(activity).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (item.selected) TV_OK else 0xFF333B48.toInt())
-                setStroke(dp(1.5f).coerceAtLeast(1), if (item.selected) TV_OK else accentColor)
+                setColor(if (item.selected) accentColor else cBar)
+                setStroke(dp(1.5f).coerceAtLeast(1), accentColor)
             }
         }, FrameLayout.LayoutParams(dp(8f), dp(8f)).apply { gravity = Gravity.CENTER })
         wrap.addView(railCol, LinearLayout.LayoutParams(dp(10f), -1).apply { marginEnd = dp(12f) })
@@ -1636,7 +1665,7 @@ internal class ServerStreamsPage(
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(12f).toFloat()
-                setColor(if (item.selected) 0xE610263A.toInt() else 0xFF0E121A.toInt())
+                setColor(if (item.selected) cCardOn else cCard)
                 setStroke(dp(1f).coerceAtLeast(1), if (item.selected) accentColor else 0x1AFFFFFF)
             }
             background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, bg)
@@ -1650,7 +1679,7 @@ internal class ServerStreamsPage(
         texts.addView(TextView(activity).apply {
             text = item.title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(TEXT)
+            setTextColor(cText)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1660,7 +1689,7 @@ internal class ServerStreamsPage(
             texts.addView(TextView(activity).apply {
                 text = item.sub
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setTextColor(TEXT_DIM)
+                setTextColor(cTextDim)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -1675,7 +1704,7 @@ internal class ServerStreamsPage(
             setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
             background = GradientDrawable().apply {
                 cornerRadius = dp(6f).toFloat()
-                setColor(0x1FFFFFFF)
+                setColor(cAccentSoft)
             }
         }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8f) })
         wrap.addView(card, LinearLayout.LayoutParams(0, -2, 1f))

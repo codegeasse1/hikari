@@ -10569,67 +10569,7 @@ private fun RatingBadgesGroup(
     onRatingClick: (TitleRating) -> Unit,
 ) {
     if (ratings.isEmpty()) return
-    if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) {
-        val cs = MaterialTheme.colorScheme
-        val rowCap = when {
-            ratings.size <= 4 -> ratings.size.coerceAtLeast(1)
-            ratings.size <= 6 -> 3
-            else -> 4
-        }
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ratings.chunked(rowCap).forEach { chunk ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    chunk.forEach { r ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(cs.surfaceContainerLow)
-                                .clickable { onRatingClick(r) }
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(cs.primaryContainer)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    ratingShortLabel(r.source),
-                                    color = cs.onPrimaryContainer,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                            Text(
-                                r.value,
-                                color = cs.onSurface,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                    // Full-width balanced cards: no empty trailing spacer slots.
-                }
-            }
-        }
-        return
-    }
+    val isExprRating = com.hikari.app.ui.theme.isExpressiveUi()
     when (preset) {
         com.hikari.app.customization.RatingUiPreset.CLASSIC_PILLS -> {
             FlowRow(
@@ -10650,13 +10590,13 @@ private fun RatingBadgesGroup(
                     val tint = ratingTint(r)
                     Column(
                         modifier = Modifier
-                            .widthIn(min = 60.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(tint.copy(alpha = 0.13f))
+                            .widthIn(min = if (isExprRating) 68.dp else 60.dp)
+                            .clip(RoundedCornerShape(if (isExprRating) 18.dp else 10.dp))
+                            .background(if (isExprRating) MaterialTheme.colorScheme.surfaceContainerLow else tint.copy(alpha = 0.13f))
                             .clickable { onRatingClick(r) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = if (isExprRating) 12.dp else 10.dp, vertical = if (isExprRating) 10.dp else 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isExprRating) 5.dp else 3.dp),
                     ) {
                         RatingMark(r.source, tint)
                         Text(
@@ -10731,13 +10671,13 @@ private fun RatingBadgesGroup(
                     val frac = ratingFraction(r)
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onRatingClick(r) }
-                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                            .clip(RoundedCornerShape(if (isExprRating) 18.dp else 10.dp))
+                            .then(if (isExprRating) Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 10.dp, vertical = 8.dp) else Modifier.padding(horizontal = 2.dp, vertical = 2.dp))
+                            .clickable { onRatingClick(r) },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isExprRating) 5.dp else 3.dp),
                     ) {
-                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(if (isExprRating) 48.dp else 44.dp), contentAlignment = Alignment.Center) {
                             Canvas(Modifier.fillMaxSize()) {
                                 val sw = 3.6.dp.toPx()
                                 val inset = sw / 2f
@@ -10845,11 +10785,11 @@ private fun RatingBadgesGroup(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
+                                    .clip(RoundedCornerShape(if (isExprRating) 16.dp else 8.dp))
+                                    .background(if (isExprRating) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
                                     .clickable { onRatingClick(r) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    .padding(horizontal = 12.dp, vertical = if (isExprRating) 10.dp else 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -12856,7 +12796,7 @@ private fun DetailPillTabs(
     val tabTpl = if (tabCfg.studioHubEnabled) tabCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val accent = MaterialTheme.colorScheme.primary
     val selIdx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+    if (com.hikari.app.ui.theme.isExpressiveUi() && tabTpl == com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
         // Horizontally scrollable natural-width pills so "Production" and every
         // other tab ALWAYS render their full label with zero "..." truncation.
         Row(
@@ -13000,7 +12940,7 @@ private fun MarkStrip(
     val msCfg = com.hikari.app.customization.HikariCustomStore.config.collectAsState().value
     val msTpl = if (msCfg.studioHubEnabled) msCfg.detailUiTemplate else com.hikari.app.customization.DetailUiTemplate.CLASSIC
     val accent = MaterialTheme.colorScheme.primary
-    if (com.hikari.app.ui.theme.isExpressiveUi()) {
+    if (com.hikari.app.ui.theme.isExpressiveUi() && msTpl == com.hikari.app.customization.DetailUiTemplate.CLASSIC) {
         Row(
             Modifier
                 .fillMaxWidth()

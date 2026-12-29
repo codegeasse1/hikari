@@ -33,7 +33,7 @@ enum class HikariThemeMode(val key: String, val label: String) {
         get() = this == LIGHT || this == EXPRESSIVE_LIGHT
 
     companion object {
-        const val DEFAULT_KEY = "amoled"
+        const val DEFAULT_KEY = "expressive_dark"
 
         /** [DEFAULT_KEY] as the enum value. */
         val DEFAULT: HikariThemeMode = entries.first { it.key == DEFAULT_KEY }
@@ -292,6 +292,7 @@ fun HikariTheme(
             surfaceContainerHighest = Color(0xFF0A0A0D),
         )
     } else oledScheme
+    ExpressiveRuntimePalette.sync(isExpressive, pureScheme)
     val shownScheme = if (hasPicture) {
         pureScheme.copy(background = pureScheme.background.copy(alpha = 0f))
     } else {

@@ -50,7 +50,13 @@ object Anime4kOverlaySheet {
         callbacks: Callbacks,
     ): Dialog {
         Anime4kState.load(activity)
-        val accent = runCatching { AccentStore.app(activity).start.toArgb() }.getOrDefault(Color.parseColor("#38BDF8"))
+        val fallbackAc = runCatching { AccentStore.app(activity).start.toArgb() }.getOrDefault(Color.parseColor("#38BDF8"))
+        val studioHex = runCatching { com.hikari.app.customization.HikariCustomStore.current().playerCustomAccentHex }.getOrNull()
+        val accent = when {
+            !studioHex.isNullOrBlank() && studioHex != "#00B4DB" -> runCatching { Color.parseColor(studioHex) }.getOrDefault(fallbackAc)
+            com.hikari.app.ui.theme.ExpressiveRuntimePalette.active -> com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaPrimary()
+            else -> fallbackAc
+        }
         val dialog = Dialog(activity)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -86,7 +92,7 @@ object Anime4kOverlaySheet {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0D1117"))
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.85f) else Color.parseColor("#CC0D1117"))
                 setStroke(dp(activity, 2), accent)
             }
             layoutParams = FrameLayout.LayoutParams(dp(activity, 36), dp(activity, 36))
@@ -99,7 +105,7 @@ object Anime4kOverlaySheet {
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 18).toFloat()
-                setColor(0xCC12141B.toInt())
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.85f) else 0xCC12141B.toInt())
             }
         }
         val rightLbl = TextView(activity).apply {
@@ -110,7 +116,7 @@ object Anime4kOverlaySheet {
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 18).toFloat()
-                setColor(0xCC12141B.toInt())
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.85f) else 0xCC12141B.toInt())
             }
         }
 
@@ -175,8 +181,8 @@ object Anime4kOverlaySheet {
             setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 8), dp(activity, 4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 26).toFloat()
-                setColor(0xF712141B.toInt())
-                setStroke(dp(activity, 1), 0x1FFFFFFF)
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.97f) else 0xF712141B.toInt())
+                setStroke(dp(activity, 1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else 0x1FFFFFFF)
             }
         }
         val compareLabel = TextView(activity).apply {
@@ -216,8 +222,8 @@ object Anime4kOverlaySheet {
             setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 22).toFloat()
-                setColor(Color.parseColor("#EA0C0E14"))
-                setStroke(dp(activity, 1), Color.parseColor("#33FFFFFF"))
+                setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.withAlpha(com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceLow(), 0.94f) else Color.parseColor("#EA0C0E14"))
+                setStroke(dp(activity, 1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else Color.parseColor("#33FFFFFF"))
             }
             isClickable = true
             isFocusable = true
@@ -245,15 +251,15 @@ object Anime4kOverlaySheet {
             text = label
             textSize = 11.5f
             setTypeface(typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(if (active) Color.parseColor("#0C0E14") else Color.parseColor("#D4D4D8"))
+            setTextColor(if (active) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else Color.parseColor("#0C0E14")) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else Color.parseColor("#D4D4D8")))
             setPadding(dp(activity, 11), dp(activity, 5), dp(activity, 11), dp(activity, 5))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 18).toFloat()
                 if (active) {
-                    setColor(Color.WHITE)
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accent else Color.WHITE)
                 } else {
-                    setColor(Color.parseColor("#22FFFFFF"))
-                    setStroke(dp(activity, 1), Color.parseColor("#28FFFFFF"))
+                    setColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else Color.parseColor("#22FFFFFF"))
+                    setStroke(dp(activity, 1), if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else Color.parseColor("#28FFFFFF"))
                 }
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -320,16 +326,16 @@ object Anime4kOverlaySheet {
                 val sel = m == active
                 card.background = GradientDrawable().apply {
                     cornerRadius = dp(activity, 14).toFloat()
-                    setColor(if (sel) ColorUtils.setAlphaComponent(accent, 42) else Color.parseColor("#FF161922"))
-                    setStroke(dp(activity, if (sel) 2 else 1), if (sel) Color.WHITE else Color.parseColor("#2AFFFFFF"))
+                    setColor(if (sel) ColorUtils.setAlphaComponent(accent, 46) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceMid() else Color.parseColor("#FF161922")))
+                    setStroke(dp(activity, if (sel) 2 else 1), if (sel) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accent else Color.WHITE) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOutline() else Color.parseColor("#2AFFFFFF")))
                 }
             }
             val masterOn = active != Anime4kMode.OFF
             offBtn.text = if (masterOn) "ON" else "OFF"
-            offBtn.setTextColor(if (masterOn) Color.parseColor("#0C0E14") else Color.parseColor("#A1A1AA"))
+            offBtn.setTextColor(if (masterOn) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnPrimary() else Color.parseColor("#0C0E14")) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else Color.parseColor("#A1A1AA")))
             offBtn.background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 16).toFloat()
-                setColor(if (masterOn) Color.WHITE else Color.parseColor("#22FFFFFF"))
+                setColor(if (masterOn) (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) accent else Color.WHITE) else (if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaSurfaceHigh() else Color.parseColor("#22FFFFFF")))
             }
             compareOverlay.visibility = if (Anime4kState.compareEnabled && masterOn) View.VISIBLE else View.GONE
             rightLbl.text = active.label
@@ -457,7 +463,7 @@ object Anime4kOverlaySheet {
             val subTv = TextView(activity).apply {
                 text = mode.subtitle
                 textSize = 10f
-                setTextColor(Color.parseColor("#A1A1AA"))
+                setTextColor(if (com.hikari.app.ui.theme.ExpressiveRuntimePalette.active) com.hikari.app.ui.theme.ExpressiveRuntimePalette.cinemaOnSurfaceVariant() else Color.parseColor("#A1A1AA"))
                 maxLines = 2
             }
             card.addView(preview)
