@@ -14,16 +14,19 @@ import com.hikari.app.ui.SourceLangs
 @Composable
 fun LangTag(code: String?, modifier: Modifier = Modifier) {
     val short = shortLangCode(code) ?: return
+    val isExprTag = com.hikari.app.ui.theme.isExpressiveUi()
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        color = if (isExprTag) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
         modifier = modifier,
     ) {
         Text(
             short,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (isExprTag) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             maxLines = 1,
         )

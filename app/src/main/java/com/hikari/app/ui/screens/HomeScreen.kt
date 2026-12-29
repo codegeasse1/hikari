@@ -4199,7 +4199,7 @@ internal fun ProviderPickerSheet(
                                 TvProviderIcon(
                                     iconUrl = member.config.iconUrl,
                                     name = member.config.name,
-                                    size = 28.dp,
+                                    size = if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) 36.dp else 28.dp,
                                 )
                             },
                             onClick = {
@@ -4283,7 +4283,7 @@ internal fun ProviderPickerSheet(
                             TvProviderIcon(
                                 iconUrl = pack.primary.config.iconUrl,
                                 name = pack.label,
-                                size = 28.dp,
+                                size = if (com.hikari.app.ui.theme.isExpressiveUi() && !com.hikari.app.tv.TvMode.current()) 36.dp else 28.dp,
                             )
                         },
                         onClick = {
@@ -4353,9 +4353,12 @@ internal fun ProviderPickerSheet(
                 }
                 }
                 } // Column: the grid's own height ends here
-                if (premSheet && pal != null) {
+                if (premSheet) {
                     // Fade the list out under the buttons so nothing ever
                     // collides with Close / Done.
+                    val fadeColor = if (com.hikari.app.ui.theme.isExpressiveUi() || pal == null) {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    } else pal.sheetBottom
                     Box(
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -4363,7 +4366,7 @@ internal fun ProviderPickerSheet(
                             .height(104.dp)
                             .background(
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(Color.Transparent, pal.sheetBottom.copy(alpha = 0.97f))
+                                    listOf(Color.Transparent, fadeColor.copy(alpha = 0.97f))
                                 )
                             )
                     )

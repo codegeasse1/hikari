@@ -9811,7 +9811,7 @@ private fun PluginRow(
 ) {
     val glass = rememberGlassTokens()
     val tileShape = RoundedCornerShape(12.dp)
-    val premRow = isPremiumUi() && !com.hikari.app.tv.TvMode.current()
+    val premRow = (isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !com.hikari.app.tv.TvMode.current()
     val dartOnly = isDartOnlyPlugin(p)
     val rowAction: (() -> Unit)? = when {
         !installed && dartOnly -> null

@@ -40,6 +40,11 @@
 # Never rename anything (see above).
 -dontobfuscate
 
+# Work around Kotlin 2.4.21 + R8 8.10.x bytecode optimizer register-coalescing bug
+# (ART VerifyError: register v303 String vs Integer in DetailScreenKt.DetailScreen).
+# Class and resource shrinking stay enabled; only the buggy optimize pass is skipped.
+-dontoptimize
+
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,MethodParameters,Exceptions
 
 # Keep line numbers: Hikari's own crash logger writes stack traces to a file

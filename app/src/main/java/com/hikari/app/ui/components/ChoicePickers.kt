@@ -216,7 +216,7 @@ fun MultiChoiceDialog(
             Spacer(Modifier.height(8.dp))
         }
         if (searchable) {
-            if (isPremiumUi() && !tvChoice) {
+            if ((isPremiumUi() || com.hikari.app.ui.theme.isExpressiveUi()) && !tvChoice) {
                 GlassSearchField(
                     value = query,
                     onValueChange = { query = it },

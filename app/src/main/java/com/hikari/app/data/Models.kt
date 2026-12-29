@@ -26,7 +26,7 @@ enum class ProviderType {
             MANGA -> "Manga"
             SORA -> "Sora"
             ANYMEX -> "Anymex"
-            ANYMEX_MANGA -> "Anymex"
+            ANYMEX_MANGA -> "Anymex Manga"
             ZANGETSU -> "Zangetsu"
             FORK_VIDEO -> "Fork"
             IPTV -> "IPTV"

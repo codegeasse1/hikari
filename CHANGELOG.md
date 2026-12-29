@@ -1,3 +1,7 @@
+## 0.12.292
+- **Crash fix:** disabled R8's buggy bytecode optimizer pass (Kotlin 2.4.21 / R8 8.10.x register-coalescing bug behind the ART VerifyError in DetailScreen) while keeping class and resource shrinking enabled.
+- **Provider & UI fixes:** corrected the "Anymex Manga" provider label, extended Expressive styling to TV top bar icons, choice pickers, language tags, extensions and home sheet backgrounds, and refined episode-row reveal direction.
+
 ## 0.12.291
 - **Scroll reveal & Expressive polish:** unified scroll-linked reveal animations across home, catalog, search, library, downloads, manga, Live TV, logs and filter sheets; Expressive light/dark color harmonization for dynamic wallpaper palettes; unified rubber-band overscroll on phones with TV left on native focus chrome.
 - **Player & dialog accents:** active theme accent now carries into subtitle generation, dubbing, neural download, subtitle translation, resume and player sheet dialogs; refreshed player skin chrome including the MINIMAL pill controls and rotation icon; MPV timeline/seek bar reporting fixed via a proper Media3 Timeline bridge; native theme-aware resume dialog.

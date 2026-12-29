@@ -5406,7 +5406,7 @@ fun DetailScreen(
                                             tmdbFirst = true,
                                             onClick = { tryPlay(ep) },
                                             onDownload = { tryDownload(ep) },
-                                            modifier = Modifier.width((150f * tvEpisodeScale).dp).scrollReveal(RevealAxis.Horizontal),
+                                            modifier = Modifier.width((150f * tvEpisodeScale).dp),
                                             sizeScale = tvEpisodeScale,
                                             glass = episodeGlass,
                                             hideSpoilers = antiSpoiler && !isEpSeen(ep),
@@ -11384,7 +11384,7 @@ private fun EpisodePosterCard(
                 .clip(shape)
                 .then(
                     when {
-                        isExprEp -> Modifier.scrollReveal(RevealAxis.Vertical).background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        isExprEp -> Modifier.scrollReveal(if (tmdbFirst) RevealAxis.Horizontal else RevealAxis.Vertical).background(MaterialTheme.colorScheme.surfaceContainerLow)
                         premEp && palEp != null && !glass -> Modifier
                             .background(palEp.cardBrush)
                             .border(1.dp, palEp.rimBrush, shape)

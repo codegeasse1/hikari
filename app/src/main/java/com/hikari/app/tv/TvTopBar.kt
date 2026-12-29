@@ -1,5 +1,8 @@
 package com.hikari.app.tv
 
+import com.hikari.app.ui.components.RevealAxis
+import com.hikari.app.ui.components.scrollReveal
+
 import com.hikari.app.ui.premium.isPremiumUi
 import com.hikari.app.ui.premium.premiumPressScale
 import com.hikari.app.ui.premium.rememberPremiumPalette
@@ -370,6 +373,8 @@ fun TvProviderIcon(
     modifier: Modifier = Modifier,
 ) {
     var failed by remember(iconUrl) { mutableStateOf(false) }
+    val isExprIcon = !TvMode.isTv && com.hikari.app.ui.theme.isExpressiveUi()
+    val iconShape = if (isExprIcon) RoundedCornerShape(12.dp) else CircleShape
     if (!iconUrl.isNullOrBlank() && !failed) {
         AsyncImage(
             model = iconUrl,
@@ -378,23 +383,26 @@ fun TvProviderIcon(
             onError = { failed = true },
             modifier = modifier
                 .size(size)
-                .clip(CircleShape)
-                .background(Color(0xFF232833))
-                .padding(4.dp),
+                .clip(iconShape)
+                .background(if (isExprIcon) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFF232833))
+                .padding(if (isExprIcon) 3.dp else 4.dp),
         )
     } else {
         Box(
             modifier
                 .size(size)
-                .clip(CircleShape)
-                .background(Cs3.accent.copy(alpha = 0.15f)),
+                .clip(iconShape)
+                .background(
+                    if (isExprIcon) MaterialTheme.colorScheme.primaryContainer
+                    else Cs3.accent.copy(alpha = 0.15f)
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 name?.trim()?.firstOrNull()?.uppercase() ?: "•",
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = Cs3.accent,
+                fontSize = if (isExprIcon) 15.sp else 12.sp,
+                color = if (isExprIcon) MaterialTheme.colorScheme.onPrimaryContainer else Cs3.accent,
             )
         }
     }
@@ -1945,9 +1953,12 @@ fun TvProviderCard(
 ) {
     // Premium UI on a phone: a sculpted card with an icon tile, a bigger name,
     // an animated accent ring + check badge when picked. TV keeps its own look.
-    val prem = !TvMode.isTv && isPremiumUi()
+    val isExpr = !TvMode.isTv && com.hikari.app.ui.theme.isExpressiveUi()
+    val prem = !TvMode.isTv && isPremiumUi() && !isExpr
+    val styled = prem || isExpr
     val pal = rememberPremiumPalette()
-    val shape = RoundedCornerShape(if (prem) 22.dp else 20.dp)
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(if (styled) 22.dp else 20.dp)
     val latestClick by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onHold)
     val sel = if (prem) {
@@ -1960,11 +1971,18 @@ fun TvProviderCard(
     Row(
         modifier
             .fillMaxWidth()
+            .then(if (isExpr) Modifier.scrollReveal(RevealAxis.Vertical) else Modifier)
             .then(if (prem) Modifier.premiumPressScale() else Modifier)
             .clip(shape)
             .then(
-                if (prem) {
-                    Modifier
+                when {
+                    isExpr -> Modifier
+                        .background(if (selected) cs.primaryContainer else cs.surfaceContainerLow)
+                        .then(
+                            if (selected) Modifier.border(1.5.dp, cs.primary, shape)
+                            else Modifier
+                        )
+                    prem -> Modifier
                         .background(pal.cardBrush)
                         .background(
                             androidx.compose.ui.graphics.Brush.horizontalGradient(
@@ -1978,8 +1996,7 @@ fun TvProviderCard(
                             ) else pal.rimBrush,
                             shape,
                         )
-                } else {
-                    Modifier
+                    else -> Modifier
                         .background(
                             if (selected) Cs3.accent.copy(alpha = 0.28f)
                             else TvDesktop.SurfaceCard.copy(alpha = 0.45f)
@@ -2005,12 +2022,23 @@ fun TvProviderCard(
                 }
             )
             .padding(
-                horizontal = if (prem) 14.dp else 12.dp,
-                vertical = if (prem) 12.dp else 10.dp,
+                horizontal = if (styled) 14.dp else 12.dp,
+                vertical = if (styled) 12.dp else 10.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (prem) {
+        if (isExpr) {
+            val tile = RoundedCornerShape(14.dp)
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(tile)
+                    .background(if (selected) cs.surfaceContainerLowest else cs.surfaceContainerHigh)
+                    .border(1.dp, cs.outlineVariant.copy(alpha = 0.28f), tile),
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+            Spacer(Modifier.width(14.dp))
+        } else if (prem) {
             val tile = RoundedCornerShape(14.dp)
             Box(
                 Modifier
@@ -2040,9 +2068,13 @@ fun TvProviderCard(
                 }
                 Text(
                     name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (prem) 15.sp else 13.sp),
-                    fontWeight = if (prem && selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (prem) MaterialTheme.colorScheme.onSurface else TvDesktop.TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (styled) 15.sp else 13.sp),
+                    fontWeight = if (styled && selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = when {
+                        isExpr && selected -> cs.onPrimaryContainer
+                        styled -> cs.onSurface
+                        else -> TvDesktop.TextPrimary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -2056,7 +2088,11 @@ fun TvProviderCard(
                     Text(
                         tag,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (prem) pal.accentStart else Cs3.accent,
+                        color = when {
+                            isExpr -> cs.primary
+                            prem -> pal.accentStart
+                            else -> Cs3.accent
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2066,14 +2102,18 @@ fun TvProviderCard(
                 Text(
                     supporting,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (prem) MaterialTheme.colorScheme.onSurfaceVariant else TvDesktop.TextMuted,
+                    color = when {
+                        isExpr && selected -> cs.onPrimaryContainer.copy(alpha = 0.80f)
+                        styled -> cs.onSurfaceVariant
+                        else -> TvDesktop.TextMuted
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
-        if (prem) {
+        if (styled) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = selected,
                 enter = androidx.compose.animation.scaleIn(
@@ -2086,13 +2126,13 @@ fun TvProviderCard(
                         .padding(start = 8.dp)
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(pal.accentBrush),
+                        .then(if (isExpr) Modifier.background(cs.primary) else Modifier.background(pal.accentBrush)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.Check,
                         contentDescription = null,
-                        tint = pal.onAccent,
+                        tint = if (isExpr) cs.onPrimary else pal.onAccent,
                         modifier = Modifier.size(15.dp),
                     )
                 }
