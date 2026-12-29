@@ -1,5 +1,5 @@
 ## 0.12.292
-- **Crash fix:** disabled R8's buggy bytecode optimizer pass (Kotlin 2.4.21 / R8 8.10.x register-coalescing bug behind the ART VerifyError in DetailScreen) while keeping class and resource shrinking enabled.
+- **Crash fix:** upgraded R8 to avoid the Kotlin 2.4.21 / R8 8.10.x register-coalescing bug behind the ART VerifyError in DetailScreen, keeping class and resource shrinking enabled.
 - **Provider & UI fixes:** corrected the "Anymex Manga" provider label, extended Expressive styling to TV top bar icons, choice pickers, language tags, extensions and home sheet backgrounds, and refined episode-row reveal direction.
 
 ## 0.12.291

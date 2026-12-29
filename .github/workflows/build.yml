@@ -230,7 +230,7 @@ jobs:
           # command would abort the script before the retry and before the error dump below.
           set +e
           MAX=3300
-          STALL=2700
+          STALL=1800
 
           kill_gradle() {
             [ -n "$GPID" ] && kill -TERM -- "-$GPID" 2>/dev/null
@@ -277,8 +277,8 @@ jobs:
           }
 
           code=1
-          for attempt in 1 2; do
-            echo "==== Gradle build attempt $attempt/2 ===="
+          for attempt in 1 2 3; do
+            echo "==== Gradle build attempt $attempt/3 ===="
             run_gradle
             code=$?
             if [ $code -eq 0 ]; then
