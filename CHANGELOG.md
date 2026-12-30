@@ -1,6 +1,17 @@
 ## 0.12.296
-- **Unified player gestures:** a single coordinated touch handler eliminates races between two-finger pinch, horizontal scrubbing and tap/double-tap, ignores system status/nav/gesture-edge zones, and keeps sheets/controls visible during an active pinch.
-- **Subtitles:** atomic MPV external-subtitle replacement prevents duplicate tracks and stale picks; HLS streams now merge side-loaded subtitles explicitly; provider/pinned dialog headers and subtitle search layout stay visible above the keyboard; auto text-track selection prefers default, user, or English tracks.
+- **New UI theme:** Expressive Material 3 Light and Dark themes with wallpaper-based dynamic color and a live palette mirror keep the app, player, dialogs, overlays and reader chrome in sync with the active theme; existing installs migrate once to Expressive Dark.
+- **Subtitles fixed:** atomic MPV external-subtitle replacement, HLS side-loaded subtitle merging, libass text and bitmap rendering, and default/label/language track matching prevent missing, duplicate or unapplied subtitles; pinned dialog headers and subtitle search stay visible above the keyboard.
+- **Player UI & gestures:** a single coordinated touch handler eliminates races between two-finger pinch, horizontal scrubbing and tap/double-tap, ignores system status/nav/gesture-edge zones, and keeps controls and sheets visible during a pinch; player chrome and dialogs follow the active Expressive theme.
+- **Pinch to zoom:** two-finger zoom is enabled by default in the testing player UI, ExoPlayer and MPV (via MPV's video-zoom property), survives surface recreation and engine switches, and can be toggled in settings.
+- **Downloaded episodes:** downloaded episodes play directly from local storage with working season/episode lists, prev/next switching and proper offline history extras.
+- **Picture-in-Picture:** clamps PiP aspect ratio into Android's legal bounds while preserving vertical video, keeps PiP params synced with active video dimensions, and re-applies auto-rotation correctly after switching servers or streams.
+- **Manga chapters & pages:** explicit chapter labels take priority over numeric upload IDs and duplicate scan-group/volume rows are collapsed; pages follow ordered API/DOM reading order instead of network-arrival order, and returning from background re-binds stalled page holders.
+- **Manga auto-scroll:** Auto-scroll / reader cruise keeps running when you tap the reader HUD or images, uses shorter 350ms glides, and pauses only when you press Pause or switch it off.
+- **Manga reader display:** removed the black gap below the reader and respected system bar insets so pages fill the screen cleanly.
+- **Cinema posters:** verified 16:9 widescreen backdrops take priority over portrait posters so cinema cards no longer show vertical images with blurred bars on both sides.
+- **Studio Hub navigation:** backing out of a Studio Hub folder now goes back one step instead of jumping to the Settings page.
+- **Smooth scrolling:** unified scroll-linked reveal animations, rubber-band overscroll on phones, smooth fixed-width TV card scrolling and 350ms reader glides.
+- **Crash & stability:** upgraded R8 to avoid the Kotlin 2.4.21 / R8 8.10.x register-coalescing bug behind the ART VerifyError in DetailScreen while keeping shrinking enabled, and fixed compose gesture/compile and subtitle/player stability issues.
 ## 0.12.295
 - **Pinch-to-zoom enabled by default:** two-finger pinch zoom now works in the testing player UI, ExoPlayer and MPV (via MPV's video-zoom property), persists through surface recreation and engine switches, and can be toggled in settings.
 - **Reader auto-scroll:** Auto-scroll / Studio reader cruise stays running across HUD-toggle taps, uses shorter 350ms glides, and pauses only when you press Pause or switch it off.
