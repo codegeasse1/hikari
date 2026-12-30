@@ -1567,7 +1567,7 @@ fun GlassSearchField(
         shape = fieldShape,
         color = when {
             tv -> com.hikari.app.tv.TvDesktop.SurfaceElevated
-            expressive -> MaterialTheme.colorScheme.surfaceContainerLow
+            expressive -> MaterialTheme.colorScheme.surfaceContainerHigh
             pal != null -> pal.cardTop
             glass.dark -> glass.fillTop
             else -> MaterialTheme.colorScheme.surface
@@ -1584,24 +1584,22 @@ fun GlassSearchField(
                     Modifier.background(pal.cardBrush, fieldShape)
                 } else Modifier
             )
-            .then(
-                if (expressive && !fieldFocused) Modifier
-                else Modifier.border(
-                    width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
-                    brush = when {
-                        tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
-                        expressive -> SolidColor(accent.copy(alpha = 0.65f))
-                        fieldFocused -> Brush.horizontalGradient(
-                            listOf(
-                                accent.copy(alpha = 0.78f * focusProgress + 0.22f),
-                                (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
-                            )
+            .border(
+                width = if (fieldFocused && !tv) 1.5.dp else 1.dp,
+                brush = when {
+                    tv -> SolidColor(com.hikari.app.tv.TvDesktop.GlassEdge)
+                    expressive && fieldFocused -> SolidColor(accent.copy(alpha = 0.80f))
+                    expressive -> SolidColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+                    fieldFocused -> Brush.horizontalGradient(
+                        listOf(
+                            accent.copy(alpha = 0.78f * focusProgress + 0.22f),
+                            (pal?.accentEnd ?: accent).copy(alpha = 0.55f),
                         )
-                        pal != null -> pal.rimBrush
-                        else -> SolidColor(glass.border)
-                    },
-                    shape = fieldShape,
-                )
+                    )
+                    pal != null -> pal.rimBrush
+                    else -> SolidColor(glass.border)
+                },
+                shape = fieldShape,
             )
     ) {
         Row(

@@ -80,7 +80,19 @@ object MpvSelectionBridge {
                     }
                 }
                 if (sid == null) {
-                    sid = mpvTracks.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isDefault }?.mpvId
+                    val textTracks = mpvTracks.filter { it.type == C.TRACK_TYPE_TEXT }
+                    fun isEnglish(t: MpvEngine.MpvTrack): Boolean {
+                        val lg = t.lang.orEmpty()
+                        val lb = t.label.orEmpty()
+                        return lg.startsWith("en", true) || lg.contains("english", true) || lb.contains("english", true)
+                    }
+                    sid = (
+                        textTracks.firstOrNull { it.isDefault }
+                            ?: textTracks.firstOrNull { it.external && isEnglish(it) }
+                            ?: textTracks.firstOrNull { it.external }
+                            ?: textTracks.firstOrNull { isEnglish(it) }
+                            ?: textTracks.firstOrNull()
+                        )?.mpvId
                 }
             }
             val pickedTrack = mpvTracks.firstOrNull { it.mpvId == sid }

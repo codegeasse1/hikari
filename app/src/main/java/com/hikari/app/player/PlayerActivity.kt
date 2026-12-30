@@ -96,6 +96,13 @@ import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -278,6 +285,8 @@ class PlayerActivity : ComponentActivity() {
      *  every installed addon twice. */
     private var addonSubsRunning = false
     private var addonSubsLastAttemptMs = 0L
+    @Volatile private var cachedProviderSubConfigsUrl: String = ""
+    @Volatile private var cachedProviderSubConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var lastAttachedSubSig = ""
     private var lastAutoRotatedLandscape: Boolean? = null
     private var lastSubtitleMediaKey = "" 
@@ -3002,10 +3011,21 @@ class PlayerActivity : ComponentActivity() {
                 playerView?.clipToPadding = true
             }
             exoView("exo_content_frame")?.let { frame ->
-                frame.pivotX = frame.width / 2f
-                frame.pivotY = frame.height / 2f
-                frame.scaleX = z
-                frame.scaleY = z
+                if (frame.width > 0 && frame.height > 0) {
+                    frame.pivotX = frame.width / 2f
+                    frame.pivotY = frame.height / 2f
+                    frame.scaleX = z
+                    frame.scaleY = z
+                } else {
+                    frame.post {
+                        if (frame.width > 0 && frame.height > 0) {
+                            frame.pivotX = frame.width / 2f
+                            frame.pivotY = frame.height / 2f
+                            frame.scaleX = videoZoom.coerceIn(1f, 4f)
+                            frame.scaleY = videoZoom.coerceIn(1f, 4f)
+                        }
+                    }
+                }
             }
         }
         // Captions are screen-anchored (see anchorSubtitlesToScreen), so the
@@ -3050,6 +3070,7 @@ class PlayerActivity : ComponentActivity() {
     private var inPlaceSeekRecoveries = 0
     private var glassDialogOpenCount = 0
     private var testingSheetOpen = false
+    private var testingPinching = false
 
     private fun requestTestingUiRefresh() {
         testingRefreshCallback?.let { cb ->
@@ -3838,7 +3859,7 @@ class PlayerActivity : ComponentActivity() {
             subsDefaultOn = runCatching {
                 (applicationContext as HikariApp).store.subsDefaultOn()
             }.getOrDefault(true)
-            if (!subsDefaultOn && !userPickedSubs) {
+            if (!subsDefaultOn && !userPickedSubs && userSubs.isEmpty()) {
                 textOff = true
                 runCatching {
                     applyTrackParams(
@@ -3930,6 +3951,7 @@ class PlayerActivity : ComponentActivity() {
                 MotionEvent.ACTION_DOWN -> {
                     if (isInSystemGestureZone(event.rawX, event.rawY)) {
                         ignoreSurfaceGesture = true
+                        pinchActive = false
                         holdingFast = false
                         verticalMode = 0
                         horizontalMode = false
@@ -3942,6 +3964,7 @@ class PlayerActivity : ComponentActivity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (ignoreSurfaceGesture) {
                         ignoreSurfaceGesture = false
+                        pinchActive = false
                         return@setOnTouchListener false
                     }
                 }
@@ -3959,6 +3982,20 @@ class PlayerActivity : ComponentActivity() {
             // timeline scrub or brightness/volume drag may start or continue.
             // Single-finger gestures work exactly as before.
             if (pinchActive || event.pointerCount > 1) {
+                if (event.pointerCount > 1) {
+                    holdSpeedTimer?.let { speedHandler.removeCallbacks(it) }
+                    holdSpeedTimer = null
+                    if (holdingFast) {
+                        holdingFast = false
+                        applySpeed(SPEEDS[speedIndex])
+                        hideHoldSpeedBadge()
+                    }
+                    if (horizontalMode) {
+                        horizontalMode = false
+                        hideScrubFeedback()
+                    }
+                    if (verticalMode != 0) endVerticalGesture()
+                }
                 if (event.actionMasked == MotionEvent.ACTION_UP ||
                     event.actionMasked == MotionEvent.ACTION_CANCEL
                 ) {
@@ -8589,20 +8626,27 @@ class PlayerActivity : ComponentActivity() {
          * without the position rather than losing the user's choice entirely.
          */
         fun matches(format: androidx.media3.common.Format, i: Int, loose: Boolean = false): Boolean {
+            val wantLbl = label?.trim().orEmpty()
+            val fmtLbl = format.label?.trim().orEmpty()
+            val wantLang = lang?.trim().orEmpty()
+            val fmtLang = format.language?.trim().orEmpty()
             if (loose) {
-                if (!label.isNullOrBlank()) return format.label == label
-                if (!lang.isNullOrBlank() && format.language == lang) return true
-                return lang.isNullOrBlank() && label.isNullOrBlank() && i == index
+                if (wantLbl.isNotEmpty()) return fmtLbl.equals(wantLbl, ignoreCase = true)
+                if (wantLang.isNotEmpty() && fmtLang.equals(wantLang, ignoreCase = true)) return true
+                return wantLang.isEmpty() && wantLbl.isEmpty() && i == index
             }
             return when {
-                !label.isNullOrBlank() -> format.label == label && i == index
-                !lang.isNullOrBlank() -> format.language == lang && i == index
+                wantLbl.isNotEmpty() -> fmtLbl.equals(wantLbl, ignoreCase = true) && i == index
+                wantLang.isNotEmpty() -> fmtLang.equals(wantLang, ignoreCase = true) && i == index
                 else -> i == index
             }
         }
 
-        fun matchesLangOnly(format: androidx.media3.common.Format): Boolean =
-            !lang.isNullOrBlank() && format.language == lang
+        fun matchesLangOnly(format: androidx.media3.common.Format): Boolean {
+            val wantLang = lang?.trim().orEmpty()
+            val fmtLang = format.language?.trim().orEmpty()
+            return wantLang.isNotEmpty() && fmtLang.equals(wantLang, ignoreCase = true)
+        }
     }
 
     /** "~2.6 Mbps" / "~759 kbps" — the data-use badge on a quality row. */
@@ -9774,6 +9818,10 @@ class PlayerActivity : ComponentActivity() {
          *  side-dock (gravity END + slide-in) even when TV panels are on, so
          *  the box sits centered like the reference. */
         centered: Boolean = false,
+        /** Optional fixed header pinned inside the panel ABOVE the scrolling
+         *  body (used by Subtitle search so language chips, input, and Search
+         *  button never scroll away or collapse behind the keyboard). */
+        pinnedHeader: View? = null,
     ): TextView? {
         val density = resources.displayMetrics.density
         // The halo is where the curved pane's neon blooms. A flat panel (every
@@ -10019,6 +10067,11 @@ class PlayerActivity : ComponentActivity() {
                 bottomMargin = (4 * density).toInt()
             })
         }
+        pinnedHeader?.let { ph ->
+            panel.addView(ph, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
         panel.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         // Rows are bent to the curve at their CURRENT height inside the panel, so
         // a scroll changes which part of the curve each one sits on. Re-bend on
@@ -10110,10 +10163,18 @@ class PlayerActivity : ComponentActivity() {
             return h
         }
         fun panelChromeHeightFor(innerWidth: Int): Int {
-            if (!headerInsidePanel || innerWidth <= 0) return 0
+            if (innerWidth <= 0) return 0
             val spec = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
-            headerRow.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-            return headerRow.measuredHeight + (5 * density).toInt()
+            var h = 0
+            if (headerInsidePanel) {
+                headerRow.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                h += headerRow.measuredHeight + (5 * density).toInt()
+            }
+            pinnedHeader?.let { ph ->
+                ph.measure(spec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                h += ph.measuredHeight
+            }
+            return h
         }
 
         /**
@@ -10149,7 +10210,11 @@ class PlayerActivity : ComponentActivity() {
                 .coerceAtLeast((110 * density).toInt())
 
         val room = roomFor(win, panelW)
-        val minPanel = (110 * density).toInt()
+        val pinnedMin = if (pinnedHeader != null) {
+            (panelChromeHeightFor(panelW - if (flatPanel) (24 * density).toInt() else 2 * halo) + (48 * density).toInt())
+                .coerceAtMost(room)
+        } else 0
+        val minPanel = maxOf((110 * density).toInt(), pinnedMin).coerceAtMost(room)
         val panelH = if (tvSheet) {
             val sideHeight = if (win.x < win.y) 0.82f else 0.90f
             (win.y * if (sideTvPanel) sideHeight else 0.84f).toInt().coerceIn(minPanel, room)
@@ -10445,6 +10510,7 @@ class PlayerActivity : ComponentActivity() {
         var lastWinH = win.y
         fun refitToWindow() {
             val now = windowSize()
+            if (now.x < (180 * density).toInt() || now.y < (140 * density).toInt()) return
             if (now.x == lastWinW && now.y == lastWinH) return
             lastWinW = now.x
             lastWinH = now.y
@@ -10455,10 +10521,12 @@ class PlayerActivity : ComponentActivity() {
             }
             runCatching {
                 dialog.window?.setLayout(
-                    w + 2 * halo, WindowManager.LayoutParams.WRAP_CONTENT
+                    if (edgeToEdge) w else w + 2 * halo, WindowManager.LayoutParams.WRAP_CONTENT
                 )
             }
             appliedSil = -1
+            panel.requestLayout()
+            panel.post { panel.invalidate() }
             scroll.post { clampPanelToRoom(); fitToContent() }
         }
         window?.decorView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -14214,7 +14282,9 @@ class PlayerActivity : ComponentActivity() {
                     TrackRow(
                         label = primary,
                         sub = sub,
-                        badge = codecBadge(f.sampleMimeType),
+                        badge = codecBadge(
+                            if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType
+                        ),
                         group = group,
                         index = i,
                     )
@@ -14355,14 +14425,7 @@ class PlayerActivity : ComponentActivity() {
                         )
                     }
                     1 -> {
-                        textOff = false
-                        pickText = null
-                        applyTrackParams(
-                            trackParams().buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                .build()
-                        )
+                        selectBestAutoTextTrack()
                     }
                     settingsRow -> {
                         dialog.dismiss()
@@ -14862,7 +14925,9 @@ class PlayerActivity : ComponentActivity() {
             setTextColor(0xFFFFFFFF.toInt())
             dpText(12f)
             includeFontPadding = false
+            isSingleLine = true
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             background = GradientDrawable().apply {
@@ -14887,6 +14952,10 @@ class PlayerActivity : ComponentActivity() {
             setTextColor(onAc)
             gravity = Gravity.CENTER
             includeFontPadding = false
+            isSingleLine = true
+            maxLines = 1
+            minWidth = (84 * density).toInt()
+            minimumWidth = (84 * density).toInt()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 999f
@@ -14894,7 +14963,7 @@ class PlayerActivity : ComponentActivity() {
             }
             setPadding(
                 (18 * density).toInt(), (11 * density).toInt(),
-                (16 * density).toInt(), (10 * density).toInt()
+                (18 * density).toInt(), (10 * density).toInt()
             )
             isClickable = true
             isFocusable = true
@@ -14902,30 +14971,34 @@ class PlayerActivity : ComponentActivity() {
 
         val searchBtn = accentPill(I18n.t("Search"))
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pinnedTop = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        content.addView(
+        pinnedTop.addView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(
-                    (10 * density).toInt(), (4 * density).toInt(),
+                    (10 * density).toInt(), (6 * density).toInt(),
                     (10 * density).toInt(), (4 * density).toInt()
                 )
                 addView(input, LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                 ).apply { marginEnd = (8 * density).toInt() })
-                addView(searchBtn)
+                addView(searchBtn, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        content.addView(status, LinearLayout.LayoutParams(
+        pinnedTop.addView(status, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             setMargins(
-                (13 * density).toInt(), (8 * density).toInt(),
-                (13 * density).toInt(), 0
+                (13 * density).toInt(), (6 * density).toInt(),
+                (13 * density).toInt(), (6 * density).toInt()
             )
         })
         content.addView(results, LinearLayout.LayoutParams(
@@ -15321,7 +15394,7 @@ class PlayerActivity : ComponentActivity() {
         paintChips()
         val langBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((13 * density).toInt(), (6 * density).toInt(), 0, 0)
+            setPadding((13 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), 0)
             addView(TextView(ctx).apply {
                 text = I18n.t("Subtitle language")
                 dpText(10f)
@@ -15339,7 +15412,7 @@ class PlayerActivity : ComponentActivity() {
                 ).apply { topMargin = (5 * density).toInt() },
             )
         }
-        content.addView(
+        pinnedTop.addView(
             langBar,
             0,
             LinearLayout.LayoutParams(
@@ -15365,31 +15438,18 @@ class PlayerActivity : ComponentActivity() {
             },
             iconRes = R.drawable.ic_search,
             rowHosts = listOf(results),
-            // A BOX, not a stack of rows. The rows arrive WHILE the panel is up
-            // (that is the point of it), and a WRAP_CONTENT window is measured
-            // only when it is shown — so a panel that sizes itself from the rows
-            // it happens to have holds whatever it opened with, which is how
-            // this box ended up the size of its empty search row on the user's
-            // phone. The box is given a definite size instead and the results
-            // scroll inside it: 86% of the window's width (the user's own
-            // sizing note, and roughly what a full-screen results list wants)
-            // and 72% of its height, capped so the whole panel stays on screen
-            // inside the room the hint line leaves.
             fillFractionX = 0.90f,
             fillFractionY = 0.88f,
+            pinnedHeader = pinnedTop,
         )
-        // The keyboard is the point of this panel: the user came here to type.
-        // ADJUST_RESIZE keeps the panel inside the room that is left once the
-        // IME is up — the panel is centred in its window, so a window that is
-        // NOT resized puts its first row (the field) behind the keyboard, which
-        // is one half of "sometimes the search bar is not there": the box
-        // existed, it was just under the IME. The mode is set on the dialog's
-        // own window, after it is shown (the window does not exist before).
+        // Open at full size without the IME crushing the dialog in landscape;
+        // the title field is already pre-filled so one tap on Search works.
+        // When the user taps the input field to edit, ADJUST_PAN keeps the
+        // pinned language bar, input, and Search button intact and uncut.
         dialog.window?.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
         )
-        input.requestFocus()
     }
 
     /**
@@ -15446,9 +15506,11 @@ class PlayerActivity : ComponentActivity() {
             pendingAutoApplySubLang = null
             textOff = false
             noSubsRetry = false
+            val pickedLang = s.lang.ifBlank { langFromFileName(fileName) }.orEmpty().ifBlank { null }
+            enableTextTrackNow()
             Toast.makeText(this@PlayerActivity, I18n.t("Subtitle added"), Toast.LENGTH_SHORT).show()
-            reattachSubtitles(label)
-            confirmTrackPick(C.TRACK_TYPE_TEXT)
+            reattachSubtitles(label, pickedLang)
+            confirmTrackPick(C.TRACK_TYPE_TEXT, attempts = 30)
         }
     }
 
@@ -17317,6 +17379,8 @@ class PlayerActivity : ComponentActivity() {
         userRotated = false
         userPickedSubs = false
         lastAttachedSubSig = ""
+        cachedProviderSubConfigsUrl = ""
+        cachedProviderSubConfigs = emptyList()
         addonSubsLastAttemptMs = 0L
         lastAutoRotatedLandscape = null
         val curEpKey = currentEpisode()?.let { "${it.id}|${it.season}|${it.number}" }.orEmpty()
@@ -18825,7 +18889,7 @@ class PlayerActivity : ComponentActivity() {
             src.url.contains("/hls/", ignoreCase = true)
         val sourceFactory: androidx.media3.exoplayer.source.MediaSource.Factory =
             if (isHlsPlayback) {
-                androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
+                val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
                     .setExtractorFactory(
                         androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory(
                             androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
@@ -18841,6 +18905,61 @@ class PlayerActivity : ComponentActivity() {
                             hls.setDrmSessionManagerProvider { manager }
                         }
                     }
+                // HlsMediaSource.Factory ignores MediaItem.localConfiguration.subtitleConfigurations,
+                // which silently dropped every downloaded/addon/provider subtitle on HLS streams.
+                // Merge side-loaded subtitle configurations explicitly via SubtitleExtractor +
+                // MergingMediaSource (matching DefaultMediaSourceFactory's Media3 1.4+ pipeline).
+                val subParserFactory = DefaultSubtitleParserFactory()
+                object : MediaSource.Factory {
+                    override fun setDrmSessionManagerProvider(
+                        drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+                    ): MediaSource.Factory {
+                        hlsFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                        return this
+                    }
+                    override fun setLoadErrorHandlingPolicy(
+                        loadErrorHandlingPolicy: LoadErrorHandlingPolicy
+                    ): MediaSource.Factory {
+                        hlsFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                        return this
+                    }
+                    override fun getSupportedTypes(): IntArray = hlsFactory.supportedTypes
+                    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                        val base = hlsFactory.createMediaSource(mediaItem)
+                        val subs = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
+                        if (subs.isEmpty()) return base
+                        val merged = ArrayList<MediaSource>(subs.size + 1)
+                        merged.add(base)
+                        for (cfg in subs) {
+                            val subSrc = runCatching {
+                                val fmt = Format.Builder()
+                                    .setSampleMimeType(cfg.mimeType)
+                                    .setLanguage(cfg.language)
+                                    .setSelectionFlags(cfg.selectionFlags)
+                                    .setRoleFlags(cfg.roleFlags)
+                                    .setLabel(cfg.label)
+                                    .setId(cfg.id)
+                                    .build()
+                                if (subParserFactory.supportsFormat(fmt)) {
+                                    val subExtractors = ExtractorsFactory {
+                                        arrayOf(SubtitleExtractor(subParserFactory.create(fmt), fmt))
+                                    }
+                                    ProgressiveMediaSource.Factory(dataSourceFactory, subExtractors)
+                                        .setLoadErrorHandlingPolicy(RetryFriendlyLoadErrorPolicy())
+                                        .createMediaSource(MediaItem.fromUri(cfg.uri))
+                                } else {
+                                    SingleSampleMediaSource.Factory(dataSourceFactory)
+                                        .setTreatLoadErrorsAsEndOfStream(true)
+                                        .createMediaSource(cfg, C.TIME_UNSET)
+                                }
+                            }.onFailure {
+                                android.util.Log.w("HikariPlayer", "HLS side-loaded subtitle skipped: ${cfg.label} (${it.message})")
+                            }.getOrNull()
+                            if (subSrc != null) merged.add(subSrc)
+                        }
+                        return if (merged.size == 1) base else MergingMediaSource(*merged.toTypedArray())
+                    }
+                }
             } else {
                 mediaSourceFactory
             }
@@ -18913,7 +19032,7 @@ class PlayerActivity : ComponentActivity() {
         runCatching {
             val sub = playerView?.getSubtitleView()
             if (sub != null) {
-                sub.visibility = if (noSubsRetry || (!subsDefaultOn && !userPickedSubs)) View.GONE else View.VISIBLE
+                sub.visibility = if (noSubsRetry || (!subsDefaultOn && !userPickedSubs && userSubs.isEmpty())) View.GONE else View.VISIBLE
                 sub.alpha = 1f
             }
         }
@@ -18937,7 +19056,7 @@ class PlayerActivity : ComponentActivity() {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
-        } else if (!subsDefaultOn && !userPickedSubs) {
+        } else if (!subsDefaultOn && !userPickedSubs && userSubs.isEmpty()) {
             // "Subtitles on by default" is off (see [subsDefaultOn]): the video
             // opens with captions hidden. media3 would otherwise show a track
             // by itself; an explicit pick later re-enables the type.
@@ -19181,19 +19300,23 @@ class PlayerActivity : ComponentActivity() {
                 if (configs.isEmpty()) return@launch
                 if (currentIndex != playedIndex) return@launch
                 if (useMpv()) {
-                    // MPV never re-prepares: validated tracks join the
-                    // running file, and the remembered pick converges below.
+                    // MPV never re-prepares: replace stale external tracks atomically
+                    // so provider + user subtitles stay clean and never duplicate.
                     val m = mpv ?: return@launch
-                    for (c in configs) {
-                        val path = c.uri.path ?: continue
-                        if (path.isBlank()) continue
-                        m.addSubFile(path, c.label, c.language, select = false)
+                    val staleIds = mpvTracks
+                        .filter { it.type == C.TRACK_TYPE_TEXT && it.external }
+                        .map { it.mpvId }
+                    val freshFiles = (configs + userSubConfigs()).mapNotNull { c ->
+                        val path = c.uri.path ?: return@mapNotNull null
+                        if (path.isBlank()) null else MpvEngine.MpvSubFile(path, c.label, c.language)
                     }
+                    m.replaceExternalSubs(staleIds, freshFiles, pickText?.label, pickText?.lang)
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                         {
                             if (currentIndex == playedIndex && useMpv()) {
                                 applyStickyPicks(C.TRACK_TYPE_TEXT)
                                 if (!userPickedSubs) selectFirstTextTrack(currentTracksObj(), false)
+                                requestTestingUiRefresh()
                             }
                         },
                         1200L,
@@ -19750,16 +19873,16 @@ class PlayerActivity : ComponentActivity() {
     private fun syncTestingOverlay() {
         val testing = isTestingSkin() && !inPip
         setClassicChromeVisible(!testing)
-        // Pause auto-hide completely whenever any option sheet or dialog is open
-        // so Subtitles / Audio / Sources never hide and pop back up on their own.
-        val holdOpen = testingSheetOpen || glassDialogOpenCount > 0
+        // Pause auto-hide completely whenever any option sheet, dialog, or active
+        // pinch is running so sheets never blink and pinch gestures never cancel.
+        val holdOpen = testingSheetOpen || glassDialogOpenCount > 0 || testingPinching
         playerView?.controllerShowTimeoutMs = when {
             holdOpen -> 0
             testing -> 5000
             else -> 3000
         }
         testingOverlay?.visibility =
-            if (testing && (controllerVisible || testingSheetOpen) && !controlsLocked && glassDialogOpenCount == 0) View.VISIBLE else View.GONE
+            if (testing && (controllerVisible || testingSheetOpen || testingPinching) && !controlsLocked && glassDialogOpenCount == 0) View.VISIBLE else View.GONE
     }
 
     private fun setupTestingOverlay() {
@@ -19791,7 +19914,7 @@ class PlayerActivity : ComponentActivity() {
      *  controller restarts its hide countdown (5s on Testing, 3s classic). */
     private fun pokeTesting() {
         if (isTestingSkin() && !inPip) {
-            playerView?.controllerShowTimeoutMs = if (testingSheetOpen || glassDialogOpenCount > 0) 0 else 5000
+            playerView?.controllerShowTimeoutMs = if (testingSheetOpen || glassDialogOpenCount > 0 || testingPinching) 0 else 5000
             playerView?.showController()
         }
     }
@@ -20117,7 +20240,9 @@ class PlayerActivity : ComponentActivity() {
                     TrackRow(
                         label = primary,
                         sub = sub,
-                        badge = codecBadge(f.sampleMimeType),
+                        badge = codecBadge(
+                            if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType
+                        ),
                         group = group,
                         index = i,
                     )
@@ -20499,10 +20624,11 @@ class PlayerActivity : ComponentActivity() {
                         this,
                         if (applied) I18n.t("Subtitle: %s").replace(
                             "%s",
-                            format.label ?: trackLabel(format.id, ti),
+                            format.label?.removePrefix(USER_SUB_PREFIX) ?: trackLabel(format.id, ti),
                         ) else I18n.t("Subtitle will apply when tracks load"),
                         Toast.LENGTH_SHORT,
                     ).show()
+                    if (applied) requestTestingUiRefresh()
                     confirmTrackPick(C.TRACK_TYPE_TEXT)
                 }
             } else {
@@ -20656,6 +20782,13 @@ class PlayerActivity : ComponentActivity() {
                 pokeTesting()
             }
         },
+        onPinchActive = { active ->
+            if (testingPinching != active) {
+                testingPinching = active
+                if (!active) pokeTesting()
+                syncTestingOverlay()
+            }
+        },
         selectEnhance = { key ->
             when (key) {
                 -3 -> openAnime4kSheet()
@@ -20739,6 +20872,46 @@ class PlayerActivity : ComponentActivity() {
         },
     ).also { testingActionsCached = it }
 
+    /** Enables text tracks in Auto mode and explicitly selects the best track
+     *  if none is currently active (prevents blank "Auto" when streams or
+     *  downloaded subs lack a default flag on either ExoPlayer or MPV). */
+    private fun selectBestAutoTextTrack() {
+        textOff = false
+        pickText = null
+        val cleared = trackParams().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        applyTrackParams(cleared)
+        val groups = currentTracksObj().groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val candidates = ArrayList<Triple<Tracks.Group, Int, Format>>()
+        for (g in groups) {
+            val mg = g.mediaTrackGroup
+            for (i in 0 until mg.length) {
+                if (g.isTrackSelected(i)) return
+                if (!g.isTrackSupported(i)) continue
+                candidates += Triple(g, i, mg.getFormat(i))
+            }
+        }
+        val best = candidates.firstOrNull { (_, _, f) -> (f.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0 }
+            ?: candidates.firstOrNull { (_, _, f) -> isUserSubLabel(f.label) }
+            ?: candidates.firstOrNull { (_, _, f) ->
+                val lg = f.language.orEmpty()
+                val lb = f.label.orEmpty()
+                lg.startsWith("en", true) || lg.contains("english", true) || lb.contains("english", true)
+            }
+            ?: candidates.firstOrNull()
+            ?: return
+        applyTrackParams(
+            trackParams().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setOverrideForType(TrackSelectionOverride(best.first.mediaTrackGroup, ImmutableList.of(best.second)))
+                .build()
+        )
+        requestTestingUiRefresh()
+    }
+
     private fun testingCaptions(on: Boolean) {
         if (!mainReady()) return
         userPickedSubs = true
@@ -20748,13 +20921,9 @@ class PlayerActivity : ComponentActivity() {
             applyTrackParams(trackParams().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build())
+            requestTestingUiRefresh()
         } else {
-            textOff = false
-            pickText = null
-            applyTrackParams(trackParams().buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .build())
+            selectBestAutoTextTrack()
         }
     }
 
@@ -21862,9 +22031,24 @@ class PlayerActivity : ComponentActivity() {
         if (bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
             val inner = runCatching {
                 java.util.zip.ZipInputStream(bytes.inputStream()).use { zin ->
-                    var entry = zin.nextEntry
-                    while (entry != null && entry.isDirectory) entry = zin.nextEntry
-                    if (entry == null) ByteArray(0) else zin.readBytes()
+                    var firstFallback: ByteArray? = null
+                    var bestSub: ByteArray? = null
+                    while (true) {
+                        val entry = zin.nextEntry ?: break
+                        if (entry.isDirectory) continue
+                        val name = entry.name.lowercase()
+                        if (name.endsWith(".nfo") || name.endsWith(".url") || name.endsWith(".jpg") || name.endsWith(".png")) continue
+                        val data = zin.readBytes()
+                        if (data.isEmpty()) continue
+                        if (name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".ass") ||
+                            name.endsWith(".ssa") || name.endsWith(".ttml") || name.endsWith(".sub") || name.endsWith(".xml")
+                        ) {
+                            bestSub = data
+                            break
+                        }
+                        if (firstFallback == null) firstFallback = data
+                    }
+                    bestSub ?: firstFallback ?: ByteArray(0)
                 }
             }.getOrNull() ?: return null
             return decodeSubtitleBytes(inner)
@@ -21980,27 +22164,45 @@ class PlayerActivity : ComponentActivity() {
                 if (configs.isEmpty() && userSubs.isEmpty()) return@launch
                 if (currentIndex != playedIndex) return@launch
                 if (useMpv()) {
-                    // No re-prepare on mpv: side-load the fresh tracks.
+                    // Atomic remove + re-add on MPV so repeated Sync taps never
+                    // duplicate tracks or leave old timing selected.
                     val m = mpv ?: return@launch
-                    for (c in configs) {
-                        val path = c.uri.path ?: continue
-                        if (path.isBlank()) continue
-                        m.addSubFile(path, c.label, c.language, select = false)
+                    val staleIds = mpvTracks
+                        .filter { it.type == C.TRACK_TYPE_TEXT && it.external }
+                        .map { it.mpvId }
+                    val freshFiles = (configs + userSubConfigs()).mapNotNull { c ->
+                        val path = c.uri.path ?: return@mapNotNull null
+                        if (path.isBlank()) null else MpvEngine.MpvSubFile(path, c.label, c.language)
                     }
-                    for (uc in userSubConfigs()) {
-                        val path = uc.uri.path ?: continue
-                        if (path.isBlank()) continue
-                        m.addSubFile(path, uc.label, uc.language, select = false)
-                    }
+                    m.replaceExternalSubs(staleIds, freshFiles, pickText?.label, pickText?.lang)
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        { if (currentIndex == playedIndex && useMpv()) applyStickyPicks(C.TRACK_TYPE_TEXT) },
+                        {
+                            if (currentIndex == playedIndex && useMpv()) {
+                                applyStickyPicks(C.TRACK_TYPE_TEXT)
+                                requestTestingUiRefresh()
+                            }
+                        },
                         1200L,
                     )
                     return@launch
                 }
                 val p = player ?: return@launch
+                val keepPos = p.currentPosition.takeIf { it > 2_000L } ?: 0L
                 p.setMediaItem(mediaItemWithSubtitles(src, configs), false)
                 p.prepare()
+                if (keepPos > 0L) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        {
+                            runCatching {
+                                if (currentIndex == playedIndex && (player?.currentPosition ?: 0L) < 1_000L) {
+                                    seekToMs(keepPos)
+                                    dualDonorSeekTo(keepPos)
+                                }
+                            }
+                        },
+                        350L,
+                    )
+                }
             } catch (t: Throwable) {
                 android.util.Log.e("HikariPlayer", "subtitle sync attach failed", t)
             }
@@ -22126,9 +22328,11 @@ class PlayerActivity : ComponentActivity() {
         pendingAutoApplySubLang = null
         textOff = false
         noSubsRetry = false
+        val pickedLang = langFromFileName(name)
+        enableTextTrackNow()
         Toast.makeText(this, I18n.t("Subtitle added"), Toast.LENGTH_SHORT).show()
-        reattachSubtitles(label)
-        confirmTrackPick(C.TRACK_TYPE_TEXT)
+        reattachSubtitles(label, pickedLang)
+        confirmTrackPick(C.TRACK_TYPE_TEXT, attempts = 30)
     }
 
     /**
@@ -22153,6 +22357,7 @@ class PlayerActivity : ComponentActivity() {
             it.uri = written
             it.forOffset = subtitleOffsetMs
         })
+        userPickedSubs = true
         textOff = false
         noSubsRetry = false
         val msg = if (partial) {
@@ -22163,7 +22368,9 @@ class PlayerActivity : ComponentActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         pendingAutoApplySubLabel = null
         pendingAutoApplySubLang = null
-        reattachSubtitles(label)
+        enableTextTrackNow()
+        reattachSubtitles(label, lang.takeIf { it.isNotBlank() })
+        confirmTrackPick(C.TRACK_TYPE_TEXT, attempts = 30)
     }
 
     // ── Translate subtitle ────────────────────────────────────────────────
@@ -22452,8 +22659,9 @@ class PlayerActivity : ComponentActivity() {
         pendingAutoApplySubLang = null
         textOff = false
         noSubsRetry = false
-        reattachSubtitles(label)
-        confirmTrackPick(C.TRACK_TYPE_TEXT)
+        enableTextTrackNow()
+        reattachSubtitles(label, lang.takeIf { it.isNotBlank() })
+        confirmTrackPick(C.TRACK_TYPE_TEXT, attempts = 30)
     }
 
     /**
@@ -22489,6 +22697,29 @@ class PlayerActivity : ComponentActivity() {
         reattachSubtitles(null)
     }
 
+    /** Immediately clears any disabled TEXT track flag (both ExoPlayer and MPV
+     *  shadow params) and restores Exo SubtitleView visibility so an explicit
+     *  subtitle add/pick never fights stale "Off" or default-off state. */
+    private fun enableTextTrackNow() {
+        val current = trackParams()
+        if (current.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+            applyTrackParams(
+                current.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            )
+        }
+        if (!useMpv()) {
+            runCatching {
+                playerView?.getSubtitleView()?.let { sub ->
+                    sub.visibility = View.VISIBLE
+                    sub.alpha = 1f
+                }
+                anchorSubtitlesToScreen()
+            }
+        }
+    }
+
     /**
      * Rebuilds the current media item with the provider's subtitles PLUS the
      * user's, and — when [selectLabel] is given — remembers that track so the
@@ -22496,53 +22727,82 @@ class PlayerActivity : ComponentActivity() {
      * the source) is what makes a subtitle added mid-film appear immediately
      * without losing the playback position: `setMediaItem(item, false)` keeps it.
      */
-    private fun reattachSubtitles(selectLabel: String?) {
+    private fun reattachSubtitles(selectLabel: String?, selectLang: String? = null) {
         val src = sources.getOrNull(currentIndex) ?: return
         val playedIndex = currentIndex
+        val hasLocalTarget = selectLabel != null && userSubs.any { it.label == selectLabel }
         if (selectLabel != null) {
             // An explicit pick always wins over the automatic found-subtitle
             // selection; otherwise a pending auto-apply from the background
             // fetch could replace the file the user just tapped.
             pendingAutoApplySubLabel = null
             pendingAutoApplySubLang = null
-            pickText = TrackPick(C.TRACK_TYPE_TEXT, null, selectLabel, 0)
+            pickText = TrackPick(C.TRACK_TYPE_TEXT, selectLang, selectLabel, 0)
+            enableTextTrackNow()
         }
         lifecycleScope.launch {
-            val configs = runCatching { buildSubtitleConfigs(src) }.getOrDefault(emptyList())
+            // Local user subtitle (downloaded/picked/generated/translated): attach
+            // immediately using cached provider configs so slow/dead remote subtitle
+            // hosts can NEVER delay or block the user's chosen subtitle.
+            val configs = if (hasLocalTarget) {
+                if (cachedProviderSubConfigsUrl == src.url) cachedProviderSubConfigs else emptyList()
+            } else {
+                runCatching { buildSubtitleConfigs(src) }.getOrDefault(emptyList()).also {
+                    cachedProviderSubConfigsUrl = src.url
+                    cachedProviderSubConfigs = it
+                }
+            }
             if (currentIndex != playedIndex) return@launch
-            val subSig = "${src.url}|" + (configs + userSubConfigs()).joinToString(";") { "${it.uri}|${it.label}|${it.language}" }
+            val freshConfigs = configs + userSubConfigs()
+            val subSig = "${src.url}|" + freshConfigs.joinToString(";") { "${it.uri}|${it.label}|${it.language}" }
             if (selectLabel == null && subSig == lastAttachedSubSig) return@launch
             lastAttachedSubSig = subSig
             if (useMpv()) {
-                // No re-prepare on mpv: drop the old user-added tracks,
-                // side-load the fresh ones, and select the remembered one.
+                // Atomic remove + add + select on MPV's command thread so old
+                // sub-remove and new sub-add never race and sub-visibility stays yes.
                 val m = mpv ?: return@launch
-                runCatching {
-                    mpvTracks.filter { it.type == C.TRACK_TYPE_TEXT && it.external }
-                        .forEach { m.removeSubFile(it.mpvId) }
+                val staleIds = mpvTracks
+                    .filter { it.type == C.TRACK_TYPE_TEXT && it.external }
+                    .map { it.mpvId }
+                val mpvFiles = freshConfigs.mapNotNull { c ->
+                    val path = c.uri.path ?: return@mapNotNull null
+                    if (path.isBlank()) null else MpvEngine.MpvSubFile(path, c.label, c.language)
                 }
-                val fresh = configs + userSubConfigs()
-                for (c in fresh) {
-                    val path = c.uri.path ?: continue
-                    if (path.isBlank()) continue
-                    val want = selectLabel != null && c.label == selectLabel
-                    m.addSubFile(path, c.label, c.language, select = want)
-                }
+                val keepLbl = selectLabel ?: pickText?.label
+                val keepLang = selectLang ?: pickText?.lang
+                if (keepLbl != null) enableTextTrackNow()
+                m.replaceExternalSubs(staleIds, mpvFiles, keepLbl, keepLang)
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                     {
                         if (currentIndex == playedIndex && useMpv()) {
                             applyStickyPicks(C.TRACK_TYPE_TEXT)
                             if (!userPickedSubs) runCatching { selectFirstTextTrack(currentTracksObj(), false) }
+                            requestTestingUiRefresh()
                         }
                     },
-                    1500L,
+                    1200L,
                 )
                 return@launch
             }
             val p = player ?: return@launch
+            val keepPos = p.currentPosition.takeIf { it > 2_000L } ?: 0L
             runCatching {
                 p.setMediaItem(mediaItemWithSubtitles(src, configs), false)
                 p.prepare()
+                if (selectLabel != null) enableTextTrackNow()
+                if (keepPos > 0L) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        {
+                            runCatching {
+                                if (currentIndex == playedIndex && (player?.currentPosition ?: 0L) < 1_000L) {
+                                    seekToMs(keepPos)
+                                    dualDonorSeekTo(keepPos)
+                                }
+                            }
+                        },
+                        350L,
+                    )
+                }
             }.onFailure {
                 android.util.Log.e("HikariPlayer", "user subtitle attach failed", it)
             }
@@ -22637,6 +22897,9 @@ class PlayerActivity : ComponentActivity() {
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .build()
                 }
+            }.also { built ->
+                cachedProviderSubConfigsUrl = src.url
+                cachedProviderSubConfigs = built
             }
         }
 
@@ -23296,7 +23559,7 @@ class PlayerActivity : ComponentActivity() {
             mpvShadowParams = mpvShadowParams.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
-        } else if (!subsDefaultOn && !userPickedSubs) {
+        } else if (!subsDefaultOn && !userPickedSubs && userSubs.isEmpty()) {
             textOff = true
             mpvShadowParams = mpvShadowParams.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -23499,16 +23762,21 @@ class PlayerActivity : ComponentActivity() {
                 emptyList()
             }
             if (configs.isEmpty() || currentIndex != playedIndex || !useMpv()) return@launch
-            for (c in configs) {
-                val path = c.uri.path ?: continue
-                if (path.isBlank()) continue
-                mpv?.addSubFile(path, c.label, c.language, select = false)
+            val m = mpv ?: return@launch
+            val staleIds = mpvTracks
+                .filter { it.type == C.TRACK_TYPE_TEXT && it.external }
+                .map { it.mpvId }
+            val freshFiles = (configs + userSubConfigs()).mapNotNull { c ->
+                val path = c.uri.path ?: return@mapNotNull null
+                if (path.isBlank()) null else MpvEngine.MpvSubFile(path, c.label, c.language)
             }
+            m.replaceExternalSubs(staleIds, freshFiles, pickText?.label, pickText?.lang)
             if (currentIndex == playedIndex && useMpv()) {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     if (currentIndex == playedIndex && useMpv()) {
                         applyStickyPicks(C.TRACK_TYPE_TEXT)
                         if (!userPickedSubs) selectFirstTextTrack(currentTracksObj(), false)
+                        requestTestingUiRefresh()
                     }
                 }, 1200L)
             }
@@ -26172,7 +26440,10 @@ class PlayerActivity : ComponentActivity() {
         fun tick() {
             if (isFinishing || isDestroyed) return
             if (player == null && mpv == null) return
-            if (applyStickyPicks(type)) return
+            if (applyStickyPicks(type)) {
+                requestTestingUiRefresh()
+                return
+            }
             if (--left <= 0) return
             handler.postDelayed({ tick() }, 500L)
         }
@@ -26315,7 +26586,9 @@ class PlayerActivity : ComponentActivity() {
                     }
                     if (!hit) continue
                     val params = trackParams()
-                    if (params.overrides[mediaGroup]?.trackIndices?.contains(i) == true) return true
+                    if (!params.disabledTrackTypes.contains(type) &&
+                        params.overrides[mediaGroup]?.trackIndices?.contains(i) == true
+                    ) return true
                     applyTrackParams(
                         params.buildUpon()
                             .setTrackTypeDisabled(type, false)
@@ -26741,7 +27014,7 @@ class PlayerActivity : ComponentActivity() {
         // While HIDDEN nothing is re-armed here: the tap-to-show gesture owns
         // the show (pre-showing on DOWN turns its own single-tap tail into an
         // instant hide — the reported blink).
-        if (isTestingSkin() && !inPip && !controlsLocked && controllerVisible && !testingSheetOpen && glassDialogOpenCount == 0 &&
+        if (isTestingSkin() && !inPip && !controlsLocked && controllerVisible && !testingSheetOpen && glassDialogOpenCount == 0 && !testingPinching &&
             (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
                 ev.actionMasked == android.view.MotionEvent.ACTION_MOVE)
         ) {

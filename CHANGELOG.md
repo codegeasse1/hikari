@@ -1,3 +1,6 @@
+## 0.12.296
+- **Unified player gestures:** a single coordinated touch handler eliminates races between two-finger pinch, horizontal scrubbing and tap/double-tap, ignores system status/nav/gesture-edge zones, and keeps sheets/controls visible during an active pinch.
+- **Subtitles:** atomic MPV external-subtitle replacement prevents duplicate tracks and stale picks; HLS streams now merge side-loaded subtitles explicitly; provider/pinned dialog headers and subtitle search layout stay visible above the keyboard; auto text-track selection prefers default, user, or English tracks.
 ## 0.12.295
 - **Pinch-to-zoom enabled by default:** two-finger pinch zoom now works in the testing player UI, ExoPlayer and MPV (via MPV's video-zoom property), persists through surface recreation and engine switches, and can be toggled in settings.
 - **Reader auto-scroll:** Auto-scroll / Studio reader cruise stays running across HUD-toggle taps, uses shorter 350ms glides, and pauses only when you press Pause or switch it off.

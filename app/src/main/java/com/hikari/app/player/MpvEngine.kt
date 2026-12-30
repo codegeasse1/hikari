@@ -200,6 +200,7 @@ class MpvEngine(private val appCtx: Context) {
     private var lastSubDelayMs: Long = 0L
     @Volatile
     private var lastSubLook: Map<String, String> = emptyMap()
+    private var lastVideoZoom: Float = 1f
     private var lastShaders: List<String> = emptyList()
     private var lastDecoderMode: String = "auto"
     @Volatile private var proxyFallbackUsed = false
@@ -654,6 +655,10 @@ class MpvEngine(private val appCtx: Context) {
                         applyShadersOnMpvThread(m, lastShaders)
                     }
                     applyColorGradeOnMpvThread(m, lastColorGrade)
+                    if (lastVideoZoom > 1.001f) {
+                        val log2Zoom = kotlin.math.ln(lastVideoZoom.toDouble()) / kotlin.math.ln(2.0)
+                        runCatching { m.setPropertyDouble("video-zoom", log2Zoom) }
+                    }
                 } else {
                     if (attachedSurface != null) {
                         videoOffForNoSurface = true
@@ -866,6 +871,10 @@ class MpvEngine(private val appCtx: Context) {
                 applyShadersOnMpvThread(m, params.glslShaders)
             }
             applyColorGradeOnMpvThread(m, lastColorGrade)
+            if (lastVideoZoom > 1.001f) {
+                val log2Zoom = kotlin.math.ln(lastVideoZoom.toDouble()) / kotlin.math.ln(2.0)
+                runCatching { m.setPropertyDouble("video-zoom", log2Zoom) }
+            }
 
             val hasSurface = surface != null
             if (hasSurface && attachedSurface != null) {
@@ -1279,8 +1288,9 @@ class MpvEngine(private val appCtx: Context) {
     /** Sets picture zoom factor (1.0 = unzoomed, 2.0 = 2×, 4.0 = 4×) via MPV's
      *  logarithmic `video-zoom` property (`log2(scale)`). */
     fun setVideoZoom(zoom: Float) {
-        if (!created || destroyed) return
         val z = zoom.toDouble().coerceIn(1.0, 4.0)
+        lastVideoZoom = z.toFloat()
+        if (!created || destroyed) return
         val log2Zoom = if (z <= 1.001) 0.0 else kotlin.math.ln(z) / kotlin.math.ln(2.0)
         mpvCalls.execute {
             runCatching { mpv?.setPropertyDouble("video-zoom", log2Zoom) }
@@ -1392,10 +1402,61 @@ class MpvEngine(private val appCtx: Context) {
     fun addSubFile(path: String, title: String?, lang: String?, select: Boolean) {
         if (!created || destroyed || path.isBlank()) return
         mpvCalls.execute {
+            val m = mpv ?: return@execute
             runCatching {
-                mpv?.command("sub-add", path, if (select) "select" else "auto", title.orEmpty(), lang.orEmpty())
+                m.command("sub-add", path, if (select) "select" else "auto", title.orEmpty(), lang.orEmpty())
+                if (select) {
+                    m.setPropertyString("sub-visibility", "yes")
+                    m.setPropertyDouble("sub-delay", 0.0)
+                    lastSubLook.forEach { (k, v) -> runCatching { m.setPropertyString(k, v) } }
+                }
             }.onFailure { Logs.log("MpvEngine", "sub-add failed: ${it.message}") }
-            main.postDelayed({ if (!destroyed) post { listener?.onTracksChanged() } }, 500L)
+            main.postDelayed({ if (!destroyed) post { listener?.onTracksChanged() } }, 250L)
+            main.postDelayed({ if (!destroyed) post { listener?.onTracksChanged() } }, 900L)
+        }
+    }
+
+    /** Atomically removes stale external subtitle tracks, side-loads [files],
+     *  and selects [selectLabel] (or [selectLang]) with `sub-visibility=yes`
+     *  so `sub-remove` and `sub-add` never race on separate queued jobs. */
+    fun replaceExternalSubs(
+        removeIds: List<Int>,
+        files: List<MpvSubFile>,
+        selectLabel: String?,
+        selectLang: String?,
+    ) {
+        if (!created || destroyed) return
+        mpvCalls.execute {
+            val m = mpv ?: return@execute
+            for (id in removeIds) {
+                runCatching { m.command("sub-remove", id.toString()) }
+                    .onFailure { Logs.log("MpvEngine", "sub-remove($id) failed: ${it.message}") }
+            }
+            val wantLbl = selectLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val wantLang = selectLang?.trim()?.takeIf { it.isNotEmpty() }
+            var selectedOne = false
+            for (f in files) {
+                if (f.path.isBlank()) continue
+                val lblMatch = wantLbl != null && f.title?.trim().equals(wantLbl, ignoreCase = true)
+                val langMatch = !selectedOne && wantLbl == null && wantLang != null &&
+                    f.lang?.trim().equals(wantLang, ignoreCase = true)
+                val want = lblMatch || langMatch
+                if (want) selectedOne = true
+                runCatching {
+                    m.command("sub-add", f.path, if (want) "select" else "auto", f.title.orEmpty(), f.lang.orEmpty())
+                }.onFailure { Logs.log("MpvEngine", "sub-add(${f.title}) failed: ${it.message}") }
+            }
+            if (selectedOne) {
+                runCatching {
+                    m.setPropertyString("sub-visibility", "yes")
+                    m.setPropertyDouble("sub-delay", 0.0)
+                    lastSubLook.forEach { (k, v) -> runCatching { m.setPropertyString(k, v) } }
+                    lastCue = ""
+                    post { listener?.onCue("") }
+                }
+            }
+            main.postDelayed({ if (!destroyed) post { listener?.onTracksChanged() } }, 250L)
+            main.postDelayed({ if (!destroyed) post { listener?.onTracksChanged() } }, 900L)
         }
     }
 
@@ -1560,6 +1621,10 @@ class MpvEngine(private val appCtx: Context) {
                     }
                 }
                 pendingSubs = emptyList()
+                if (lastVideoZoom > 1.001f) {
+                    val log2Zoom = kotlin.math.ln(lastVideoZoom.toDouble()) / kotlin.math.ln(2.0)
+                    runCatching { m.setPropertyDouble("video-zoom", log2Zoom) }
+                }
                 val start = pendingStartMs
                 if (start > 2000L && state.seekable && kotlin.math.abs(timePosS * 1000.0 - start) > 5000.0) {
                     pendingStartMs = 0L

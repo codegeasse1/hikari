@@ -21,13 +21,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,6 +79,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +101,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,11 +112,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import com.hikari.app.ui.AccentStore
 import com.hikari.app.ui.theme.inkOn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** One selectable row in the Testing panel. [key] goes back to the
@@ -251,6 +262,7 @@ class TActions(
     val selectEpisode: (Int) -> Unit = {},
     val loadEpisodes: () -> Unit = {},
     val onPinchZoom: (Float) -> Unit = {},
+    val onPinchActive: (Boolean) -> Unit = {},
     val onSheetOpenChanged: (Boolean) -> Unit = {},
 )
 
@@ -417,92 +429,219 @@ fun TestingPlayerOverlay(get: () -> TState, act: TActions) {
     }
 
     var rootWpx by remember { mutableIntStateOf(0) }
+    var rootHpx by remember { mutableIntStateOf(0) }
     val ac = tAccent()
     val drawerOpen = tab != null
     val livePosMs by rememberUpdatedState(s.posMs)
     val liveDurMs by rememberUpdatedState(s.durMs)
     val liveLocked by rememberUpdatedState(s.locked)
+    val gestureScope = rememberCoroutineScope()
+    val viewConfig = LocalViewConfiguration.current
+    val density = LocalDensity.current
+    val hostView = LocalView.current
+    val statusTopPx = WindowInsets.statusBars.getTop(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val sysGestureLeftPx = WindowInsets.systemGestures.getLeft(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val sysGestureRightPx = WindowInsets.systemGestures.getRight(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val sysGestureTopPx = WindowInsets.systemGestures.getTop(density)
+    val sysGestureBottomPx = WindowInsets.systemGestures.getBottom(density)
+    val cutoutTopPx = WindowInsets.displayCutout.getTop(density)
+    val cutoutBottomPx = WindowInsets.displayCutout.getBottom(density)
+    val cutoutLeftPx = WindowInsets.displayCutout.getLeft(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val cutoutRightPx = WindowInsets.displayCutout.getRight(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val edgeTopPx = maxOf(maxOf(statusTopPx, sysGestureTopPx, cutoutTopPx) + with(density) { 16.dp.roundToPx() }, with(density) { 48.dp.roundToPx() })
+    val edgeBottomPx = maxOf(maxOf(navBottomPx, sysGestureBottomPx, cutoutBottomPx) + with(density) { 12.dp.roundToPx() }, with(density) { 32.dp.roundToPx() })
+    val edgeSidePx = with(density) { 24.dp.roundToPx() }
+    val edgeLeftPx = maxOf(sysGestureLeftPx, cutoutLeftPx) + edgeSidePx
+    val edgeRightPx = maxOf(sysGestureRightPx, cutoutRightPx) + edgeSidePx
+    val liveEdgeTopPx by rememberUpdatedState(edgeTopPx)
+    val liveEdgeBottomPx by rememberUpdatedState(edgeBottomPx)
+    val liveEdgeLeftPx by rememberUpdatedState(edgeLeftPx)
+    val liveEdgeRightPx by rememberUpdatedState(edgeRightPx)
+    val doubleTapDistPx = with(density) { 48.dp.toPx() }
+    var lastTapUpTimeMs by remember { mutableStateOf(0L) }
+    var lastTapPos by remember { mutableStateOf(Offset.Zero) }
+    var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingSingleTapJob?.cancel()
+            pendingSingleTapJob = null
+            act.onPinchActive(false)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
-        // Background gesture surface: single-tap toggles HUD, double-tap -10/+10/play,
-        // horizontal swipe anywhere on screen scrubs the timeline bar live in sync.
+        // Unified background gesture surface: single coordinated handler eliminates
+        // races between staggered 2-finger pinch and horizontal seek, and ignores
+        // touches starting in status-bar / nav-bar / side system-gesture zones.
         if (!drawerOpen) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { rootWpx = it.size.width }
+                    .onGloballyPositioned {
+                        rootWpx = it.size.width
+                        rootHpx = it.size.height
+                    }
                     .pointerInput(Unit) {
+                        val slop = viewConfig.touchSlop
+                        val doubleTapMs = viewConfig.doubleTapTimeoutMillis
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            var didPinch = false
-                            var anyPressed = true
-                            while (anyPressed) {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 && !liveLocked) {
-                                    didPinch = true
-                                    val zoom = event.calculateZoom()
-                                    if (zoom.isFinite() && zoom > 0f && kotlin.math.abs(zoom - 1f) >= 0.004f) {
-                                        act.onPinchZoom(zoom)
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                } else if (didPinch) {
-                                    event.changes.forEach { it.consume() }
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val wNow = if (rootWpx > 0) rootWpx else hostView.width
+                            val hNow = if (rootHpx > 0) rootHpx else hostView.height
+                            // Exclude system-owned edges (status bar pull-down, bottom home/recents, side back).
+                            val inSystemZone = (wNow > 0 && hNow > 0) && (
+                                down.position.y < liveEdgeTopPx ||
+                                    down.position.y > hNow - liveEdgeBottomPx ||
+                                    down.position.x < liveEdgeLeftPx ||
+                                    down.position.x > wNow - liveEdgeRightPx
+                                )
+                            if (inSystemZone) {
+                                // Ignore the entire gesture until every pointer lifts so
+                                // pulling down the notification shade never seeks or taps.
+                                while (awaitPointerEvent().changes.any { it.pressed }) {
+                                    // pass through untouched
                                 }
-                                anyPressed = event.changes.any { it.pressed }
+                                return@awaitEachGesture
+                            }
+
+                            val downPos = down.position
+                            val downTime = down.uptimeMillis
+                            var lastPos = downPos
+                            var lastUpTime = downTime
+                            var maxMove = 0f
+                            var didPinch = false
+                            var draggingSeek = false
+                            var verticalRejected = false
+                            var pinchReported = false
+
+                            try {
+                                var anyPressed = true
+                                while (anyPressed) {
+                                    val event = awaitPointerEvent()
+                                    val changes = event.changes
+                                    val pressedCount = changes.count { it.pressed }
+
+                                    if (pressedCount >= 2) {
+                                        // Two fingers always belong to pinch-to-zoom: cancel any
+                                        // pending tap or staggered horizontal seek immediately.
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        if (draggingSeek) {
+                                            draggingSeek = false
+                                            screenScrubTargetMs = null
+                                            act.onScrubPreview(null)
+                                        }
+                                        if (!liveLocked) {
+                                            didPinch = true
+                                            if (!pinchReported) {
+                                                pinchReported = true
+                                                act.onPinchActive(true)
+                                            }
+                                            val zoom = event.calculateZoom()
+                                            if (zoom.isFinite() && zoom > 0f && abs(zoom - 1f) >= 0.002f) {
+                                                act.onPinchZoom(zoom)
+                                            }
+                                            changes.forEach { it.consume() }
+                                        }
+                                    } else if (didPinch) {
+                                        // Eat tail events of the remaining finger so lifting
+                                        // after a pinch never toggles controls or seeks.
+                                        changes.forEach { it.consume() }
+                                    } else {
+                                        val primary = changes.firstOrNull { it.id == down.id } ?: changes.firstOrNull()
+                                        if (primary != null) {
+                                            if (primary.pressed) {
+                                                lastPos = primary.position
+                                                val dx = primary.position.x - downPos.x
+                                                val dy = primary.position.y - downPos.y
+                                                val dist = hypot(dx, dy)
+                                                if (dist > maxMove) maxMove = dist
+
+                                                if (!draggingSeek && !verticalRejected && !liveLocked && liveDurMs > 0L && wNow > 0) {
+                                                    if (abs(dy) > slop && abs(dy) > abs(dx) * 1.25f) {
+                                                        // Vertical drag (e.g. pulling down shade) must never seek.
+                                                        verticalRejected = true
+                                                    } else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.25f) {
+                                                        pendingSingleTapJob?.cancel()
+                                                        pendingSingleTapJob = null
+                                                        draggingSeek = true
+                                                        screenScrubBaseMs = livePosMs
+                                                        screenScrubTargetMs = livePosMs
+                                                        screenScrubAccumDx = dx
+                                                        act.onScrubPreview(livePosMs)
+                                                        primary.consume()
+                                                    }
+                                                } else if (draggingSeek && !liveLocked && liveDurMs > 0L && wNow > 0) {
+                                                    primary.consume()
+                                                    val deltaX = primary.position.x - primary.previousPosition.x
+                                                    screenScrubAccumDx += deltaX
+                                                    val durNow = liveDurMs
+                                                    val target = (screenScrubBaseMs +
+                                                        (screenScrubAccumDx / wNow.toFloat()) * durNow * 1.4f)
+                                                        .toLong()
+                                                        .coerceIn(0L, durNow)
+                                                    screenScrubTargetMs = target
+                                                    act.onScrubPreview(target)
+                                                }
+                                            } else {
+                                                lastUpTime = primary.uptimeMillis
+                                                lastPos = primary.position
+                                            }
+                                        }
+                                    }
+
+                                    if (pressedCount == 0) {
+                                        val wasCanceled = changes.any { it.isConsumed && !draggingSeek && !didPinch }
+                                        if (draggingSeek) {
+                                            val target = screenScrubTargetMs
+                                            screenScrubTargetMs = null
+                                            act.onScrubPreview(null)
+                                            if (target != null && !liveLocked) {
+                                                act.seekTo(target)
+                                            }
+                                        } else if (!didPinch && !verticalRejected && !wasCanceled &&
+                                            maxMove <= slop && (lastUpTime - downTime) < 400L
+                                        ) {
+                                            val isDouble = !liveLocked &&
+                                                lastTapUpTimeMs > 0L &&
+                                                (lastUpTime - lastTapUpTimeMs) in 1L..doubleTapMs &&
+                                                hypot(lastPos.x - lastTapPos.x, lastPos.y - lastTapPos.y) <= doubleTapDistPx
+                                            if (isDouble) {
+                                                pendingSingleTapJob?.cancel()
+                                                pendingSingleTapJob = null
+                                                lastTapUpTimeMs = 0L
+                                                val third = wNow / 3f
+                                                when {
+                                                    lastPos.x < third -> act.back10()
+                                                    lastPos.x > third * 2f -> act.fwd10()
+                                                    else -> act.togglePlay()
+                                                }
+                                            } else {
+                                                lastTapUpTimeMs = lastUpTime
+                                                lastTapPos = lastPos
+                                                pendingSingleTapJob?.cancel()
+                                                if (liveLocked) {
+                                                    act.toggleControls()
+                                                } else {
+                                                    pendingSingleTapJob = gestureScope.launch {
+                                                        delay(doubleTapMs)
+                                                        act.toggleControls()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        anyPressed = false
+                                    }
+                                }
+                            } finally {
+                                if (pinchReported) act.onPinchActive(false)
+                                if (draggingSeek) {
+                                    screenScrubTargetMs = null
+                                    act.onScrubPreview(null)
+                                }
                             }
                         }
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { act.toggleControls() },
-                            onDoubleTap = { off ->
-                                if (liveLocked) return@detectTapGestures
-                                val third = rootWpx / 3f
-                                when {
-                                    off.x < third -> act.back10()
-                                    off.x > third * 2f -> act.fwd10()
-                                    else -> act.togglePlay()
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                if (!liveLocked && liveDurMs > 0L) {
-                                    screenScrubBaseMs = livePosMs
-                                    screenScrubTargetMs = livePosMs
-                                    screenScrubAccumDx = 0f
-                                    act.onScrubPreview(livePosMs)
-                                }
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                val durNow = liveDurMs
-                                if (!liveLocked && durNow > 0L && rootWpx > 0) {
-                                    change.consume()
-                                    screenScrubAccumDx += dragAmount
-                                    val target = (screenScrubBaseMs +
-                                        (screenScrubAccumDx / rootWpx.toFloat()) * durNow * 1.4f)
-                                        .toLong()
-                                        .coerceIn(0L, durNow)
-                                    screenScrubTargetMs = target
-                                    act.onScrubPreview(target)
-                                }
-                            },
-                            onDragEnd = {
-                                val target = screenScrubTargetMs
-                                screenScrubTargetMs = null
-                                act.onScrubPreview(null)
-                                if (target != null && !liveLocked) {
-                                    act.seekTo(target)
-                                }
-                            },
-                            onDragCancel = {
-                                screenScrubTargetMs = null
-                                act.onScrubPreview(null)
-                            },
-                        )
                     }
             )
         }
